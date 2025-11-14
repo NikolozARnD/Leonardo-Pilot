@@ -2,14 +2,17 @@
 
 from __future__ import annotations
 
+import json
 import logging
-from typing import List
+from pathlib import Path
 
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
+from jsonschema import Draft7Validator
 from pydantic import BaseModel
 
 from . import projects
+from .graph_engine import validate_graph as validate_graph_engine
 from .logging_utils import setup_logging
 from .middleware import RequestIDMiddleware
 from .netbox import NetBoxError, collect_netbox_diagnostics, router as netbox_router
@@ -21,6 +24,75 @@ app = FastAPI(title="Leonardo Backend")
 app.add_middleware(RequestIDMiddleware)
 
 logger = logging.getLogger("leonardo.main")
+
+GRAPH_SCHEMA_PATH = Path(__file__).parent / "schema" / "graph_schema_v1.json"
+with GRAPH_SCHEMA_PATH.open("r", encoding="utf-8") as fp:
+    GRAPH_SCHEMA = json.load(fp)
+
+GRAPH_SCHEMA_VALIDATOR = Draft7Validator(GRAPH_SCHEMA)
+
+
+def _format_error_path(path) -> str:
+    segments = []
+    for part in path:
+        if isinstance(part, int):
+            if segments:
+                segments[-1] = f"{segments[-1]}[{part}]"
+            else:
+                segments.append(f"[{part}]")
+        else:
+            segments.append(str(part))
+
+    result = ""
+    for segment in segments:
+        if segment.startswith("["):
+            result += segment
+        else:
+            if result:
+                result += "."
+            result += segment
+    return result
+
+
+def _validate_against_schema(graph_json):
+    schema_errors = []
+    for error in sorted(
+        GRAPH_SCHEMA_VALIDATOR.iter_errors(graph_json),
+        key=lambda err: list(err.absolute_path),
+    ):
+        path = _format_error_path(error.absolute_path)
+        path = f"graph.{path}" if path else "graph"
+        schema_errors.append(
+            {"code": "SCHEMA_ERROR", "message": error.message, "path": path}
+        )
+    return schema_errors
+
+
+def _validate_graph(graph_json):
+    schema_errors = _validate_against_schema(graph_json)
+    if schema_errors:
+        return False, schema_errors
+
+    ok, graph_errors = validate_graph_engine(graph_json)
+    if not ok:
+        wrapped_errors = []
+        for err in graph_errors:
+            path = err.get("path", "graph")
+            if path and not path.startswith("graph"):
+                if path.startswith("["):
+                    path = f"graph{path}"
+                else:
+                    path = f"graph.{path}"
+            wrapped_errors.append(
+                {
+                    "code": "GRAPH_ERROR",
+                    "message": f"{err['code']}: {err['message']}",
+                    "path": path,
+                }
+            )
+        return False, wrapped_errors
+
+    return True, []
 
 # --- Health ---
 @app.get("/api/health")
@@ -54,7 +126,27 @@ class GenerateIn(BaseModel):
 def generate(body: GenerateIn):
     text = body.instruction or body.prompt or ""
     # For now just echo; you can hook this to GenAI later
-    return {"ok": True, "message": f"Generated for: {text}"}
+    graph_json = {
+        "devices": [],
+        "connections": [],
+        "policy": "mixed-allowed",
+    }
+
+    ok, errors = _validate_graph(graph_json)
+    if not ok:
+        return {"ok": False, "errors": errors}
+
+    return {"ok": True, "message": f"Generated for: {text}", "graph": graph_json}
+
+
+class ValidateGraphIn(BaseModel):
+    graph: dict
+
+
+@app.post("/api/validate-graph")
+def validate_graph(body: ValidateGraphIn):
+    ok, errors = _validate_graph(body.graph)
+    return {"ok": ok, "errors": errors}
 
 # --- NetBox router we added earlier ---
 app.include_router(projects.router)
