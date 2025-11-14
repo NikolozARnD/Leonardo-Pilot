@@ -7,10 +7,14 @@ import os
 import re
 import time
 import time as _time
-from typing import Any, Dict, Iterable, List, Optional
+from typing import Any, Dict, Iterable, List, Optional, Tuple
 
 import httpx
 from fastapi import APIRouter, HTTPException, Request
+from pydantic import BaseModel
+
+from . import graph_engine
+from .netbox_export import DEFAULT_INTERFACE_TYPES, ExportPlan, PlannedPort, build_export_plan
 
 
 logger = logging.getLogger("leonardo.netbox")
@@ -295,6 +299,203 @@ async def _nb_list_results(path: str, params: Dict[str, Any]) -> List[Dict[str, 
     if isinstance(data, list):
         return data
     return []
+
+
+class ExportPlannerClient:
+    """Thin async helper used by the export planner/diff/apply endpoints."""
+
+    def __init__(self) -> None:
+        self.site_cache: Dict[str, Dict[str, Any]] = {}
+        self.location_cache: Dict[Tuple[int, str], Dict[str, Any]] = {}
+        self.device_cache: Dict[Tuple[Optional[int], str], Dict[str, Any]] = {}
+        self.interface_list_cache: Dict[int, List[Dict[str, Any]]] = {}
+        self.interface_cache: Dict[Tuple[int, str], Optional[Dict[str, Any]]] = {}
+        self.cable_label_cache: Dict[str, Dict[str, Any]] = {}
+
+    async def get_site(self, key: str) -> Optional[Dict[str, Any]]:
+        normalized = (key or "").strip()
+        if not normalized:
+            return None
+        cached = self.site_cache.get(normalized)
+        if cached is not None:
+            return cached
+        for params in ({"slug": normalized}, {"name": normalized}):
+            lookup = await self._try_lookup("netbox_get_sites", "/api/dcim/sites/", params)
+            if lookup:
+                site = lookup[0]
+                self._cache_site(site, normalized)
+                return site
+        return None
+
+    async def get_location(self, site_id: int, key: str) -> Optional[Dict[str, Any]]:
+        if not site_id:
+            return None
+        normalized = (key or "").strip()
+        if not normalized:
+            return None
+        cache_key = (site_id, normalized.lower())
+        if cache_key in self.location_cache:
+            return self.location_cache[cache_key]
+        params_list = [
+            {"site_id": site_id, "slug": normalized, "limit": 1},
+            {"site_id": site_id, "name": normalized, "limit": 1},
+        ]
+        for params in params_list:
+            try:
+                rows = await _nb_list_results("/api/dcim/locations/", params)
+            except HTTPException as exc:
+                status = getattr(exc, "status_code", None)
+                if status in (400, 404):
+                    continue
+                raise
+            if rows:
+                location = rows[0]
+                self.location_cache[cache_key] = location
+                return location
+        return None
+
+    async def get_device(self, name: str, site: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+        normalized = (name or "").strip()
+        if not normalized:
+            return None
+        site_id = site.get("id") if isinstance(site, dict) else None
+        site_slug = (site.get("slug") or site.get("name")) if isinstance(site, dict) else None
+
+        cache_keys = []
+        if site_id is not None:
+            cache_keys.append((site_id, normalized))
+        cache_keys.append((None, normalized))
+        for cache_key in cache_keys:
+            if cache_key in self.device_cache:
+                return self.device_cache[cache_key]
+
+        params_candidates = []
+        if site_id is not None:
+            params_candidates.append({"name": normalized, "site_id": site_id, "limit": 1})
+        if site_slug:
+            params_candidates.append({"name": normalized, "site": site_slug, "limit": 1})
+        params_candidates.append({"name": normalized, "limit": 1})
+
+        for params in params_candidates:
+            try:
+                rows = await self._try_lookup("netbox_get_devices", "/api/dcim/devices/", params)
+            except HTTPException as exc:
+                status = getattr(exc, "status_code", None)
+                if status in (400, 404):
+                    continue
+                raise
+            if rows:
+                device = rows[0]
+                if site_id is not None:
+                    self.device_cache[(site_id, normalized)] = device
+                self.device_cache[(None, normalized)] = device
+                return device
+        return None
+
+    async def get_interfaces(self, device_id: int) -> List[Dict[str, Any]]:
+        if device_id in self.interface_list_cache:
+            return self.interface_list_cache[device_id]
+        params = {"device_id": device_id, "limit": 2000}
+        try:
+            rows = await self._try_lookup("netbox_get_interfaces", "/api/dcim/interfaces/", params)
+        except HTTPException as exc:
+            status = getattr(exc, "status_code", None)
+            if status not in (400, 404):
+                raise
+            rows = []
+        self.interface_list_cache[device_id] = rows
+        for interface in rows:
+            name = (interface.get("name") or "").strip()
+            if name:
+                self.interface_cache[(device_id, name)] = interface
+        return rows
+
+    async def get_interface(self, device_id: int, name: str) -> Optional[Dict[str, Any]]:
+        normalized = (name or "").strip()
+        if not normalized:
+            return None
+        cache_key = (device_id, normalized)
+        if cache_key in self.interface_cache:
+            return self.interface_cache[cache_key]
+        rows = await self.get_interfaces(device_id)
+        for interface in rows:
+            if (interface.get("name") or "").strip() == normalized:
+                self.interface_cache[cache_key] = interface
+                return interface
+        self.interface_cache[cache_key] = None
+        return None
+
+    async def get_cable_by_label(self, label: str) -> Optional[Dict[str, Any]]:
+        normalized = (label or "").strip()
+        if not normalized:
+            return None
+        if normalized in self.cable_label_cache:
+            return self.cable_label_cache[normalized]
+        try:
+            rows = await self._try_lookup("netbox_get_cables", "/api/dcim/cables/", {"label": normalized, "limit": 1})
+        except HTTPException as exc:
+            status = getattr(exc, "status_code", None)
+            if status not in (400, 404):
+                raise
+            rows = []
+        if rows:
+            cable = rows[0]
+            self.cable_label_cache[normalized] = cable
+            return cable
+        return None
+
+    async def _try_lookup(self, tool: str, path: str, params: Dict[str, Any]) -> List[Dict[str, Any]]:
+        params = {**params}
+        if "limit" not in params:
+            params["limit"] = 1
+        rows = await self._try_mcp_list(tool, params)
+        if rows:
+            return rows
+        return await self._try_rest_list(path, params)
+
+    async def _try_mcp_list(self, tool: str, params: Dict[str, Any]) -> List[Dict[str, Any]]:
+        if not tool:
+            return []
+        try:
+            data = await mcp_call_tool(tool, params)
+        except HTTPException as exc:
+            status = getattr(exc, "status_code", None)
+            if status in (400, 404):
+                return []
+            raise
+        except Exception:
+            return []
+        payload = unwrap_result(data)
+        return self._extract_results(payload)
+
+    async def _try_rest_list(self, path: str, params: Dict[str, Any]) -> List[Dict[str, Any]]:
+        try:
+            return await _nb_list_results(path, params)
+        except HTTPException as exc:
+            status = getattr(exc, "status_code", None)
+            if status in (400, 404):
+                return []
+            raise
+
+    def _cache_site(self, site: Dict[str, Any], key: str) -> None:
+        aliases = {key}
+        aliases.add(site.get("slug"))
+        aliases.add(site.get("name"))
+        for alias in aliases:
+            if alias:
+                self.site_cache[str(alias)] = site
+
+    @staticmethod
+    def _extract_results(payload: Any) -> List[Dict[str, Any]]:
+        if isinstance(payload, dict):
+            if isinstance(payload.get("results"), list):
+                return payload.get("results") or []
+            inner = payload.get("result")
+            if isinstance(inner, dict) and isinstance(inner.get("results"), list):
+                return inner.get("results") or []
+        elif isinstance(payload, list):
+            return payload
+        return []
 
 async def _nb_resolve_site_id(site_key: str) -> int:
     """Resolve Site by slug or name to id."""
@@ -1063,6 +1264,271 @@ async def device_with_ports(device: str, site: Optional[str] = None):
 # ---------------------------
 # Prepare / Create (export)
 # ---------------------------
+
+
+class ExportPlanIn(BaseModel):
+    graph: Dict[str, Any]
+    config: Dict[str, Any]
+
+
+@router.post("/export-plan")
+async def export_plan(body: ExportPlanIn):
+    graph_payload = body.graph or {}
+    config_payload = body.config or {}
+
+    if hasattr(graph_engine, "validate_graph"):
+        ok, errors = graph_engine.validate_graph(graph_payload)
+        if not ok:
+            return {"ok": False, "errors": errors}
+
+    client = ExportPlannerClient()
+    plan = await build_export_plan(graph_payload, config_payload, client)
+    return {"ok": True, "plan": plan.dict()}
+
+
+class ApplyExportIn(BaseModel):
+    graph: Dict[str, Any]
+    config: Dict[str, Any]
+
+
+@router.post("/apply-export")
+async def apply_export(body: ApplyExportIn):
+    graph_payload = body.graph or {}
+    config_payload = body.config or {}
+
+    if hasattr(graph_engine, "validate_graph"):
+        ok, errors = graph_engine.validate_graph(graph_payload)
+        if not ok:
+            return {"ok": False, "errors": errors}
+
+    def _coerce(value: Any) -> Optional[str]:
+        if value is None:
+            return None
+        text = str(value).strip()
+        return text or None
+
+    site_key = _coerce(config_payload.get("site"))
+    if not site_key:
+        raise HTTPException(status_code=400, detail="config.site is required")
+
+    try:
+        await create_site({"name": site_key, "slug": _nb_slugify(site_key)})
+    except HTTPException as exc:
+        raise HTTPException(status_code=exc.status_code, detail={"detail": exc.detail, "step": "ensure_site"})
+
+    location_name = _coerce(config_payload.get("location"))
+    if location_name:
+        try:
+            await create_location({"site": site_key, "name": location_name, "slug": _nb_slugify(location_name)})
+        except HTTPException as exc:
+            raise HTTPException(
+                status_code=exc.status_code,
+                detail={"detail": exc.detail, "step": "ensure_location"},
+            )
+
+    client = ExportPlannerClient()
+    plan = await build_export_plan(graph_payload, config_payload, client)
+
+    def _plan_has_conflicts(current: ExportPlan) -> bool:
+        if current.conflicts:
+            return True
+        if any(d.conflicts for d in current.devices):
+            return True
+        if any(p.conflicts for p in current.ports):
+            return True
+        if any(c.conflicts for c in current.cables):
+            return True
+        return False
+
+    if _plan_has_conflicts(plan):
+        raise HTTPException(status_code=409, detail={"detail": "Export plan has conflicts", "plan": plan.dict()})
+
+    site_obj = await client.get_site(site_key)
+    if not site_obj:
+        raise HTTPException(status_code=404, detail=f"Site not found after ensure: {site_key}")
+    site_id = site_obj.get("id")
+
+    location_obj = None
+    if location_name:
+        location_obj = await client.get_location(site_id, location_name) if site_id else None
+        if location_obj is None:
+            raise HTTPException(status_code=404, detail=f"Location not found after ensure: {location_name}")
+
+    raw_devices: List[Any] = graph_payload.get("devices") or []
+    raw_device_by_id: Dict[str, Dict[str, Any]] = {}
+    raw_ports_by_device: Dict[str, Dict[str, Dict[str, Any]]] = {}
+    for item in raw_devices:
+        if isinstance(item, dict) and item.get("id"):
+            raw_device_by_id[item["id"]] = item
+            ports_map: Dict[str, Dict[str, Any]] = {}
+            for port in item.get("ports") or []:
+                if isinstance(port, dict) and port.get("id"):
+                    ports_map[port["id"]] = port
+            raw_ports_by_device[item["id"]] = ports_map
+
+    planned_device_by_name = {device.name: device for device in plan.devices}
+
+    roles_to_ensure = sorted({device.role for device in plan.devices if device.role})
+    for role in roles_to_ensure:
+        if not role:
+            continue
+        try:
+            await create_device_role({"name": role, "slug": _nb_slugify(role)})
+        except HTTPException as exc:
+            raise HTTPException(
+                status_code=exc.status_code,
+                detail={"detail": exc.detail, "step": "ensure_role", "role": role},
+            )
+
+    manufacturers: set[str] = set()
+    device_types: set[Tuple[str, str]] = set()
+    for device in plan.devices:
+        raw_device = raw_device_by_id.get(device.source_graph_id, {})
+        manufacturer = _coerce(
+            raw_device.get("manufacturer")
+            or (raw_device.get("netbox") or {}).get("manufacturer")
+        )
+        if manufacturer:
+            manufacturers.add(manufacturer)
+        dtype = _coerce(
+            device.device_type
+            or raw_device.get("device_type")
+            or raw_device.get("deviceType")
+            or (raw_device.get("netbox") or {}).get("device_type")
+        )
+        if manufacturer and dtype:
+            device_types.add((manufacturer, dtype))
+
+    for manufacturer in sorted(manufacturers):
+        try:
+            await create_manufacturer({"name": manufacturer, "slug": _nb_slugify(manufacturer)})
+        except HTTPException as exc:
+            raise HTTPException(
+                status_code=exc.status_code,
+                detail={"detail": exc.detail, "step": "ensure_manufacturer", "manufacturer": manufacturer},
+            )
+
+    for manufacturer, model in sorted(device_types):
+        try:
+            await create_device_type({"manufacturer": manufacturer, "model": model, "slug": _nb_slugify(model)})
+        except HTTPException as exc:
+            raise HTTPException(
+                status_code=exc.status_code,
+                detail={
+                    "detail": exc.detail,
+                    "step": "ensure_device_type",
+                    "manufacturer": manufacturer,
+                    "device_type": model,
+                },
+            )
+
+    for device in plan.devices:
+        if device.exists:
+            continue
+        raw_device = raw_device_by_id.get(device.source_graph_id, {})
+        role = device.role
+        if not role:
+            raise HTTPException(status_code=400, detail=f"Device '{device.name}' is missing a role")
+        dtype = _coerce(
+            device.device_type
+            or raw_device.get("device_type")
+            or raw_device.get("deviceType")
+            or (raw_device.get("netbox") or {}).get("device_type")
+        )
+        if not dtype:
+            raise HTTPException(status_code=400, detail=f"Device '{device.name}' is missing a device_type")
+
+        prepare_body = {
+            "name": device.name,
+            "site": site_key,
+            "role": role,
+            "device_type": dtype,
+        }
+        manufacturer = _coerce(
+            raw_device.get("manufacturer")
+            or (raw_device.get("netbox") or {}).get("manufacturer")
+        )
+        if manufacturer:
+            prepare_body["manufacturer"] = manufacturer
+
+        prepared = await prepare_device(prepare_body)
+        payload = dict(prepared.get("payload") or {})
+        if location_obj:
+            payload["location"] = location_obj.get("id")
+
+        try:
+            await create_device({"payload": payload})
+        except HTTPException as exc:
+            raise HTTPException(
+                status_code=exc.status_code,
+                detail={"detail": exc.detail, "step": "create_device", "device": device.name},
+            )
+
+        if site_id is not None:
+            client.device_cache.pop((site_id, device.name), None)
+        client.device_cache.pop((None, device.name), None)
+        await client.get_device(device.name, site_obj)
+
+    ports_to_create: Dict[str, List[PlannedPort]] = {}
+    for port in plan.ports:
+        if port.exists:
+            continue
+        ports_to_create.setdefault(port.device_name, []).append(port)
+
+    for device_name, ports in ports_to_create.items():
+        device_plan = planned_device_by_name.get(device_name)
+        if not device_plan:
+            raise HTTPException(status_code=400, detail=f"Unknown device in port plan: {device_name}")
+        device_obj = await client.get_device(device_name, site_obj)
+        if not device_obj:
+            raise HTTPException(status_code=404, detail=f"Device not found when creating ports: {device_name}")
+
+        port_payloads = []
+        raw_port_map = raw_ports_by_device.get(device_plan.source_graph_id, {})
+        for port in ports:
+            family = (port.family or "").upper()
+            iface_type = port.type.lower() if port.type else DEFAULT_INTERFACE_TYPES.get(family, "virtual")
+            raw_port = raw_port_map.get(port.name, {})
+            iface_payload = {"name": port.name, "type": iface_type}
+            description = _coerce(raw_port.get("description"))
+            if description:
+                iface_payload["description"] = description
+            port_payloads.append(iface_payload)
+
+        try:
+            await create_interfaces({"device_id": device_obj["id"], "interfaces": port_payloads})
+        except HTTPException as exc:
+            raise HTTPException(
+                status_code=exc.status_code,
+                detail={"detail": exc.detail, "step": "create_interfaces", "device": device_name},
+            )
+
+        client.interface_list_cache.pop(device_obj["id"], None)
+        for key in list(client.interface_cache.keys()):
+            if key[0] == device_obj["id"]:
+                client.interface_cache.pop(key, None)
+
+    for cable in plan.cables:
+        if cable.exists:
+            continue
+        payload: Dict[str, Any] = {
+            "a": {"device": cable.a_device, "port": cable.a_port, "family": "interface"},
+            "b": {"device": cable.b_device, "port": cable.b_port, "family": "interface"},
+        }
+        if cable.label:
+            payload["label"] = cable.label
+        try:
+            await create_cable(payload)
+        except HTTPException as exc:
+            raise HTTPException(
+                status_code=exc.status_code,
+                detail={"detail": exc.detail, "step": "create_cable", "cable": payload},
+            )
+
+    final_plan = await build_export_plan(graph_payload, config_payload, ExportPlannerClient())
+    return {"ok": True, "plan": final_plan.dict()}
+
+
 @router.post("/prepare-device")
 async def prepare_device(body: Dict[str, Any]):
     """
