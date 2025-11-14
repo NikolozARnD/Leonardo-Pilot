@@ -1,20 +1,41 @@
 # backend/app/netbox.py
-from fastapi import APIRouter, HTTPException, Request
-from typing import Optional, Dict, Any, Iterable, List
-import os
-import time
-import httpx
-import re
-import logging
+from __future__ import annotations
+
 import functools
+import logging
+import os
+import re
+import time
 import time as _time
-logger = logging.getLogger("uvicorn.error")  # prints into container logs
+from typing import Any, Dict, Iterable, List, Optional
 
-def _log_mcp_used(route: str, tool: str):
-    logger.info(f"[MCP-FIRST] {route} → MCP tool: {tool}")
+import httpx
+from fastapi import APIRouter, HTTPException, Request
 
-def _log_rest_fallback(route: str, reason: str = ""):
-    logger.info(f"[MCP-FIRST] {route} → REST fallback{': ' + reason if reason else ''}")
+
+logger = logging.getLogger("leonardo.netbox")
+
+
+class NetBoxError(HTTPException):
+    """Consistent wrapper for NetBox-related upstream errors."""
+
+    def __init__(self, *, status_code: int, detail: str, context: Optional[Dict[str, Any]] = None):
+        super().__init__(status_code=status_code, detail=detail)
+        self.context: Dict[str, Any] = context or {}
+
+
+def _log_mcp_used(route: str, tool: str) -> None:
+    logger.info(
+        "NetBox request served by MCP",
+        extra={"event": "netbox.mcp_used", "route": route, "tool": tool},
+    )
+
+
+def _log_rest_fallback(route: str, reason: str = "") -> None:
+    logger.info(
+        "NetBox request falling back to REST",
+        extra={"event": "netbox.rest_fallback", "route": route, "reason": reason},
+    )
 
 router = APIRouter(prefix="/api/netbox", tags=["netbox"])
 
@@ -32,7 +53,7 @@ NETBOX_TOKEN = os.getenv("NETBOX_TOKEN")              # API token
 async def mcp_invoke(method: str, payload: dict):
     base = os.environ.get("MCP_NETBOX_URL", "").rstrip("/")
     if not base:
-        raise HTTPException(502, "MCP_NETBOX_URL is not set")
+        raise NetBoxError(status_code=502, detail="MCP_NETBOX_URL is not set")
 
     token = os.environ.get("MCP_NETBOX_TOKEN", "")
     headers = {"Accept": "application/json", "Content-Type": "application/json"}
@@ -42,7 +63,8 @@ async def mcp_invoke(method: str, payload: dict):
     async with httpx.AsyncClient(timeout=10.0, verify=False) as client:
         res = await client.post(f"{base}/{method}", json=payload, headers=headers)
     if res.status_code >= 400:
-        raise HTTPException(res.status_code, f"MCP {method} -> {res.status_code}: {res.text[:400]}")
+        detail = f"MCP {method} -> {res.status_code}: {res.text[:400]}"
+        raise NetBoxError(status_code=res.status_code, detail=detail, context={"method": method})
     return res.json()
 
 async def mcp_get(path: str):
@@ -51,7 +73,7 @@ async def mcp_get(path: str):
     """
     base = os.environ.get("MCP_NETBOX_URL", "").rstrip("/")
     if not base:
-        raise HTTPException(502, "MCP_NETBOX_URL is not set")
+        raise NetBoxError(status_code=502, detail="MCP_NETBOX_URL is not set")
 
     token = os.environ.get("MCP_NETBOX_TOKEN", "")
     headers = {"Accept": "application/json"}
@@ -71,7 +93,8 @@ async def mcp_get(path: str):
     async with httpx.AsyncClient(timeout=10.0, verify=False) as client:
         res = await client.get(url, headers=headers)
     if res.status_code >= 400:
-        raise HTTPException(res.status_code, f"MCP GET {path} -> {res.status_code}: {res.text[:400]}")
+        detail = f"MCP GET {path} -> {res.status_code}: {res.text[:400]}"
+        raise NetBoxError(status_code=res.status_code, detail=detail, context={"path": path})
     return res.json()
 
 USE_MCP = os.getenv("USE_MCP_FOR_NETBOX", "false").lower() in ("1","true","yes","on")
@@ -95,12 +118,14 @@ async def nb_get(path: str, params: Dict[str, Any] | None = None) -> Any:
     base = os.environ.get("NETBOX_DIRECT_BASE", "").rstrip("/")
     token = os.environ.get("NETBOX_TOKEN", "")
     if not base or not token:
-        # keep your current behavior if you prefer MCP-only installs
-        raise HTTPException(502, "NetBox direct not configured (NETBOX_DIRECT_BASE/TOKEN)")
+        raise NetBoxError(
+            status_code=502,
+            detail="NetBox direct not configured (NETBOX_DIRECT_BASE/TOKEN)",
+            context={"path": path, "method": "POST"},
+        )
 
     url = f"{base}{path}"
     headers = {"Authorization": f"Token {token}", "Accept": "application/json"}
-    last_exc = None
 
     for attempt in range(_NETBOX_RETRY + 1):
         try:
@@ -112,27 +137,51 @@ async def nb_get(path: str, params: Dict[str, Any] | None = None) -> Any:
                     detail = str(body)
                 except Exception:
                     detail = res.text
-                # log including payload we sent
-                print(f"[NetBox GET] {url} -> {res.status_code} :: {detail}")
-                # bubble upstream details to the client
-                raise HTTPException(
+                logger.warning(
+                    "NetBox GET returned error",
+                    extra={
+                        "event": "netbox.upstream_error",
+                        "method": "GET",
+                        "url": url,
+                        "status_code": res.status_code,
+                        "detail": detail,
+                    },
+                )
+                raise NetBoxError(
                     status_code=res.status_code,
                     detail=f"NetBox GET {path} -> {res.status_code} :: {detail}",
+                    context={"method": "GET", "url": url, "upstream_status": res.status_code},
                 )
             return res.json()
-        except (httpx.ConnectError, httpx.ReadTimeout, httpx.RemoteProtocolError) as e:
-            last_exc = e
-            print(f"[NetBox GET] attempt {attempt+1} failed for {url}: {e}")
+        except (httpx.ConnectError, httpx.ReadTimeout, httpx.RemoteProtocolError) as exc:
+            logger.warning(
+                "NetBox GET attempt failed",
+                extra={
+                    "event": "netbox.retry",
+                    "method": "GET",
+                    "url": url,
+                    "attempt": attempt + 1,
+                    "error": str(exc),
+                },
+            )
             if attempt < _NETBOX_RETRY:
                 time.sleep(0.25 * (attempt + 1))
                 continue
-            raise HTTPException(502, f"NetBox GET failed (upstream): {e}") from e
+            raise NetBoxError(
+                status_code=502,
+                detail=f"NetBox GET failed (upstream): {exc}",
+                context={"method": "GET", "url": url},
+            ) from exc
 
 async def nb_post(path: str, json: Dict[str, Any]) -> Any:
     base = os.environ.get("NETBOX_DIRECT_BASE", "").rstrip("/")
     token = os.environ.get("NETBOX_TOKEN", "")
     if not base or not token:
-        raise HTTPException(502, "NetBox direct not configured (NETBOX_DIRECT_BASE/TOKEN)")
+        raise NetBoxError(
+            status_code=502,
+            detail="NetBox direct not configured (NETBOX_DIRECT_BASE/TOKEN)",
+            context={"path": path, "method": "GET"},
+        )
 
     url = f"{base}{path}"
     headers = {
@@ -146,32 +195,61 @@ async def nb_post(path: str, json: Dict[str, Any]) -> Any:
                 res = await client.post(url, json=json, headers=headers)
 
             if res.status_code >= 400:
-                # include upstream validation text so the FE can show what failed
                 text = res.text
                 try:
-                    # if JSON, include it as-is (usually dict of field->errors)
                     body = res.json()
                     text = str(body)
                 except Exception:
                     pass
                 snippet = (text or "")[:1200]
-                print(f"[NetBox POST] {url} JSON={json} -> {res.status_code} :: {snippet}")
-                raise HTTPException(
+                logger.warning(
+                    "NetBox POST returned error",
+                    extra={
+                        "event": "netbox.upstream_error",
+                        "method": "POST",
+                        "url": url,
+                        "status_code": res.status_code,
+                        "detail": snippet,
+                    },
+                )
+                raise NetBoxError(
                     status_code=res.status_code,
                     detail=f"NetBox POST {path} -> {res.status_code} :: {snippet}",
+                    context={
+                        "method": "POST",
+                        "url": url,
+                        "upstream_status": res.status_code,
+                    },
                 )
             return res.json()
 
-        except (httpx.ConnectError, httpx.ReadTimeout, httpx.RemoteProtocolError) as e:
-            print(f"[NetBox POST] attempt {attempt+1} failed for {url}: {e}")
+        except (httpx.ConnectError, httpx.ReadTimeout, httpx.RemoteProtocolError) as exc:
+            logger.warning(
+                "NetBox POST attempt failed",
+                extra={
+                    "event": "netbox.retry",
+                    "method": "POST",
+                    "url": url,
+                    "attempt": attempt + 1,
+                    "error": str(exc),
+                },
+            )
             if attempt < _NETBOX_RETRY:
                 time.sleep(0.25 * (attempt + 1))
                 continue
-            raise HTTPException(502, f"NetBox POST failed (upstream): {e}") from e
+            raise NetBoxError(
+                status_code=502,
+                detail=f"NetBox POST failed (upstream): {exc}",
+                context={"method": "POST", "url": url},
+            ) from exc
 
 async def nb_options(path: str) -> Dict[str, Any]:
     if not NETBOX_DIRECT_BASE or not NETBOX_TOKEN:
-        raise HTTPException(502, "Direct NetBox fallback not configured (NETBOX_DIRECT_BASE / NETBOX_TOKEN).")
+        raise NetBoxError(
+            status_code=502,
+            detail="Direct NetBox fallback not configured (NETBOX_DIRECT_BASE / NETBOX_TOKEN).",
+            context={"path": path, "method": "OPTIONS"},
+        )
     url = NETBOX_DIRECT_BASE.rstrip("/") + path
     headers = {
         "Authorization": f"Token {NETBOX_TOKEN}",
@@ -182,8 +260,25 @@ async def nb_options(path: str) -> Dict[str, Any]:
     try:
         r.raise_for_status()
     except httpx.HTTPStatusError as e:
-        raise HTTPException(status_code=e.response.status_code, detail=e.response.text)
+        raise NetBoxError(
+            status_code=e.response.status_code,
+            detail=e.response.text,
+            context={"method": "OPTIONS", "url": url, "upstream_status": e.response.status_code},
+        )
     return r.json()
+
+
+def collect_netbox_diagnostics() -> Dict[str, Any]:
+    """Return a snapshot of relevant NetBox integration settings for logging."""
+
+    return {
+        "netbox": {
+            "use_mcp": USE_MCP,
+            "mcp_url": MCP_NETBOX_URL,
+            "direct_configured": bool(NETBOX_DIRECT_BASE and NETBOX_TOKEN),
+            "direct_base": NETBOX_DIRECT_BASE,
+        }
+    }
 
 # ---- small internal helpers (no conflicts with existing) ----
 def _nb_slugify(s: str) -> str:
@@ -737,7 +832,15 @@ async def create_cable(body: Dict[str, Any]):
     # --- B) Backward-compat: {a:{device,port,family}, b:{...}} ---
     a = body.get("a") or {}
     b = body.get("b") or {}
-    logger.info(f"[Cable export] a={a} b={b} label={label}")
+    logger.info(
+        "Cable export payload",
+        extra={
+            "event": "netbox.cable_export",
+            "termination_a": a,
+            "termination_b": b,
+            "label": label,
+        },
+    )
 
     if not (a.get("device") and a.get("port") and a.get("family")):
         raise HTTPException(400, "termination 'a' is incomplete")
