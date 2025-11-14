@@ -1,0 +1,340 @@
+from __future__ import annotations
+
+import logging
+from typing import Any, Dict, Iterable, List, Optional, Protocol, Tuple
+
+from fastapi import HTTPException
+from pydantic import BaseModel
+
+from .graph_engine import Graph
+
+logger = logging.getLogger("leonardo.netbox.export")
+
+
+DEFAULT_INTERFACE_TYPES: Dict[str, str] = {
+    "CONTROL": "virtual",
+    "IP": "1000base-t",
+    "AUDIO": "virtual",
+    "SDI": "other",
+}
+
+
+class PlannedDevice(BaseModel):
+    name: str
+    role: Optional[str]
+    device_type: Optional[str]
+    site: str
+    location: Optional[str] = None
+    source_graph_id: str
+    exists: bool = False
+    conflicts: List[str] = []
+
+
+class PlannedPort(BaseModel):
+    device_name: str
+    name: str
+    family: Optional[str] = None
+    type: Optional[str] = None
+    exists: bool = False
+    conflicts: List[str] = []
+
+
+class PlannedCable(BaseModel):
+    label: Optional[str]
+    a_device: str
+    a_port: str
+    b_device: str
+    b_port: str
+    family: Optional[str] = None
+    exists: bool = False
+    conflicts: List[str] = []
+
+
+class ExportPlan(BaseModel):
+    site: str
+    location: Optional[str]
+    devices: List[PlannedDevice]
+    ports: List[PlannedPort]
+    cables: List[PlannedCable]
+    conflicts: List[str] = []
+
+
+class NetBoxAdapter(Protocol):
+    async def get_site(self, key: str) -> Optional[Dict[str, Any]]:
+        ...
+
+    async def get_location(self, site_id: int, key: str) -> Optional[Dict[str, Any]]:
+        ...
+
+    async def get_device(self, name: str, site: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+        ...
+
+    async def get_interface(self, device_id: int, name: str) -> Optional[Dict[str, Any]]:
+        ...
+
+    async def get_cable_by_label(self, label: str) -> Optional[Dict[str, Any]]:
+        ...
+
+
+def _render_device_name(template: Optional[str], index: int, graph_id: str) -> str:
+    if not template:
+        return graph_id
+    context = {
+        "index": index + 1,
+        "id": graph_id,
+        "graph_id": graph_id,
+    }
+    try:
+        return template.format(**context)
+    except Exception:  # pragma: no cover - defensive fallback
+        try:
+            return template.format(index=index + 1)
+        except Exception:
+            logger.warning(
+                "Failed to render naming template", extra={"template": template, "graph_id": graph_id}
+            )
+            return graph_id
+
+
+def _normalize_str(value: Optional[str]) -> Optional[str]:
+    if value is None:
+        return None
+    text = str(value).strip()
+    return text or None
+
+
+def _infer_interface_type(family: Optional[str], explicit: Optional[str]) -> Optional[str]:
+    if explicit:
+        return explicit
+    if family is None:
+        return None
+    return DEFAULT_INTERFACE_TYPES.get(family.upper())
+
+
+def _extract_label(connection: Dict[str, Any]) -> Optional[str]:
+    label = connection.get("label")
+    if label is None:
+        return None
+    return str(label).strip() or None
+
+
+def _append_conflict(target: List[str], message: str) -> None:
+    if message not in target:
+        target.append(message)
+
+
+def _record_interface(lookup: Dict[Tuple[str, str], Optional[Dict[str, Any]]], device: str, port: str, data: Optional[Dict[str, Any]]) -> None:
+    lookup[(device, port)] = data
+
+
+async def build_export_plan(graph: Dict[str, Any], config: Dict[str, Any], nb_client: NetBoxAdapter) -> ExportPlan:
+    site_key = _normalize_str(config.get("site"))
+    if not site_key:
+        raise HTTPException(status_code=400, detail="config.site is required")
+
+    site_obj = await nb_client.get_site(site_key)
+    if not site_obj:
+        raise HTTPException(status_code=404, detail=f"Site not found: {site_key}")
+
+    location_name = _normalize_str(config.get("location"))
+    location_obj = None
+    plan_conflicts: List[str] = []
+    if location_name:
+        try:
+            location_obj = await nb_client.get_location(site_obj.get("id"), location_name)
+        except HTTPException:
+            raise
+        except Exception as exc:  # pragma: no cover - defensive
+            logger.warning("Failed to resolve location", exc_info=exc)
+            location_obj = None
+        if location_obj is None:
+            plan_conflicts.append(f"Location not found: {location_name}")
+
+    naming_template = _normalize_str(config.get("namingTemplate"))
+    role_default = _normalize_str(config.get("roleDefault"))
+
+    graph_model = Graph.parse_obj(graph)
+    raw_devices: List[Any] = graph.get("devices") or []
+    raw_connections: List[Any] = graph.get("connections") or []
+
+    planned_devices: List[PlannedDevice] = []
+    planned_ports: List[PlannedPort] = []
+    planned_cables: List[PlannedCable] = []
+
+    device_name_map: Dict[str, str] = {}
+    interface_lookup: Dict[Tuple[str, str], Optional[Dict[str, Any]]] = {}
+
+    for idx, device in enumerate(graph_model.devices):
+        raw_device = raw_devices[idx] if idx < len(raw_devices) and isinstance(raw_devices[idx], dict) else {}
+        device_name = _render_device_name(naming_template, idx, device.id)
+        role = _normalize_str(raw_device.get("role") or device.role or role_default)
+        device_type = _normalize_str(
+            raw_device.get("device_type")
+            or raw_device.get("deviceType")
+            or (raw_device.get("netbox") or {}).get("device_type")
+        )
+
+        planned_device = PlannedDevice(
+            name=device_name,
+            role=role,
+            device_type=device_type,
+            site=site_obj.get("slug") or site_obj.get("name") or site_key,
+            location=location_name,
+            source_graph_id=device.id,
+        )
+
+        try:
+            existing_device = await nb_client.get_device(device_name, site_obj)
+        except HTTPException:
+            raise
+        except Exception as exc:  # pragma: no cover - defensive
+            logger.warning("Failed to fetch device from NetBox", exc_info=exc)
+            existing_device = None
+
+        if existing_device:
+            planned_device.exists = True
+            existing_role = existing_device.get("role") or {}
+            existing_role_value = _normalize_str(existing_role.get("slug") or existing_role.get("name"))
+            if role and existing_role_value and existing_role_value != role.lower():
+                _append_conflict(
+                    planned_device.conflicts,
+                    f"Existing device role '{existing_role_value}' differs from planned role '{role}'",
+                )
+
+            existing_site = existing_device.get("site") or {}
+            expected_site_id = site_obj.get("id")
+            if expected_site_id and existing_site.get("id") and existing_site.get("id") != expected_site_id:
+                _append_conflict(
+                    planned_device.conflicts,
+                    f"Device already assigned to site '{existing_site.get('slug') or existing_site.get('name')}'",
+                )
+
+            if location_obj:
+                existing_location = existing_device.get("location") or {}
+                if existing_location and existing_location.get("id") != location_obj.get("id"):
+                    expected_loc = location_obj.get("name") or location_obj.get("slug") or location_name
+                    current_loc = existing_location.get("name") or existing_location.get("slug") or "unknown"
+                    _append_conflict(
+                        planned_device.conflicts,
+                        f"Device location '{current_loc}' differs from planned '{expected_loc}'",
+                    )
+
+        planned_devices.append(planned_device)
+        device_name_map[device.id] = device_name
+
+        raw_port_list = raw_device.get("ports") if isinstance(raw_device.get("ports"), list) else []
+
+        for port_index, port in enumerate(device.ports):
+            raw_port: Dict[str, Any] = {}
+            if port_index < len(raw_port_list) and isinstance(raw_port_list[port_index], dict):
+                raw_port = raw_port_list[port_index]
+
+            port_type = _infer_interface_type(port.family, _normalize_str(raw_port.get("type") or raw_port.get("interface_type")))
+            planned_port = PlannedPort(
+                device_name=device_name,
+                name=port.id,
+                family=port.family,
+                type=port_type,
+            )
+
+            if existing_device:
+                try:
+                    existing_interface = await nb_client.get_interface(existing_device["id"], port.id)
+                except HTTPException:
+                    raise
+                except Exception as exc:  # pragma: no cover - defensive
+                    logger.warning("Failed to fetch interface", exc_info=exc)
+                    existing_interface = None
+
+                if existing_interface:
+                    planned_port.exists = True
+                    interface_type = _normalize_str(existing_interface.get("type"))
+                    if port_type and interface_type and interface_type != port_type.lower():
+                        _append_conflict(
+                            planned_port.conflicts,
+                            f"Interface type '{interface_type}' differs from planned '{port_type}'",
+                        )
+                _record_interface(interface_lookup, device_name, port.id, existing_interface)
+            else:
+                _record_interface(interface_lookup, device_name, port.id, None)
+
+            planned_ports.append(planned_port)
+
+    for idx, connection in enumerate(graph_model.connections):
+        raw_connection = (
+            raw_connections[idx] if idx < len(raw_connections) and isinstance(raw_connections[idx], dict) else {}
+        )
+        label = _extract_label(raw_connection)
+        a_device_name = device_name_map.get(connection.fromDevice)
+        b_device_name = device_name_map.get(connection.toDevice)
+        if not a_device_name or not b_device_name:
+            plan_conflicts.append(
+                f"Connection references unknown devices: {connection.fromDevice} -> {connection.toDevice}"
+            )
+            continue
+
+        planned_cable = PlannedCable(
+            label=label,
+            a_device=a_device_name,
+            a_port=connection.fromPort,
+            b_device=b_device_name,
+            b_port=connection.toPort,
+            family=connection.family,
+        )
+
+        existing_cable: Optional[Dict[str, Any]] = None
+        if label:
+            try:
+                existing_cable = await nb_client.get_cable_by_label(label)
+            except HTTPException:
+                raise
+            except Exception as exc:  # pragma: no cover - defensive
+                logger.warning("Failed to fetch cable by label", exc_info=exc)
+                existing_cable = None
+            if existing_cable:
+                planned_cable.exists = True
+
+        a_interface = interface_lookup.get((a_device_name, connection.fromPort))
+        b_interface = interface_lookup.get((b_device_name, connection.toPort))
+
+        a_cable = (a_interface or {}).get("cable") if a_interface else None
+        b_cable = (b_interface or {}).get("cable") if b_interface else None
+
+        if a_cable and b_cable and a_cable.get("id") == b_cable.get("id"):
+            planned_cable.exists = True
+            existing_cable = existing_cable or a_cable
+        else:
+            if a_cable and b_cable and a_cable.get("id") != b_cable.get("id"):
+                _append_conflict(
+                    planned_cable.conflicts,
+                    "Each side is already connected to different cables",
+                )
+            if a_cable and not b_cable:
+                _append_conflict(
+                    planned_cable.conflicts,
+                    f"Port {a_device_name}:{connection.fromPort} already connected to cable",
+                )
+            if b_cable and not a_cable:
+                _append_conflict(
+                    planned_cable.conflicts,
+                    f"Port {b_device_name}:{connection.toPort} already connected to cable",
+                )
+
+        if existing_cable and label:
+            existing_label = _normalize_str(existing_cable.get("label"))
+            if existing_label and existing_label != label.lower():
+                _append_conflict(
+                    planned_cable.conflicts,
+                    f"Existing cable label '{existing_label}' differs from planned '{label}'",
+                )
+
+        planned_cables.append(planned_cable)
+
+    return ExportPlan(
+        site=site_obj.get("slug") or site_obj.get("name") or site_key,
+        location=location_name,
+        devices=planned_devices,
+        ports=planned_ports,
+        cables=planned_cables,
+        conflicts=plan_conflicts,
+    )
