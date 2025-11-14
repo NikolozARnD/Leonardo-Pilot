@@ -2,6 +2,7 @@
 from fastapi import FastAPI
 from pydantic import BaseModel
 from typing import List
+from . import projects
 
 app = FastAPI(title="Leonardo Backend")
 
@@ -41,4 +42,5 @@ def generate(body: GenerateIn):
 
 # --- NetBox router we added earlier ---
 from . import netbox  # keep your netbox.py file
+app.include_router(projects.router)
 app.include_router(netbox.router)  # exposes /api/netbox/*

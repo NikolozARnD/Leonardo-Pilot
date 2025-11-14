@@ -1,0 +1,172 @@
+import React, { useEffect, useState } from "react";
+import {
+  fetchNetboxManufacturers,
+  ensureNetboxManufacturer,
+  ensureNetboxDeviceType,
+  type NetboxManufacturer,
+} from "../../lib/api";
+import { useSafeAsync } from "../../hooks/useSafeAsync";
+
+export default function RegistryDeviceTypeModal({
+  open,
+  onClose,
+}: {
+  open: boolean;
+  onClose: () => void;
+}) {
+  const isAlive = useSafeAsync();
+
+  const [mode, setMode] = useState<"select" | "custom">("select");
+  const [mfgs, setMfgs] = useState<NetboxManufacturer[]>([]);
+  const [mfgName, setMfgName] = useState<string>(""); // for custom
+  const [mfgSel, setMfgSel] = useState<string>("");   // slug or name for select
+
+  const [model, setModel] = useState<string>("");
+  const [slug, setSlug] = useState<string>("");
+
+  useEffect(() => {
+    if (!open) return;
+    (async () => {
+      try {
+        const rows = await fetchNetboxManufacturers(500);
+        if (!isAlive()) return;
+        setMfgs(rows || []);
+        if (rows?.length) setMfgSel(rows[0].name || "");
+      } catch {
+        if (isAlive()) setMfgs([]);
+      }
+    })();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open]);
+
+  if (!open) return null;
+  return (
+    <div
+      style={{
+        position: "fixed",
+        inset: 0,
+        background: "rgba(0,0,0,.55)",
+        display: "grid",
+        placeItems: "center",
+        zIndex: 80,
+      }}
+    >
+      <div
+        style={{
+          width: 560,
+          background: "#0b1220",
+          border: "1px solid #26324b",
+          borderRadius: 12,
+          padding: 16,
+        }}
+      >
+        <div className="flex items-center justify-between mb-2">
+          <h3 className="m-0">Register Device Type</h3>
+          <button onClick={onClose} className="text-slate-300 hover:text-white">✕</button>
+        </div>
+
+        <div className="rounded border border-slate-700 p-2">
+          <div className="text-xs font-semibold text-slate-300 mb-2">Manufacturer</div>
+          <div className="grid grid-cols-2 gap-2">
+            <label className="block">
+              <div className="text-xs text-slate-400">Mode</div>
+              <select
+                value={mode}
+                onChange={(e) => setMode(e.target.value as any)}
+                className="w-full mt-1 bg-slate-800 border border-slate-700 rounded px-2 py-1"
+              >
+                <option value="select">Select existing</option>
+                <option value="custom">Custom …</option>
+              </select>
+            </label>
+
+            {mode === "select" ? (
+              <label className="block">
+                <div className="text-xs text-slate-400">Manufacturer</div>
+                <select
+                  value={mfgSel}
+                  onChange={(e) => setMfgSel(e.target.value)}
+                  className="w-full mt-1 bg-slate-800 border border-slate-700 rounded px-2 py-1"
+                >
+                  {mfgs.map((m) => (
+                    <option key={m.id} value={m.slug || m.name}>
+                      {m.name} {m.slug ? `(${m.slug})` : ""}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            ) : (
+              <label className="block">
+                <div className="text-xs text-slate-400">Custom manufacturer name</div>
+                <input
+                  value={mfgName}
+                  onChange={(e) => setMfgName(e.target.value)}
+                  placeholder="e.g. SONY"
+                  className="w-full mt-1 bg-slate-800 border border-slate-700 rounded px-2 py-1"
+                />
+              </label>
+            )}
+          </div>
+        </div>
+
+        <div className="rounded border border-slate-700 p-2 mt-3">
+          <div className="text-xs font-semibold text-slate-300 mb-2">Device Type</div>
+          <div className="grid grid-cols-2 gap-2">
+            <label className="block">
+              <div className="text-xs text-slate-400">Model</div>
+              <input
+                value={model}
+                onChange={(e) => setModel(e.target.value)}
+                placeholder="e.g. PXW-Z280"
+                className="w-full mt-1 bg-slate-800 border border-slate-700 rounded px-2 py-1"
+              />
+            </label>
+            <label className="block">
+              <div className="text-xs text-slate-400">Slug (optional)</div>
+              <input
+                value={slug}
+                onChange={(e) => setSlug(e.target.value)}
+                placeholder="auto-generated if empty"
+                className="w-full mt-1 bg-slate-800 border border-slate-700 rounded px-2 py-1"
+              />
+            </label>
+          </div>
+        </div>
+
+        <div className="flex justify-end gap-2 mt-4">
+          <button onClick={onClose} className="px-3 py-2 rounded bg-slate-700 hover:bg-slate-600">
+            Cancel
+          </button>
+          <button
+            onClick={async () => {
+              if (!model.trim()) return alert("Enter a device model.");
+              try {
+                let manufacturerKey = mfgSel || "";
+                if (mode === "custom") {
+                  if (!mfgName.trim()) return alert("Enter a manufacturer name.");
+                  const ensured = await ensureNetboxManufacturer(mfgName.trim(), undefined);
+                  manufacturerKey = ensured.slug || ensured.name;
+                }
+                await ensureNetboxDeviceType(
+                  manufacturerKey,
+                  model.trim(),
+                  slug.trim() || undefined
+                );
+                onClose();
+                if (isAlive()) {
+                  alert(`Device type ready: ${model}${slug ? ` (${slug})` : ""}`);
+                }
+              } catch (e) {
+                console.error(e);
+                if (isAlive()) alert("Failed to register device type. See console.");
+              }
+            }}
+            className="px-3 py-2 rounded bg-green-600 hover:bg-green-700"
+          >
+            Create / Ensure
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}

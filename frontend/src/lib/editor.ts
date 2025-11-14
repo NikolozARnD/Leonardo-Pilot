@@ -33,6 +33,11 @@ export interface Connection {
   id: string;
   from: ConnectionEnd; // OUT
   to: ConnectionEnd;   // IN
+  // optional cable metadata managed by the Control tab / ConnectionInspector
+  label?: string | null;
+  connectionType?: string | null;
+  /** cable stroke color (saved to JSON) */
+  color?: string | null;
 }
 
 export interface GraphState {
@@ -255,7 +260,8 @@ export function pasteDevices(
 export function addConnection(
   state: GraphState,
   from: ConnectionEnd,
-  to: ConnectionEnd
+  to: ConnectionEnd,
+  color?: string | null
 ): GraphState {
   const fromDev = state.devices.find((d) => d.id === from.deviceId);
   const toDev = state.devices.find((d) => d.id === to.deviceId);
@@ -289,7 +295,7 @@ export function addConnection(
   if (inUsed) return state;
 
   const id = nextConnectionIdFor(state);
-  return { ...state, connections: [...state.connections, { id, from, to }] };
+  return { ...state, connections: [...state.connections, { id, from, to, color: color ?? null }] };
 }
 
 // ---------- Save ----------

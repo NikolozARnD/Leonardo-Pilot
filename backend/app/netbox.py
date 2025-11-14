@@ -1,8 +1,20 @@
 # backend/app/netbox.py
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Request
 from typing import Optional, Dict, Any, Iterable, List
 import os
+import time
 import httpx
+import re
+import logging
+import functools
+import time as _time
+logger = logging.getLogger("uvicorn.error")  # prints into container logs
+
+def _log_mcp_used(route: str, tool: str):
+    logger.info(f"[MCP-FIRST] {route} → MCP tool: {tool}")
+
+def _log_rest_fallback(route: str, reason: str = ""):
+    logger.info(f"[MCP-FIRST] {route} → REST fallback{': ' + reason if reason else ''}")
 
 router = APIRouter(prefix="/api/netbox", tags=["netbox"])
 
@@ -17,54 +29,154 @@ NETBOX_TOKEN = os.getenv("NETBOX_TOKEN")              # API token
 # ---------------------------
 # Low-level helpers
 # ---------------------------
-async def mcp_invoke(tool: str, args: Dict[str, Any]) -> Dict[str, Any]:
-    """Call an MCP tool; raise HTTP 502 with server's message if it fails."""
-    async with httpx.AsyncClient(timeout=30) as client:
-        r = await client.post(f"{MCP_NETBOX_URL}/invoke", json={"tool": tool, "args": args})
-    try:
-        r.raise_for_status()
-    except httpx.HTTPStatusError as e:
-        # bubble up MCP error body for transparency
-        raise HTTPException(status_code=502, detail=f"MCP call failed: {getattr(e.response, 'text', str(e))}")
-    return r.json()
+async def mcp_invoke(method: str, payload: dict):
+    base = os.environ.get("MCP_NETBOX_URL", "").rstrip("/")
+    if not base:
+        raise HTTPException(502, "MCP_NETBOX_URL is not set")
+
+    token = os.environ.get("MCP_NETBOX_TOKEN", "")
+    headers = {"Accept": "application/json", "Content-Type": "application/json"}
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+
+    async with httpx.AsyncClient(timeout=10.0, verify=False) as client:
+        res = await client.post(f"{base}/{method}", json=payload, headers=headers)
+    if res.status_code >= 400:
+        raise HTTPException(res.status_code, f"MCP {method} -> {res.status_code}: {res.text[:400]}")
+    return res.json()
+
+async def mcp_get(path: str):
+    """
+    Simple GET to MCP REST endpoints (e.g., /mcp/server-info, /mcp/tools).
+    """
+    base = os.environ.get("MCP_NETBOX_URL", "").rstrip("/")
+    if not base:
+        raise HTTPException(502, "MCP_NETBOX_URL is not set")
+
+    token = os.environ.get("MCP_NETBOX_TOKEN", "")
+    headers = {"Accept": "application/json"}
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+
+    # strip optional trailing "/mcp"
+    # allow both ".../mcp" and ".../mcp/"
+    url_base = base
+    if url_base.endswith("/mcp"):
+        url_base = url_base[:-4]
+    if path.startswith("/"):
+        url = f"{url_base}{path}"
+    else:
+        url = f"{url_base}/{path}"
+
+    async with httpx.AsyncClient(timeout=10.0, verify=False) as client:
+        res = await client.get(url, headers=headers)
+    if res.status_code >= 400:
+        raise HTTPException(res.status_code, f"MCP GET {path} -> {res.status_code}: {res.text[:400]}")
+    return res.json()
+
+USE_MCP = os.getenv("USE_MCP_FOR_NETBOX", "false").lower() in ("1","true","yes","on")
+
+async def mcp_call_tool(name: str, arguments: dict):
+    # REST shape: POST /mcp/tools/{tool_name}  body={"arguments": {...}}
+    return await mcp_invoke(f"tools/{name}", {"arguments": arguments or {}})
+
+# naive in-memory TTL cache
+__mcp_cache = {"ts": 0.0, "tools": None, "server_info": None}
+__MCP_TTL = 5.0  # seconds
 
 def unwrap_result(payload: Dict[str, Any]) -> Any:
     return payload.get("result", payload)
 
-async def nb_get(path: str, params: Dict[str, Any] | None = None) -> Dict[str, Any]:
-    """Direct REST GET fallback to NetBox (only used if configured and MCP fails)."""
-    if not NETBOX_DIRECT_BASE or not NETBOX_TOKEN:
-        raise HTTPException(502, "Direct NetBox fallback not configured (NETBOX_DIRECT_BASE / NETBOX_TOKEN).")
-    url = NETBOX_DIRECT_BASE.rstrip("/") + path
-    headers = {"Authorization": f"Token {NETBOX_TOKEN}"}
-    async with httpx.AsyncClient(timeout=30) as client:
-        r = await client.get(url, headers=headers, params=params or {})
-    try:
-        r.raise_for_status()
-    except httpx.HTTPStatusError as e:
-        raise HTTPException(status_code=e.response.status_code, detail=e.response.text)
-    return r.json()
+# ---- NetBox direct helpers with retry and better error reporting ----
+_NETBOX_TIMEOUT = 10.0   # seconds
+_NETBOX_RETRY   = 2      # retry count for 502/504/connect errors
 
-async def nb_post(path: str, json: Dict[str, Any]) -> Dict[str, Any]:
-    """Direct REST POST fallback to NetBox (only used if configured and MCP fails)."""
-    if not NETBOX_DIRECT_BASE or not NETBOX_TOKEN:
-        raise HTTPException(502, "Direct NetBox fallback not configured (NETBOX_DIRECT_BASE / NETBOX_TOKEN).")
-    url = NETBOX_DIRECT_BASE.rstrip("/") + path
-    headers = {"Authorization": f"Token {NETBOX_TOKEN}", "Content-Type": "application/json"}
-    async with httpx.AsyncClient(timeout=30) as client:
-        r = await client.post(url, headers=headers, json=json)
-    try:
-        r.raise_for_status()
-    except httpx.HTTPStatusError as e:
-        raise HTTPException(status_code=e.response.status_code, detail=e.response.text)
-    return r.json()
+async def nb_get(path: str, params: Dict[str, Any] | None = None) -> Any:
+    base = os.environ.get("NETBOX_DIRECT_BASE", "").rstrip("/")
+    token = os.environ.get("NETBOX_TOKEN", "")
+    if not base or not token:
+        # keep your current behavior if you prefer MCP-only installs
+        raise HTTPException(502, "NetBox direct not configured (NETBOX_DIRECT_BASE/TOKEN)")
+
+    url = f"{base}{path}"
+    headers = {"Authorization": f"Token {token}", "Accept": "application/json"}
+    last_exc = None
+
+    for attempt in range(_NETBOX_RETRY + 1):
+        try:
+            async with httpx.AsyncClient(timeout=_NETBOX_TIMEOUT, verify=False) as client:
+                res = await client.get(url, params=params, headers=headers)
+            if res.status_code >= 400:
+                try:
+                    body = res.json()
+                    detail = str(body)
+                except Exception:
+                    detail = res.text
+                # log including payload we sent
+                print(f"[NetBox GET] {url} -> {res.status_code} :: {detail}")
+                # bubble upstream details to the client
+                raise HTTPException(
+                    status_code=res.status_code,
+                    detail=f"NetBox GET {path} -> {res.status_code} :: {detail}",
+                )
+            return res.json()
+        except (httpx.ConnectError, httpx.ReadTimeout, httpx.RemoteProtocolError) as e:
+            last_exc = e
+            print(f"[NetBox GET] attempt {attempt+1} failed for {url}: {e}")
+            if attempt < _NETBOX_RETRY:
+                time.sleep(0.25 * (attempt + 1))
+                continue
+            raise HTTPException(502, f"NetBox GET failed (upstream): {e}") from e
+
+async def nb_post(path: str, json: Dict[str, Any]) -> Any:
+    base = os.environ.get("NETBOX_DIRECT_BASE", "").rstrip("/")
+    token = os.environ.get("NETBOX_TOKEN", "")
+    if not base or not token:
+        raise HTTPException(502, "NetBox direct not configured (NETBOX_DIRECT_BASE/TOKEN)")
+
+    url = f"{base}{path}"
+    headers = {
+        "Authorization": f"Token {token}",
+        "Accept": "application/json",
+        "Content-Type": "application/json",
+    }
+    for attempt in range(_NETBOX_RETRY + 1):
+        try:
+            async with httpx.AsyncClient(timeout=_NETBOX_TIMEOUT, verify=False) as client:
+                res = await client.post(url, json=json, headers=headers)
+
+            if res.status_code >= 400:
+                # include upstream validation text so the FE can show what failed
+                text = res.text
+                try:
+                    # if JSON, include it as-is (usually dict of field->errors)
+                    body = res.json()
+                    text = str(body)
+                except Exception:
+                    pass
+                snippet = (text or "")[:1200]
+                print(f"[NetBox POST] {url} JSON={json} -> {res.status_code} :: {snippet}")
+                raise HTTPException(
+                    status_code=res.status_code,
+                    detail=f"NetBox POST {path} -> {res.status_code} :: {snippet}",
+                )
+            return res.json()
+
+        except (httpx.ConnectError, httpx.ReadTimeout, httpx.RemoteProtocolError) as e:
+            print(f"[NetBox POST] attempt {attempt+1} failed for {url}: {e}")
+            if attempt < _NETBOX_RETRY:
+                time.sleep(0.25 * (attempt + 1))
+                continue
+            raise HTTPException(502, f"NetBox POST failed (upstream): {e}") from e
 
 async def nb_options(path: str) -> Dict[str, Any]:
-    """Direct REST OPTIONS to discover choices (DRF OPTIONS metadata)."""
     if not NETBOX_DIRECT_BASE or not NETBOX_TOKEN:
         raise HTTPException(502, "Direct NetBox fallback not configured (NETBOX_DIRECT_BASE / NETBOX_TOKEN).")
     url = NETBOX_DIRECT_BASE.rstrip("/") + path
-    headers = {"Authorization": f"Token {NETBOX_TOKEN}"}
+    headers = {
+        "Authorization": f"Token {NETBOX_TOKEN}",
+        "Accept": "application/json",
+    }
     async with httpx.AsyncClient(timeout=30) as client:
         r = await client.options(url, headers=headers)
     try:
@@ -73,6 +185,79 @@ async def nb_options(path: str) -> Dict[str, Any]:
         raise HTTPException(status_code=e.response.status_code, detail=e.response.text)
     return r.json()
 
+# ---- small internal helpers (no conflicts with existing) ----
+def _nb_slugify(s: str) -> str:
+    s = (s or "").lower().strip()
+    s = re.sub(r"[^a-z0-9]+", "-", s)
+    return s.strip("-") or "x"
+
+async def _nb_list_results(path: str, params: Dict[str, Any]) -> List[Dict[str, Any]]:
+    """Return .results list if present; otherwise wrap raw json into list."""
+    data = await nb_get(path, params=params)
+    if isinstance(data, dict) and "results" in data:
+        return data.get("results") or []
+    # Some NetBox endpoints can return a single object; normalize to list
+    if isinstance(data, list):
+        return data
+    return []
+
+async def _nb_resolve_site_id(site_key: str) -> int:
+    """Resolve Site by slug or name to id."""
+    # slug
+    rows = await _nb_list_results("/api/dcim/sites/", {"slug": site_key, "limit": 1})
+    if rows:
+        return rows[0]["id"]
+    # name
+    rows = await _nb_list_results("/api/dcim/sites/", {"name": site_key, "limit": 1})
+    if rows:
+        return rows[0]["id"]
+    raise HTTPException(404, f"Site not found: {site_key}")
+
+async def _nb_resolve_manufacturer_id(key: str) -> Optional[int]:
+    """Resolve Manufacturer by name or slug; return None if not found."""
+    rows = await _nb_list_results("/api/dcim/manufacturers/", {"name": key, "limit": 1})
+    if rows:
+        return rows[0]["id"]
+    rows = await _nb_list_results("/api/dcim/manufacturers/", {"slug": key, "limit": 1})
+    if rows:
+        return rows[0]["id"]
+    return None
+
+async def _nb_resolve_device_id(name_or_id: Any) -> int:
+    """Return device id from numeric id or from name (case-sensitive by NetBox)."""
+    if isinstance(name_or_id, int):
+        return name_or_id
+    key = (name_or_id or "").strip()
+    # name
+    rows = await _nb_list_results("/api/dcim/devices/", {"name": key, "limit": 1})
+    if rows:
+        return rows[0]["id"]
+    # slug (fallback)
+    rows = await _nb_list_results("/api/dcim/devices/", {"slug": key, "limit": 1})
+    if rows:
+        return rows[0]["id"]
+    raise HTTPException(404, f"Device not found: {key}")
+
+async def _nb_find_port(device_id: int, family: str, port_name: str) -> Dict[str, Any]:
+    """
+    family in {"interface","rear","front"} -> returns {"id": <int>, "ctype": "<ct>"} where
+    ctype is one of: "dcim.interface", "dcim.rearport", "dcim.frontport"
+    """
+    name = (port_name or "").strip()
+    fam = (family or "").strip().lower()
+    if fam == "interface":
+        rows = await _nb_list_results("/api/dcim/interfaces/", {"device_id": device_id, "name": name, "limit": 1})
+        if not rows: raise HTTPException(404, f"Interface not found: {name}")
+        return {"id": rows[0]["id"], "ctype": "dcim.interface"}
+    if fam == "rear":
+        rows = await _nb_list_results("/api/dcim/rear-ports/", {"device_id": device_id, "name": name, "limit": 1})
+        if not rows: raise HTTPException(404, f"Rear port not found: {name}")
+        return {"id": rows[0]["id"], "ctype": "dcim.rearport"}
+    if fam == "front":
+        rows = await _nb_list_results("/api/dcim/front-ports/", {"device_id": device_id, "name": name, "limit": 1})
+        if not rows: raise HTTPException(404, f"Front port not found: {name}")
+        return {"id": rows[0]["id"], "ctype": "dcim.frontport"}
+    raise HTTPException(400, f"Unknown port family: {family}")
 
 # ---------------------------
 # Readers (sites, roles, manufacturers, device types)
@@ -83,25 +268,130 @@ def _page_params(limit: int, extra: Optional[Dict[str, Any]] = None) -> Dict[str
         p.update({k: v for k, v in extra.items() if v is not None})
     return p
 
+@router.get("/mcp/tools")
+async def mcp_tools():
+    """
+    Proxy MCP tools list for the UI. Cached for a few seconds.
+    """
+    now = _time.time()
+    if __mcp_cache["tools"] and now - __mcp_cache["ts"] < __MCP_TTL:
+        return __mcp_cache["tools"]
+    # MCP REST endpoint is /mcp/tools
+    data = await mcp_get("/mcp/tools")
+    __mcp_cache["tools"] = data
+    __mcp_cache["ts"] = now
+    return data
+
+
+@router.get("/mcp/health")
+async def mcp_health():
+    """
+    Quick “is MCP alive” check + discover tools.
+    Returns: { ok, server, tools_count, sample }
+    """
+    try:
+        server = await mcp_get("/mcp/server-info")
+    except HTTPException as e:
+        # Bubble upstream failure for the GUI
+        raise
+
+    try:
+        tools = await mcp_tools()
+        names = [t.get("name") for t in tools.get("tools", []) if isinstance(t, dict)]
+    except Exception:
+        names = []
+
+    return {
+        "ok": True,
+        "server": server,               # includes name/version from mcp_netbox_server.py
+        "tools_count": len(names),
+        "sample": names[:10],           # show first few
+    }
+
 @router.get("/sites")
 async def list_sites(limit: int = 200, name_ic: Optional[str] = None):
+    """
+    MCP-first: try 'netbox_get_sites', then fall back to direct NetBox REST.
+    NOTE: name_ic -> name__ic (NetBox filter) is preserved.
+    """
+    params = _page_params(limit, {"name__ic": name_ic})
+    # 1) MCP first
     try:
-        params = _page_params(limit, {"name__ic": name_ic})
-        data = await mcp_invoke("netbox_get_sites", params)
+        data = await mcp_call_tool("netbox_get_sites", params)
+        _log_mcp_used("/api/netbox/sites[GET]", "netbox_get_sites")
         return unwrap_result(data)
-    except HTTPException as e:
+    except Exception as e:  # fallback on any MCP error (HTTP/network/parse)
+        # 2) REST fallback
         try:
-            params = _page_params(limit, {"name__ic": name_ic})
+            _log_rest_fallback("/api/netbox/sites[GET]", str(e))
             return await nb_get("/api/dcim/sites/", params=params)
         except Exception:
-            raise e
+            # propagate the original MCP exception if REST also fails
+            if isinstance(e, HTTPException):
+                raise e
+            raise
+
+
+@router.post("/sites")
+async def create_site(body: Dict[str, Any]):
+    """
+    Create (or ensure) a NetBox Site.
+
+    Tries MCP tool first; falls back to direct NetBox REST if configured.
+    If the site already exists (name/slug conflict), returns the existing site.
+
+    Body: {"name": "HQ", "slug": "hq"}  (slug optional)
+    """
+    name = (body.get("name") or "").strip()
+    slug = (body.get("slug") or "").strip()
+
+    if not name:
+        raise HTTPException(400, "name is required")
+
+    # simple slugify if missing
+    if not slug:
+        s = name.lower().strip()
+        s = re.sub(r"[^a-z0-9]+", "-", s)
+        slug = s.strip("-") or "site"
+
+    # 1) Try MCP create if available
+    try:
+        created = await mcp_call_tool("netbox_create_site", {"name": name, "slug": slug})
+        _log_mcp_used("/api/netbox/sites[POST]", "netbox_create_site")
+        return unwrap_result(created)
+    except Exception as e:
+        _log_rest_fallback("/api/netbox/sites[POST]", str(e))
+        pass  # fall through to REST
+
+    # 2) REST create via NetBox API
+    try:
+        return await nb_post("/api/dcim/sites/", json={"name": name, "slug": slug})
+    except HTTPException as e:
+        # If duplicate or validation error, try to "ensure" by fetching existing
+        status = getattr(e, "status_code", 400)
+        if status in (400, 409):
+            # try by slug first, then by name
+            try:
+                res = await nb_get("/api/dcim/sites/", params={"slug": slug, "limit": 1})
+                if (res.get("results") or []):
+                    return res["results"][0]
+            except Exception:
+                pass
+            try:
+                res = await nb_get("/api/dcim/sites/", params={"name": name, "limit": 1})
+                if (res.get("results") or []):
+                    return res["results"][0]
+            except Exception:
+                pass
+        # otherwise rethrow original
+        raise
 
 @router.get("/roles")
 async def list_device_roles(limit: int = 200, name_ic: Optional[str] = None):
     # NetBox v3 uses /device-roles/, v4 may use /roles/
     try:
         params = _page_params(limit, {"name__ic": name_ic})
-        data = await mcp_invoke("netbox_get_device_roles", params)
+        data = await mcp_call_tool("netbox_get_device_roles", params)
         return unwrap_result(data)
     except HTTPException as e:
         # try REST primary path
@@ -120,7 +410,7 @@ async def list_device_roles(limit: int = 200, name_ic: Optional[str] = None):
 async def list_manufacturers(limit: int = 200, name_ic: Optional[str] = None):
     try:
         params = _page_params(limit, {"name__ic": name_ic})
-        data = await mcp_invoke("netbox_get_manufacturers", params)
+        data = await mcp_call_tool("netbox_get_manufacturers", params)
         return unwrap_result(data)
     except HTTPException as e:
         try:
@@ -133,7 +423,7 @@ async def list_manufacturers(limit: int = 200, name_ic: Optional[str] = None):
 async def list_device_types(limit: int = 200, manufacturer: Optional[str] = None, model_ic: Optional[str] = None):
     try:
         params = _page_params(limit, {"manufacturer": manufacturer, "model__ic": model_ic})
-        data = await mcp_invoke("netbox_get_device_types", params)
+        data = await mcp_call_tool("netbox_get_device_types", params)
         return unwrap_result(data)
     except HTTPException as e:
         try:
@@ -146,7 +436,7 @@ async def list_device_types(limit: int = 200, manufacturer: Optional[str] = None
 async def list_devices_by_site(site: str, limit: int = 200):
     try:
         params = _page_params(limit, {"site": site})
-        data = await mcp_invoke("netbox_get_devices", params)
+        data = await mcp_call_tool("netbox_get_devices", params)
         return unwrap_result(data)
     except HTTPException as e:
         try:
@@ -155,6 +445,333 @@ async def list_devices_by_site(site: str, limit: int = 200):
         except Exception:
             raise e
 
+@router.get("/locations")
+async def list_locations(site: str, limit: int = 500):
+    """
+    List locations for a given site (site can be slug or name).
+    Returns a flat list to match the frontend expectation.
+    """
+    site_id = await _nb_resolve_site_id(site)
+    rows = await _nb_list_results("/api/dcim/locations/", {"site_id": site_id, "limit": limit})
+    return rows
+
+@router.post("/locations")
+async def create_location(body: Dict[str, Any]):
+    """
+    Create (or ensure) a NetBox Location.
+    Body: { "site": "<slug-or-name>", "name": "AUDIO RACK", "slug": "<optional>", "parent_id": <optional> }
+    """
+    site_key = (body.get("site") or "").strip()
+    name = (body.get("name") or "").strip()
+    slug = (body.get("slug") or "").strip()
+    parent_id = body.get("parent_id")
+
+    if not site_key:
+        raise HTTPException(400, "site is required")
+    if not name:
+        raise HTTPException(400, "name is required")
+
+    if not slug:
+        slug = _nb_slugify(name)
+
+    site_id = await _nb_resolve_site_id(site_key)
+
+    # MCP first (if you have a tool; safe to fail)
+    try:
+        created = await mcp_call_tool("netbox_create_location", {
+            "site_id": site_id,
+            "name": name,
+            "slug": slug,
+            "parent": parent_id,
+        })
+        return unwrap_result(created)
+    except HTTPException:
+        pass
+
+    # REST fallback + ensure behavior
+    payload = {"site": site_id, "name": name, "slug": slug}
+    if parent_id:
+        payload["parent"] = parent_id
+
+    try:
+        return await nb_post("/api/dcim/locations/", json=payload)
+    except HTTPException as e:
+        if getattr(e, "status_code", 400) in (400, 409):
+            # return existing if it already exists
+            rows = await _nb_list_results("/api/dcim/locations/", {"site_id": site_id, "slug": slug, "limit": 1})
+            if rows:
+                return rows[0]
+            rows = await _nb_list_results("/api/dcim/locations/", {"site_id": site_id, "name": name, "limit": 1})
+            if rows:
+                return rows[0]
+        raise
+
+@router.post("/manufacturers")
+async def create_manufacturer(body: Dict[str, Any]):
+    """
+    Create (or ensure) a Manufacturer.
+    Body: { "name": "SONY", "slug": "sony" }
+    """
+    name = (body.get("name") or "").strip()
+    slug = (body.get("slug") or "").strip()
+    if not name:
+        raise HTTPException(400, "name is required")
+    if not slug:
+        slug = _nb_slugify(name)
+
+    # MCP first
+    try:
+        created = await mcp_call_tool("netbox_create_manufacturer", {"name": name, "slug": slug})
+        return unwrap_result(created)
+    except HTTPException:
+        pass
+
+    try:
+        return await nb_post("/api/dcim/manufacturers/", json={"name": name, "slug": slug})
+    except HTTPException as e:
+        if getattr(e, "status_code", 400) in (400, 409):
+            rows = await _nb_list_results("/api/dcim/manufacturers/", {"slug": slug, "limit": 1})
+            if rows:
+                return rows[0]
+            rows = await _nb_list_results("/api/dcim/manufacturers/", {"name": name, "limit": 1})
+            if rows:
+                return rows[0]
+        raise
+
+@router.post("/device-types")
+async def create_device_type(body: Dict[str, Any]):
+    """
+    Create (or ensure) a Device Type.
+    Body: { "manufacturer": "<name|slug|id>", "model": "HDC3500", "slug": "hdc3500" }
+    """
+    manufacturer = body.get("manufacturer")
+    model = (body.get("model") or "").strip()
+    slug = (body.get("slug") or "").strip()
+
+    if not manufacturer:
+        raise HTTPException(400, "manufacturer is required")
+    if not model:
+        raise HTTPException(400, "model is required")
+    if not slug:
+        slug = _nb_slugify(model)
+
+    # Resolve manufacturer id
+    if isinstance(manufacturer, int):
+        mfr_id = manufacturer
+    else:
+        key = (manufacturer or "").strip()
+        mfr_id = await _nb_resolve_manufacturer_id(key)
+        if mfr_id is None:
+            # auto-create manufacturer if needed
+            m = await nb_post("/api/dcim/manufacturers/", json={"name": key, "slug": _nb_slugify(key)})
+            mfr_id = m["id"]
+
+    # MCP first
+    try:
+        created = await mcp_call_tool("netbox_create_device_type", {
+            "manufacturer": mfr_id,
+            "model": model,
+            "slug": slug,
+        })
+        return unwrap_result(created)
+    except HTTPException:
+        pass
+
+    try:
+        return await nb_post("/api/dcim/device-types/", json={
+            "manufacturer": mfr_id,
+            "model": model,
+            "slug": slug,
+        })
+    except HTTPException as e:
+        if getattr(e, "status_code", 400) in (400, 409):
+            rows = await _nb_list_results("/api/dcim/device-types/", {
+                "manufacturer_id": mfr_id, "model": model, "limit": 1
+            })
+            if rows:
+                return rows[0]
+        raise
+
+@router.post("/roles")
+async def create_device_role(body: Dict[str, Any]):
+    """
+    Create (or ensure) a Device Role.
+    Body: { "name": "camera", "slug": "camera", "color": "#9f1239" (optional) }
+    """
+    name = (body.get("name") or "").strip()
+    slug = (body.get("slug") or "").strip()
+    color = (body.get("color") or "").strip() or None
+
+    if not name:
+        raise HTTPException(400, "name is required")
+    if not slug:
+        slug = _nb_slugify(name)
+
+    # MCP first
+    try:
+        created = await mcp_call_tool("netbox_create_device_role", {"name": name, "slug": slug, "color": color})
+        return unwrap_result(created)
+    except HTTPException:
+        pass
+
+    payload = {"name": name, "slug": slug}
+    if color:
+        payload["color"] = color
+
+    # REST v3 path
+    try:
+        return await nb_post("/api/dcim/device-roles/", json=payload)
+    except HTTPException as e_v3:
+        # Try ensure on conflict
+        if getattr(e_v3, "status_code", 400) in (400, 409):
+            rows = await _nb_list_results("/api/dcim/device-roles/", {"slug": slug, "limit": 1})
+            if rows:
+                return rows[0]
+            rows = await _nb_list_results("/api/dcim/device-roles/", {"name": name, "limit": 1})
+            if rows:
+                return rows[0]
+        # Try v4 path if v3 not available
+        try:
+            return await nb_post("/api/dcim/roles/", json=payload)
+        except HTTPException as e_v4:
+            if getattr(e_v4, "status_code", 400) in (400, 409):
+                rows = await _nb_list_results("/api/dcim/roles/", {"slug": slug, "limit": 1})
+                if rows:
+                    return rows[0]
+                rows = await _nb_list_results("/api/dcim/roles/", {"name": name, "limit": 1})
+                if rows:
+                    return rows[0]
+            raise
+
+@router.post("/cables")
+async def create_cable(body: Dict[str, Any]):
+    """
+    Create (or ensure) a cable between two terminations.
+
+    Accepts EITHER:
+      A) NetBox-native fields:
+         {
+           "termination_a_type": "dcim.interface|dcim.frontport|dcim.rearport",
+           "termination_a_id": <int>,
+           "termination_b_type": "...",
+           "termination_b_id": <int>,
+           "termination_a_position": <int?>,
+           "termination_b_position": <int?>,
+           "label": "DV0001",
+           "type": "cat6",
+           "status": "connected"
+         }
+
+      B) Friendly shape (device/port/family):
+         {
+           "a": {"device": "DEV01", "port": "ETH 1", "family": "interface|rear|front"},
+           "b": {"device": "DEV02", "port": "ETH 5", "family": "interface|rear|front"},
+           "label": "DV0001",
+           "type": "cat6",
+           "status": "connected"
+         }
+    """
+    label = (body.get("label") or "").strip() or None
+    ctype = (body.get("type") or "").strip() or None
+    status = (body.get("status") or "").strip() or "connected"
+
+    # --- A) Direct NetBox payload fast-path ---
+    if all(k in body for k in ("termination_a_type", "termination_a_id",
+                               "termination_b_type", "termination_b_id")):
+        # v3-shape payload (works on NetBox v3; v4 rejects with the well-known message)
+        payload_v3: Dict[str, Any] = {
+            "termination_a_type": body["termination_a_type"],
+            "termination_a_id":   body["termination_a_id"],
+            "termination_b_type": body["termination_b_type"],
+            "termination_b_id":   body["termination_b_id"],
+            "status": status,
+        }
+        if body.get("termination_a_position") is not None:
+            payload_v3["termination_a_position"] = int(body["termination_a_position"])
+        if body.get("termination_b_position") is not None:
+            payload_v3["termination_b_position"] = int(body["termination_b_position"])
+        if label: payload_v3["label"] = label
+        if ctype: payload_v3["type"]  = ctype
+
+        # Helper to build v4-shape from body
+        def _term(obj_type: str, obj_id: int, pos: Optional[int]):
+            t = {"object_type": obj_type, "object_id": obj_id}
+            if pos is not None:
+                # v4 expects position on the termination object for front/rear ports
+                t["object_position"] = pos
+            return t
+
+        payload_v4: Dict[str, Any] = {
+            "a_terminations": [
+                _term(body["termination_a_type"], body["termination_a_id"], body.get("termination_a_position"))
+            ],
+            "b_terminations": [
+                _term(body["termination_b_type"], body["termination_b_id"], body.get("termination_b_position"))
+            ],
+            "status": status,
+        }
+        if label: payload_v4["label"] = label
+        if ctype: payload_v4["type"]  = ctype
+
+        # 1) MCP first
+        try:
+            created = await mcp_call_tool("netbox_create_cable", payload_v4)
+            _log_mcp_used("/api/netbox/cables[POST]", "netbox_create_cable")
+            return unwrap_result(created)
+        except HTTPException:
+            pass
+
+        # 2) REST v3 attempt
+        try:
+            return await nb_post("/api/dcim/cables/", json=payload_v3)
+        except HTTPException as e:
+            # NetBox v4 responds to v3 fields with:
+            # {'__all__': ['Must define A and B terminations when creating a new cable.']}
+            msg = str(getattr(e, "detail", "")) or str(e)
+            if "Must define A and B terminations" not in msg:
+                raise
+
+        # 3) REST v4 retry (a_terminations/b_terminations)
+        return await nb_post("/api/dcim/cables/", json=payload_v4)
+
+    # --- B) Backward-compat: {a:{device,port,family}, b:{...}} ---
+    a = body.get("a") or {}
+    b = body.get("b") or {}
+    logger.info(f"[Cable export] a={a} b={b} label={label}")
+
+    if not (a.get("device") and a.get("port") and a.get("family")):
+        raise HTTPException(400, "termination 'a' is incomplete")
+    if not (b.get("device") and b.get("port") and b.get("family")):
+        raise HTTPException(400, "termination 'b' is incomplete")
+
+    a_dev = await _nb_resolve_device_id(a["device"])
+    b_dev = await _nb_resolve_device_id(b["device"])
+
+    a_term = await _nb_find_port(a_dev, a["family"], a["port"])
+    b_term = await _nb_find_port(b_dev, b["family"], b["port"])
+
+    payload: Dict[str, Any] = {
+        "termination_a_type": a_term["ctype"],
+        "termination_a_id":   a_term["id"],
+        "termination_b_type": b_term["ctype"],
+        "termination_b_id":   b_term["id"],
+        "status":             status,
+    }
+    if label: payload["label"] = label
+    if ctype: payload["type"]  = ctype
+
+    try:
+        created = await mcp_call_tool("netbox_create_cable", payload)
+        return unwrap_result(created)
+    except HTTPException:
+        pass
+    try:
+        return await nb_post("/api/dcim/cables/", json=payload)
+    except HTTPException as e:
+        if getattr(e, "status_code", 400) in (400, 409) and label:
+            rows = await _nb_list_results("/api/dcim/cables/", {"label": label, "limit": 1})
+            if rows: return rows[0]
+        raise
 
 # ---------------------------
 # Choices for UI (type dropdowns)
@@ -205,7 +822,7 @@ async def list_choices():
 
     # 1) MCP “choices” tool if present
     try:
-        data = await mcp_invoke("netbox_get_choices", {})
+        data = await mcp_call_tool("netbox_get_choices", {})
         res = unwrap_result(data) or {}
         if res:
             # Expecting keys: interface_types, rear_port_types, front_port_types
@@ -273,7 +890,7 @@ async def device_with_ports(device: str, site: Optional[str] = None):
     if device.isdigit():
         # Resolve by numeric id
         try:
-            dev_res = await mcp_invoke("netbox_get_device", {"id": int(device)})
+            dev_res = await mcp_call_tool("netbox_get_device", {"id": int(device)})
             dev_obj = unwrap_result(dev_res)
         except HTTPException as e:
             # optional REST fallback
@@ -286,11 +903,11 @@ async def device_with_ports(device: str, site: Optional[str] = None):
         filters = {"name": device, "limit": 1}
         if site:
             filters["site"] = site
-        data = await mcp_invoke("netbox_get_devices", filters)
+        data = await mcp_call_tool("netbox_get_devices", filters)
         lst = (unwrap_result(data) or {}).get("results") or []
         if not lst and not site:
             # try again without site
-            data2 = await mcp_invoke("netbox_get_devices", {"name": device, "limit": 1})
+            data2 = await mcp_call_tool("netbox_get_devices", {"name": device, "limit": 1})
             lst = (unwrap_result(data2) or {}).get("results") or []
         if not lst:
             raise HTTPException(404, f"Device not found: {device} (site={site or '-'})")
@@ -298,10 +915,21 @@ async def device_with_ports(device: str, site: Optional[str] = None):
 
     dev_id = dev_obj["id"]
 
-    # 2) Fetch ports via MCP
-    ints = unwrap_result(await mcp_invoke("netbox_get_interfaces", {"device_id": dev_id, "all": True})).get("results", [])
-    fps  = unwrap_result(await mcp_invoke("netbox_get_front_ports", {"device_id": dev_id, "all": True})).get("results", [])
-    rps  = unwrap_result(await mcp_invoke("netbox_get_rear_ports",  {"device_id": dev_id, "all": True})).get("results", [])
+    # 2) Fetch ports (MCP first, REST fallback)
+    try:
+        ints = unwrap_result(await mcp_call_tool("netbox_get_interfaces", {"device_id": dev_id, "all": True})).get("results", [])
+    except HTTPException:
+        ints = await _nb_list_results("/api/dcim/interfaces/", {"device_id": dev_id, "limit": 2000})
+
+    try:
+        fps  = unwrap_result(await mcp_call_tool("netbox_get_front_ports", {"device_id": dev_id, "all": True})).get("results", [])
+    except HTTPException:
+        fps = await _nb_list_results("/api/dcim/front-ports/", {"device_id": dev_id, "limit": 2000})
+
+    try:
+        rps  = unwrap_result(await mcp_call_tool("netbox_get_rear_ports",  {"device_id": dev_id, "all": True})).get("results", [])
+    except HTTPException:
+        rps = await _nb_list_results("/api/dcim/rear-ports/", {"device_id": dev_id, "limit": 2000})
 
     # Slim device summary for UI badges
     summary = {
@@ -346,12 +974,8 @@ async def prepare_device(body: Dict[str, Any]):
     )
     site_id = site_obj["id"]
 
-    # Role
-    role_obj = await resolve_one_mcp_or_rest(
-        mcp_tool="netbox_get_device_roles",
-        rest_path="/api/dcim/device-roles/",
-        try_filters=({"name": role_in}, {"slug": role_in}),
-    )
+    # Role (robust: MCP list match, then REST /api/dcim/device-roles/)
+    role_obj = await resolve_role_safely(role_in)
     role_id = role_obj["id"]
 
     # Manufacturer (optional)
@@ -365,11 +989,15 @@ async def prepare_device(body: Dict[str, Any]):
         )
         manufacturer_id = manu_obj["id"]
 
-    # Device Type (model OR slug)
+    # Device Type (model OR slug; try case-insensitive model too)
     dtype_obj = await resolve_one_mcp_or_rest(
         mcp_tool="netbox_get_device_types",
         rest_path="/api/dcim/device-types/",
-        try_filters=({"model": dtype_in}, {"slug": dtype_in}),
+        try_filters=(
+            {"slug": dtype_in},
+            {"model": dtype_in},
+            {"model__ic": dtype_in},  # new: case-insensitive model contains
+        ),
     )
     device_type_id = dtype_obj["id"]
 
@@ -414,7 +1042,7 @@ async def resolve_one_mcp_or_rest(*, mcp_tool: str, rest_path: str, try_filters:
     last_err: Optional[Exception] = None
     for f in try_filters:
         try:
-            res = await mcp_invoke(mcp_tool, {**f, "limit": 1})
+            res = await mcp_call_tool(mcp_tool, {**f, "limit": 1})
             lst = (unwrap_result(res) or {}).get("results") or []
             if lst:
                 return lst[0]
@@ -436,6 +1064,64 @@ async def resolve_one_mcp_or_rest(*, mcp_tool: str, rest_path: str, try_filters:
         raise last_err
     raise HTTPException(404, f"Object not found via {mcp_tool} / {rest_path}")
 
+async def resolve_role_safely(role_in: str) -> Dict[str, Any]:
+    """
+    Resolve a Device Role by slug or name across NetBox v3/v4.
+    Strategy:
+      1) MCP list and local match
+      2) REST /api/dcim/device-roles/ full list (and vm_role toggles)
+      3) REST /api/dcim/roles/ full list (v4)
+    """
+    target = (role_in or "").strip().lower()
+    attempts: list[str] = []
+
+    def pick(rows):
+        for r in rows or []:
+            if target in {
+                (r.get("slug") or "").strip().lower(),
+                (r.get("name") or "").strip().lower(),
+            }:
+                return r
+        return None
+
+    # 1) MCP list
+    try:
+        data = await mcp_call_tool("netbox_get_device_roles", {"limit": 1000})
+        results = (unwrap_result(data) or {}).get("results") or []
+        m = pick(results)
+        if m:
+            return m
+        attempts.append("MCP list: no match")
+    except Exception as e:
+        attempts.append(f"MCP list failed: {e}")
+
+    # 2) REST v3 path: unfiltered list, then explicit vm_role true/false
+    try:
+        res = await nb_get("/api/dcim/device-roles/", params={"limit": 2000})
+        m = pick(res.get("results"))
+        if m:
+            return m
+        for vm in (True, False):
+            res = await nb_get("/api/dcim/device-roles/", params={"limit": 2000, "vm_role": str(vm).lower()})
+            m = pick(res.get("results"))
+            if m:
+                return m
+        attempts.append("REST /device-roles/: no match")
+    except HTTPException as e:
+        attempts.append(f"REST /device-roles/ error: {getattr(e, 'detail', e)}")
+
+    # 3) REST v4 path: unfiltered list
+    try:
+        res = await nb_get("/api/dcim/roles/", params={"limit": 2000})
+        m = pick(res.get("results"))
+        if m:
+            return m
+        attempts.append("REST /roles/: no match")
+    except HTTPException as e:
+        attempts.append(f"REST /roles/ error: {getattr(e, 'detail', e)}")
+
+    raise HTTPException(404, {"detail": "Device role not found", "input": role_in, "attempts": attempts})
+
 @router.post("/create-device")
 async def create_device(body: Dict[str, Any]):
     """
@@ -449,29 +1135,24 @@ async def create_device(body: Dict[str, Any]):
 
     # MCP first
     try:
-        created = await mcp_invoke("netbox_create_device", {"payload": payload})
+        created = await mcp_call_tool("netbox_create_device", {"payload": payload})
+        _log_mcp_used("/api/netbox/create-device[POST]", "netbox_create_device")
         return unwrap_result(created)
     except HTTPException as mcp_err:
+        last_mcp_error = getattr(mcp_err, "detail", str(mcp_err))
+        _log_rest_fallback("/api/netbox/create-device[POST]", str(last_mcp_error))
         # Optional REST fallback if configured
-        last_mcp_error = mcp_err.detail
         try:
             created = await nb_post("/api/dcim/devices/", json=payload)
             return created
         except HTTPException as rest_err:
-            # forward NetBox's status + body and include last MCP error for context
             status = getattr(rest_err, "status_code", 400)
             detail = getattr(rest_err, "detail", None)
-            # detail can be a string JSON or dict; keep as-is
             if detail is None:
-                # avoid the IndexError that previously crashed here
-                if getattr(rest_err, "args", None):
-                    detail = rest_err.args[0] if rest_err.args else str(rest_err)
-                else:
-                    detail = str(rest_err)
+                detail = rest_err.args[0] if getattr(rest_err, "args", None) else str(rest_err)
             raise HTTPException(status_code=status, detail={"detail": detail, "last_mcp_error": last_mcp_error})
         except Exception as rest_err:
             raise HTTPException(status_code=502, detail={"detail": str(rest_err), "last_mcp_error": last_mcp_error})
-
 
 # ---------------------------
 # Create ports & interfaces (export helpers)
@@ -493,7 +1174,7 @@ async def create_interfaces(body: Dict[str, Any]):
 
     # Try batch via MCP
     try:
-        resp = await mcp_invoke("netbox_create_interfaces", {"device_id": device_id, "interfaces": interfaces})
+        resp = await mcp_call_tool("netbox_create_interfaces", {"device_id": device_id, "interfaces": interfaces})
         return unwrap_result(resp)
     except HTTPException:
         pass
@@ -509,10 +1190,13 @@ async def create_interfaces(body: Dict[str, Any]):
         if it.get("description"): payload["description"] = it["description"]
         try:
             try:
-                one = await mcp_invoke("netbox_create_interface", {"payload": payload})
+                one = await mcp_call_tool("netbox_create_interface", {"payload": payload})
+                _log_mcp_used("/api/netbox/create-interfaces[POST]", "netbox_create_interface")
                 created.append(unwrap_result(one))
-            except HTTPException:
+            except HTTPException as mcp_err:
+                _log_rest_fallback("/api/netbox/create-interfaces[POST]", str(getattr(mcp_err, "detail", mcp_err)))
                 created.append(await nb_post("/api/dcim/interfaces/", json=payload))
+                
         except Exception as e:
             errors.append({"input": it, "error": getattr(e, "detail", str(e))})
 
@@ -536,7 +1220,7 @@ async def create_rear_ports(body: Dict[str, Any]):
         raise HTTPException(400, "device_id and rear_ports[] are required")
 
     try:
-        resp = await mcp_invoke("netbox_create_rear_ports", {"device_id": device_id, "rear_ports": rear_ports})
+        resp = await mcp_call_tool("netbox_create_rear_ports", {"device_id": device_id, "rear_ports": rear_ports})
         return unwrap_result(resp)
     except HTTPException:
         pass
@@ -552,9 +1236,11 @@ async def create_rear_ports(body: Dict[str, Any]):
         if rp.get("description"): payload["description"] = rp["description"]
         try:
             try:
-                one = await mcp_invoke("netbox_create_rear_port", {"payload": payload})
+                one = await mcp_call_tool("netbox_create_rear_port", {"payload": payload})
+                _log_mcp_used("/api/netbox/create-rear-ports[POST]", "netbox_create_rear_port")
                 created.append(unwrap_result(one))
-            except HTTPException:
+            except HTTPException as mcp_err:
+                _log_rest_fallback("/api/netbox/create-rear-ports[POST]", str(mcp_err.detail))
                 created.append(await nb_post("/api/dcim/rear-ports/", json=payload))
         except Exception as e:
             errors.append({"input": rp, "error": getattr(e, "detail", str(e))})
@@ -582,7 +1268,7 @@ async def create_front_ports(body: Dict[str, Any]):
         raise HTTPException(400, "front_ports[] is required")
 
     try:
-        resp = await mcp_invoke("netbox_create_front_ports", {"device_id": device_id, "front_ports": front_ports})
+        resp = await mcp_call_tool("netbox_create_front_ports", {"device_id": device_id, "front_ports": front_ports})
         return unwrap_result(resp)
     except HTTPException:
         pass
@@ -604,9 +1290,11 @@ async def create_front_ports(body: Dict[str, Any]):
 
         try:
             try:
-                one = await mcp_invoke("netbox_create_front_port", {"payload": payload})
+                one = await mcp_call_tool("netbox_create_front_port", {"payload": payload})
+                _log_mcp_used("/api/netbox/create-front-ports[POST]", "netbox_create_front_ports")
                 created.append(unwrap_result(one))
-            except HTTPException:
+            except HTTPException as mcp_err:
+                _log_rest_fallback("/api/netbox/create-front-ports[POST]", str(mcp_err.detail))
                 created.append(await nb_post("/api/dcim/front-ports/", json=payload))
         except Exception as e:
             errors.append({"input": fp, "error": getattr(e, "detail", str(e))})

@@ -21,6 +21,17 @@ async function http<T = Json>(path: string, init?: RequestInit): Promise<T> {
   return (await res.json()) as T;
 }
 
+function qs(params?: Record<string, any>): string {
+  if (!params) return "";
+  const sp = new URLSearchParams();
+  for (const [k, v] of Object.entries(params)) {
+    if (v === undefined || v === null || v === "") continue;
+    sp.append(k, String(v));
+  }
+  const s = sp.toString();
+  return s ? `?${s}` : "";
+}
+
 /* =========================
    Generic app endpoints
 ========================= */
@@ -39,7 +50,6 @@ export async function generate(instruction: string) {
    NetBox Types
 ========================= */
 export type NetboxSite = { id: number; name: string; slug: string };
-export type NetboxRole = { id: number; name: string; slug: string };
 export type NetboxManufacturer = { id: number; name: string; slug: string };
 export type NetboxDeviceType = {
   id: number;
@@ -55,6 +65,7 @@ export type NetboxDevice = {
   device_type?: { model?: string; slug?: string };
   site?: { name?: string; slug?: string };
 };
+export type NetboxRole = { id: number; name: string; slug?: string; color?: string };
 
 /* For exporting ports */
 export type InterfaceInput = {
@@ -102,16 +113,17 @@ export async function fetchNetboxManufacturers(limit = 200, name_ic?: string): P
   return data?.results ?? [];
 }
 
-export async function fetchNetboxDeviceTypes(
-  limit = 200,
-  manufacturer?: string,
-  model_ic?: string
-): Promise<NetboxDeviceType[]> {
-  const q = new URLSearchParams({ limit: String(limit) });
-  if (manufacturer) q.set("manufacturer", manufacturer);
-  if (model_ic) q.set("model_ic", model_ic);
-  const data = await http<{ count: number; results: NetboxDeviceType[] }>(`/netbox/device-types?${q.toString()}`);
-  return data?.results ?? [];
+export async function fetchNetboxDeviceTypes(params?: {
+  manufacturer_id?: number;
+  limit?: number;
+  offset?: number;
+}): Promise<any[]> {
+  const url = `/api/netbox/device-types${qs({ limit: 200, ...(params || {}) })}`;
+  const res = await fetch(url);
+  if (!res.ok) throw new Error(`device-types failed: ${res.status}`);
+  const data = await res.json();
+  // Your backend sometimes returns a {results: []} shape, sometimes a list – normalize:
+  return Array.isArray(data) ? data : (data.results ?? []);
 }
 
 export async function fetchNetboxDevicesBySite(site: string, limit = 200): Promise<NetboxDevice[]> {
@@ -148,6 +160,31 @@ export async function prepareNetboxDevice(body: {
     method: "POST",
     body: JSON.stringify(body),
   });
+}
+
+// ---- Device Roles ----
+export async function createNetboxRole(input: { name: string; slug?: string; color?: string }) {
+  const res = await fetch("/api/netbox/roles", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(input),
+  });
+  if (!res.ok) throw new Error(`createNetboxRole failed: ${res.status}`);
+  return res.json();
+}
+
+export async function ensureNetboxRole(name: string, slug?: string): Promise<NetboxRole> {
+  const roles = await fetchNetboxRoles(500);
+  const wantSlug = _norm(slug);
+  const wantName = _norm(name);
+
+  const hit =
+    roles.find((r: any) => wantSlug && _norm(r.slug || r.name) === wantSlug) ||
+    roles.find((r: any) => _norm(r.name) === wantName);
+
+  if (hit) return hit as NetboxRole;
+
+  return await createNetboxRole({ name, slug });
 }
 
 export async function createNetboxDevice(body: Json) {
@@ -249,3 +286,245 @@ export const api = {
 declare global { interface Window { leonardoApi?: typeof api } }
 // @ts-ignore
 if (typeof window !== "undefined") window.leonardoApi = api;
+
+// ---------- Canvas Export helpers ----------
+
+export async function createNetboxSite(input: { name: string; slug?: string }) {
+  const res = await fetch("/api/netbox/sites", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(input),
+  });
+  if (!res.ok) throw new Error(`createNetboxSite failed: ${res.status}`);
+  return res.json();
+}
+
+export async function ensureNetboxSite(name: string, slug?: string) {
+  const sites = await fetchNetboxSites(500);
+  const hit =
+    sites.find((s) => slug && (s.slug || s.name) === slug) ||
+    sites.find((s) => s.name === name);
+  if (hit) return hit;
+  return await createNetboxSite({ name, slug });
+}
+
+// ---- Locations ----
+export type NetboxLocation = {
+  id: number;
+  name: string;
+  slug?: string;
+  site?: { id: number; name: string; slug?: string };
+  parent?: number | null;
+};
+
+const _norm = (v: string | undefined | null) =>
+  (v ?? "").toString().trim().toLowerCase();
+
+export async function fetchNetboxLocations(
+  siteSlugOrName: string,
+  limit = 500
+): Promise<NetboxLocation[]> {
+  const res = await fetch(
+    `/api/netbox/locations?site=${encodeURIComponent(siteSlugOrName)}&limit=${limit}`
+  );
+  if (!res.ok) throw new Error(`fetchNetboxLocations failed: ${res.status}`);
+  const data = await res.json();
+  // handle either {results: [...]} or plain array
+  return (data?.results ?? data ?? []) as NetboxLocation[];
+}
+
+export async function createNetboxLocation(input: {
+  site: string; // site slug or name (server can resolve)
+  name: string;
+  slug?: string;
+  parent_id?: number | null;
+}): Promise<NetboxLocation> {
+  const res = await fetch("/api/netbox/locations", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(input),
+  });
+  if (!res.ok) throw new Error(`createNetboxLocation failed: ${res.status}`);
+  return res.json();
+}
+
+export async function ensureNetboxLocation(
+  siteSlugOrName: string,
+  name: string,
+  slug?: string
+): Promise<NetboxLocation> {
+  const rows = await fetchNetboxLocations(siteSlugOrName, 500);
+
+  const wantedSlug = _norm(slug);
+  const wantedName = _norm(name);
+
+  const hit =
+    rows.find((l) => wantedSlug && _norm(l.slug || l.name) === wantedSlug) ||
+    rows.find((l) => _norm(l.name) === wantedName);
+
+  if (hit) return hit;
+
+  return await createNetboxLocation({ site: siteSlugOrName, name, slug });
+}
+
+// ---------- Manufacturer / Device Type ensure/create ----------
+// MCP health + tools (proxied by backend)
+export async function fetchMcpHealth(): Promise<any> {
+  return http("/netbox/mcp/health");
+}
+
+export async function fetchMcpTools(): Promise<any> {
+  return http("/netbox/mcp/tools");
+}
+
+export async function createNetboxManufacturer(input: { name: string; slug?: string }) {
+  const res = await fetch("/api/netbox/manufacturers", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(input),
+  });
+  if (!res.ok) throw new Error(`createNetboxManufacturer failed: ${res.status}`);
+  return res.json();
+}
+
+export async function ensureNetboxManufacturer(name: string, slug?: string) {
+  const rows = await fetchNetboxManufacturers(500);
+  const hit =
+    rows.find((m) => slug && (m.slug || m.name) === slug) ||
+    rows.find((m) => (m.name || "").toLowerCase() === name.toLowerCase());
+  if (hit) return hit;
+  return await createNetboxManufacturer({ name, slug });
+}
+
+// Device Type: minimal payload (model + manufacturer). Add more fields if you need them.
+export async function createNetboxDeviceType(input: {
+  manufacturer: string; // allow the server to resolve name -> id
+  model: string;
+  slug?: string;
+}) {
+  const res = await fetch("/api/netbox/device-types", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(input),
+  });
+  if (!res.ok) throw new Error(`createNetboxDeviceType failed: ${res.status}`);
+  return res.json();
+}
+
+export async function ensureNetboxDeviceType(
+  manufacturerName: string,
+  model: string,
+  slug?: string
+) {
+  // Try to find an existing device-type by manufacturer+model
+  // (client-side search; server can also provide a filtered endpoint if you have it)
+  const types = await fetchNetboxDeviceTypes({});
+  const mfgs = await fetchNetboxManufacturers(500);
+
+  const mfg = mfgs.find((m) => (m.name || "").toLowerCase() === manufacturerName.toLowerCase());
+  const hit =
+    types.find((t) => {
+      const byModel = (t.model || "").toLowerCase() === model.toLowerCase();
+      const bySlug = slug ? (t.slug || "").toLowerCase() === slug.toLowerCase() : true;
+      const sameMfg =
+        !mfg || !t.manufacturer
+          ? true
+          : (t.manufacturer.name || "").toLowerCase() === manufacturerName.toLowerCase();
+      return byModel && bySlug && sameMfg;
+    }) || null;
+
+  if (hit) return hit;
+
+  // Ensure mfg exists before creating device-type
+  const ensuredMfg = mfg || (await ensureNetboxManufacturer(manufacturerName));
+  const created = await createNetboxDeviceType({
+    manufacturer: ensuredMfg.name,
+    model,
+    slug,
+  });
+  return created;
+}
+
+// ---- Cables ----
+export type CableEndKind = "interface" | "front_port" | "rear_port";
+
+export type CreateCableInput = {
+  a: { kind: CableEndKind; id: number; position?: number };
+  b: { kind: CableEndKind; id: number; position?: number };
+  status?: "connected" | "planned";
+  label?: string;
+  color?: string; // optional NetBox cable color (hex or named)
+  type?: string;
+};
+
+function _nbTermType(kind: CableEndKind) {
+  // NetBox content types:
+  // interface -> dcim.interface
+  // front_port -> dcim.frontport
+  // rear_port  -> dcim.rearport
+  switch (kind) {
+    case "interface":
+      return "dcim.interface";
+    case "front_port":
+      return "dcim.frontport";
+    case "rear_port":
+      return "dcim.rearport";
+    default:
+      throw new Error(`Unsupported cable end kind: ${kind as string}`);
+  }
+}
+
+// NetBox content types for cable terminations (REST API expects these strings)
+type TerminationKind = "interface" | "front_port" | "rear_port";
+const NB_CT: Record<TerminationKind, string> = {
+  interface:  "dcim.interface",
+  front_port: "dcim.frontport",
+  rear_port:  "dcim.rearport",
+};
+
+/**
+ * Create a cable between two terminations.
+ * For front/rear ports with positions, pass `position`.
+ */
+export async function createNetboxCable(input: CreateCableInput) {
+  const payload: any = {
+    label: input.label,
+    status: input.status || "connected",
+    termination_a_type: NB_CT[input.a.kind],
+    termination_a_id: input.a.id,
+    termination_b_type: NB_CT[input.b.kind],
+    termination_b_id: input.b.id,
+  };
+  if (input.type) payload.type = input.type;
+  if (input.a.kind === "rear_port" && input.a.position) payload.termination_a_position = input.a.position;
+  if (input.b.kind === "rear_port" && input.b.position) payload.termination_b_position = input.b.position;
+
+  // 👉 add this line so we see *exactly* what we send
+  console.debug("[NetBox] POST /api/netbox/cables payload:", payload);
+
+  // See exactly what we send
+  console.debug("[NetBox] POST /api/netbox/cables payload:", payload);
+
+  // Guard: don’t even call server if A/B are missing
+  if (!payload.termination_a_type || !payload.termination_a_id ||
+      !payload.termination_b_type || !payload.termination_b_id) {
+    throw new Error("[cable] missing A/B terminations");
+  }
+
+  const res = await fetch("/api/netbox/cables", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  
+  if (!payload.termination_a_type || !payload.termination_a_id ||
+      !payload.termination_b_type || !payload.termination_b_id) {
+    throw new Error("[cable] missing terminations (A or B)");
+  }
+
+  if (!res.ok) {
+    const txt = await res.text();
+    throw new Error(`createNetboxCable failed: ${res.status} ${txt}`);
+  }
+  return res.json();
+}

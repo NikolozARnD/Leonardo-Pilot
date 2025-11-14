@@ -2,6 +2,27 @@
 import React, { useEffect, useRef, useState } from "react";
 import { Canvas } from "./components/Canvas";
 import AddEquipmentModal from "./components/AddEquipmentModal";
+import McpHealth from "./components/McpHealth";
+import { LuMousePointer, LuBoxSelect, LuCable, LuGitBranch, LuPlug } from "react-icons/lu";
+import React, { useState } from "react";
+
+// 🔧 NEW: Project toolbar + tab-scoped session helpers
+import ProjectToolbar from "./components/ProjectToolbar";
+import { getSessionProjectId, setSessionProjectId } from "./lib/projectSession";
+
+// Modals 
+import NetboxImportModal from "./components/modals/NetboxImportModal";
+import RegistrySiteModal from "./components/modals/RegistrySiteModal";
+import RegistryLocationModal from "./components/modals/RegistryLocationModal";
+import RegistryManufacturerModal from "./components/modals/RegistryManufacturerModal";
+import RegistryDeviceTypeModal from "./components/modals/RegistryDeviceTypeModal";
+import RegistryRoleModal from "./components/modals/RegistryRoleModal";
+import NetboxExportCanvasModal from "./components/modals/NetboxExportCanvasModal";
+import NetboxExportPortsModal from "./components/modals/NetboxExportPortsModal";
+import NBPortModal from "./components/modals/NBPortModal";
+import BulkAssignSiteLocationModal from "./components/modals/BulkAssignSiteLocationModal";
+
+import NetboxExportDeviceModal from "./components/NetboxExportDeviceModal";
 
 import {
   addDevice,
@@ -28,6 +49,13 @@ import {
   createInterfaces,
   createRearPorts,
   createFrontPorts,
+  createNetboxCable,
+  ensureNetboxSite,
+  ensureNetboxLocation,
+  ensureNetboxManufacturer,
+  ensureNetboxDeviceType,
+  ensureNetboxRole,
+  fetchNetboxLocations,
   type NetboxDevice,
   type NetboxSite,
   type NetboxRole,
@@ -38,9 +66,15 @@ import {
   type FrontPortInput,
 } from "./lib/api";
 
-type Mode = "select" | "pan" | "connect";
+type Mode =
+  | "select" | "pan" | "connect"
+  | "cursor"
+  | "selectDevices"
+  | "selectCables"
+  | "routeDraw"
+  | "routePick";
 
-/** Local project storage key (single-project for now) */
+/** Local project storage key (legacy autosave for canvas content) */
 const LS_KEY = "leonardo.graph.v1";
 
 /* ===== Text tweaks persistence ===== */
@@ -58,6 +92,7 @@ type TextTweaks = {
   idOverlayThreshold: number;
   idOpacityFactor: number;
 };
+
 function loadTweaks(): TextTweaks | null {
   try {
     const raw = localStorage.getItem(TWEAKS_LS_KEY);
@@ -65,31 +100,32 @@ function loadTweaks(): TextTweaks | null {
   } catch {
     return null;
   }
-}
+} // ← this closing brace was missing
+
 function saveTweaks(t: TextTweaks) {
   try {
     localStorage.setItem(TWEAKS_LS_KEY, JSON.stringify(t));
-  } catch {}
+  } catch { }
 }
 
+/* ===== small helpers ===== */
 function isTypingTarget(target: EventTarget | null) {
   const el = target as HTMLElement | null;
   if (!el) return false;
   const tag = (el.tagName || "").toLowerCase();
-  return (
-    tag === "input" ||
-    tag === "textarea" ||
-    tag === "select" ||
-    (el as HTMLElement).isContentEditable === true
-  );
+  return tag === "input" || tag === "textarea" || tag === "select" || el.isContentEditable === true;
 }
-
 function portDirectionFromText(name?: string, desc?: string): "IN" | "OUT" {
   const s = `${name || ""} ${desc || ""}`.toLowerCase();
-  if (/\bin\b/.test(s) && /\bout\b/.test(s)) return "IN";
-  return /\bin\b/.test(s) && !/\bout\b/.test(s) ? "IN" : "OUT";
+  // explicit hint preferred: dir=in|out
+  const m = s.match(/\bdir\s*[:=]\s*(in|out)\b/);
+  if (m) return (m[1].toUpperCase() as "IN" | "OUT");
+  const hasIn = /\b(in|input)\b/.test(s);
+  const hasOut = /\b(out|output)\b/.test(s);
+  if (hasIn && !hasOut) return "IN";
+  if (hasOut && !hasIn) return "OUT";
+  return "IN";
 }
-
 function extractId(obj: any): number | undefined {
   if (!obj) return undefined;
   const cands: any[] = [obj?.id, obj?.device?.id, obj?.data?.id, obj?.result?.id, obj?.pk];
@@ -99,990 +135,29 @@ function extractId(obj: any): number | undefined {
   }
   return undefined;
 }
-
 function mkUid() {
   // @ts-ignore
   return typeof crypto !== "undefined" && crypto.randomUUID
     ? crypto.randomUUID()
     : Math.random().toString(36).slice(2);
 }
-
-/* =========================================================
-   Netbox Import Modal
-========================================================= */
-function NetboxImportModal({
-  open,
-  onClose,
-  graph,
-  setGraph,
-}: {
-  open: boolean;
-  onClose: () => void;
-  graph: GraphState;
-  setGraph: (g: GraphState) => void;
-}) {
-  const [sites, setSites] = useState<NetboxSite[]>([]);
-  const [site, setSite] = useState<string>("");
-  const [devices, setDevices] = useState<NetboxDevice[]>([]);
-  const [loading, setLoading] = useState(false);
-  const [checked, setChecked] = useState<Record<number, boolean>>({});
-  const [q, setQ] = useState("");
-
-  useEffect(() => {
-    if (!open) return;
-    (async () => {
-      const s = await fetchNetboxSites(200);
-      setSites(s);
-      if (s.length && !site) setSite(s[0].slug || s[0].name);
-    })();
-  }, [open]);
-
-  useEffect(() => {
-    if (!open || !site) return;
-    setLoading(true);
-    fetchNetboxDevicesBySite(site, 500)
-      .then(setDevices)
-      .finally(() => setLoading(false));
-  }, [open, site]);
-
-  const toggle = (id: number) => setChecked((c) => ({ ...c, [id]: !c[id] }));
-
-  const filtered = devices.filter((d) => {
-    if (!q.trim()) return true;
-    const needle = q.trim().toLowerCase();
-    const hay = `${d.name || ""} ${d.device_type?.model || ""} ${d.device_role?.name || ""}`.toLowerCase();
-    return hay.includes(needle);
-  });
-
-  const importSelected = async () => {
-    // existing device names to avoid duplicates
-    const existing = new Set(graph.devices.map((d) => String(d.id)));
-    let i = 0,
-      x0 = 60,
-      y0 = 60,
-      dx = 260,
-      dy = 160,
-      perRow = 4;
-
-    const toAdd: Device[] = [];
-
-    for (const d of devices) {
-      if (!checked[d.id]) continue;
-      if (!d.name) continue;
-
-      // auto-unique the name if needed
-      let base = String(d.name);
-      let name = base;
-      let k = 2;
-      while (existing.has(name)) name = `${base}-${k++}`;
-      existing.add(name);
-
-      const col = i % perRow;
-      const row = Math.floor(i / perRow);
-      i++;
-
-      const type =
-        d.device_role?.slug || (d as any).role?.slug || d.device_type?.model || "device";
-
-      // Build the device shell first
-      const dev: Device = {
-        id: name,
-        type,
-        x: x0 + col * dx,
-        y: y0 + row * dy,
-        w: 200,
-        h: 100,
-        ports: [],
-      };
-
-      try {
-        // Try to enrich with ports
-        const full = await fetchNetboxDeviceWithPorts(String(d.id));
-
-        const ports: Port[] = [];
-
-        for (const iface of full.interfaces || []) {
-          ports.push({
-            id: mkUid(),
-            name: iface.name,
-            type: String(iface.type || "GEN").toUpperCase(),
-            direction: portDirectionFromText(iface.name, iface.description),
-          });
-        }
-
-        for (const rp of full.rear_ports || []) {
-          ports.push({
-            id: mkUid(),
-            name: rp.name,
-            type: String(rp.type || "GEN").toUpperCase(),
-            direction: portDirectionFromText(rp.name, rp.description),
-          });
-        }
-
-        for (const fp of full.front_ports || []) {
-          ports.push({
-            id: mkUid(),
-            name: fp.name,
-            type: String(fp.type || "GEN").toUpperCase(),
-            direction: portDirectionFromText(fp.name, fp.description),
-          });
-        }
-
-        dev.ports = ports;
-      } catch (err) {
-        console.warn("[Import] Ports fetch failed for", d.id, name, err);
-        // Keep device shell with zero ports
-      }
-
-      toAdd.push(dev); // push regardless
-    }
-
-    setGraph((g) => ({ ...g, devices: [...g.devices, ...toAdd] }));
-    onClose();
-  };
-
-  if (!open) return null;
-  return (
-    <div
-      style={{
-        position: "fixed",
-        inset: 0,
-        zIndex: 60,
-        background: "rgba(0,0,0,.55)",
-        display: "grid",
-        placeItems: "center",
-      }}
-    >
-      <div
-        style={{
-          width: 640,
-          background: "#0b1220",
-          border: "1px solid #26324b",
-          borderRadius: 12,
-          padding: 16,
-        }}
-      >
-        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-          <h3 style={{ margin: 0 }}>NetBox Import</h3>
-          <button onClick={onClose} style={{ background: "transparent", color: "#ccc" }}>✕</button>
-        </div>
-
-        <div style={{ display: "grid", gridTemplateColumns: "12rem 1fr", gap: 12, marginBottom: 12 }}>
-          <div>
-            <label style={{ fontSize: 12, color: "#cbd5e1" }}>Site</label>
-            <select
-              value={site}
-              onChange={(e) => setSite(e.target.value)}
-              style={{
-                display: "block",
-                marginTop: 6,
-                width: "100%",
-                background: "#0f172a",
-                color: "white",
-                border: "1px solid #334155",
-                borderRadius: 8,
-                padding: "8px 10px",
-              }}
-            >
-              {sites.map((s) => (
-                <option key={s.id} value={s.slug || s.name}>
-                  {s.name} {s.slug ? `(${s.slug})` : ""}
-                </option>
-              ))}
-            </select>
-          </div>
-
-          <div>
-            <label style={{ fontSize: 12, color: "#cbd5e1" }}>Search</label>
-            <input
-              value={q}
-              onChange={(e) => setQ(e.target.value)}
-              placeholder="Filter by name, model, role…"
-              style={{
-                display: "block",
-                marginTop: 6,
-                width: "100%",
-                background: "#0f172a",
-                color: "white",
-                border: "1px solid #334155",
-                borderRadius: 8,
-                padding: "8px 10px",
-              }}
-            />
-          </div>
-        </div>
-
-        <div style={{ borderTop: "1px solid #1f2a44", paddingTop: 10 }}>
-          {loading ? (
-            <div>Loading devices…</div>
-          ) : filtered.length === 0 ? (
-            <div>No devices match your filter.</div>
-          ) : (
-            <div className="space-y-1">
-              {filtered.map((d) => (
-                <label key={d.id} className="flex items-center gap-2 text-sm">
-                  <input
-                    type="checkbox"
-                    checked={!!checked[d.id]}
-                    onChange={() => toggle(d.id)}
-                  />
-                  <span className="text-slate-200">{d.name}</span>
-                  <span className="text-slate-400">• {d.device_type?.model || ""}</span>
-                </label>
-              ))}
-            </div>
-          )}
-        </div>
-
-        <div style={{ display: "flex", justifyContent: "flex-end", gap: 8, marginTop: 14 }}>
-          <button
-            onClick={onClose}
-            className="px-3 py-2 rounded"
-            style={{ background: "#1f2937", border: "1px solid #334155" }}
-          >
-            Cancel
-          </button>
-          <button
-            onClick={importSelected}
-            className="px-3 py-2 rounded"
-            style={{ background: "#16a34a", border: "1px solid #046a28" }}
-          >
-            Import
-          </button>
-        </div>
-      </div>
-    </div>
-  );
-}
-
-/* =========================================================
-   Netbox Export Device Modal
-========================================================= */
-function NetboxExportDeviceModal({
-  open,
-  onClose,
-  sourceDevice,
-}: {
-  open: boolean;
-  onClose: () => void;
-  sourceDevice: Device | null;
-}) {
-  const [name, setName] = useState(sourceDevice?.id?.toString()?.toLowerCase() || "");
-  const [site, setSite] = useState("hq");
-  const [role, setRole] = useState("core-switch");
-  const [deviceType, setDeviceType] = useState("c9300-24t");
-  const [manufacturer, setManufacturer] = useState("");
-  const [serial, setSerial] = useState("");
-  const [rack, setRack] = useState("");
-  const [position, setPosition] = useState<number | "">("");
-  const [face, setFace] = useState<"" | "front" | "rear">("");
-  const [submitting, setSubmitting] = useState(false);
-
-  const submit = async () => {
-    if (!sourceDevice) return;
-    setSubmitting(true);
-    try {
-      const prep = await prepareNetboxDevice({
-        name: (name || "").toLowerCase(),
-        site: (site || "").toLowerCase(),
-        role: (role || "").toLowerCase(),
-        device_type: (deviceType || "").toLowerCase(),
-        status: "active",
-        manufacturer: manufacturer || undefined,
-        serial: serial || undefined,
-        rack: rack || undefined,
-        position: position === "" ? undefined : Number(position),
-        face: face || undefined,
-      });
-
-      const created = await createNetboxDeviceFromPayload(prep.payload as any);
-      let deviceId = extractId(created);
-      if (!deviceId) {
-        const maybe = await fetchNetboxDeviceWithPorts(
-          (name || "").toLowerCase(),
-          (site || "").toLowerCase()
-        );
-        deviceId = extractId(maybe?.device) || extractId(maybe);
-      }
-      if (!deviceId) throw new Error("Device created but ID could not be resolved.");
-
-      const d: any = sourceDevice;
-      const rears: RearPortInput[] = (d.__nb_rear_ports || []) as RearPortInput[];
-      const frontsRaw =
-        (d.__nb_front_ports || []) as (FrontPortInput & { rear_port_name?: string })[];
-      const ifaces: InterfaceInput[] = (d.__nb_interfaces || []) as InterfaceInput[];
-
-      const rearMap = new Map<string, number>();
-      if (rears.length) {
-        await createRearPorts(deviceId, rears);
-        const full = await fetchNetboxDeviceWithPorts(String(deviceId));
-        (full.rear_ports || []).forEach((rp: any) => rearMap.set(rp.name, rp.id));
-      }
-
-      const fronts = frontsRaw.map((fp) => ({
-        ...fp,
-        rear_port_id: rearMap.get(String(fp.rear_port_name || ""))!,
-      }));
-      if (fronts.length) await createFrontPorts(deviceId, fronts);
-
-      if (ifaces.length) await createInterfaces(deviceId, ifaces);
-
-      onClose();
-    } catch (e) {
-      console.error(e);
-      alert("Export failed. Check console for details.");
-    } finally {
-      setSubmitting(false);
-    }
-  };
-
-  if (!open) return null;
-  return (
-    <div
-      style={{
-        position: "fixed",
-        inset: 0,
-        background: "rgba(0,0,0,.55)",
-        display: "grid",
-        placeItems: "center",
-        zIndex: 60,
-      }}
-    >
-      <div
-        style={{
-          width: 640,
-          background: "#0b1220",
-          border: "1px solid #26324b",
-          borderRadius: 12,
-          padding: 16,
-        }}
-      >
-        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-          <h3 style={{ margin: 0 }}>Export Device to NetBox</h3>
-          <button onClick={onClose} style={{ background: "transparent", color: "#ccc" }}>✕</button>
-        </div>
-
-        <div
-          style={{
-            display: "grid",
-            gridTemplateColumns: "1fr 1fr",
-            gap: 12,
-            marginTop: 12,
-          }}
-        >
-          <label>
-            <div style={{ fontSize: 12, color: "#cbd5e1" }}>Name</div>
-            <input
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              style={{
-                width: "100%",
-                marginTop: 6,
-                background: "#0f172a",
-                color: "white",
-                border: "1px solid #334155",
-                borderRadius: 8,
-                padding: "8px 10px",
-              }}
-            />
-          </label>
-          <label>
-            <div style={{ fontSize: 12, color: "#cbd5e1" }}>Site</div>
-            <input
-              value={site}
-              onChange={(e) => setSite(e.target.value)}
-              style={{
-                width: "100%",
-                marginTop: 6,
-                background: "#0f172a",
-                color: "white",
-                border: "1px solid #334155",
-                borderRadius: 8,
-                padding: "8px 10px",
-              }}
-            />
-          </label>
-          <label>
-            <div style={{ fontSize: 12, color: "#cbd5e1" }}>Role</div>
-            <input
-              value={role}
-              onChange={(e) => setRole(e.target.value)}
-              style={{
-                width: "100%",
-                marginTop: 6,
-                background: "#0f172a",
-                color: "white",
-                border: "1px solid #334155",
-                borderRadius: 8,
-                padding: "8px 10px",
-              }}
-            />
-          </label>
-          <label>
-            <div style={{ fontSize: 12, color: "#cbd5e1" }}>Device Type</div>
-            <input
-              value={deviceType}
-              onChange={(e) => setDeviceType(e.target.value)}
-              style={{
-                width: "100%",
-                marginTop: 6,
-                background: "#0f172a",
-                color: "white",
-                border: "1px solid #334155",
-                borderRadius: 8,
-                padding: "8px 10px",
-              }}
-            />
-          </label>
-          <label>
-            <div style={{ fontSize: 12, color: "#cbd5e1" }}>Manufacturer (optional)</div>
-            <input
-              value={manufacturer}
-              onChange={(e) => setManufacturer(e.target.value)}
-              style={{
-                width: "100%",
-                marginTop: 6,
-                background: "#0f172a",
-                color: "white",
-                border: "1px solid #334155",
-                borderRadius: 8,
-                padding: "8px 10px",
-              }}
-            />
-          </label>
-          <label>
-            <div style={{ fontSize: 12, color: "#cbd5e1" }}>Serial (optional)</div>
-            <input
-              value={serial}
-              onChange={(e) => setSerial(e.target.value)}
-              style={{
-                width: "100%",
-                marginTop: 6,
-                background: "#0f172a",
-                color: "white",
-                border: "1px solid #334155",
-                borderRadius: 8,
-                padding: "8px 10px",
-              }}
-            />
-          </label>
-          <label>
-            <div style={{ fontSize: 12, color: "#cbd5e1" }}>Rack (optional, name or id)</div>
-            <input
-              value={rack}
-              onChange={(e) => setRack(e.target.value)}
-              style={{
-                width: "100%",
-                marginTop: 6,
-                background: "#0f172a",
-                color: "white",
-                border: "1px solid #334155",
-                borderRadius: 8,
-                padding: "8px 10px",
-              }}
-            />
-          </label>
-          <label>
-            <div style={{ fontSize: 12, color: "#cbd5e1" }}>Position (U, optional)</div>
-            <input
-              type="number"
-              value={position}
-              onChange={(e) =>
-                setPosition(e.target.value === "" ? "" : Number(e.target.value))
-              }
-              style={{
-                width: "100%",
-                marginTop: 6,
-                background: "#0f172a",
-                color: "white",
-                border: "1px solid #334155",
-                borderRadius: 8,
-                padding: "8px 10px",
-              }}
-            />
-          </label>
-          <label>
-            <div style={{ fontSize: 12, color: "#cbd5e1" }}>Face (optional)</div>
-            <select
-              value={face}
-              onChange={(e) => setFace(e.target.value as any)}
-              style={{
-                width: "100%",
-                marginTop: 6,
-                background: "#0f172a",
-                color: "white",
-                border: "1px solid #334155",
-                borderRadius: 8,
-                padding: "8px 10px",
-              }}
-            >
-              <option value="">— none —</option>
-              <option value="front">front</option>
-              <option value="rear">rear</option>
-            </select>
-          </label>
-        </div>
-
-        <div style={{ display: "flex", justifyContent: "flex-end", gap: 8, marginTop: 14 }}>
-          <button
-            onClick={onClose}
-            className="px-3 py-2 rounded"
-            style={{ background: "#1f2937", border: "1px solid #334155" }}
-          >
-            Cancel
-          </button>
-          <button
-            onClick={submit}
-            disabled={submitting}
-            className="px-3 py-2 rounded"
-            style={{ background: "#2563eb", border: "1px solid #1d4ed8" }}
-          >
-            {submitting ? "Exporting…" : "Create Device + Ports"}
-          </button>
-        </div>
-      </div>
-    </div>
-  );
-}
-
-/* =========================================================
-   Netbox Export Ports Modal
-========================================================= */
-function NetboxExportPortsModal({
-  open,
-  onClose,
-  sourceDevice,
-}: {
-  open: boolean;
-  onClose: () => void;
-  sourceDevice: Device | null;
-}) {
-  const [sites, setSites] = useState<NetboxSite[]>([]);
-  const [site, setSite] = useState<string>("hq");
-  const [devices, setDevices] = useState<NetboxDevice[]>([]);
-  const [loading, setLoading] = useState(false);
-  const [q, setQ] = useState("");
-  const [selectedId, setSelectedId] = useState<number | null>(null);
-  const [submitting, setSubmitting] = useState(false);
-
-  useEffect(() => {
-    if (!open) return;
-    (async () => {
-      const s = await fetchNetboxSites(200);
-      setSites(s);
-      if (s.length && !site) setSite(s[0].slug || s[0].name);
-    })();
-  }, [open]);
-
-  useEffect(() => {
-    if (!open || !site) return;
-    setLoading(true);
-    fetchNetboxDevicesBySite(site, 500)
-      .then(setDevices)
-      .finally(() => setLoading(false));
-  }, [open, site]);
-
-  const filtered = devices.filter((d) => {
-    if (!q.trim()) return true;
-    const needle = q.trim().toLowerCase();
-    const hay = `${d.name || ""} ${d.device_type?.model || ""} ${d.device_role?.name || ""}`.toLowerCase();
-    return hay.includes(needle);
-  });
-
-  const runExport = async () => {
-    if (!sourceDevice) return alert("Select a device on the canvas first.");
-    if (!selectedId) return alert("Choose a NetBox device to export ports to.");
-
-    setSubmitting(true);
-    try {
-      const full = await fetchNetboxDeviceWithPorts(String(selectedId));
-      const existingIf = new Set(
-        (full.interfaces || []).map((p: any) => String(p.name).toLowerCase())
-      );
-      const existingRear = new Map<string, number>();
-      (full.rear_ports || []).forEach((rp: any) =>
-        existingRear.set(String(rp.name).toLowerCase(), rp.id)
-      );
-      const existingFront = new Set(
-        (full.front_ports || []).map((p: any) => String(p.name).toLowerCase())
-      );
-
-      const d: any = sourceDevice;
-
-      const rearsAll: RearPortInput[] = (d.__nb_rear_ports || []) as RearPortInput[];
-      const rearsNew: RearPortInput[] = rearsAll.filter(
-        (r) => !existingRear.has(String(r.name).toLowerCase())
-      );
-      if (rearsNew.length) {
-        await createRearPorts(selectedId, rearsNew);
-        const refreshed = await fetchNetboxDeviceWithPorts(String(selectedId));
-        (refreshed.rear_ports || []).forEach((rp: any) =>
-          existingRear.set(String(rp.name).toLowerCase(), rp.id)
-        );
-      }
-
-      const frontsAll = (d.__nb_front_ports || []) as (FrontPortInput & {
-        rear_port_name?: string;
-      })[];
-      const frontsNew = frontsAll.filter(
-        (f) => !existingFront.has(String(f.name).toLowerCase())
-      );
-      if (frontsNew.length) {
-        const mapped = frontsNew.map((fp) => ({
-          ...fp,
-          rear_port_id: existingRear.get(String(fp.rear_port_name || "").toLowerCase()),
-        }));
-        await createFrontPorts(selectedId, mapped as any);
-      }
-
-      const ifacesAll: InterfaceInput[] = (d.__nb_interfaces || []) as InterfaceInput[];
-      const ifacesNew = ifacesAll.filter(
-        (i) => !existingIf.has(String(i.name).toLowerCase())
-      );
-      if (ifacesNew.length) await createInterfaces(selectedId, ifacesNew);
-
-      onClose();
-    } catch (e) {
-      console.error(e);
-      alert("Export failed. Check console for details.");
-    } finally {
-      setSubmitting(false);
-    }
-  };
-
-  if (!open) return null;
-  return (
-    <div
-      style={{
-        position: "fixed",
-        inset: 0,
-        background: "rgba(0,0,0,.55)",
-        display: "grid",
-        placeItems: "center",
-        zIndex: 60,
-      }}
-    >
-      <div
-        style={{
-          width: 640,
-          background: "#0b1220",
-          border: "1px solid #26324b",
-          borderRadius: 12,
-          padding: 16,
-        }}
-      >
-        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-          <h3 style={{ margin: 0 }}>Export Ports to NetBox</h3>
-          <button onClick={onClose} style={{ background: "transparent", color: "#ccc" }}>✕</button>
-        </div>
-
-        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12, marginBottom: 12 }}>
-          <div>
-            <label style={{ fontSize: 12, color: "#cbd5e1" }}>Site</label>
-            <select
-              value={site}
-              onChange={(e) => setSite(e.target.value)}
-              style={{
-                display: "block",
-                marginTop: 6,
-                width: "100%",
-                background: "#0f172a",
-                color: "white",
-                border: "1px solid #334155",
-                borderRadius: 8,
-                padding: "8px 10px",
-              }}
-            >
-              {sites.map((s) => (
-                <option key={s.id} value={s.slug || s.name}>
-                  {s.name} {s.slug ? `(${s.slug})` : ""}
-                </option>
-              ))}
-            </select>
-          </div>
-
-          <div>
-            <label style={{ fontSize: 12, color: "#cbd5e1" }}>Search device</label>
-            <input
-              value={q}
-              onChange={(e) => setQ(e.target.value)}
-              placeholder="Filter by name, model, role…"
-              style={{
-                display: "block",
-                marginTop: 6,
-                width: "100%",
-                background: "#0f172a",
-                color: "white",
-                border: "1px solid #334155",
-                borderRadius: 8,
-                padding: "8px 10px",
-              }}
-            />
-          </div>
-        </div>
-
-        <div style={{ borderTop: "1px solid #1f2a44", paddingTop: 10 }}>
-          {loading ? (
-            <div>Loading devices…</div>
-          ) : filtered.length === 0 ? (
-            <div>No devices match your filter.</div>
-          ) : (
-            <div className="space-y-1">
-              {filtered.map((d) => (
-                <label key={d.id} className="flex items-center gap-2 text-sm">
-                  <input
-                    type="radio"
-                    name="nb-target"
-                    checked={selectedId === d.id}
-                    onChange={() => setSelectedId(d.id)}
-                  />
-                  <span className="text-slate-200">{d.name}</span>
-                  <span className="text-slate-400">• {d.device_type?.model || ""}</span>
-                </label>
-              ))}
-            </div>
-          )}
-        </div>
-
-        <div style={{ display: "flex", justifyContent: "flex-end", gap: 8, marginTop: 14 }}>
-          <button
-            onClick={onClose}
-            className="px-3 py-2 rounded"
-            style={{ background: "#1f2937", border: "1px solid #334155" }}
-          >
-            Cancel
-          </button>
-          <button
-            onClick={runExport}
-            disabled={submitting}
-            className="px-3 py-2 rounded"
-            style={{ background: "#16a34a", border: "1px solid #046a28" }}
-          >
-            {submitting ? "Exporting…" : "Export New Ports"}
-          </button>
-        </div>
-      </div>
-    </div>
-  );
-}
-
-/* =========================================================
-   NB Port Modal
-========================================================= */
-type PortKind = "interface" | "rear" | "front";
-type NBChoices = {
-  interface_types: { value: string; label: string }[];
-  rear_port_types: { value: string; label: string }[];
-  front_port_types: { value: string; label: string }[];
-};
-
-function NBPortModal({
-  open,
-  onClose,
-  kind,
-  onCreate,
-  choices,
-  rearOptions,
-}: {
-  open: boolean;
-  onClose: () => void;
-  kind: PortKind;
-  onCreate: (payload: InterfaceInput | RearPortInput | (FrontPortInput & { rear_port_name?: string }) | any) => void;
-  choices: NBChoices;
-  rearOptions: { id: number; name: string; positions: number }[];
-}) {
-  const [name, setName] = useState("");
-  const [type, setType] = useState("");
-  const [positions, setPositions] = useState<number>(1);
-  const [rearPseudoId, setRearPseudoId] = useState<number>(rearOptions[0]?.id || 0);
-  const [rearPos, setRearPos] = useState<number>(1);
-  const [direction, setDirection] = useState<"in" | "out" | "io">("in");
-  const [desc, setDesc] = useState("");
-
-  useEffect(() => {
-    if (!open) return;
-    setName("");
-    setType("");
-    setPositions(1);
-    setRearPseudoId(rearOptions[0]?.id || 0);
-    setRearPos(1);
-    setDirection("in");
-    setDesc("");
-  }, [open, kind, rearOptions]);
-
-  const submit = () => {
-    const description = desc;
-    const __direction = direction === "io" ? "in" : direction;
-
-    if (kind === "interface") {
-      if (!name || !type) return alert("Name and type are required.");
-      onCreate({ name: name.trim(), type: type.trim(), description, __direction });
-    } else if (kind === "rear") {
-      if (!name || !type || !positions) return alert("Name, type, positions are required.");
-      onCreate({ name: name.trim(), type: type.trim(), positions, description, __direction });
-    } else {
-      if (!name || !type || !rearPseudoId || !rearPos)
-        return alert("Name, type, rear port and position are required.");
-      const rear = rearOptions.find((r) => r.id === rearPseudoId);
-      onCreate({
-        name: name.trim(),
-        type: type.trim(),
-        rear_port_id: rearPseudoId as any,
-        rear_port_name: rear?.name || "",
-        rear_port_position: rearPos,
-        description,
-        __direction,
-      } as any);
-    }
-    onClose();
-  };
-
-  if (!open) return null;
-  const typeChoices =
-    kind === "interface"
-      ? choices.interface_types
-      : kind === "rear"
-      ? choices.rear_port_types
-      : choices.front_port_types;
-
-  return (
-    <div
-      style={{
-        position: "fixed",
-        inset: 0,
-        background: "rgba(0,0,0,.55)",
-        display: "grid",
-        placeItems: "center",
-        zIndex: 60,
-      }}
-    >
-      <div
-        style={{
-          width: 560,
-          background: "#0b1220",
-          border: "1px solid #26324b",
-          borderRadius: 12,
-          padding: 16,
-        }}
-      >
-        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-          <h3 style={{ margin: 0 }}>
-            Add NetBox {kind === "interface" ? "Interface" : kind === "rear" ? "Rear Port" : "Front Port"}
-          </h3>
-          <button onClick={onClose} style={{ background: "transparent", color: "#ccc" }}>✕</button>
-        </div>
-
-        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12, marginTop: 12 }}>
-          <label>
-            <div className="text-xs text-slate-400">Name</div>
-            <input
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              className="w-full mt-1 bg-slate-800 border border-slate-700 rounded px-2 py-1"
-            />
-          </label>
-
-          <label>
-            <div className="text-xs text-slate-400">Type</div>
-            <select
-              value={type}
-              onChange={(e) => setType(e.target.value)}
-              className="w-full mt-1 bg-slate-800 border border-slate-700 rounded px-2 py-1"
-            >
-              <option value="">— select —</option>
-              {typeChoices.map((t) => (
-                <option key={t.value} value={t.value}>
-                  {t.label}
-                </option>
-              ))}
-            </select>
-          </label>
-
-          <label>
-            <div className="text-xs text-slate-400">Direction (visual)</div>
-            <select
-              value={direction}
-              onChange={(e) => setDirection(e.target.value as any)}
-              className="w-full mt-1 bg-slate-800 border border-slate-700 rounded px-2 py-1"
-            >
-              <option value="in">in (left)</option>
-              <option value="out">out (right)</option>
-              <option value="io">in/out</option>
-            </select>
-          </label>
-
-          <label style={{ gridColumn: "1 / -1" }}>
-            <div className="text-xs text-slate-400">Description (optional)</div>
-            <input
-              value={desc}
-              onChange={(e) => setDesc(e.target.value)}
-              className="w-full mt-1 bg-slate-800 border border-slate-700 rounded px-2 py-1"
-              placeholder="Optional"
-            />
-          </label>
-
-          {kind === "rear" && (
-            <label>
-              <div className="text-xs text-slate-400">Positions</div>
-              <input
-                type="number"
-                min={1}
-                value={positions}
-                onChange={(e) => setPositions(Math.max(1, Number(e.target.value || 1)))}
-                className="w-full mt-1 bg-slate-800 border border-slate-700 rounded px-2 py-1"
-              />
-            </label>
-          )}
-
-          {kind === "front" && (
-            <>
-              <label>
-                <div className="text-xs text-slate-400">Rear Port</div>
-                <select
-                  value={rearPseudoId}
-                  onChange={(e) => setRearPseudoId(Number(e.target.value))}
-                  className="w-full mt-1 bg-slate-800 border border-slate-700 rounded px-2 py-1"
-                >
-                  {rearOptions.map((rp) => (
-                    <option key={rp.id} value={rp.id}>
-                      {rp.name} (x{rp.positions})
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <label>
-                <div className="text-xs text-slate-400">Rear Port Position</div>
-                <input
-                  type="number"
-                  min={1}
-                  value={rearPos}
-                  onChange={(e) => setRearPos(Math.max(1, Number(e.target.value || 1)))}
-                  className="w-full mt-1 bg-slate-800 border border-slate-700 rounded px-2 py-1"
-                />
-              </label>
-            </>
-          )}
-        </div>
-
-        <div className="flex justify-end gap-2 mt-4">
-          <button
-            onClick={onClose}
-            className="px-3 py-2 rounded"
-            style={{ background: "#1f2937", border: "1px solid #334155" }}
-          >
-            Cancel
-          </button>
-          <button
-            onClick={submit}
-            className="px-3 py-2 rounded"
-            style={{ background: "#16a34a", border: "1px solid #046a28" }}
-          >
-            Add
-          </button>
-        </div>
-      </div>
-    </div>
-  );
+/** pick a nice t value so a new anchor doesn't stack on others of the same segment */
+function nextEvenT(existing: RouteAnchor[], segIndex: number) {
+  const arr = (existing || [])
+    .filter(a => a.segIndex === segIndex)
+    .map(a => a.t)
+    .sort((a, b) => a - b);
+  if (arr.length === 0) return 0.5;
+  let bestT = 0.5, bestGap = 0;
+  let prev = 0;
+  for (const tt of [...arr, 1]) {
+    const mid = (prev + tt) / 2;
+    const gap = tt - prev;
+    if (gap > bestGap) { bestGap = gap; bestT = mid; }
+    prev = tt;
+  }
+  // keep a little margin so dots don't overlap segment corners
+  return Math.max(0.02, Math.min(0.98, bestT));
 }
 
 /* =========================================================
@@ -1092,13 +167,89 @@ export default function App() {
   const [graph, setGraph] = useState<GraphState>({ devices: [], connections: [] });
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
 
+  // --- ROUTES ---
+  type RoutePoint = { x: number; y: number };
+  type RouteAnchor = {
+    id: string;
+    /** which segment (between points[i] and points[i+1]) this anchor belongs to */
+    segIndex: number;
+    /** parametric position along the segment: 0 at start, 1 at end */
+    t: number;
+    label?: string;
+    links?: {
+      deviceId: string;
+      portName: string;
+    }[];
+  };
+  type RouteCross = {
+    fromAnchorId: string;
+    toAnchorId: string;
+    fromLabel?: string;
+    toLabel?: string;
+  };
+  type RouteShape = {
+    id: string;
+    name?: string;
+    points: RoutePoint[];                // polyline points (V > H > V)
+    anchors?: RouteAnchor[];             // “Route points” (parametric)
+    cross?: RouteCross[];                // “Cross-Points”
+  };
+  const [routes, setRoutes] = useState<RouteShape[]>([]);
+
+  // Route drawing style (applies to saved + draft for now)
+  const [routeStyle, setRouteStyle] = useState<{ width: number; color: string }>({
+    width: 8,                 // current thick look
+    color: "#94a3b8",         // slate-400
+  });
+
+  function addDefaultRoute() {
+    // simple V -> H -> V “river”
+    const id = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+    // rough initial placement; we’ll improve later to center on current view
+    const centerX = 400;
+    const topY = 120;
+    const rightX = 900;
+    const botY = 600;
+    const pts: RoutePoint[] = [
+      { x: centerX, y: topY },  // vertical A
+      { x: rightX, y: topY },  // horizontal
+      { x: rightX, y: botY },  // vertical B
+    ];
+    setRoutes((r) => [...r, { id, points: pts }]);
+  }
+
   const [showRightPanel, setShowRightPanel] = useState(true);
   const [showGrid, setShowGrid] = useState(true);
   const [snapEnabled, setSnapEnabled] = useState(true);
   const [mode, setMode] = useState<Mode>("select");
+  // …other state…
+  const [projectName, setProjectName] = useState<string | null>(null);
+  const [rightTab, setRightTab] = useState<"properties" | "control" | "river">("properties");
 
   const [zoom, setZoom] = useState(1);
   const [pan, setPan] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
+
+  const [selectedRouteId, setSelectedRouteId] = useState<string | null>(null);
+  /** NEW: currently selected route anchor (for the right panel) */
+  const [crossUi, setCrossUi] = useState<
+    Record<string, { srcSeg: number; srcAnchor: string; dstSeg: number; dstAnchor: string }>
+  >({});
+  const [selectedAnchor, setSelectedAnchor] = useState<
+    { routeId: string; anchorId: string } | null
+  >(null);
+
+  // NetBox dropdown caches for the Control tab
+  const [nbSites, setNbSites] = useState<NetboxSite[]>([]);
+  const [nbRoles, setNbRoles] = useState<NetboxRole[]>([]);
+  const [nbManufacturers, setNbManufacturers] = useState<NetboxManufacturer[]>([]);
+  const [nbTypes, setNbTypes] = useState<NetboxDeviceType[]>([]);
+  const [nbLoaded, setNbLoaded] = useState(false);
+
+  // -- Control tab NetBox lists --
+  const [nbSitesList, setNbSitesList] = useState<NetboxSite[]>([]);
+  const [nbRolesList, setNbRolesList] = useState<NetboxRole[]>([]);
+  const [nbMfgsList, setNbMfgsList] = useState<NetboxManufacturer[]>([]);
+  const [nbTypesList, setNbTypesList] = useState<NetboxDeviceType[]>([]);
 
   const [clipboard, setClipboard] = useState<Device[]>([]);
   const undoStack = useRef<GraphState[]>([]);
@@ -1107,8 +258,18 @@ export default function App() {
   const [aiPrompt, setAiPrompt] = useState("");
   const [addOpen, setAddOpen] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
+  const [exportCanvasOpen, setExportCanvasOpen] = useState(false);
   const [exportDeviceOpen, setExportDeviceOpen] = useState(false);
   const [exportPortsOpen, setExportPortsOpen] = useState(false);
+
+  // bulk assign modal
+  const [bulkAssignOpen, setBulkAssignOpen] = useState(false);
+  // NetBox Registry modals
+  const [registrySiteOpen, setRegistrySiteOpen] = useState(false);
+  const [registryLocationOpen, setRegistryLocationOpen] = useState(false);
+  const [registryMfgOpen, setRegistryMfgOpen] = useState(false);
+  const [registryTypeOpen, setRegistryTypeOpen] = useState(false);
+  const [registryRoleOpen, setRegistryRoleOpen] = useState(false);
 
   // NB port modal
   const [portModalOpen, setPortModalOpen] = useState(false);
@@ -1138,6 +299,13 @@ export default function App() {
   const [idOverlayThreshold, setIdOverlayThreshold] = useState<number>(0.95);
   const [idOpacityFactor, setIdOpacityFactor] = useState<number>(2);
 
+  // --- Cable control state (Control tab) ---
+  const [selectedCableIds, setSelectedCableIds] = useState<Set<string>>(new Set());
+  const [cablePrefix, setCablePrefix] = useState<string>("DV, IP, SYS, MGMT, USB, PWR, CON, AUX, SER, AA, HDMI, DP, VGA, DVI, LC, SC, ST, FC, MPO, RJ45");
+  const [cableSeed, setCableSeed] = useState<string>("");
+
+
+
   // persist selection for any legacy helpers
   useEffect(() => {
     (window as any)._leonardoSelectedIds = new Set(selectedIds);
@@ -1148,7 +316,7 @@ export default function App() {
     try {
       const txt = localStorage.getItem(LS_KEY);
       if (txt) setGraph(withPortIds(JSON.parse(txt)));
-    } catch {}
+    } catch { }
   }, []);
 
   // load saved text tweaks on mount
@@ -1169,15 +337,59 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  useEffect(() => {
+    try {
+      const raw = localStorage.getItem("leonardo.routes.v1");
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) setRoutes(parsed);
+      }
+      const rawStyle = localStorage.getItem("leonardo.routeStyle.v1");
+      if (rawStyle) {
+        const st = JSON.parse(rawStyle);
+        if (st && typeof st.width === "number" && typeof st.color === "string") {
+          setRouteStyle(st);
+        }
+      }
+    } catch (e) {
+      console.warn("Failed to restore routes from localStorage:", e);
+    }
+    // no deps: run once
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem("leonardo.routes.v1", JSON.stringify(routes));
+    } catch { }
+  }, [routes]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem("leonardo.routeStyle.v1", JSON.stringify(routeStyle));
+    } catch { }
+  }, [routeStyle]);
+
   // autosave graph
   useEffect(() => {
     const id = window.setTimeout(() => {
       try {
         localStorage.setItem(LS_KEY, JSON.stringify(graph));
-      } catch {}
+      } catch { }
     }, 250);
     return () => clearTimeout(id);
   }, [graph]);
+
+  useEffect(() => {
+    function cleanup() {
+      const id = getSessionProjectId();
+      if (!id) return;
+      fetch(`/api/projects/${id}`, { method: "DELETE", keepalive: true }).catch(() => { });
+      setSessionProjectId(null);
+    }
+    window.addEventListener("beforeunload", cleanup);
+    return () => window.removeEventListener("beforeunload", cleanup);
+  }, []);
 
   const pushHistory = (state: GraphState) => {
     undoStack.current.push(state);
@@ -1190,6 +402,16 @@ export default function App() {
       return next;
     });
   const onCanvasChange = (next: GraphState) => updateGraph(next);
+
+  function renameConnectionLabel(connId: string, label: string) {
+    const trimmed = (label ?? "").trim();
+    setGraph((g) => ({
+      ...g,
+      connections: g.connections.map((c: any) =>
+        c.id === connId ? { ...c, label: trimmed } : c
+      ),
+    }));
+  }
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -1242,49 +464,472 @@ export default function App() {
       window.removeEventListener("keydown", onKey, { capture: true } as any);
   }, [graph, selectedIds, clipboard]);
 
+  useEffect(() => {
+    function onKeyDown(e: KeyboardEvent) {
+      const t = e.target as HTMLElement | null;
+      if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.isContentEditable)) return;
+
+      if (e.key === "v" || e.key === "V") setMode("cursor");
+      if (e.key === "d" || e.key === "D") setMode("selectDevices");
+      if (e.key === "c" || e.key === "C") setMode("selectCables");
+      if (e.key === "r" || e.key === "R") {
+        e.preventDefault();
+        setMode("routeDraw");
+      }
+      if (e.key === "e" || e.key === "E") setMode("routePick");
+    }
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, []);
+
   const handleSaveFile = () => saveProject(graph, "project.json");
 
-  const handleAddSubmit = (p: {
+  // Load Sites, Roles, Manufacturers once when the Control tab is shown
+  useEffect(() => {
+    if (!(rightTab === "control" && showRightPanel)) return;
+    if (nbLoaded) return;
+    (async () => {
+      try {
+        const [sites, roles, mfgs] = await Promise.all([
+          fetchNetboxSites(500),
+          fetchNetboxRoles(500),
+          fetchNetboxManufacturers(500),
+        ]);
+        setNbSites(sites || []);
+        setNbRoles(roles || []);
+        setNbManufacturers(mfgs || []);
+        setNbLoaded(true);
+      } catch {
+        setNbSites([]); setNbRoles([]); setNbManufacturers([]);
+      }
+    })();
+  }, [rightTab, showRightPanel, nbLoaded]);
+
+  // Load Device Types when Control tab is shown (unfiltered list)
+  useEffect(() => {
+    if (!(rightTab === "control" && showRightPanel)) return;
+    (async () => {
+      try {
+        const types = await fetchNetboxDeviceTypes({});
+        setNbTypes(types || []);
+      } catch {
+        setNbTypes([]);
+      }
+    })();
+  }, [rightTab, showRightPanel]);
+
+  useEffect(() => {
+    if (rightTab !== "control") return;
+    (async () => {
+      try {
+        const [sites, roles, mfgs, types] = await Promise.all([
+          fetchNetboxSites(500),
+          fetchNetboxRoles(500),
+          fetchNetboxManufacturers(500),
+          fetchNetboxDeviceTypes({}),
+        ]);
+        setNbSitesList(sites || []);
+        setNbRolesList(roles || []);
+        setNbMfgsList(mfgs || []);
+        setNbTypesList(types || []);
+      } catch {
+        setNbSitesList([]); setNbRolesList([]); setNbMfgsList([]); setNbTypesList([]);
+      }
+    })();
+  }, [rightTab, selectedIds]);
+
+  function patchSelectedDevice(patch: Record<string, any>) {
+    setGraph((g) => {
+      const id = Array.from(selectedIds)[0];
+      const i = g.devices.findIndex((d) => d.id === id);
+      if (i < 0) return g;
+      const copy: any = { ...g.devices[i], ...patch };
+      const devices = g.devices.slice();
+      devices[i] = copy;
+      return { ...g, devices };
+    });
+  }
+
+  // Reset cable selection whenever the selected device changes or we leave the Control tab
+  useEffect(() => {
+    if (rightTab !== "control") { setSelectedCableIds(new Set()); return; }
+    const first = Array.from(selectedIds)[0] || "";
+    // keep selection only for current device's cables
+    setSelectedCableIds((prev) => {
+      const next = new Set<string>();
+      const idsForThis = new Set(
+        graph.connections
+          .filter(c => c.from?.deviceId === first || c.to?.deviceId === first)
+          .map(c => c.id)
+      );
+      for (const id of prev) if (idsForThis.has(id)) next.add(id);
+      return next;
+    });
+  }, [rightTab, selectedIds, graph.connections]);
+
+  // Get all connections touching a device, decorated with "other end"
+  function getDeviceCables(devId: string) {
+    return graph.connections
+      .filter(c => c.from?.deviceId === devId || c.to?.deviceId === devId)
+      .map(c => {
+        const fromSel = c.from?.deviceId === devId;
+        const other = fromSel ? c.to?.deviceId : c.from?.deviceId;
+        const thisPort = fromSel ? (c.from?.portName || c.from?.portId) : (c.to?.portName || c.to?.portId);
+        const otherPort = fromSel ? (c.to?.portName || c.to?.portId) : (c.from?.portName || c.from?.portId);
+        return {
+          id: c.id,
+          label: c.label || "",
+          otherDeviceId: other || "",
+          thisPort: String(thisPort || ""),
+          otherPort: String(otherPort || ""),
+          type: c.connectionType || "",
+        };
+      });
+  }
+
+  // Produce next free labels with optional start+pad, skipping duplicates globally
+  function makeSequentialCableLabels(prefix: string, howMany: number, start?: number, pad?: number): string[] {
+    const p = (prefix || "").trim();
+    const existing = graph.connections.map(c => String(c.label || ""));
+    const usedUpper = new Set(existing.filter(Boolean).map(x => x.toUpperCase()));
+    const nPad = Math.max(1, pad ?? 4);
+
+    // numbers already taken for this prefix (case-insensitive)
+    const rx = new RegExp(`^${escapeRegex(p)}(\\d+)$`, "i");
+    const takenNums = new Set<number>();
+    for (const lbl of existing) {
+      const m = lbl.match(rx);
+      if (m) {
+        const n = parseInt(m[1], 10);
+        if (Number.isFinite(n)) takenNums.add(n);
+      }
+    }
+
+    const out: string[] = [];
+    let n = Math.max(1, start ?? 1);
+
+    // Generate, skipping already-used numbers for this prefix
+    while (out.length < howMany) {
+      while (takenNums.has(n)) n++;
+      const candidate = `${p}${String(n).padStart(nPad, "0")}`;
+      // double-check against the raw used labels too
+      if (!usedUpper.has(candidate.toUpperCase())) {
+        out.push(candidate);
+        takenNums.add(n);
+      }
+      n++;
+    }
+    return out;
+  }
+
+  // Bulk-apply labels to selected cables with the current prefix
+  function applyCableLabels(prefix: string) {
+    const ids = Array.from(selectedCableIds);
+    if (!ids.length) return;
+
+    // deterministic order for stable numbering
+    ids.sort((a, b) => a.localeCompare(b));
+
+    const parsed = parseCableSeed(cableSeed, prefix);
+    const pfx = parsed ? parsed.prefix : prefix;
+    const start = parsed?.start;
+    const pad = parsed?.pad;
+
+    const labels = makeSequentialCableLabels(pfx, ids.length, start, pad);
+
+    setGraph((g) => {
+      const map = new Map<string, string>();
+      ids.forEach((id, i) => map.set(id, labels[i]));
+      return {
+        ...g,
+        connections: g.connections.map(c => map.has(c.id) ? { ...c, label: map.get(c.id)! } : c),
+      };
+    });
+  }
+
+  function escapeRegex(s: string) {
+    return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  }
+
+  // Parse a seed like "DV0105" or "0105" -> { prefix, start, pad }
+  // start is *next* number (0106 in those examples)
+  function parseCableSeed(seed: string, fallbackPrefix: string) {
+    const s = (seed || "").trim();
+    if (!s) return null;
+
+    const m = s.match(/^(.*?)(\d+)$/); // any prefix + trailing digits
+    if (m) {
+      const pref = m[1] ?? "";
+      const numStr = m[2];
+      const pad = numStr.length;
+      const start = parseInt(numStr, 10) + 1;
+      const prefix = pref !== "" ? pref : (fallbackPrefix || "");
+      return { prefix, start, pad };
+    }
+
+    if (/^\d+$/.test(s)) {
+      const pad = s.length;
+      const start = parseInt(s, 10) + 1;
+      return { prefix: fallbackPrefix || "", start, pad };
+    }
+
+    // unrecognized seed -> ignore
+    return null;
+  }
+
+  // Accepts both the old modal payload and the new AddEquipmentModal payload
+  function handleAddSubmit(p: {
+    // old fields (backwards-compat)
     type: string;
     quantity: number;
     customNameBase?: string;
-    manufacturer?: string;
-    model?: string;
     w?: number;
     h?: number;
     color?: string;
+    manufacturer?: string;
+    model?: string;
     inPorts?: { type: string; quantity: number };
     outPorts?: { type: string; quantity: number };
-  }) => {
-    const defaults: Partial<Port>[] = [];
-    const addPorts = (direction: "IN" | "OUT", t?: string, qty?: number) => {
-      const n = Math.max(0, qty || 0);
-      for (let i = 1; i <= n; i++) {
-        defaults.push({
-          name: `${(t || "PORT").toUpperCase()}_${direction}_${i}`,
-          type: (t || "GEN").toUpperCase(),
-          direction,
-        });
-      }
-    };
-    addPorts("IN", p.inPorts?.type, p.inPorts?.quantity);
-    addPorts("OUT", p.outPorts?.type, p.outPorts?.quantity);
 
-    updateGraph(
-      addDevice(graph, {
-        type: p.type,
-        count: p.quantity || 1,
-        customNameBase: p.customNameBase,
-        w: p.w || 160,
-        h: p.h || 80,
-        color: p.color || "#334155",
-        manufacturer: p.manufacturer,
-        model: p.model,
-        defaultPorts: defaults,
-      })
-    );
+    // new fields
+    site?: string;                // optional tag we keep on the device
+    deviceIdOverride?: string;    // first device only
+    // single-group (back-compat)
+    interfaces?: { type: string; quantity: number; direction?: "IN" | "OUT" | "BIDI" | "BOTH" };
+    rearPorts?: { type: string; quantity: number; direction?: "IN" | "OUT" };
+    // optional custom bases for the single-group UI
+    ifaceNameBase?: string;
+    rearNameBase?: string;
+    // multi-group plan (each entry is either interface or rear)
+    portPlans?: Array<{
+      kind: "interface" | "rear";
+      baseName: string;
+      type: string;
+      quantity: number;
+      direction?: "BIDI" | "IN" | "OUT"; // only for kind==="interface"
+    }>;
+  }) {
     setAddOpen(false);
-  };
+
+    setGraph((g) => {
+      let next = g;
+
+      const qty = Math.max(1, Number(p.quantity || 1));
+      const baseType = p.type?.trim() || "Device";
+      const color = p.color || "#334155";
+      const W = p.w ?? 160;
+      const H = p.h ?? 80;
+
+      // Build a normalized plan list from either the new multi-group
+      // or the legacy single-group fields.
+      type Plan = { kind: "interface" | "rear"; baseName: string; type: string; qty: number; dir?: "BIDI" | "IN" | "OUT" };
+      const plans: Plan[] = [];
+
+      if (Array.isArray(p.portPlans) && p.portPlans.length) {
+        for (const row of p.portPlans) {
+          if (!row?.type || !row?.baseName || !row?.quantity) continue;
+          plans.push({
+            kind: row.kind,
+            baseName: row.baseName.trim(),
+            type: row.type.trim(),
+            qty: Math.max(0, Number(row.quantity || 0)),
+            dir: row.kind === "interface" ? (row.direction || "BIDI") : undefined,
+          });
+        }
+      } else {
+        // Legacy single-group UI
+        if (p.interfaces?.quantity) {
+          plans.push({
+            kind: "interface",
+            baseName: (p.ifaceNameBase || "ETH").trim(),
+            type: String(p.interfaces.type || "IFACE").trim(),
+            qty: Math.max(0, Number(p.interfaces.quantity || 0)),
+            dir: (p.interfaces.direction || "BIDI").toUpperCase() as "BIDI" | "IN" | "OUT",
+          });
+        }
+        if (p.rearPorts?.quantity) {
+          plans.push({
+            kind: "rear",
+            baseName: (p.rearNameBase || "BNC").trim(),
+            type: String(p.rearPorts.type || "REAR").trim(),
+            qty: Math.max(0, Number(p.rearPorts.quantity || 0)),
+            // rear is single-ended: we keep Leo direction in description too
+            dir: (p.rearPorts.direction || "IN") as "IN" | "OUT",
+          });
+        }
+        // Old-old back-compat for inPorts/outPorts
+        if (p.inPorts?.quantity) {
+          plans.push({ kind: "rear", baseName: "IN", type: String(p.inPorts.type || "GEN"), qty: p.inPorts.quantity, dir: "IN" });
+        }
+        if (p.outPorts?.quantity) {
+          plans.push({ kind: "rear", baseName: "OUT", type: String(p.outPorts.type || "GEN"), qty: p.outPorts.quantity, dir: "OUT" });
+        }
+      }
+
+      // Build visual + NetBox payloads from plans.
+      const visualPorts: { name: string; type: string; direction: "IN" | "OUT" }[] = [];
+      const nbInterfaces: any[] = [];
+      const nbRearPorts: any[] = [];
+
+      const NAME = (base: string, i: number) => `${base} ${i}`;
+
+      for (const row of plans) {
+        if (row.qty <= 0) continue;
+
+        const toNbSlug = (raw: string) => {
+          const s = String(raw || "gen").trim();
+
+          // If it contains parentheses, try the content first if it looks like a slug,
+          // otherwise use the left-hand side before "(".
+          const paren = s.match(/\(([^)]+)\)/)?.[1]?.trim();
+          if (paren && /^[A-Za-z0-9-]+$/.test(paren)) return paren.toLowerCase();
+
+          const left = s.includes("(") ? s.slice(0, s.indexOf("(")).trim() : s;
+          return left.toLowerCase().replace(/\s+/g, "-");
+        };
+
+        // nbType = slug for NetBox; visType = nice label on canvas
+        const nbType = toNbSlug(row.type);
+        const visType = (nbType || "gen").toUpperCase();
+
+        const base = row.baseName || visType;
+
+        if (row.kind === "interface") {
+          const d = (row.dir || "BIDI").toUpperCase();
+          for (let i = 1; i <= row.qty; i++) {
+            const label = NAME(base, i);
+            if (d === "BIDI") {
+              // Canvas
+              visualPorts.push({ name: label, type: visType, direction: "IN" });
+              visualPorts.push({ name: label, type: visType, direction: "OUT" });
+              // NetBox (slug stays lowercase)
+              nbInterfaces.push({ name: label, type: nbType, description: "dir=in" });
+              nbInterfaces.push({ name: label, type: nbType, description: "dir=out" });
+            } else if (d === "IN") {
+              visualPorts.push({ name: label, type: visType, direction: "IN" });
+              nbInterfaces.push({ name: label, type: nbType, description: "dir=in" });
+            } else {
+              visualPorts.push({ name: label, type: visType, direction: "OUT" });
+              nbInterfaces.push({ name: label, type: nbType, description: "dir=out" });
+            }
+          }
+        } else {
+          // Rear ports (single-ended)
+          const dir = (row.dir || "IN").toUpperCase() as "IN" | "OUT";
+          for (let i = 1; i <= row.qty; i++) {
+            const label = NAME(base, i);
+            // Canvas
+            visualPorts.push({ name: label, type: visType, direction: dir });
+            // NetBox uses slug
+            nbRearPorts.push({
+              name: label,
+              type: nbType,
+              positions: 1,
+              description: dir === "OUT" ? "dir=out" : "dir=in",
+            });
+          }
+        }
+      }
+
+      // Helper to avoid duplicate ids
+      function uniqueIdFor(newId: string) {
+        let cand = newId.trim();
+        let n = 2;
+        while (next.devices.some((d) => d.id === cand)) cand = `${newId}-${n++}`;
+        return cand;
+      }
+
+      // Add devices one-by-one so we can rename the first one if requested
+      for (let i = 0; i < qty; i++) {
+        const payload: any = {
+          type: baseType,
+          count: 1, // add one at a time
+          customNameBase: p.customNameBase,
+          w: W,
+          h: H,
+          color,
+          manufacturer: p.manufacturer,
+          model: p.model,
+          defaultPorts: visualPorts,   // what Leonardo renders
+          site: p.site || undefined,
+        };
+
+        const before = next.devices.length;
+        next = addDevice(next, payload);
+
+        // rename the newly added device if requested
+        if (i === 0 && p.deviceIdOverride?.trim()) {
+          const newId = uniqueIdFor(p.deviceIdOverride);
+          const lastIdx = next.devices.length - 1;
+          const oldId = next.devices[lastIdx].id;
+
+          next = {
+            ...next,
+            devices: next.devices.map((d, idx) => (idx === lastIdx ? { ...d, id: newId } : d)),
+            connections: next.connections.map((c) => ({
+              ...c,
+              from: { ...c.from, deviceId: c.from.deviceId === oldId ? newId : c.from.deviceId },
+              to: { ...c.to, deviceId: c.to.deviceId === oldId ? newId : c.to.deviceId },
+            })),
+          };
+        }
+
+        // Attach NetBox payloads to the just-added device so Export works
+        const lastIdx = next.devices.length - 1;
+        const dev = next.devices[lastIdx] as any;
+        next = {
+          ...next,
+          devices: next.devices.map((d, idx) =>
+            idx === lastIdx
+              ? {
+                ...dev,
+                // NEW: keep the site tag from the Add modal so Export can default it
+                site: p.site || dev.site,
+                __nb_interfaces: nbInterfaces,
+                __nb_rear_ports: nbRearPorts,
+                __nb_front_ports: dev.__nb_front_ports || [],
+              }
+              : d
+          ),
+        };
+
+        // safety: ensure exactly one device was appended
+        if (next.devices.length !== before + 1) {
+          console.warn("addDevice did not append as expected");
+        }
+      }
+
+      return next;
+    });
+  }
+
+  function renameDeviceIdSafe(oldId: string, newIdRaw: string) {
+    const newId = (newIdRaw || "").trim();
+    if (!newId || newId === oldId) return;
+
+    // reject duplicates
+    if (graph.devices.some((d) => d.id === newId)) {
+      alert(`Device id "${newId}" already exists.`);
+      return;
+    }
+
+    setGraph((g) => ({
+      ...g,
+      devices: g.devices.map((d) => (d.id === oldId ? { ...d, id: newId } : d)),
+      connections: g.connections.map((c) => ({
+        ...c,
+        from: { ...c.from, deviceId: c.from.deviceId === oldId ? newId : c.from.deviceId },
+        to: { ...c.to, deviceId: c.to.deviceId === oldId ? newId : c.to.deviceId },
+      })),
+    }));
+
+    // keep selection consistent
+    setSelectedIds((prev) => {
+      const s = new Set(prev);
+      if (s.delete(oldId)) s.add(newId);
+      return s;
+    });
+  }
 
   const getSelectedDevice = (): [Device | undefined, number] => {
     const id = Array.from(selectedIds)[0];
@@ -1329,12 +974,12 @@ export default function App() {
       const vDesc = (payload as any).description || "";
       const vDir: "IN" | "OUT" =
         payload &&
-        typeof payload.__direction === "string" &&
-        payload.__direction.toLowerCase().startsWith("out")
+          typeof payload.__direction === "string" &&
+          payload.__direction.toLowerCase().startsWith("out")
           ? "OUT"
           : payload && typeof payload.__direction === "string"
-          ? "IN"
-          : portDirectionFromText(vName, vDesc);
+            ? "IN"
+            : portDirectionFromText(vName, vDesc);
 
       copy.ports = [
         ...(copy.ports || []),
@@ -1357,6 +1002,183 @@ export default function App() {
       .find((p: any) => p?.name === last?.name);
     if (vis?.direction === "IN" || vis?.direction === "OUT") return vis.direction;
     return portDirectionFromText(last?.name, last?.description);
+  }
+
+  function BulkAssignSiteLocationModal({
+    open,
+    onClose,
+    onApply,
+  }: {
+    open: boolean;
+    onClose: () => void;
+    onApply: (payload: {
+      mode: "site-select" | "site-custom";
+      siteSlug?: string;
+      customSiteName?: string;
+      locationMode?: "location-none" | "location-select" | "location-custom";
+      locationSlug?: string;
+      customLocationName?: string;
+    }) => void;
+  }) {
+    const [sites, setSites] = useState<NetboxSite[]>([]);
+    const [siteMode, setSiteMode] = useState<"select" | "custom">("select");
+    const [siteSlug, setSiteSlug] = useState<string>("");
+    const [customSiteName, setCustomSiteName] = useState("");
+    const [locMode, setLocMode] = useState<"none" | "select" | "custom">("none");
+    const [locs, setLocs] = useState<any[]>([]);
+    const [locationSlug, setLocationSlug] = useState<string>("");
+    const [customLocationName, setCustomLocationName] = useState("");
+
+    useEffect(() => {
+      if (!open) return;
+      (async () => {
+        try {
+          const s = await fetchNetboxSites(500);
+          setSites(s || []);
+          if (s?.length) setSiteSlug(s[0].slug || s[0].name);
+        } catch {
+          setSites([]);
+        }
+      })();
+    }, [open]);
+
+    // Load locations when site changes AND locMode is "select"
+    useEffect(() => {
+      if (!open) return;
+      if (siteMode !== "select") { setLocs([]); return; }
+      if (!siteSlug) { setLocs([]); return; }
+      (async () => {
+        try {
+          const rows = await fetchNetboxLocations(siteSlug, 500);
+          setLocs(rows || []);
+          if (rows?.length) setLocationSlug(rows[0].slug || rows[0].name);
+        } catch { setLocs([]); }
+      })();
+    }, [open, siteMode, siteSlug]);
+
+    if (!open) return null;
+    return (
+      <div
+        style={{ position: "fixed", inset: 0, zIndex: 70, background: "rgba(0,0,0,.55)", display: "grid", placeItems: "center" }}
+      >
+        <div style={{ width: 560, background: "#0b1220", border: "1px solid #26324b", borderRadius: 12, padding: 16 }}>
+          <div className="flex items-center justify-between mb-2">
+            <h3 className="m-0">Bulk Assign — Site / Location</h3>
+            <button onClick={onClose} className="text-slate-300 hover:text-white">✕</button>
+          </div>
+
+          {/* Site */}
+          <div className="rounded border border-slate-700 p-2">
+            <div className="text-xs font-semibold text-slate-300 mb-2">Site</div>
+
+            <div className="grid grid-cols-2 gap-2">
+              <label className="block">
+                <div className="text-xs text-slate-400">Mode</div>
+                <select
+                  value={siteMode}
+                  onChange={(e) => { const m = e.target.value as any; setSiteMode(m); setLocMode("none"); }}
+                  className="w-full mt-1 bg-slate-800 border border-slate-700 rounded px-2 py-1"
+                >
+                  <option value="select">Select existing</option>
+                  <option value="custom">Custom …</option>
+                </select>
+              </label>
+
+              {siteMode === "select" ? (
+                <label className="block">
+                  <div className="text-xs text-slate-400">Site</div>
+                  <select
+                    value={siteSlug}
+                    onChange={(e) => setSiteSlug(e.target.value)}
+                    className="w-full mt-1 bg-slate-800 border border-slate-700 rounded px-2 py-1"
+                  >
+                    {sites.map((s) => (
+                      <option key={s.id} value={s.slug || s.name}>{s.name} {s.slug ? `(${s.slug})` : ""}</option>
+                    ))}
+                  </select>
+                </label>
+              ) : (
+                <label className="block">
+                  <div className="text-xs text-slate-400">Custom Site name</div>
+                  <input
+                    value={customSiteName}
+                    onChange={(e) => setCustomSiteName(e.target.value)}
+                    placeholder="e.g. Studio A"
+                    className="w-full mt-1 bg-slate-800 border border-slate-700 rounded px-2 py-1"
+                  />
+                </label>
+              )}
+            </div>
+
+            {/* Location */}
+            <div className="grid grid-cols-3 gap-2 mt-3">
+              <label className="block">
+                <div className="text-xs text-slate-400">Location</div>
+                <select
+                  value={locMode}
+                  onChange={(e) => setLocMode(e.target.value as any)}
+                  className="w-full mt-1 bg-slate-800 border border-slate-700 rounded px-2 py-1"
+                  disabled={siteMode === "custom" && !customSiteName}
+                >
+                  <option value="none">— none —</option>
+                  <option value="select" disabled={siteMode !== "select"}>Select existing</option>
+                  <option value="custom">Custom …</option>
+                </select>
+              </label>
+
+              {locMode === "select" && siteMode === "select" && (
+                <label className="block col-span-2">
+                  <div className="text-xs text-slate-400">Existing Location</div>
+                  <select
+                    value={locationSlug}
+                    onChange={(e) => setLocationSlug(e.target.value)}
+                    className="w-full mt-1 bg-slate-800 border border-slate-700 rounded px-2 py-1"
+                  >
+                    {locs.map((l: any) => (
+                      <option key={l.id} value={l.slug || l.name}>{l.name} {l.slug ? `(${l.slug})` : ""}</option>
+                    ))}
+                  </select>
+                </label>
+              )}
+
+              {locMode === "custom" && (
+                <label className="block col-span-2">
+                  <div className="text-xs text-slate-400">Custom Location name</div>
+                  <input
+                    value={customLocationName}
+                    onChange={(e) => setCustomLocationName(e.target.value)}
+                    placeholder="e.g. AUDIO RACK"
+                    className="w-full mt-1 bg-slate-800 border border-slate-700 rounded px-2 py-1"
+                  />
+                </label>
+              )}
+            </div>
+          </div>
+
+          <div className="flex justify-end gap-2 mt-3">
+            <button onClick={onClose} className="px-3 py-2 rounded bg-slate-700 hover:bg-slate-600">Cancel</button>
+            <button
+              onClick={() => {
+                onApply({
+                  mode: siteMode === "custom" ? "site-custom" : "site-select",
+                  siteSlug: siteMode === "select" ? siteSlug : undefined,
+                  customSiteName: siteMode === "custom" ? customSiteName.trim() : undefined,
+                  locationMode:
+                    locMode === "none" ? "location-none" :
+                      locMode === "select" ? "location-select" : "location-custom",
+                  locationSlug: locMode === "select" ? locationSlug : undefined,
+                  customLocationName: locMode === "custom" ? customLocationName.trim() : undefined,
+                });
+                onClose();
+              }}
+              className="px-3 py-2 rounded bg-green-600 hover:bg-green-700"
+            >
+              Apply to selected
+            </button>
+          </div>
+        </div>
+      </div>
+    );
   }
 
   const cloneLastNBPort = (kind: "interface" | "rear" | "front") => {
@@ -1504,7 +1326,7 @@ export default function App() {
       className="min-h-screen flex flex-col text-white zoom-scope"
       style={
         {
-          "--z": zoom,
+          "--z": Number.isFinite(zoom) ? zoom : 1,
           "--portBasePx": `${portBasePx}px`,
           "--portMinScale": portMinScale,
           "--portSensitivity": portSensitivity,
@@ -1514,6 +1336,7 @@ export default function App() {
         } as React.CSSProperties
       }
     >
+
       {/* DOM-only label scaling — canvas text is handled via props on <Canvas /> */}
       <style>{`
         ${portSelector} {
@@ -1526,54 +1349,134 @@ export default function App() {
       `}</style>
 
       {/* Top */}
-      <header className="h-14 shrink-0 border-b border-slate-700/60 px-4 flex items-center justify-between">
-        <div className="flex items-center gap-2">
-          <div className="w-8 h-8 rounded-lg bg-gradient-to-br from-blue-500 to-purple-600 grid place-items-center font-bold">
-            L
+      <div className="flex items-center gap-3">
+        {projectName ? (
+          <div className="text-xs text-slate-300">
+            {projectName}
           </div>
-          <div className="font-semibold tracking-wide">Leonardo</div>
-          <div className="ml-3 px-2 py-0.5 text-xs rounded bg-slate-800/70 border border-slate-700">
-            Broadcast Schematic Editor
-          </div>
-        </div>
-        <div className="text-xs text-slate-300">v0.9 • autosave</div>
-      </header>
+        ) : null}
+        <ProjectToolbar
+          onProjectCleared={() => {
+            rightTab
+            // clear canvas state for a brand new project
+            setGraph({ devices: [], connections: [] });
+            setSelectedIds(new Set());
+            setProjectName("Untitled Project");
+          }}
+          onProjectLoaded={(proj) => {
+            const state = proj.state as any;
+            setGraph(withPortIds(state));
+            setSelectedIds(new Set());
+            setProjectName(proj.name || "Imported Project");
+
+            // Hydrate River
+            setRoutes(Array.isArray(state?.routes) ? state.routes : []);
+            if (state?.routeStyle && typeof state.routeStyle.width === "number" && typeof state.routeStyle.color === "string") {
+              setRouteStyle(state.routeStyle);
+            }
+          }}
+          getCurrentState={() => {
+            return {
+              devices: graph.devices,
+              connections: graph.connections,
+              routes,
+              routeStyle,
+              policy: "mixed-allowed", // or whatever you store
+            };
+          }}
+          setProjectName={(name) => setProjectName(name)}
+        />
+      </div>
 
       {/* Body */}
       <div className="flex-1 min-h-0 grid grid-cols-[18rem,1fr,22rem]">
         {/* Left tools */}
-        <aside className="border-r border-slate-700/60 p-4 overflow-y-auto">
+        <aside className="relative pl-12 border-r border-slate-700/60 p-4 overflow-y-auto">
           <h3 className="text-sm font-semibold text-slate-200 mb-3">Equipment</h3>
+
+          {/* Thin vertical rail inside the left sidebar */}
+          <div className="absolute left-0 top-0 bottom-0 w-12 border-r border-slate-700/60 bg-slate-950/60 p-2 flex flex-col items-center gap-2">
+            <button
+              className={`w-8 h-8 grid place-items-center rounded-md border ${mode === "cursor" ? "bg-slate-800 border-sky-500" : "bg-slate-900 border-slate-700"} text-slate-200`}
+              onClick={() => setMode("cursor")}
+              title="Just mouse (V)"
+            >
+              <LuMousePointer />
+            </button>
+            <button
+              className={`w-8 h-8 grid place-items-center rounded-md border ${mode === "selectDevices" ? "bg-slate-800 border-sky-500" : "bg-slate-900 border-slate-700"} text-slate-200`}
+              onClick={() => setMode("selectDevices")}
+              title="Device selector (D)"
+            >
+              <LuBoxSelect />
+            </button>
+            <button
+              className={`w-8 h-8 grid place-items-center rounded-md border ${mode === "selectCables" ? "bg-slate-800 border-sky-500" : "bg-slate-900 border-slate-700"} text-slate-200`}
+              onClick={() => setMode("selectCables")}
+              title="Cable selector (C)"
+            >
+              <LuCable />
+            </button>
+
+            <button
+              className={`w-8 h-8 grid place-items-center rounded-md border ${mode === "routeDraw" ? "bg-slate-800 border-sky-500" : "bg-slate-900 border-slate-700"} text-slate-200`}
+              onClick={() => setMode("routeDraw")}
+              title="Route draw (R)"
+            >
+              <LuGitBranch />
+            </button>
+
+            {/* Pick connection tool (E) */}
+            <button
+              type="button"
+              className={`w-8 h-8 grid place-items-center rounded-md border ${mode === "routePick" ? "bg-slate-800 border-sky-500" : "bg-slate-900 border-slate-700"} text-slate-200`}
+              onClick={() => setMode("routePick")}
+              title="Pick connection tool (E)"
+            >
+              <LuPlug />  {/* lucide-react */}
+            </button>
+          </div>
+
+          {/* Add Equipment */}
           <button
+            type="button"
             className="w-full mb-3 bg-blue-600 hover:bg-blue-700 px-4 py-2 rounded-lg font-medium"
             onClick={() => setAddOpen(true)}
+            title="Add a new device to the canvas"
           >
             + Add Equipment
           </button>
 
+          {/* Copy / Paste / Delete */}
           <div className="grid grid-cols-3 gap-2">
             <button
-              className="bg-slate-700 hover:bg-slate-600 px-3 py-2 rounded-lg text-sm"
+              type="button"
+              className="bg-slate-700 hover:bg-slate-600 disabled:opacity-50 disabled:cursor-not-allowed px-3 py-2 rounded-lg text-sm"
               onClick={() => setClipboard(copySelectedDevices(graph, selectedIds))}
               disabled={!selectedIds.size}
+              title="Copy selected devices"
             >
               Copy
             </button>
             <button
-              className="bg-slate-700 hover:bg-slate-600 px-3 py-2 rounded-lg text-sm"
+              type="button"
+              className="bg-slate-700 hover:bg-slate-600 disabled:opacity-50 disabled:cursor-not-allowed px-3 py-2 rounded-lg text-sm"
               onClick={() => clipboard.length && updateGraph(pasteDevices(graph, clipboard))}
               disabled={!clipboard.length}
+              title="Paste previously copied devices"
             >
               Paste
             </button>
             <button
-              className="bg-red-600 hover:bg-red-700 px-3 py-2 rounded-lg text-sm"
+              type="button"
+              className="bg-red-600 hover:bg-red-700 disabled:opacity-50 disabled:cursor-not-allowed px-3 py-2 rounded-lg text-sm"
               onClick={() => {
                 if (!selectedIds.size) return;
                 updateGraph(deleteSelectedDevices(graph, selectedIds));
                 setSelectedIds(new Set());
               }}
               disabled={!selectedIds.size}
+              title="Delete selected devices"
             >
               Delete
             </button>
@@ -1582,33 +1485,46 @@ export default function App() {
           {/* NetBox actions */}
           <div className="space-y-2 mt-4">
             <button
+              type="button"
               onClick={() => setImportOpen(true)}
-              className="w-full px-4 py-2 rounded-lg font-medium"
-              style={{ background: "#16a34a" }}
+              className="w-full px-4 py-2 rounded-lg font-medium bg-green-600 hover:bg-green-700"
+              title="Import devices from NetBox"
             >
               NetBox Import
             </button>
 
             <button
+              type="button"
               onClick={() => {
                 const first = Array.from(selectedIds)[0];
                 if (!first) return alert("Select one device on the canvas to export.");
                 setExportDeviceOpen(true);
               }}
               className="w-full px-4 py-2 rounded-lg font-medium bg-slate-700 hover:bg-slate-600"
+              title="Export the selected canvas device to NetBox"
             >
               Export Device
             </button>
 
             <button
+              type="button"
+              onClick={() => setExportCanvasOpen(true)}
+              className="w-full px-4 py-2 rounded-lg font-medium bg-purple-600 hover:bg-purple-700"
+              title="Export entire canvas (site/device/ports)"
+            >
+              Export Canvas
+            </button>
+
+            <button
+              type="button"
               onClick={() => {
                 const first = Array.from(selectedIds)[0];
-                if (!first)
-                  return alert("Select one device on the canvas to export its ports.");
+                if (!first) return alert("Select one device on the canvas to export its ports.");
                 setExportPortsOpen(true);
               }}
-              className="w-full px-4 py-2 rounded-lg font-medium bg-blue-600 hover:bg-blue-700"
+              className="w-full px-4 py-2 rounded-lg font-medium bg-blue-600 hover:bg-blue-700 disabled:opacity-50 disabled:cursor-not-allowed"
               disabled={!selectedIds.size}
+              title="Export ports of the selected canvas device to NetBox"
             >
               Export Ports
             </button>
@@ -1616,46 +1532,122 @@ export default function App() {
             {/* Add NB ports */}
             <div className="grid grid-cols-2 gap-2">
               <button
-                className="px-3 py-2 rounded bg-slate-700 hover:bg-slate-600 text-sm"
+                type="button"
+                className="px-3 py-2 rounded bg-slate-700 hover:bg-slate-600 text-sm disabled:opacity-50 disabled:cursor-not-allowed"
                 onClick={() => openAddNBPort("interface")}
                 disabled={!selectedIds.size}
+                title="Add a NetBox Interface to the selected device"
               >
                 + NB Interface
               </button>
               <button
-                className="px-3 py-2 rounded bg-slate-700 hover:bg-slate-600 text-sm"
+                type="button"
+                className="px-3 py-2 rounded bg-slate-700 hover:bg-slate-600 text-sm disabled:opacity-50 disabled:cursor-not-allowed"
                 onClick={() => cloneLastNBPort("interface")}
                 disabled={!selectedIds.size}
+                title="Clone last added NetBox Interface"
               >
                 Clone Interface
               </button>
+
               <button
-                className="px-3 py-2 rounded bg-slate-700 hover:bg-slate-600 text-sm"
+                type="button"
+                className="px-3 py-2 rounded bg-slate-700 hover:bg-slate-600 text-sm disabled:opacity-50 disabled:cursor-not-allowed"
                 onClick={() => openAddNBPort("rear")}
                 disabled={!selectedIds.size}
+                title="Add a NetBox Rear Port to the selected device"
               >
                 + NB Rear
               </button>
               <button
-                className="px-3 py-2 rounded bg-slate-700 hover:bg-slate-600 text-sm"
+                type="button"
+                className="px-3 py-2 rounded bg-slate-700 hover:bg-slate-600 text-sm disabled:opacity-50 disabled:cursor-not-allowed"
                 onClick={() => cloneLastNBPort("rear")}
                 disabled={!selectedIds.size}
+                title="Clone last added NetBox Rear Port"
               >
                 Clone Rear
               </button>
+
               <button
-                className="px-3 py-2 rounded bg-slate-700 hover:bg-slate-600 text-sm"
+                type="button"
+                className="px-3 py-2 rounded bg-slate-700 hover:bg-slate-600 text-sm disabled:opacity-50 disabled:cursor-not-allowed"
                 onClick={() => openAddNBPort("front")}
                 disabled={!selectedIds.size}
+                title="Add a NetBox Front Port to the selected device"
               >
                 + NB Front
               </button>
               <button
-                className="px-3 py-2 rounded bg-slate-700 hover:bg-slate-600 text-sm"
+                type="button"
+                className="px-3 py-2 rounded bg-slate-700 hover:bg-slate-600 text-sm disabled:opacity-50 disabled:cursor-not-allowed"
                 onClick={() => cloneLastNBPort("front")}
                 disabled={!selectedIds.size}
+                title="Clone last added NetBox Front Port"
               >
                 Clone Front
+              </button>
+            </div>
+          </div>
+
+          {/* Bulk actions */}
+          <div className="mt-4 rounded-xl border border-slate-700/60 p-2">
+            <div className="text-xs font-semibold text-slate-300 mb-2">Bulk Actions</div>
+            <button
+              type="button"
+              onClick={() => setBulkAssignOpen(true)}
+              disabled={!selectedIds.size}
+              className="w-full px-3 py-2 rounded-lg font-medium bg-slate-700 hover:bg-slate-600 disabled:opacity-50 disabled:cursor-not-allowed"
+              title="Assign Site/Location for all selected devices"
+            >
+              Assign Site / Location (selected)
+            </button>
+          </div>
+
+          {/* NetBox Registry */}
+          <div className="mt-4 rounded-xl border border-slate-700/60 p-2">
+            <div className="text-xs font-semibold text-slate-300 mb-2">NetBox Registry</div>
+            <div className="grid grid-cols-1 gap-2">
+              <button
+                type="button"
+                onClick={() => setRegistrySiteOpen(true)}
+                className="w-full px-3 py-2 rounded-lg font-medium bg-slate-700 hover:bg-slate-600"
+                title="Create or ensure a Site in NetBox"
+              >
+                Site
+              </button>
+              <button
+                type="button"
+                onClick={() => setRegistryLocationOpen(true)}
+                className="w-full px-3 py-2 rounded-lg font-medium bg-slate-700 hover:bg-slate-600"
+                title="Create or ensure a Location in NetBox"
+              >
+                Location
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setRegistryMfgOpen(true)}
+                className="w-full px-3 py-2 rounded-lg font-medium bg-slate-700 hover:bg-slate-600"
+                title="Create or ensure a Manufacturer in NetBox"
+              >
+                Manufacturer
+              </button>
+              <button
+                type="button"
+                onClick={() => setRegistryTypeOpen(true)}
+                className="w-full px-3 py-2 rounded-lg font-medium bg-slate-700 hover:bg-slate-600"
+                title="Create or ensure a Device Type in NetBox"
+              >
+                Device Type
+              </button>
+              <button
+                type="button"
+                onClick={() => setRegistryRoleOpen(true)}
+                className="w-full px-3 py-2 rounded-lg font-medium bg-slate-700 hover:bg-slate-600"
+                title="Create or ensure a Device Role in NetBox"
+              >
+                Device Role
               </button>
             </div>
           </div>
@@ -1667,11 +1659,20 @@ export default function App() {
             <Canvas
               graph={graph}
               selectedIds={selectedIds}
+              selectedConnIds={selectedCableIds}
+              onSelectedConnectionsChange={(ids) => setSelectedCableIds(new Set(ids))}
+
+              /* Routes (visual “river”) */
+              routes={routes}
+              onRoutesChange={setRoutes}
+              routeStyle={routeStyle}
+
+              /* Modes & selection */
               mode={mode}
-              onToggleSelect={(id, add) => {
+              onToggleSelect={(id, additive) => {
                 setSelectedIds((prev) => {
                   const next = new Set(prev);
-                  if (add) {
+                  if (additive) {
                     next.has(id) ? next.delete(id) : next.add(id);
                   } else {
                     next.clear();
@@ -1680,8 +1681,15 @@ export default function App() {
                   return next;
                 });
               }}
-              onClearSelection={() => setSelectedIds(new Set())}
+              onClearSelection={() => {
+                setSelectedIds(new Set());
+                setSelectedCableIds(new Set());
+              }}
+
+              /* Graph changes from canvas (move devices, add connections, etc.) */
               onChange={(next) => onCanvasChange(next)}
+
+              /* ✅ view */
               showGrid={showGrid}
               zoom={zoom}
               pan={pan}
@@ -1689,12 +1697,56 @@ export default function App() {
                 if (v.zoom !== undefined) setZoom(v.zoom);
                 if (v.pan !== undefined) setPan(v.pan);
               }}
+              
               snapEnabled={snapEnabled}
 
-              /* Port label font from UI (used by Canvas when ctx.font is set) */
+              gridSize={16}
+              /* (If your Canvas uses these) */
               portLabelBasePx={portBasePx}
               portLabelScale={portScale}
+              onAnchorSelect={setSelectedAnchor}
             />
+
+            {/* Route tool panel (only when Route Draw is active) */}
+            {mode === "routeDraw" && (
+              <div className="absolute right-[24rem] top-16 z-20">
+                <div className="rounded-lg border border-slate-700/60 bg-slate-900/90 backdrop-blur px-3 py-2 shadow-lg min-w-[220px]">
+                  <div className="text-slate-200 font-semibold text-sm mb-2">Route Tool</div>
+
+                  <label className="block text-xs text-slate-400 mb-1">
+                    Thickness: <span className="text-slate-200">{routeStyle.width}px</span>
+                  </label>
+                  <input
+                    type="range"
+                    min={2}           // min = current cable width
+                    max={16}          // generous max
+                    step={1}
+                    value={routeStyle.width}
+                    onChange={(e) => setRouteStyle(s => ({ ...s, width: Number(e.target.value) }))}
+                    className="w-full mb-3"
+                  />
+
+                  <label className="block text-xs text-slate-400 mb-1">Color</label>
+                  <div className="flex items-center gap-2">
+                    <input
+                      type="color"
+                      value={routeStyle.color.startsWith("#") ? routeStyle.color : "#94a3b8"}
+                      onChange={(e) => setRouteStyle(s => ({ ...s, color: e.target.value }))}
+                      className="h-7 w-10 p-0 bg-transparent border border-slate-700 rounded"
+                      title="Route color"
+                    />
+                    <input
+                      type="text"
+                      value={routeStyle.color}
+                      onChange={(e) => setRouteStyle(s => ({ ...s, color: e.target.value }))}
+                      className="flex-1 text-xs bg-slate-800 text-slate-200 border border-slate-700 rounded px-2 py-1"
+                      placeholder="#94a3b8 or rgba(...)"
+                      title="Hex or rgba()"
+                    />
+                  </div>
+                </div>
+              </div>
+            )}
 
             {/* Device-ID overlay */}
             {showIdOverlay && (
@@ -1751,263 +1803,1032 @@ export default function App() {
 
         {/* Properties */}
         <aside className="border-l border-slate-700/60 p-4 overflow-y-auto">
-          <div className="flex items-center justify-between mb-4">
-            <h3 className="text-sm font-semibold text-slate-200">Properties</h3>
+          <div className="flex items-center justify-between mb-2">
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setRightTab("properties")}
+                className={`px-3 py-1.5 text-xs rounded ${rightTab === "properties" ? "bg-slate-700 text-white" : "bg-slate-800 text-slate-300 hover:bg-slate-700"}`}
+              >
+                Properties
+              </button>
+              <button
+                type="button"
+                onClick={() => setRightTab("control")}
+                className={`px-3 py-1.5 text-xs rounded ${rightTab === "control" ? "bg-slate-700 text-white" : "bg-slate-800 text-slate-300 hover:bg-slate-700"}`}
+              >
+                Control
+              </button>
+            </div>
             <button
               onClick={() => setShowRightPanel((v) => !v)}
               className="text-slate-300 hover:text-white text-sm"
             >
               {showRightPanel ? "Hide" : "Show"}
             </button>
+            <button
+              type="button"
+              onClick={() => setRightTab("river")}
+              className={`px-3 py-1.5 text-xs rounded ${rightTab === "river" ? "bg-slate-700 text-white" : "bg-slate-800 text-slate-300 hover:bg-slate-700"}`}
+            >
+              River
+            </button>
           </div>
 
           {showRightPanel && (
-            <div className="space-y-3">
-              {/* Text Size Tweaks */}
-              <div className="rounded-xl border border-slate-700 bg-slate-800/40 p-3">
-                <div className="text-xs font-semibold text-slate-300 mb-2">Text Size Tweaks</div>
+            <>
+              <div className={rightTab === "properties" ? "space-y-3" : "hidden"}>
+                {/* Text Size Tweaks */}
+                <div className="rounded-xl border border-slate-700 bg-slate-800/40 p-3">
+                  <div className="text-xs font-semibold text-slate-300 mb-2">Text Size Tweaks</div>
 
-                <div className="grid grid-cols-2 gap-2 text-xs">
-                  {/* Ports */}
-                  <div className="col-span-2 text-slate-400 font-medium mt-1">Ports</div>
-                  <label className="flex flex-col">
-                    <span className="text-slate-400">Base (px)</span>
-                    <input
-                      type="number"
-                      min={8}
-                      step={1}
-                      value={portBasePx}
-                      onChange={(e) => setPortBasePx(Number(e.target.value || 0))}
-                      className="mt-1 bg-slate-800 border border-slate-700 rounded px-2 py-1"
-                    />
-                  </label>
-                  <label className="flex flex-col">
-                    <span className="text-slate-400">Min scale</span>
-                    <input
-                      type="number"
-                      min={0.5}
-                      step={0.05}
-                      value={portMinScale}
-                      onChange={(e) => setPortMinScale(Number(e.target.value || 0))}
-                      className="mt-1 bg-slate-800 border border-slate-700 rounded px-2 py-1"
-                    />
-                  </label>
-                  <label className="flex flex-col">
-                    <span className="text-slate-400">Sensitivity</span>
-                    <input
-                      type="number"
-                      min={0.1}
-                      step={0.05}
-                      value={portSensitivity}
-                      onChange={(e) => setPortSensitivity(Number(e.target.value || 0))}
-                      className="mt-1 bg-slate-800 border border-slate-700 rounded px-2 py-1"
-                    />
-                  </label>
-                  <label className="flex flex-col">
-                    <span className="text-slate-400">Max scale</span>
-                    <input
-                      type="number"
-                      min={1}
-                      step={0.25}
-                      value={portMaxScale}
-                      onChange={(e) => setPortMaxScale(Number(e.target.value || 0))}
-                      className="mt-1 bg-slate-800 border border-slate-700 rounded px-2 py-1"
-                    />
-                  </label>
+                  <div className="grid grid-cols-2 gap-2 text-xs">
+                    {/* Ports */}
+                    <div className="col-span-2 text-slate-400 font-medium mt-1">Ports</div>
+                    <label className="flex flex-col">
+                      <span className="text-slate-400">Base (px)</span>
+                      <input
+                        type="number"
+                        min={8}
+                        step={1}
+                        value={portBasePx}
+                        onChange={(e) => setPortBasePx(Number(e.target.value || 0))}
+                        className="mt-1 bg-slate-800 border border-slate-700 rounded px-2 py-1"
+                      />
+                    </label>
+                    <label className="flex flex-col">
+                      <span className="text-slate-400">Min scale</span>
+                      <input
+                        type="number"
+                        min={0.5}
+                        step={0.05}
+                        value={portMinScale}
+                        onChange={(e) => setPortMinScale(Number(e.target.value || 0))}
+                        className="mt-1 bg-slate-800 border border-slate-700 rounded px-2 py-1"
+                      />
+                    </label>
+                    <label className="flex flex-col">
+                      <span className="text-slate-400">Sensitivity</span>
+                      <input
+                        type="number"
+                        min={0.1}
+                        step={0.05}
+                        value={portSensitivity}
+                        onChange={(e) => setPortSensitivity(Number(e.target.value || 0))}
+                        className="mt-1 bg-slate-800 border border-slate-700 rounded px-2 py-1"
+                      />
+                    </label>
+                    <label className="flex flex-col">
+                      <span className="text-slate-400">Max scale</span>
+                      <input
+                        type="number"
+                        min={1}
+                        step={0.25}
+                        value={portMaxScale}
+                        onChange={(e) => setPortMaxScale(Number(e.target.value || 0))}
+                        className="mt-1 bg-slate-800 border border-slate-700 rounded px-2 py-1"
+                      />
+                    </label>
 
-                  {/* Port selector hints (DOM) */}
-                  <label className="flex flex-col col-span-2">
-                    <span className="text-slate-400">Port label selector (CSS)</span>
-                    <input
-                      value={portSelector}
-                      onChange={(e) => setPortSelector(e.target.value)}
-                      placeholder=".port-label, svg text.port-label, [data-port-label='true']"
-                      className="mt-1 bg-slate-800 border border-slate-700 rounded px-2 py-1"
-                    />
-                    <span className="mt-1 text-[11px] text-slate-400">
-                      Matches now: <strong>{portMatchCount}</strong>
-                    </span>
-                  </label>
+                    {/* Port selector hints (DOM) */}
+                    <label className="flex flex-col col-span-2">
+                      <span className="text-slate-400">Port label selector (CSS)</span>
+                      <input
+                        value={portSelector}
+                        onChange={(e) => setPortSelector(e.target.value)}
+                        placeholder=".port-label, svg text.port-label, [data-port-label='true']"
+                        className="mt-1 bg-slate-800 border border-slate-700 rounded px-2 py-1"
+                      />
+                      <span className="mt-1 text-[11px] text-slate-400">
+                        Matches now: <strong>{portMatchCount}</strong>
+                      </span>
+                    </label>
 
-                  {/* Device IDs */}
-                  <div className="col-span-2 text-slate-400 font-medium mt-3">Device IDs</div>
-                  <label className="flex flex-col">
-                    <span className="text-slate-400">Base (px)</span>
-                    <input
-                      type="number"
-                      min={8}
-                      step={1}
-                      value={idBasePx}
-                      onChange={(e) => setIdBasePx(Number(e.target.value || 0))}
-                      className="mt-1 bg-slate-800 border border-slate-700 rounded px-2 py-1"
-                    />
-                  </label>
-                  <label className="flex flex-col">
-                    <span className="text-slate-400">Min scale</span>
-                    <input
-                      type="number"
-                      min={0.5}
-                      step={0.05}
-                      value={idMinScale}
-                      onChange={(e) => setIdMinScale(Number(e.target.value || 0))}
-                      className="mt-1 bg-slate-800 border border-slate-700 rounded px-2 py-1"
-                    />
-                  </label>
-                  <label className="flex flex-col">
-                    <span className="text-slate-400">Sensitivity</span>
-                    <input
-                      type="number"
-                      min={0.1}
-                      step={0.05}
-                      value={idSensitivity}
-                      onChange={(e) => setIdSensitivity(Number(e.target.value || 0))}
-                      className="mt-1 bg-slate-800 border border-slate-700 rounded px-2 py-1"
-                    />
-                  </label>
-                  <label className="flex flex-col">
-                    <span className="text-slate-400">Max scale</span>
-                    <input
-                      type="number"
-                      min={1}
-                      step={0.25}
-                      value={idMaxScale}
-                      onChange={(e) => setIdMaxScale(Number(e.target.value || 0))}
-                      className="mt-1 bg-slate-800 border border-slate-700 rounded px-2 py-1"
-                    />
-                  </label>
-                  <label className="flex flex-col">
-                    <span className="text-slate-400">Show below zoom</span>
-                    <input
-                      type="number"
-                      min={0.1}
-                      max={3}
-                      step={0.05}
-                      value={idOverlayThreshold}
-                      onChange={(e) => setIdOverlayThreshold(Number(e.target.value || 0))}
-                      className="mt-1 bg-slate-800 border border-slate-700 rounded px-2 py-1"
-                    />
-                  </label>
-                  <label className="flex flex-col">
-                    <span className="text-slate-400">Fade strength</span>
-                    <input
-                      type="number"
-                      min={0.1}
-                      step={0.1}
-                      value={idOpacityFactor}
-                      onChange={(e) => setIdOpacityFactor(Number(e.target.value || 0))}
-                      className="mt-1 bg-slate-800 border border-slate-700 rounded px-2 py-1"
-                    />
-                  </label>
-                </div>
+                    {/* Device IDs */}
+                    <div className="col-span-2 text-slate-400 font-medium mt-3">Device IDs</div>
+                    <label className="flex flex-col">
+                      <span className="text-slate-400">Base (px)</span>
+                      <input
+                        type="number"
+                        min={8}
+                        step={1}
+                        value={idBasePx}
+                        onChange={(e) => setIdBasePx(Number(e.target.value || 0))}
+                        className="mt-1 bg-slate-800 border border-slate-700 rounded px-2 py-1"
+                      />
+                    </label>
+                    <label className="flex flex-col">
+                      <span className="text-slate-400">Min scale</span>
+                      <input
+                        type="number"
+                        min={0.5}
+                        step={0.05}
+                        value={idMinScale}
+                        onChange={(e) => setIdMinScale(Number(e.target.value || 0))}
+                        className="mt-1 bg-slate-800 border border-slate-700 rounded px-2 py-1"
+                      />
+                    </label>
+                    <label className="flex flex-col">
+                      <span className="text-slate-400">Sensitivity</span>
+                      <input
+                        type="number"
+                        min={0.1}
+                        step={0.05}
+                        value={idSensitivity}
+                        onChange={(e) => setIdSensitivity(Number(e.target.value || 0))}
+                        className="mt-1 bg-slate-800 border border-slate-700 rounded px-2 py-1"
+                      />
+                    </label>
+                    <label className="flex flex-col">
+                      <span className="text-slate-400">Max scale</span>
+                      <input
+                        type="number"
+                        min={1}
+                        step={0.25}
+                        value={idMaxScale}
+                        onChange={(e) => setIdMaxScale(Number(e.target.value || 0))}
+                        className="mt-1 bg-slate-800 border border-slate-700 rounded px-2 py-1"
+                      />
+                    </label>
+                    <label className="flex flex-col">
+                      <span className="text-slate-400">Show below zoom</span>
+                      <input
+                        type="number"
+                        min={0.1}
+                        max={3}
+                        step={0.05}
+                        value={idOverlayThreshold}
+                        onChange={(e) => setIdOverlayThreshold(Number(e.target.value || 0))}
+                        className="mt-1 bg-slate-800 border border-slate-700 rounded px-2 py-1"
+                      />
+                    </label>
+                    <label className="flex flex-col">
+                      <span className="text-slate-400">Fade strength</span>
+                      <input
+                        type="number"
+                        min={0.1}
+                        step={0.1}
+                        value={idOpacityFactor}
+                        onChange={(e) => setIdOpacityFactor(Number(e.target.value || 0))}
+                        className="mt-1 bg-slate-800 border border-slate-700 rounded px-2 py-1"
+                      />
+                    </label>
+                  </div>
 
-                <div className="flex gap-2 mt-3">
-                  <button
-                    onClick={applyTweaks}
-                    className="px-3 py-1.5 rounded bg-blue-600 hover:bg-blue-700 text-xs"
-                  >
-                    Apply (save)
-                  </button>
-                  <button
-                    onClick={resetTweaks}
-                    className="px-3 py-1.5 rounded bg-slate-700 hover:bg-slate-600 text-xs"
-                  >
-                    Reset to defaults
-                  </button>
+                  <div className="flex gap-2 mt-3">
+                    <button
+                      onClick={applyTweaks}
+                      className="px-3 py-1.5 rounded bg-blue-600 hover:bg-blue-700 text-xs"
+                    >
+                      Apply (save)
+                    </button>
+                    <button
+                      onClick={resetTweaks}
+                      className="px-3 py-1.5 rounded bg-slate-700 hover:bg-slate-600 text-xs"
+                    >
+                      Reset to defaults
+                    </button>
+                  </div>
+
+                  <div className="App ...">
+                    {/* MCP health panel */}
+                    <div style={{ padding: 12 }}>
+                      <McpHealth />
+                    </div>
+                  </div>
                 </div>
               </div>
 
-              {selectedIds.size === 0 ? (
-                <div className="rounded-xl border border-slate-700 bg-slate-800/40 p-3 text-slate-400 text-sm">
-                  Nothing selected. Ctrl/Cmd-click to multi-select. Use the Connect tool to link ports.
-                </div>
-              ) : (
-                Array.from(selectedIds).map((id) => {
-                  const d = graph.devices.find((x) => x.id === id)!;
-                  const update = (patch: Partial<Device>) =>
-                    setGraph((g) => ({
-                      ...g,
-                      devices: g.devices.map((x) =>
-                        x.id === id ? { ...x, ...patch } : x
-                      ),
-                    }));
+              {/* Control tab body */}
+              <div className={rightTab === "control" ? "space-y-3" : "hidden"}>
+                <div className="text-sm text-slate-300">Select a device on the canvas to control it.</div>
 
-                  const nbIf = (d as any).__nb_interfaces as InterfaceInput[] | undefined;
-                  const nbRear = (d as any).__nb_rear_ports as RearPortInput[] | undefined;
-                  const nbFront = (d as any).__nb_front_ports as FrontPortInput[] | undefined;
+                {(() => {
+                  const id = Array.from(selectedIds)[0];
+                  const devIdx = graph.devices.findIndex((d) => d.id === id);
+                  if (devIdx < 0) return <div className="text-slate-500 text-sm">No device selected.</div>;
+                  const dev = graph.devices[devIdx];
 
                   return (
-                    <div key={id} className="rounded-xl border border-slate-700 bg-slate-800/40 p-3 space-y-2">
-                      <div className="text-slate-300 text-sm mb-1">{d.id}</div>
-                      <div className="grid grid-cols-2 gap-2">
-                        <div>
-                          <label className="text-xs text-slate-400">Type</label>
-                          <input
-                            className="w-full mt-1 bg-slate-800 border border-slate-700 rounded px-2 py-1"
-                            value={d.type ?? ""}
-                            onChange={(e) => update({ type: e.target.value })}
-                          />
-                        </div>
-                        <div>
-                          <label className="text-xs text-slate-400">Color</label>
+                    <div className="space-y-3">
+                      {/* Device ID (NetBox name) — keep capitalization */}
+                      <label className="block">
+                        <div className="text-xs text-slate-400">Device ID (NetBox name)</div>
+                        <input
+                          className="w-full mt-1 bg-slate-800 border border-slate-700 rounded px-2 py-1"
+                          value={dev.id}
+                          onChange={(e) => renameDeviceIdSafe(dev.id, e.target.value)}
+                        />
+                      </label>
+
+                      {/* Color */}
+                      <label className="block">
+                        <div className="text-xs text-slate-400">Color</div>
+                        <div className="flex items-center gap-2 mt-1">
                           <input
                             type="color"
-                            className="w-full h-9 mt-1 bg-slate-800 border border-slate-700 rounded"
-                            value={d.color || "#334155"}
-                            onChange={(e) => update({ color: e.target.value })}
+                            value={(dev as any).color || "#334155"}
+                            onChange={(e) => {
+                              const color = e.target.value;
+                              setGraph((g) => ({
+                                ...g,
+                                devices: g.devices.map((d) => (d.id === dev.id ? { ...d, color } : d)),
+                              }));
+                            }}
+                            className="h-8 w-12 rounded bg-slate-800 border border-slate-700"
+                            title="Device color"
+                          />
+                          <input
+                            value={(dev as any).color || "#334155"}
+                            onChange={(e) => {
+                              const color = e.target.value;
+                              setGraph((g) => ({
+                                ...g,
+                                devices: g.devices.map((d) => (d.id === dev.id ? { ...d, color } : d)),
+                              }));
+                            }}
+                            className="flex-1 bg-slate-800 border border-slate-700 rounded px-2 py-1 text-xs"
                           />
                         </div>
-                        <div>
-                          <label className="text-xs text-slate-400">Manufacturer</label>
-                          <input
-                            className="w-full mt-1 bg-slate-800 border border-slate-700 rounded px-2 py-1"
-                            value={(d as any).manufacturer ?? ""}
-                            onChange={(e) => update({ manufacturer: e.target.value } as any)}
-                          />
+                      </label>
+
+                      {/* NetBox mapping */}
+                      <div className="rounded border border-slate-700 p-2">
+                        <div className="text-xs font-semibold text-slate-300 mb-2">NetBox Fields</div>
+
+                        {/* Site */}
+                        <div className="grid grid-cols-2 gap-2">
+                          <label className="block">
+                            <div className="text-xs text-slate-400">Site</div>
+                            <select
+                              value={(dev as any).siteMode === "custom" ? "__custom__" : ((dev as any).siteSlug || "")}
+                              onChange={(e) => {
+                                const v = e.target.value;
+                                if (v === "__custom__") {
+                                  patchSelectedDevice({ siteMode: "custom", siteSlug: "", customSiteName: (dev as any).customSiteName || "", customLocationName: (dev as any).customLocationName || "" });
+                                } else {
+                                  patchSelectedDevice({ siteMode: "select", siteSlug: v, customSiteName: "", customLocationName: "" });
+                                }
+                              }}
+                              className="w-full mt-1 bg-slate-800 border border-slate-700 rounded px-2 py-1"
+                            >
+                              {nbSitesList.map((s) => (
+                                <option key={s.id} value={s.slug || s.name}>
+                                  {s.name} {s.slug ? `(${s.slug})` : ""}
+                                </option>
+                              ))}
+                              <option value="__custom__">Custom …</option>
+                            </select>
+                          </label>
+
+                          {(dev as any).siteMode === "custom" && (
+                            <>
+                              <label className="block">
+                                <div className="text-xs text-slate-400">Custom Site name</div>
+                                <input
+                                  value={(dev as any).customSiteName || ""}
+                                  onChange={(e) => patchSelectedDevice({ customSiteName: e.target.value })}
+                                  placeholder="e.g. Studio A"
+                                  className="w-full mt-1 bg-slate-800 border border-slate-700 rounded px-2 py-1"
+                                />
+                              </label>
+                              <label className="block">
+                                <div className="text-xs text-slate-400">Custom Location (optional)</div>
+                                <input
+                                  value={(dev as any).customLocationName || ""}
+                                  onChange={(e) => patchSelectedDevice({ customLocationName: e.target.value })}
+                                  placeholder="e.g. AUDIO RACK"
+                                  className="w-full mt-1 bg-slate-800 border border-slate-700 rounded px-2 py-1"
+                                />
+                              </label>
+                            </>
+                          )}
                         </div>
-                        <div>
-                          <label className="text-xs text-slate-400">Model</label>
-                          <input
+
+                        {/* Role */}
+                        <label className="block mt-2">
+                          <div className="text-xs text-slate-400">Role</div>
+                          <select
+                            value={(dev as any).role || ""}
+                            onChange={(e) => patchSelectedDevice({ role: e.target.value })}
                             className="w-full mt-1 bg-slate-800 border border-slate-700 rounded px-2 py-1"
-                            value={(d as any).model ?? ""}
-                            onChange={(e) => update({ model: e.target.value } as any)}
-                          />
-                        </div>
-                        <div>
-                          <label className="text-xs text-slate-400">Width (body)</label>
-                          <input
-                            type="number"
-                            min={80}
-                            className="w-full mt-1 bg-slate-800 border border-slate-700 rounded px-2 py-1"
-                            value={d.w ?? 160}
-                            onChange={(e) =>
-                              update({ w: parseInt(e.target.value || "160", 10) as any })
-                            }
-                          />
-                        </div>
-                        <div>
-                          <label className="text-xs text-slate-400">Height (body)</label>
-                          <input
-                            type="number"
-                            min={60}
-                            className="w-full mt-1 bg-slate-800 border border-slate-700 rounded px-2 py-1"
-                            value={d.h ?? 80}
-                            onChange={(e) =>
-                              update({ h: parseInt(e.target.value || "80", 10) as any })
-                            }
-                          />
+                          >
+                            <option value="">— select —</option>
+                            {nbRolesList.map((r) => (
+                              <option key={r.id} value={r.slug || r.name}>
+                                {r.name || r.slug}
+                              </option>
+                            ))}
+                          </select>
+                        </label>
+
+                        {/* Manufacturer + Device Type */}
+                        <div className="grid grid-cols-2 gap-2 mt-2">
+                          {/* Manufacturer */}
+                          <label className="block">
+                            <div className="text-xs text-slate-400">Manufacturer</div>
+                            <select
+                              value={(dev as any).devTypeMode === "custom"
+                                ? "__custom__"
+                                : ((dev as any).manufacturer || "")}
+                              onChange={(e) => {
+                                const v = e.target.value;
+                                if (v === "__custom__") {
+                                  patchSelectedDevice({
+                                    devTypeMode: "custom",
+                                    manufacturer: "",
+                                    deviceTypeSlug: "",
+                                    model: "",
+                                    customManufacturerName: (dev as any).customManufacturerName || "",
+                                    customDeviceModel: (dev as any).customDeviceModel || "",
+                                  });
+                                } else {
+                                  // selecting real manufacturer; reset devTypeMode to select
+                                  patchSelectedDevice({
+                                    devTypeMode: "select",
+                                    manufacturer: v,
+                                    // also clear custom fields
+                                    customManufacturerName: "",
+                                    customDeviceModel: "",
+                                  });
+                                }
+                              }}
+                              className="w-full mt-1 bg-slate-800 border border-slate-700 rounded px-2 py-1"
+                            >
+                              <option value="">— select —</option>
+                              {nbMfgsList.map((m) => (
+                                <option key={m.id} value={m.name}>
+                                  {m.name}
+                                </option>
+                              ))}
+                              <option value="__custom__">Custom …</option>
+                            </select>
+                          </label>
+
+                          {/* Device Type */}
+                          <label className="block">
+                            <div className="text-xs text-slate-400">Device Type</div>
+                            <select
+                              value={(dev as any).devTypeMode === "custom"
+                                ? "__custom__"
+                                : ((dev as any).deviceTypeSlug || "")}
+                              onChange={(e) => {
+                                const v = e.target.value;
+                                if (v === "__custom__") {
+                                  patchSelectedDevice({
+                                    devTypeMode: "custom",
+                                    deviceTypeSlug: "",
+                                    model: "",
+                                    // force custom manufacturer if not already
+                                    customManufacturerName: (dev as any).customManufacturerName || (dev as any).manufacturer || "",
+                                    customDeviceModel: (dev as any).customDeviceModel || (dev as any).model || "",
+                                    customDeviceTypeSlug: (dev as any).customDeviceTypeSlug || "",
+                                  });
+                                } else {
+                                  // select a real device type => fill model/manufacturer automatically
+                                  const t = nbTypesList.find((x) => (x.slug || x.model) === v);
+                                  const mName = t?.manufacturer?.name || (dev as any).manufacturer || "";
+                                  patchSelectedDevice({
+                                    devTypeMode: "select",
+                                    deviceTypeSlug: v,
+                                    model: t?.model || v,
+                                    manufacturer: mName,
+                                    customManufacturerName: "",
+                                    customDeviceModel: "",
+                                    customDeviceTypeSlug: "",
+                                  });
+                                }
+                              }}
+                              className="w-full mt-1 bg-slate-800 border border-slate-700 rounded px-2 py-1"
+                            >
+                              <option value="">— select —</option>
+                              {nbTypesList.map((t) => (
+                                <option key={t.id} value={t.slug || t.model}>
+                                  {t.model || t.slug}
+                                </option>
+                              ))}
+                              <option value="__custom__">Custom …</option>
+                            </select>
+                          </label>
+
+                          {/* Custom Manufacturer / Model inputs */}
+                          {(dev as any).devTypeMode === "custom" && (
+                            <>
+                              <label className="block">
+                                <div className="text-xs text-slate-400">Custom Manufacturer</div>
+                                <input
+                                  value={(dev as any).customManufacturerName || ""}
+                                  onChange={(e) => patchSelectedDevice({ customManufacturerName: e.target.value })}
+                                  placeholder="e.g. SONY"
+                                  className="w-full mt-1 bg-slate-800 border border-slate-700 rounded px-2 py-1"
+                                />
+                              </label>
+                              <label className="block">
+                                <div className="text-xs text-slate-400">Custom Device Type (model)</div> {/* 🔁 renamed */}
+                                <input
+                                  value={(dev as any).customDeviceModel || ""}
+                                  onChange={(e) => patchSelectedDevice({ customDeviceModel: e.target.value })}
+                                  placeholder="e.g. HDC3500"
+                                  className="w-full mt-1 bg-slate-800 border border-slate-700 rounded px-2 py-1"
+                                />
+                              </label>
+                              <label className="block">
+                                <div className="text-xs text-slate-400">Custom Device Type Slug (optional)</div> {/* ✅ NEW */}
+                                <input
+                                  value={(dev as any).customDeviceTypeSlug || ""}
+                                  onChange={(e) => patchSelectedDevice({ customDeviceTypeSlug: e.target.value })}
+                                  placeholder="auto-generated if empty (e.g. hdc3500)"
+                                  className="w-full mt-1 bg-slate-800 border border-slate-700 rounded px-2 py-1"
+                                />
+                              </label>
+                            </>
+                          )}
                         </div>
                       </div>
 
-                      <div className="mt-2 text-xs text-slate-400">
-                        <div>NB Interfaces: {nbIf?.length || 0}</div>
-                        <div>NB Rear Ports: {nbRear?.length || 0}</div>
-                        <div>NB Front Ports: {nbFront?.length || 0}</div>
+                      {/* Port removal */}
+                      <div className="rounded border border-slate-700 p-2">
+                        <div className="text-xs font-semibold text-slate-300 mb-1">Ports</div>
+                        {dev.ports.length === 0 ? (
+                          <div className="text-slate-500 text-sm">No ports.</div>
+                        ) : (
+                          <div className="space-y-1">
+                            {dev.ports.map((p) => (
+                              <div key={p.id} className="flex items-center justify-between text-sm">
+                                <div className="truncate">
+                                  {p.name} <span className="text-slate-500">({p.type})</span>
+                                </div>
+                                <button
+                                  className="px-2 py-1 rounded bg-slate-700 hover:bg-slate-600 text-xs"
+                                  onClick={() => {
+                                    setGraph((g) => ({
+                                      ...g,
+                                      devices: g.devices.map((d) =>
+                                        d.id === dev.id ? { ...d, ports: d.ports.filter((x) => x.id !== p.id) } : d
+                                      ),
+                                      // drop any connections that used this port (by name OR id)
+                                      connections: g.connections.filter((c) => {
+                                        const fromHit =
+                                          c.from?.deviceId === dev.id &&
+                                          (c.from?.portName === p.name || c.from?.portId === (p as any).id);
+                                        const toHit =
+                                          c.to?.deviceId === dev.id &&
+                                          (c.to?.portName === p.name || c.to?.portId === (p as any).id);
+                                        return !(fromHit || toHit);
+                                      }),
+                                    }));
+                                  }}
+                                  title="Remove this port"
+                                >
+                                  Remove
+                                </button>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+
+                      {/* Cables */}
+                      <div className="rounded border border-slate-700 p-2">
+                        <div className="text-xs font-semibold text-slate-300 mb-2">Cables</div>
+
+                        {(() => {
+                          const cables = getDeviceCables(dev.id);
+                          if (!cables.length) return <div className="text-slate-500 text-sm">No cables connected.</div>;
+
+                          // group by other device for readability
+                          const groups = new Map<string, typeof cables>();
+                          for (const c of cables) {
+                            const key = c.otherDeviceId || "(unknown)";
+                            if (!groups.has(key)) groups.set(key, []);
+                            groups.get(key)!.push(c);
+                          }
+
+                          return (
+                            <div className="space-y-2">
+                              {/* Prefix + actions */}
+                              <div className="flex items-center gap-2 flex-wrap">
+                                <label className="flex items-center gap-2 text-xs">
+                                  <span className="text-slate-400">Prefix</span>
+                                  <input
+                                    value={cablePrefix}
+                                    onChange={(e) => setCablePrefix(e.target.value.toUpperCase())}
+                                    className="bg-slate-800 border border-slate-700 rounded px-2 py-1 w-24"
+                                    placeholder="DV"
+                                  />
+                                </label>
+
+                                <label className="flex items-center gap-2 text-xs">
+                                  <span className="text-slate-400">Start from</span>
+                                  <input
+                                    value={cableSeed}
+                                    onChange={(e) => setCableSeed(e.target.value.toUpperCase())}
+                                    className="bg-slate-800 border border-slate-700 rounded px-2 py-1 w-32"
+                                    placeholder="DV0105 or 0105"
+                                    title="Last used label; numbering will start from the next number"
+                                  />
+                                </label>
+
+                                <button
+                                  className="px-2 py-1 rounded bg-blue-600 hover:bg-blue-700 text-xs disabled:opacity-50"
+                                  disabled={selectedCableIds.size === 0}
+                                  onClick={() => applyCableLabels(cablePrefix)}
+                                  title="Apply sequential labels to selected cables"
+                                >
+                                  Apply to Selected
+                                </button>
+
+                                <button
+                                  className="px-2 py-1 rounded bg-slate-700 hover:bg-slate-600 text-xs"
+                                  onClick={() => {
+                                    const all = new Set(
+                                      graph.connections
+                                        .filter(c => c.from?.deviceId === dev.id || c.to?.deviceId === dev.id)
+                                        .map(c => c.id)
+                                    );
+                                    setSelectedCableIds(all);
+                                  }}
+                                  title="Select all cables of this device"
+                                >
+                                  Select All
+                                </button>
+                                <button
+                                  className="px-2 py-1 rounded bg-slate-700 hover:bg-slate-600 text-xs"
+                                  onClick={() => setSelectedCableIds(new Set())}
+                                  title="Clear cable selection"
+                                >
+                                  Clear
+                                </button>
+                              </div>
+
+                              {/* Listing */}
+                              {[...groups.entries()].map(([otherId, rows]) => (
+                                <div key={otherId} className="border border-slate-700/70 rounded p-2">
+                                  <div className="text-xs text-slate-400 mb-1">
+                                    Connected to: <strong>{otherId || "Unknown"}</strong>
+                                  </div>
+                                  <div className="space-y-1">
+                                    {rows.map((c) => {
+                                      const checked = selectedCableIds.has(c.id);
+                                      return (
+                                        <div key={c.id} className="flex items-center gap-2 text-sm">
+                                          <input
+                                            type="checkbox"
+                                            checked={checked}
+                                            onChange={(e) => {
+                                              setSelectedCableIds((prev) => {
+                                                const next = new Set(prev);
+                                                if (e.target.checked) next.add(c.id);
+                                                else next.delete(c.id);
+                                                return next;
+                                              });
+                                            }}
+                                            title="Select cable"
+                                          />
+                                          <div className="flex-1 truncate">
+                                            <span className="text-slate-200">{c.thisPort}</span>
+                                            <span className="text-slate-500"> ⇄ </span>
+                                            <span className="text-slate-200">{otherId}</span>
+                                            <span className="text-slate-500">:</span>
+                                            <span className="text-slate-400">{c.otherPort}</span>
+                                            {c.type ? <span className="ml-2 text-[11px] text-slate-500">({c.type})</span> : null}
+                                          </div>
+                                          <input
+                                            value={c.label}
+                                            onChange={(e) => renameConnectionLabel(c.id, e.target.value)}
+                                            className="bg-slate-800 border border-slate-700 rounded px-2 py-1 text-xs w-36"
+                                            placeholder="Label"
+                                            title="Rename this cable's label"
+                                          />
+                                        </div>
+                                      );
+                                    })}
+                                  </div>
+                                </div>
+                              ))}
+                            </div>
+                          );
+                        })()}
                       </div>
                     </div>
                   );
-                })
-              )}
-            </div>
+                })()}
+              </div>
+              {/* River tab body */}
+              <div className={rightTab === "river" ? "space-y-3" : "hidden"}>
+                <div className="rounded-xl border border-slate-700 bg-slate-800/40 p-3">
+                  <div className="text-xs font-semibold text-slate-300 mb-2">River</div>
+
+                  {/* Route chooser if multiple routes */}
+                  <label className="block mb-2 text-xs text-slate-400">Select Route</label>
+                  <select
+                    className="bg-slate-800 border border-slate-700 rounded px-2 py-1 text-sm"
+                    value={selectedRouteId || (routes[0]?.id ?? "")}
+                    onChange={(e) => setSelectedRouteId(e.target.value || null)}
+                  >
+                    {routes.map((r, i) => (
+                      <option key={r.id} value={r.id}>
+                        {r.name?.trim() || `River ${i + 1}`}
+                      </option>
+                    ))}
+                  </select>
+
+                  {/* Editable river name */}
+                  {(() => {
+                    const rIdx = routes.findIndex(r => r.id === (selectedRouteId || routes[0]?.id));
+                    if (rIdx < 0) return <div className="text-slate-500 text-sm mt-3">No route yet. Use Route draw (R) to create one.</div>;
+                    const route = routes[rIdx];
+
+                    // segment helpers
+                    function segLabel(i: number) {
+                      const a = route.points[i], b = route.points[i + 1];
+                      if (!a || !b) return `S${i + 1}`;
+                      const vertical = Math.abs(a.x - b.x) > Math.abs(a.y - b.y) ? false : true;
+                      const kind = vertical ? "V" : "H";
+                      // count how many prior segments of same kind to index properly
+                      let k = 0;
+                      for (let j = 0; j <= i; j++) {
+                        const aj = route.points[j], bj = route.points[j + 1];
+                        if (!aj || !bj) continue;
+                        const vj = Math.abs(aj.x - bj.x) <= Math.abs(aj.y - bj.y);
+                        if ((vj && kind === "V") || (!vj && kind === "H")) k++;
+                      }
+                      return `${kind}${k}`;
+                    }
+
+                    // alpha labels A, B, ... Z, AA, AB...
+                    function alpha(n: number) {
+                      const letters = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+                      let s = "";
+                      n = Math.max(0, n);
+                      do {
+                        s = letters[n % 26] + s;
+                        n = Math.floor(n / 26) - 1;
+                      } while (n >= 0);
+                      return s;
+                    }
+
+                    const anchorsBySeg: Record<number, RouteAnchor[]> = {};
+                    (route.anchors || []).forEach((a) => {
+                      if (a.segIndex == null) return;
+                      if (!anchorsBySeg[a.segIndex]) anchorsBySeg[a.segIndex] = [];
+                      anchorsBySeg[a.segIndex].push(a);
+                    });
+                    for (const k of Object.keys(anchorsBySeg)) {
+                      anchorsBySeg[+k].sort((a, b) => a.t - b.t); // top->bottom or left->right order
+                    }
+
+                    return (
+                      <div className="mt-3 space-y-3">
+                        <label className="block">
+                          <div className="text-xs text-slate-400">River Name</div>
+                          <input
+                            className="w-full mt-1 bg-slate-800 border border-slate-700 rounded px-2 py-1"
+                            value={route.name ?? ""}
+                            onChange={(e) => {
+                              const name = e.target.value;
+                              setRoutes(rs => rs.map((x, idx) => idx === rIdx ? { ...x, name } : x));
+                            }}
+                            placeholder="name"
+                          />
+                        </label>
+
+                        {/* Vertices + Route points */}
+                        <div className="rounded border border-slate-700 p-2">
+                          <div className="text-xs text-slate-400 mb-2">Vertices & Route points</div>
+                          {route.points.slice(0, -1).map((_, i) => (
+                            <div key={i} className="mb-2">
+                              <div className="font-semibold text-slate-200 text-xs mb-1">{segLabel(i)} Points:</div>
+
+                              {(anchorsBySeg[i] ?? []).length === 0 ? (
+                                <div className="text-[11px] text-slate-500 mb-1">None</div>
+                              ) : null}
+
+                              <div className="space-y-1">
+                                {(anchorsBySeg[i] ?? []).map((a) => {
+                                  const isSel = selectedAnchor && selectedAnchor.routeId === route.id && selectedAnchor.anchorId === a.id;
+
+                                  // detect orientation
+                                  const P = route.points[i], Q = route.points[i + 1];
+                                  const vertical = Math.abs(P.x - Q.x) <= Math.abs(P.y - Q.y);
+
+                                  return (
+                                    <div key={a.id} className="grid grid-cols-[auto,1fr] items-center gap-2">
+                                      {/* Select button shows the pill A/B/C */}
+                                      <button
+                                        type="button"
+                                        className={`px-1.5 py-0.5 text-xs rounded border ${isSel ? "bg-sky-700/60 border-sky-500" : "bg-slate-700/70 border-slate-600"}`}
+                                        onClick={() => setSelectedAnchor({ routeId: route.id, anchorId: a.id })}
+                                        title="Select this point"
+                                      >
+                                        {a.label || "•"}
+                                      </button>
+
+                                      {/* Label + position control */}
+                                      <div className="grid grid-cols-3 gap-2">
+                                        <input
+                                          className="col-span-1 text-xs bg-slate-800 border border-slate-700 rounded px-2 py-1"
+                                          value={a.label || ""}
+                                          onChange={(e) => {
+                                            const v = e.target.value;
+                                            setRoutes(rs => rs.map((x) => {
+                                              if (x.id !== route.id) return x;
+                                              const anchors = (x.anchors || []).map(aa => aa.id === a.id ? { ...aa, label: v } : aa);
+                                              return { ...x, anchors };
+                                            }));
+                                          }}
+                                          placeholder="label"
+                                          title="Rename point"
+                                        />
+
+                                        {/* position along segment: we edit t (0..100%) */}
+                                        <div className="col-span-2 flex items-center gap-2">
+                                          <span className="text-[10px] text-slate-400">{vertical ? "Y" : "X"}</span>
+                                          <input
+                                            type="range"
+                                            min={2}
+                                            max={98}
+                                            step={1}
+                                            value={Math.round(a.t * 100)}
+                                            onChange={(e) => {
+                                              const tPct = Number(e.target.value);
+                                              const tNew = Math.max(0.02, Math.min(0.98, tPct / 100));
+                                              setRoutes(rs => rs.map((x) => {
+                                                if (x.id !== route.id) return x;
+                                                const anchors = (x.anchors || []).map(aa => aa.id === a.id ? { ...aa, t: tNew } : aa);
+
+                                                // relabel to maintain A above B, etc.
+                                                const letters = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+                                                const segAnch = anchors
+                                                  .filter(aa => aa.segIndex === i)
+                                                  .sort((u, v) => u.t - v.t);
+                                                segAnch.forEach((aa, j) => {
+                                                  let n = j, s = "";
+                                                  do { s = letters[n % 26] + s; n = Math.floor(n / 26) - 1; } while (n >= 0);
+                                                  aa.label = s;
+                                                });
+
+                                                return { ...x, anchors };
+                                              }));
+                                            }}
+                                            className="flex-1"
+                                          />
+                                        </div>
+                                      </div>
+                                    </div>
+                                  );
+                                })}
+                              </div>
+
+                              <div className="mt-1">
+                                <button
+                                  type="button"
+                                  className="px-2 py-1 text-xs rounded bg-slate-700 hover:bg-slate-600"
+                                  onClick={() => {
+                                    const id = `anc_${Math.random().toString(36).slice(2, 8)}`;
+                                    setRoutes(rs => rs.map((x, idx) => {
+                                      if (idx !== rIdx) return x;
+                                      const anchors = [...(x.anchors || [])];
+                                      const t = nextEvenT(anchors as RouteAnchor[], i);
+                                      anchors.push({ id, segIndex: i, t, label: "" });
+
+                                      const letters = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+                                      const segAnch = anchors
+                                        .filter(a => a.segIndex === i)
+                                        .sort((a, b) => a.t - b.t);
+                                      segAnch.forEach((a, j) => {
+                                        let n = j, s = "";
+                                        do { s = letters[n % 26] + s; n = Math.floor(n / 26) - 1; } while (n >= 0);
+                                        a.label = s;
+                                      });
+
+                                      return { ...x, anchors };
+                                    }));
+                                  }}
+                                >
+                                  + Add point
+                                </button>
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+
+                        {/* Cross-Points (always available UI) */}
+                        <div className="rounded border border-slate-700 p-2">
+                          <div className="text-xs font-semibold text-slate-300 mb-2">Cross-Points</div>
+
+                          {(() => {
+                            // ---- helpers from above in your River tab ----
+                            const segLabel = (i: number) => {
+                              const a = route.points[i], b = route.points[i+1];
+                              if (!a || !b) return `S${i+1}`;
+                              const vertical = Math.abs(a.x - b.x) <= Math.abs(a.y - b.y);
+                              const kind = vertical ? "V" : "H";
+                              // count how many prior of same kind
+                              let k = 0;
+                              for (let j=0;j<=i;j++){
+                                const aj = route.points[j], bj = route.points[j+1];
+                                if (!aj || !bj) continue;
+                                const vj = Math.abs(aj.x - bj.x) <= Math.abs(aj.y - bj.y);
+                                if ((vj && kind==="V") || (!vj && kind==="H")) k++;
+                              }
+                              return `${kind}${k}`;
+                            };
+
+                            // Build anchors by segment
+                            const anchorsBySeg: Record<number, RouteAnchor[]> = {};
+                            (route.anchors || []).forEach(a => {
+                              if (a.segIndex == null) return;
+                              (anchorsBySeg[a.segIndex] ||= []).push(a);
+                            });
+                            for (const k of Object.keys(anchorsBySeg)) {
+                              anchorsBySeg[+k].sort((a,b) => a.t - b.t);
+                            }
+
+                            // —— Cross-Points local UI state (NO hooks; uses top-level crossUi) ——
+                            // Defaults for this route
+                            const firstSeg = 0;
+                            const lastSeg = Math.max(0, route.points.length - 2);
+                            const defaultState = {
+                              srcSeg: firstSeg,
+                              dstSeg: lastSeg,
+                              srcAnchor: anchorsBySeg[firstSeg]?.[0]?.id || "",
+                              dstAnchor: anchorsBySeg[lastSeg]?.[0]?.id || "",
+                            };
+
+                            // Read + write from the per-route state bucket
+                            const ui = crossUi[route.id] ?? defaultState;
+
+                            const setUi = (patch: Partial<typeof defaultState>) =>
+                              setCrossUi((prev) => ({
+                                ...prev,
+                                [route.id]: { ...(prev[route.id] ?? defaultState), ...patch },
+                              }));
+
+                            const setSrcSeg = (s: number) =>
+                              setUi({ srcSeg: s, srcAnchor: anchorsBySeg[s]?.[0]?.id || "" });
+                            const setSrcAnchor = (id: string) => setUi({ srcAnchor: id });
+
+                            const setDstSeg = (s: number) =>
+                              setUi({ dstSeg: s, dstAnchor: anchorsBySeg[s]?.[0]?.id || "" });
+                            const setDstAnchor = (id: string) => setUi({ dstAnchor: id });
+
+                            // tiny helper to show port linked to a point (first link wins)
+                            const linkedPortLabel = (a?: RouteAnchor) => {
+                              const l = a?.links?.[0];
+                              if (!l) return "—";
+                              return `${l.deviceId}:${l.portName}`;
+                            };
+
+                            const { srcSeg, srcAnchor, dstSeg, dstAnchor } = ui;
+
+                            const canAdd =
+                              !!srcAnchor && !!dstAnchor &&
+                              (srcSeg !== dstSeg || srcAnchor !== dstAnchor);
+
+                            const addCross = () => {
+                              if (!canAdd) return;
+                              // keep normalization same as Canvas: small → big by segIndex
+                              const A = (route.anchors || []).find(x => x.id === srcAnchor);
+                              const B = (route.anchors || []).find(x => x.id === dstAnchor);
+                              if (!A || !B) return;
+
+                              const from = A.segIndex <= B.segIndex ? A : B;
+                              const to   = from === A ? B : A;
+
+                              setRoutes(rs => rs.map(r => {
+                                if (r.id !== route.id) return r;
+                                const cross = [...(r.cross || [])];
+                                const exists = cross.some(c => c.fromAnchorId === from.id && c.toAnchorId === to.id);
+                                if (!exists) {
+                                  cross.push({
+                                    fromAnchorId: from.id,
+                                    toAnchorId: to.id,
+                                    fromLabel: from.label,
+                                    toLabel: to.label,
+                                  });
+                                }
+                                return { ...r, cross };
+                              }));
+                            };
+
+                            return (
+                              <div className="space-y-3">
+                                {/* Source row */}
+                                <div className="grid grid-cols-5 gap-2 items-end">
+                                  <label className="col-span-2 block">
+                                    <div className="text-[11px] text-slate-400">Source segment</div>
+                                    <select
+                                      value={ui.srcSeg}
+                                      onChange={(e) => {
+                                        const s = Number(e.target.value);
+                                        setSrcSeg(s);
+                                      }}
+                                      className="w-full bg-slate-800 border border-slate-700 rounded px-2 py-1 text-xs"
+                                    >
+                                      {route.points.slice(0, -1).map((_, i) => (
+                                        <option key={`src-seg-${i}`} value={i}>
+                                          {segLabel(i)}
+                                        </option>
+                                      ))}
+                                    </select>
+
+                                    {/* SOURCE point */}
+                                    <select
+                                      value={ui.srcAnchor}
+                                      onChange={(e) => setSrcAnchor(e.target.value)}
+                                      className="w-full bg-slate-800 border border-slate-700 rounded px-2 py-1 text-xs"
+                                    >
+                                      {(anchorsBySeg[ui.srcSeg] || []).map((a) => (
+                                        <option key={a.id} value={a.id}>
+                                          {(a.label || "•")} [{linkedPortLabel(a)}]
+                                        </option>
+                                      ))}
+                                    </select>
+                                  </label>
+                                </div>
+
+                                {/* Destination row */}
+                                <div className="grid grid-cols-5 gap-2 items-end">
+                                  <label className="col-span-2 block">
+                                    <div className="text-[11px] text-slate-400">Destination segment</div>
+                                    <select
+                                      value={ui.dstSeg}
+                                      onChange={(e) => {
+                                        const s = Number(e.target.value);
+                                        setDstSeg(s);
+                                      }}
+                                      className="w-full bg-slate-800 border border-slate-700 rounded px-2 py-1 text-xs"
+                                    >
+                                      {route.points.slice(0, -1).map((_, i) => (
+                                        <option key={`dst-seg-${i}`} value={i}>
+                                          {segLabel(i)}
+                                        </option>
+                                      ))}
+                                    </select>
+
+                                    {/* DEST point */}
+                                    <select
+                                      value={ui.dstAnchor}
+                                      onChange={(e) => setDstAnchor(e.target.value)}
+                                      className="w-full bg-slate-800 border border-slate-700 rounded px-2 py-1 text-xs"
+                                    >
+                                      {(anchorsBySeg[ui.dstSeg] || []).map((a) => (
+                                        <option key={a.id} value={a.id}>
+                                          {(a.label || "•")} [{linkedPortLabel(a)}]
+                                        </option>
+                                      ))}
+                                    </select>
+                                  </label>
+                                </div>
+
+                                <button
+                                  disabled={!canAdd}
+                                  onClick={addCross}
+                                  className="px-2 py-1 text-xs rounded bg-blue-600 enabled:hover:bg-blue-700 disabled:opacity-50"
+                                >
+                                  Add cross-point
+                                </button>
+
+                                {/* Existing mappings */}
+                                <div className="mt-2 space-y-1">
+                                  {!(route.cross?.length) ? (
+                                    <div className="text-slate-500 text-xs">No cross-points yet.</div>
+                                  ) : (
+                                    route.cross!.map((x, idx) => (
+                                      <div key={idx} className="flex items-center gap-2 text-xs bg-slate-800/40 border border-slate-700 rounded px-2 py-1">
+                                        <div className="flex-1 truncate">
+                                          <span className="text-sky-400 font-mono">{x.fromLabel || x.fromAnchorId}</span>
+                                          <span className="text-slate-400 mx-1">→</span>
+                                          <span className="text-teal-400 font-mono">{x.toLabel || x.toAnchorId}</span>
+                                        </div>
+                                        <button
+                                          className="text-red-400 hover:text-red-300 text-[11px]"
+                                          onClick={() => {
+                                            setRoutes(rs => rs.map(r =>
+                                              r.id === route.id
+                                                ? { ...r, cross: (r.cross || []).filter((_, j) => j !== idx) }
+                                                : r
+                                            ));
+                                          }}
+                                          title="Remove mapping"
+                                        >
+                                          ✕
+                                        </button>
+                                      </div>
+                                    ))
+                                  )}
+                                </div>
+                              </div>
+                            );
+                          })()}
+                        </div>
+                      </div>
+                    );
+                  })()}
+                </div>
+              </div>
+            </>
           )}
         </aside>
       </div>
@@ -2020,6 +2841,12 @@ export default function App() {
           onSubmit={handleAddSubmit}
         />
       )}
+
+      <NetboxExportCanvasModal
+        open={exportCanvasOpen}
+        onClose={() => setExportCanvasOpen(false)}
+        graph={graph}
+      />
 
       <NetboxImportModal
         open={importOpen}
@@ -2044,6 +2871,78 @@ export default function App() {
           const id = Array.from(selectedIds)[0];
           return graph.devices.find((d) => d.id === id) || null;
         })()}
+      />
+
+      <RegistrySiteModal
+        open={registrySiteOpen}
+        onClose={() => setRegistrySiteOpen(false)}
+        onCreated={(site) => {
+          // Optional: refresh local site list in Control tab if it's open
+          // setNbSitesList((prev) => [...prev, site]); // avoid duplicates if you want
+        }}
+      />
+
+      <RegistryLocationModal
+        open={registryLocationOpen}
+        onClose={() => setRegistryLocationOpen(false)}
+      />
+
+      {bulkAssignOpen && (
+        <BulkAssignSiteLocationModal
+          open={bulkAssignOpen}
+          onClose={() => setBulkAssignOpen(false)}
+          onApply={(p) => {
+            // write the same fields onto all selected devices
+            setGraph((g) => {
+              const devices = g.devices.map((d) => {
+                if (!selectedIds.has(d.id)) return d;
+                const patch: any = {};
+                if (p.mode === "site-custom") {
+                  patch.siteMode = "custom";
+                  patch.customSiteName = p.customSiteName || "";
+                  patch.siteSlug = "";
+                } else {
+                  patch.siteMode = "select";
+                  patch.siteSlug = p.siteSlug || "";
+                  patch.customSiteName = "";
+                }
+
+                // location
+                if (p.locationMode === "location-none") {
+                  patch.locationMode = undefined;
+                  patch.locationSlug = "";
+                  patch.customLocationName = "";
+                } else if (p.locationMode === "location-select") {
+                  patch.locationMode = "select";
+                  patch.locationSlug = p.locationSlug || "";
+                  patch.customLocationName = "";
+                } else {
+                  patch.locationMode = "custom";
+                  patch.customLocationName = p.customLocationName || "";
+                  patch.locationSlug = "";
+                }
+
+                return { ...(d as any), ...patch };
+              });
+              return { ...g, devices };
+            });
+          }}
+        />
+      )}
+
+      <RegistryManufacturerModal
+        open={registryMfgOpen}
+        onClose={() => setRegistryMfgOpen(false)}
+      />
+
+      <RegistryDeviceTypeModal
+        open={registryTypeOpen}
+        onClose={() => setRegistryTypeOpen(false)}
+      />
+
+      <RegistryRoleModal
+        open={registryRoleOpen}
+        onClose={() => setRegistryRoleOpen(false)}
       />
 
       <NBPortModal

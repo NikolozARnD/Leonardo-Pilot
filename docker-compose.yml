@@ -29,7 +29,10 @@ services:
     depends_on:
       - leonardo-backend
     ports:
-      - "10201:80"
+      - "10201:443"
+    volumes:
+      - ./frontend/nginx.conf:/etc/nginx/conf.d/default.conf:ro
+      - ./frontend/certs:/etc/nginx/certs:ro
     networks:
       - default
       - genai_local-genai-network

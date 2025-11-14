@@ -1,0 +1,356 @@
+import React, { useEffect, useMemo, useState } from "react";
+import {
+  fetchNetboxSites,
+  fetchNetboxRoles,
+  fetchNetboxManufacturers,
+  fetchNetboxDeviceTypes,
+  prepareNetboxDevice,
+  createNetboxDeviceFromPayload,
+  fetchNetboxDeviceWithPorts,
+  createRearPorts,
+  createFrontPorts,
+  createInterfaces,
+  type NetboxSite,
+  type NetboxRole,
+  type NetboxManufacturer,
+  type NetboxDeviceType,
+  type InterfaceInput,
+  type RearPortInput,
+  type FrontPortInput,
+} from "../lib/api";
+import { type Device } from "../lib/editor";
+
+/* small helper copied 1:1 from App.tsx usage */
+function extractId(v: any): number | null {
+  if (!v) return null;
+  if (typeof v === "number") return v;
+  if (typeof v === "string") return Number(v) || null;
+  if (typeof v === "object" && v.id != null) return Number(v.id) || null;
+  return null;
+}
+
+/* =========================================================
+   Netbox Export Device Modal
+========================================================= */
+export default function NetboxExportDeviceModal({
+  open,
+  onClose,
+  sourceDevice,
+}: {
+  open: boolean;
+  onClose: () => void;
+  sourceDevice: Device | null;
+}) {
+  // Prefill from the canvas device
+  const [name, setName] = useState(sourceDevice?.id?.toString() || "");
+  const [site, setSite] = useState<string>("");
+  const [role, setRole] = useState<string>("");
+  const [deviceType, setDeviceType] = useState<string>("");
+  const [manufacturer, setManufacturer] = useState<string>(sourceDevice?.manufacturer || "");
+  const [serial, setSerial] = useState("");
+  const [rack, setRack] = useState("");
+  const [position, setPosition] = useState<number | "">("");
+  const [face, setFace] = useState<"" | "front" | "rear">("");
+  const [submitting, setSubmitting] = useState(false);
+
+  // Options pulled from NetBox
+  const [sites, setSites] = useState<NetboxSite[]>([]);
+  const [roles, setRoles] = useState<NetboxRole[]>([]);
+  const [mfgs, setMfgs] = useState<NetboxManufacturer[]>([]);
+  const [types, setTypes] = useState<NetboxDeviceType[]>([]);
+  const [selectedMfgId, setSelectedMfgId] = useState<number | undefined>(undefined);
+
+  // When the modal opens (or device changes), prefill fields from the device
+  useEffect(() => {
+    if (!open) return;
+    setName(sourceDevice?.id?.toString() || "");
+    setManufacturer(sourceDevice?.manufacturer || "");
+    setDeviceType(sourceDevice?.model || ""); // ← only model; do NOT fall back to device "type"
+    setSite(((sourceDevice as any)?.site || "").toString());
+    setRole("");
+  }, [open, sourceDevice]);
+
+  // Load option lists
+  useEffect(() => {
+    if (!open) return;
+    (async () => {
+      try {
+        const [s, r, ms] = await Promise.all([
+          fetchNetboxSites(500),
+          fetchNetboxRoles(500),
+          fetchNetboxManufacturers(500),
+        ]);
+        setSites(s || []);
+        setRoles(r || []);
+        setMfgs(ms || []);
+
+        // Default site/role to a matching option if we have one
+        const asSlug = (v: string) => v?.toLowerCase().replace(/\s+/g, "-");
+        if (!site && s?.length) setSite(s[0].slug || s[0].name);
+        if (site) {
+          const match = s.find((x) => asSlug(x.slug || x.name) === asSlug(site));
+          if (match) setSite(match.slug || match.name);
+        }
+
+        if (r?.length) {
+          const rmatch = role
+            ? r.find((x) => asSlug(x.slug || x.name) === asSlug(role))
+            : null;
+          // If canvas “type” (e.g., "Device") doesn’t exist in NetBox, fall back to first role
+          setRole((rmatch ? (rmatch.slug || rmatch.name) : (r[0].slug || r[0].name)) || "");
+        }
+      } catch {
+        setSites([]); setRoles([]); setMfgs([]);
+      }
+    })();
+  }, [open]);
+
+  // Load device types (optionally by manufacturer)
+  useEffect(() => {
+    const params: any = {};
+    if (selectedMfgId) params.manufacturer_id = selectedMfgId;
+    fetchNetboxDeviceTypes(params)
+      .then((rows: any[]) => setTypes(rows || []))
+      .catch(() => setTypes([]));
+  }, [selectedMfgId]);
+
+  // Derived "selected manufacturer name" from the id list
+  const selectedMfgName = useMemo(() => {
+    if (!selectedMfgId) return undefined;
+    const row = mfgs.find((m) => m.id === selectedMfgId);
+    return row?.name;
+  }, [selectedMfgId, mfgs]);
+
+  // Submit: prepare -> create device -> optionally create ports (from local device’s port plan)
+  const submit = async () => {
+    if (!name.trim()) return alert("Enter device name.");
+    if (!site.trim()) return alert("Select a site.");
+    if (!role.trim()) return alert("Select a role.");
+    if (!deviceType.trim()) return alert("Select a device type.");
+
+    setSubmitting(true);
+    try {
+      // 1) Prepare device payload
+      const prep = await prepareNetboxDevice({
+        name: name.trim(),
+        site: site.trim(),
+        role: role.trim(),
+        device_type: deviceType.trim(), // model or slug
+        manufacturer: manufacturer.trim() || selectedMfgName || undefined,
+        status: "active",
+        serial: serial.trim() || undefined,
+        rack: rack.trim() || undefined,
+        position: typeof position === "number" ? position : undefined,
+        face: face || undefined,
+      });
+
+      // 2) Create the device
+      const created = await createNetboxDeviceFromPayload(prep.payload);
+      const deviceId = extractId((created as any)?.id);
+      if (!deviceId) {
+        alert("Created device id missing; cannot add ports.");
+        onClose();
+        return;
+      }
+
+      // 3) If the canvas device has local port plans, push them now
+      const d = sourceDevice as any;
+
+      // rear ports
+      const rearsAll: RearPortInput[] = (d.__nb_rear_ports || []) as RearPortInput[];
+      // fronts carry rear_port_name in local plan
+      const frontsAll = ((d.__nb_front_ports || []) as (FrontPortInput & { rear_port_name?: string })[]);
+      // interfaces (sanitize types like "1000base-t (1ge)" -> "1000base-t")
+      const ifacesAll: InterfaceInput[] = ((d.__nb_interfaces || []) as any[]).map((port: any) => {
+        const toNbSlug = (raw: string) => {
+          const s = String(raw || "gen").trim();
+          const paren = s.match(/\(([^)]+)\)/)?.[1]?.trim();
+          if (paren && /^[A-Za-z0-9-]+$/.test(paren)) return paren.toLowerCase();
+          const left = s.includes("(") ? s.slice(0, s.indexOf("(")).trim() : s;
+          return left.toLowerCase().replace(/\s+/g, "-");
+        };
+        const dir = port.__direction as "in" | "out" | undefined;
+        const descText = String(port.description || "");
+        const description =
+          dir && !descText.includes("dir=")
+            ? (descText ? `${descText} | dir=${dir}` : `dir=${dir}`)
+            : (port.description as string | undefined);
+        return { name: port.name, type: toNbSlug(port.type), description } as InterfaceInput;
+      });
+
+      // Create rears first, then map front's rear name -> id
+      const rearMap = new Map<string, number>();
+      if (rearsAll.length) {
+        await createRearPorts(deviceId, rearsAll);
+        const refreshed = await fetchNetboxDeviceWithPorts(String(deviceId));
+        (refreshed.rear_ports || []).forEach((rp: any) => {
+          if (rp?.name && rp?.id != null) rearMap.set(String(rp.name), Number(rp.id));
+        });
+      }
+
+      const frontsMapped = frontsAll.map((fp) => ({
+        name: fp.name,
+        type: fp.type,
+        rear_port_id: rearMap.get(String(fp.rear_port_name || ""))!,
+        rear_port_position: (fp as any).rear_port_position ?? 1,
+        description: fp.description,
+      })) as FrontPortInput[];
+
+      if (frontsMapped.length) await createFrontPorts(deviceId, frontsMapped);
+      if (ifacesAll.length) await createInterfaces(deviceId, ifacesAll);
+
+      onClose();
+    } catch (e: any) {
+      console.error(e);
+      alert("Export failed. Check console for details.");
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  if (!open) return null;
+  return (
+    <div style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,.55)", display: "grid", placeItems: "center", zIndex: 60 }}>
+      <div style={{ width: 700, background: "#0b1220", border: "1px solid #26324b", borderRadius: 12, padding: 16 }}>
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+          <h3 style={{ margin: 0 }}>Export Device to NetBox</h3>
+          <button onClick={onClose} style={{ background: "transparent", color: "#ccc" }}>✕</button>
+        </div>
+
+        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12, marginTop: 12 }}>
+          {/* Name */}
+          <label>
+            <div style={{ fontSize: 12, color: "#cbd5e1" }}>Name</div>
+            <input
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              style={{ width: "100%", marginTop: 6, background: "#0f172a", color: "white", border: "1px solid #334155", borderRadius: 8, padding: "8px 10px" }}
+            />
+          </label>
+
+          {/* Site */}
+          <label>
+            <div style={{ fontSize: 12, color: "#cbd5e1" }}>Site</div>
+            <select
+              value={site}
+              onChange={(e) => setSite(e.target.value)}
+              style={{ width: "100%", marginTop: 6, background: "#0f172a", color: "white", border: "1px solid #334155", borderRadius: 8, padding: "8px 10px" }}
+            >
+              {sites.map((s) => (
+                <option key={s.slug || s.name} value={s.slug || s.name}>
+                  {s.name} {s.slug ? `(${s.slug})` : ""}
+                </option>
+              ))}
+            </select>
+          </label>
+
+          {/* Role */}
+          <label>
+            <div style={{ fontSize: 12, color: "#cbd5e1" }}>Role</div>
+            <select
+              value={role}
+              onChange={(e) => setRole(e.target.value)}
+              style={{ width: "100%", marginTop: 6, background: "#0f172a", color: "white", border: "1px solid #334155", borderRadius: 8, padding: "8px 10px" }}
+            >
+              {roles.map((r) => (
+                <option key={r.slug || r.name} value={r.slug || r.name}>
+                  {r.name} {r.slug ? `(${r.slug})` : ""}
+                </option>
+              ))}
+            </select>
+          </label>
+
+          {/* Manufacturer (select by catalog OR leave as the prefilled free text) */}
+          <label>
+            <div style={{ fontSize: 12, color: "#cbd5e1" }}>Manufacturer (optional)</div>
+            <select
+              value={String(selectedMfgId ?? "")}
+              onChange={(e) => setSelectedMfgId(e.target.value ? Number(e.target.value) : undefined)}
+              style={{ width: "100%", marginTop: 6, background: "#0f172a", color: "white", border: "1px solid #334155", borderRadius: 8, padding: "8px 10px" }}
+            >
+              <option value="">—</option>
+              {mfgs.map((m) => (
+                <option key={m.id} value={m.id}>{m.name}</option>
+              ))}
+            </select>
+          </label>
+
+          {/* Device Type (NetBox) */}
+          <label>
+            <div style={{ fontSize: 12, color: "#cbd5e1" }}>Device Type (NetBox)</div>
+            <select
+              value={deviceType}
+              onChange={(e) => setDeviceType(e.target.value)}
+              style={{ width: "100%", marginTop: 6, background: "#0f172a", color: "white", border: "1px solid #334155", borderRadius: 8, padding: "8px 10px" }}
+            >
+              {types.map((t: any) => (
+                <option key={t.id ?? `${t.model}-${t.slug ?? ""}`} value={t.model || t.slug || ""}>
+                  {(t.manufacturer?.name ? `${t.manufacturer.name} ` : "")}{t.model || t.slug}
+                </option>
+              ))}
+            </select>
+          </label>
+
+          {/* Serial */}
+          <label>
+            <div style={{ fontSize: 12, color: "#cbd5e1" }}>Serial (optional)</div>
+            <input
+              value={serial}
+              onChange={(e) => setSerial(e.target.value)}
+              style={{ width: "100%", marginTop: 6, background: "#0f172a", color: "white", border: "1px solid #334155", borderRadius: 8, padding: "8px 10px" }}
+            />
+          </label>
+
+          {/* Rack / Position / Face */}
+          <label>
+            <div style={{ fontSize: 12, color: "#cbd5e1" }}>Rack (optional)</div>
+            <input
+              value={rack}
+              onChange={(e) => setRack(e.target.value)}
+              style={{ width: "100%", marginTop: 6, background: "#0f172a", color: "white", border: "1px solid #334155", borderRadius: 8, padding: "8px 10px" }}
+            />
+          </label>
+          <label>
+            <div style={{ fontSize: 12, color: "#cbd5e1" }}>Position (optional)</div>
+            <input
+              type="number"
+              value={position}
+              onChange={(e) => setPosition(e.target.value === "" ? "" : Number(e.target.value))}
+              style={{ width: "100%", marginTop: 6, background: "#0f172a", color: "white", border: "1px solid #334155", borderRadius: 8, padding: "8px 10px" }}
+            />
+          </label>
+          <label>
+            <div style={{ fontSize: 12, color: "#cbd5e1" }}>Face (optional)</div>
+            <select
+              value={face}
+              onChange={(e) => setFace(e.target.value as any)}
+              style={{ width: "100%", marginTop: 6, background: "#0f172a", color: "white", border: "1px solid #334155", borderRadius: 8, padding: "8px 10px" }}
+            >
+              <option value="">—</option>
+              <option value="front">front</option>
+              <option value="rear">rear</option>
+            </select>
+          </label>
+        </div>
+
+        <div className="flex justify-end gap-2 mt-4">
+          <button
+            onClick={onClose}
+            className="px-3 py-2 rounded"
+            style={{ background: "#1f2937", border: "1px solid #334155" }}
+          >
+            Cancel
+          </button>
+          <button
+            onClick={submit}
+            disabled={submitting}
+            className="px-3 py-2 rounded"
+            style={{ background: submitting ? "#14532d" : "#16a34a", border: "1px solid #046a28", opacity: submitting ? 0.8 : 1 }}
+          >
+            {submitting ? "Creating…" : "Create on NetBox"}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}

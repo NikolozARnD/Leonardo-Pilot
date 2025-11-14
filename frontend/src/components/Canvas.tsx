@@ -3,11 +3,56 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import type { GraphState, Device, Port } from "../lib/editor";
 import { clampZoom, addConnection, moveDevice } from "../lib/editor";
 
-type Mode = "select" | "pan" | "connect";
+type Mode =
+  | "select"
+  | "pan"
+  | "connect"
+  | "selectDevices"
+  | "selectCables"
+  | "cursor"
+  | "routeDraw"
+  | "routePick";
+
+type RoutePoint = { x: number; y: number };
+type RouteAnchor = {
+  id: string;
+  /** which segment (between points[i] and points[i+1]) this anchor belongs to */
+  segIndex: number;
+  /** parametric position along the segment: 0 at start, 1 at end */
+  t: number;
+  label?: string;
+  links?: {
+    deviceId: string;
+    portName: string;
+  }[];
+};
+type RouteCross = {
+  fromAnchorId: string;
+  toAnchorId: string;
+  fromLabel?: string;
+  toLabel?: string;
+};
+
+type RouteShape = {
+  id: string;
+  name?: string;
+  points: RoutePoint[]; // polyline points (V > H > V)
+  anchors?: RouteAnchor[]; // “Route points”
+  cross?: RouteCross[]; // “Cross-Points”
+};
 
 type Props = {
   graph: GraphState;
   selectedIds: Set<string>;
+  selectedConnIds: Set<string>;
+  onSelectedConnectionsChange: (ids: Set<string>) => void;
+
+  /** visual routes */
+  routes: RouteShape[];
+  onRoutesChange: (next: RouteShape[]) => void;
+  /** style coming from Control tab */
+  routeStyle: { width: number; color: string };
+
   mode: Mode;
   onToggleSelect: (id: string, additive: boolean) => void;
   onClearSelection: () => void;
@@ -20,6 +65,12 @@ type Props = {
 
   snapEnabled?: boolean;
   gridSize?: number;
+
+  /** let App know which anchor was clicked/selected */
+  onAnchorSelect?: (payload: { routeId: string; anchorId: string } | null) => void;
+
+  /** central relabel hook App can use too (we’ll call it locally as well) */
+  onRelabelSegment?: (routeId: string, segIndex: number) => void;
 };
 
 const BOX_W = 160;
@@ -46,8 +97,8 @@ function pinYLocalBody(bodyH: number, count: number, idx: number): number {
 
 /** World position for a given port (BODY coordinates only) */
 function portWorldPos(device: Device, portName: string, dir: "IN" | "OUT") {
-  const w = device.w ?? BOX_W;     // BODY width
-  const h = device.h ?? BOX_H;     // BODY height
+  const w = device.w ?? BOX_W; // BODY width
+  const h = device.h ?? BOX_H; // BODY height
   const INs = (device.ports ?? []).filter((p) => p.direction === "IN");
   const OUTs = (device.ports ?? []).filter((p) => p.direction === "OUT");
 
@@ -66,6 +117,24 @@ function portWorldPos(device: Device, portName: string, dir: "IN" | "OUT") {
       y: (device.y ?? 0) + pinYLocalBody(h, OUTs.length, idx),
     };
   }
+}
+
+function projectPointOnSegment(
+  ax: number,
+  ay: number,
+  bx: number,
+  by: number,
+  px: number,
+  py: number
+) {
+  const vx = bx - ax,
+    vy = by - ay;
+  const wx = px - ax,
+    wy = py - ay;
+  const len2 = vx * vx + vy * vy || 1;
+  let t = (wx * vx + wy * vy) / len2;
+  t = Math.max(0, Math.min(1, t));
+  return { x: ax + t * vx, y: ay + t * vy, t };
 }
 
 /** Minimum BODY size for pins/labels (no header here) */
@@ -92,9 +161,21 @@ function minBodySizeForDevice(d: Device) {
   return { minW, minH };
 }
 
+function approxLabelSize(text: string) {
+  // crude but good enough; keeps a minimum pill
+  const w = Math.max(28, 10 + (text || "").length * 7);
+  const h = 18;
+  return { w, h };
+}
+
 export function Canvas({
   graph,
   selectedIds,
+  selectedConnIds,
+  onSelectedConnectionsChange,
+  routes,
+  onRoutesChange,
+  routeStyle,
   mode,
   onToggleSelect,
   onClearSelection,
@@ -105,7 +186,10 @@ export function Canvas({
   onViewChange,
   snapEnabled = true,
   gridSize = 16,
+  onAnchorSelect,
 }: Props) {
+  const connIdsSafe: Set<string> = selectedConnIds ?? new Set<string>();
+  const setConnIdsSafe = onSelectedConnectionsChange ?? (() => {});
   const devices = graph.devices;
   const deviceMap = useMemo(
     () => new Map(devices.map((d) => [d.id, d] as const)),
@@ -113,6 +197,347 @@ export function Canvas({
   );
 
   const wrapRef = useRef<HTMLDivElement | null>(null);
+
+  // --- Route drawing (draft) ---
+  const [routeDraft, setRouteDraft] = useState<null | { points: RoutePoint[] }>(
+    null
+  );
+  const [cursorRoute, setCursorRoute] = useState<null | { x: number; y: number }>(
+    null
+  );
+
+  // --- Route selection ---
+  const [selectedRouteSeg, setSelectedRouteSeg] =
+    useState<null | { routeId: string; segIndex: number }>(null);
+  const [selectedRouteId, setSelectedRouteId] = useState<string | null>(null);
+
+  // selected anchor
+  const [selectedAnchor, setSelectedAnchor] =
+    useState<null | { routeId: string; anchorId: string }>(null);
+
+  // pending anchor when chaining anchor -> anchor (Pick/E mode)
+  const [pendingAnchor, setPendingAnchor] =
+    useState<null | { routeId: string; anchorId: string }>(null);
+
+  // drag-move entire route
+  const [routeMove, setRouteMove] = useState<null | {
+    routeId: string;
+    start: { x: number; y: number };
+    origPoints: RoutePoint[];
+  }>(null);
+
+  // resize FREE end of a vertical segment (V*)
+  const [vertResize, setVertResize] = useState<null | {
+    routeId: string;
+    pointIndex: number;      // 0 or pts.length - 1
+    startClientY: number;    // screen coords for consistent dx/dy at any zoom
+    origY: number;           // original Y of the endpoint
+  }>(null);
+
+  // Marquee (area selection in world coords)
+  const [marquee, setMarquee] = useState<null | {
+    start: { x: number; y: number };
+    end: { x: number; y: number };
+  }>(null);
+
+  // convert client coords -> world coords
+  function clientToWorld(
+    e: MouseEvent | React.MouseEvent,
+    z: number,
+    p: { x: number; y: number }
+  ) {
+    if (!wrapRef.current) return { x: 0, y: 0 };
+    const rect = wrapRef.current.getBoundingClientRect();
+    const worldX = (e.clientX - rect.left) / z - p.x;
+    const worldY = (e.clientY - rect.top) / z - p.y;
+    return { x: worldX, y: worldY };
+  }
+
+  function orthogonalFrom(a: { x: number; y: number }, b: { x: number; y: number }) {
+    const dx = Math.abs(b.x - a.x);
+    const dy = Math.abs(b.y - a.y);
+    // default to the dominant axis
+    return dx >= dy ? { x: b.x, y: a.y } : { x: a.x, y: b.y };
+  }
+
+  const EPS = 1e-6;
+  function isVertical(a: {x:number,y:number}, b:{x:number,y:number}) {
+    return Math.abs(a.x - b.x) < EPS;
+  }
+
+  /* ===== Marquee + cable hit helpers ===== */
+  function normRect(x1: number, y1: number, x2: number, y2: number) {
+    const left = Math.min(x1, x2);
+    const top = Math.min(y1, y2);
+    const right = Math.max(x1, x2);
+    const bottom = Math.max(y1, y2);
+    return { left, top, right, bottom };
+  }
+  function pointInRect(
+    px: number,
+    py: number,
+    r: { left: number; top: number; right: number; bottom: number }
+  ) {
+    return px >= r.left && px <= r.right && py >= r.top && py <= r.bottom;
+  }
+  function segIntersectsRect(
+    x1: number,
+    y1: number,
+    x2: number,
+    y2: number,
+    r: { left: number; top: number; right: number; bottom: number }
+  ) {
+    // quick reject by bbox
+    const minX = Math.min(x1, x2),
+      maxX = Math.max(x1, x2);
+    const minY = Math.min(y1, y2),
+      maxY = Math.max(y1, y2);
+    if (maxX < r.left || minX > r.right || maxY < r.top || minY > r.bottom)
+      return false;
+
+    // if any endpoint inside rect -> hit
+    if (pointInRect(x1, y1, r) || pointInRect(x2, y2, r)) return true;
+
+    // line vs each rect edge (Cohen–Sutherland-lite using orientation)
+    function cross(
+      ax: number,
+      ay: number,
+      bx: number,
+      by: number,
+      cx: number,
+      cy: number
+    ) {
+      return (bx - ax) * (cy - ay) - (by - ay) * (cx - ax);
+    }
+    function segSeg(
+      a1x: number,
+      a1y: number,
+      a2x: number,
+      a2y: number,
+      b1x: number,
+      b1y: number,
+      b2x: number,
+      b2y: number
+    ) {
+      const d1 = cross(a1x, a1y, a2x, a2y, b1x, b1y);
+      const d2 = cross(a1x, a1y, a2x, a2y, b2x, b2y);
+      const d3 = cross(b1x, b1y, b2x, b2y, a1x, a1y);
+      const d4 = cross(b1x, b1y, b2x, b2y, a2x, a2y);
+      return d1 === 0 && d2 === 0
+        ? // colinear -> rely on bbox overlap
+          !(
+            Math.max(a1x, a2x) < Math.min(b1x, b2x) ||
+            Math.min(a1x, a2x) > Math.max(b1x, b2x) ||
+            Math.max(a1y, a2y) < Math.min(b1y, b2y) ||
+            Math.min(a1y, a2y) > Math.max(b1y, b2y)
+          )
+        : d1 * d2 <= 0 && d3 * d4 <= 0;
+    }
+    const { left, top, right, bottom } = r;
+    return (
+      segSeg(x1, y1, x2, y2, left, top, right, top) ||
+      segSeg(x1, y1, x2, y2, right, top, right, bottom) ||
+      segSeg(x1, y1, x2, y2, right, bottom, left, bottom) ||
+      segSeg(x1, y1, x2, y2, left, bottom, left, top)
+    );
+  }
+
+  /** Sample the cubic (same geometry you draw) and test against rect */
+  function cableHitsRect(
+    A: { x: number; y: number },
+    B: { x: number; y: number },
+    rect: { left: number; top: number; right: number; bottom: number }
+  ) {
+    const midX = (A.x + B.x) / 2;
+    const p0 = A;
+    const p1 = { x: midX, y: A.y };
+    const p2 = { x: midX, y: B.y };
+    const p3 = B;
+
+    // sample to small segments
+    const STEPS = 24;
+    let prev = p0;
+    for (let i = 1; i <= STEPS; i++) {
+      const t = i / STEPS;
+      const mt = 1 - t;
+      const x =
+        mt * mt * mt * p0.x +
+        3 * mt * mt * t * p1.x +
+        3 * mt * t * t * p2.x +
+        t * t * t * p3.x;
+      const y =
+        mt * mt * mt * p0.y +
+        3 * mt * mt * t * p1.y +
+        3 * mt * t * t * p2.y +
+        t * t * t * p3.y;
+
+      if (segIntersectsRect(prev.x, prev.y, x, y, rect)) return true;
+      prev = { x, y };
+    }
+    return false;
+  }
+
+  /** River geometry helpers (parametric anchors) */
+  function segEndpoints(route: RouteShape, segIndex: number) {
+    const a = route.points[segIndex];
+    const b = route.points[segIndex + 1];
+    if (!a || !b) return null;
+    return { ax: a.x, ay: a.y, bx: b.x, by: b.y };
+  }
+
+  function anchorXY(route: RouteShape, anc: RouteAnchor) {
+    const s = segEndpoints(route, anc.segIndex);
+    if (!s) return { x: 0, y: 0 };
+    const x = s.ax + (s.bx - s.ax) * anc.t;
+    const y = s.ay + (s.by - s.ay) * anc.t;
+    return { x, y };
+  }
+
+  // Remove an anchor by id (and clean cross refs)
+  function removeAnchorById(routeId: string, anchorId: string) {
+    const idxRoute = routes.findIndex((r) => r.id === routeId);
+    if (idxRoute < 0) return;
+
+    const rr = routes[idxRoute];
+    const nextAnchors = (rr.anchors ?? []).filter((a) => a.id !== anchorId);
+    // ALSO clean any cross mappings that referenced this anchor
+    const nextCross = (rr.cross ?? []).filter(
+      (c) => c.fromAnchorId !== anchorId && c.toAnchorId !== anchorId
+    );
+
+    const nextRoutes = routes.slice();
+    nextRoutes[idxRoute] = { ...rr, anchors: nextAnchors, cross: nextCross };
+    onRoutesChange(nextRoutes);
+  }
+
+  /** pick a nice t value so new point doesn't stack on others */
+  function nextEvenT(existing: RouteAnchor[], segIndex: number) {
+    const arr = existing
+      .filter((a) => a.segIndex === segIndex)
+      .map((a) => a.t)
+      .sort((a, b) => a - b);
+    if (arr.length === 0) return 0.5;
+    let bestT = 0.5,
+      bestGap = 0;
+    let prev = 0;
+    for (const tt of [...arr, 1]) {
+      const mid = (prev + tt) / 2;
+      const gap = tt - prev;
+      if (gap > bestGap) {
+        bestGap = gap;
+        bestT = mid;
+      }
+      prev = tt;
+    }
+    return Math.max(0.02, Math.min(0.98, bestT));
+  }
+
+  /** Relabel all anchors on a segment by ascending t: A,B,C... (visually top→bottom or left→right) */
+  function relabelSegment(route: RouteShape, segIndex: number): RouteShape {
+    const anchors = [...(route.anchors ?? [])];
+    const letters = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+    const s = segEndpoints(route, segIndex);
+    if (!s) return { ...route, anchors };
+
+    const segAnch = anchors.filter((a) => a.segIndex === segIndex);
+
+    // Sort visually (independent of path direction)
+    segAnch.sort((a, b) => {
+      const pa = anchorXY(route, a);
+      const pb = anchorXY(route, b);
+      const vertical = Math.abs(s.bx - s.ax) < Math.abs(s.by - s.ay);
+      return vertical ? pa.y - pb.y : pa.x - pb.x;
+    });
+
+    // assign labels sequentially A, B, C, ...
+    segAnch.forEach((a, idx) => {
+      let n = idx;
+      let label = "";
+      do {
+        label = letters[n % 26] + label;
+        n = Math.floor(n / 26) - 1;
+      } while (n >= 0);
+      a.label = label;
+    });
+
+    return { ...route, anchors };
+  }
+
+  /** helper: upsert one cross mapping (kept for River tab interop; not invoked automatically) */
+  function upsertCross(route: RouteShape, aId: string, bId: string): RouteShape {
+    const anchors = route.anchors ?? [];
+    const A = anchors.find((x) => x.id === aId);
+    const B = anchors.find((x) => x.id === bId);
+    if (!A || !B) return route;
+
+    // keep left→right or top→bottom intent:
+    const from = A.segIndex <= B.segIndex ? A : B;
+    const to = from === A ? B : A;
+
+    let cross = [...(route.cross ?? [])];
+    // remove any existing pair that references either endpoint
+    cross = cross.filter(
+      (c) =>
+        c.fromAnchorId !== from.id &&
+        c.toAnchorId !== from.id &&
+        c.fromAnchorId !== to.id &&
+        c.toAnchorId !== to.id
+    );
+    cross.push({
+      fromAnchorId: from.id,
+      toAnchorId: to.id,
+      fromLabel: from.label,
+      toLabel: to.label,
+    });
+
+    return { ...route, cross };
+  }
+
+  /** Optional helper for default A↔A pairing (not auto-applied here) */
+  function ensureDefaultCrossPairs(route: RouteShape): RouteShape {
+    const anchors = route.anchors ?? [];
+    if (!anchors.length) return route;
+    if ((route.cross?.length ?? 0) > 0) return route; // respect user mapping
+
+    const firstSeg = 0;
+    const lastSeg = Math.max(0, route.points.length - 2);
+    if (lastSeg === firstSeg) return route;
+
+    const left = anchors.filter((a) => a.segIndex === firstSeg && a.label);
+    const right = anchors.filter((a) => a.segIndex === lastSeg && a.label);
+    if (left.length === 0 || right.length === 0) return route;
+
+    const byLabel = new Map(right.map((r) => [r.label!, r]));
+    const cross: RouteCross[] = [];
+    for (const L of left) {
+      const R = byLabel.get(L.label!);
+      if (R) {
+        cross.push({
+          fromAnchorId: L.id,
+          toAnchorId: R.id,
+          fromLabel: L.label,
+          toLabel: R.label,
+        });
+      }
+    }
+    if (!cross.length) return route;
+    return { ...route, cross };
+  }
+
+  // ** Port Helper for River */
+  function removePortFromAllAnchors(
+    routes: RouteShape[],
+    deviceId: string,
+    portName: string
+  ): RouteShape[] {
+    return routes.map(r => {
+      const anchors = (r.anchors || []).map(a => {
+        const links = (a.links || []).filter(l => !(l.deviceId === deviceId && l.portName === portName));
+        return links.length === (a.links || []).length ? a : { ...a, links };
+      });
+      return anchors === r.anchors ? r : { ...r, anchors };
+    });
+  }
 
   // Grid
   const gridCell = Math.max(8, Math.round(24 * zoom));
@@ -140,12 +565,10 @@ export function Canvas({
           devices: graph.devices.map((d) => {
             if (!drag.ids.includes(d.id)) return d;
             const start = drag.orig[d.id];
-            return moveDevice(
-              { ...d, x: start.x, y: start.y },
-              dx,
-              dy,
-              { snapToGrid: snapEnabled, gridSize }
-            );
+            return moveDevice({ ...d, x: start.x, y: start.y }, dx, dy, {
+              snapToGrid: snapEnabled,
+              gridSize,
+            });
           }),
         };
         onChange(next);
@@ -214,9 +637,7 @@ export function Canvas({
   }, [resizing, graph, onChange, zoom]);
 
   // Pan / zoom
-  const [panning, setPanning] = useState<null | {
-    sx: number; sy: number; px: number; py: number;
-  }>(null);
+  const [panning, setPanning] = useState<null | { sx: number; sy: number; px: number; py: number }>(null);
   const onWheel: React.WheelEventHandler = (e) => {
     const factor = e.deltaY > 0 ? 0.9 : 1.1;
     const next = clampZoom(zoom * factor);
@@ -227,12 +648,46 @@ export function Canvas({
   const [pending, setPending] = useState<null | { from: { deviceId: string; portName: string } }>(null);
   const [cursorWorld, setCursorWorld] = useState<null | { x: number; y: number }>(null);
 
-  // Selected connections (for click + delete)
-  const [selectedConnIds, setSelectedConnIds] = useState<Set<string>>(new Set());
+  // --- Connection color picking ---
+  const DEFAULT_CONN_COLORS = [
+    { name: "Red",    hex: "#ef4444" },
+    { name: "Green",  hex: "#22c55e" },
+    { name: "Blue",   hex: "#3b82f6" },
+    { name: "Pink",   hex: "#ec4899" },
+    { name: "Grey",   hex: "#94a3b8" },
+    { name: "Purple", hex: "#a855f7" },
+    { name: "Yellow", hex: "#eab308" },
+    { name: "Orange", hex: "#f97316" },
+  ];
+  // default when user hasn’t picked anything yet
+  const FALLBACK_CONN_COLOR = "#94a3b8";
+  const [pendingConnColor, setPendingConnColor] = useState<string>(DEFAULT_CONN_COLORS[2].hex);
 
   function handlePortClick(d: Device, p: Port) {
+    // NEW: if a river point is pending (anchor->port), link this port to that anchor
+    if (mode === "routePick" && pendingAnchor) {
+      const { routeId, anchorId } = pendingAnchor;
+      const idx = routes.findIndex((r) => r.id === routeId);
+      if (idx >= 0) {
+        const r0 = routes[idx];
+        const anchors = (r0.anchors ?? []).map((a) => {
+          if (a.id !== anchorId) return a;
+          const links = [...(a.links ?? [])];
+          links.push({ deviceId: d.id, portName: p.name });
+          return { ...a, links };
+        });
+        const next = routes.slice();
+        next[idx] = { ...r0, anchors };
+        onRoutesChange(next);
+      }
+      setPendingAnchor(null); // finish anchor->port
+      return;
+    }
+
     if (!pending) {
       setPending({ from: { deviceId: d.id, portName: p.name } });
+      // keep last used color OR reset to default palette color (your call)
+      // setPendingConnColor(DEFAULT_CONN_COLORS[2].hex); // <- uncomment to reset to Blue every time
       setCursorWorld(null);
       return;
     }
@@ -261,33 +716,202 @@ export function Canvas({
       return;
     }
 
-    onChange(addConnection(graph, fromEnd, toEnd));
+    onChange(addConnection(graph, fromEnd, toEnd, pendingConnColor || FALLBACK_CONN_COLOR));
     setPending(null);
     setCursorWorld(null);
   }
 
-  // ESC to cancel pending + clear selected connections; Delete/Backspace to remove selected connections
   useEffect(() => {
     function onKeyDown(e: KeyboardEvent) {
-      if (e.key === "Escape") {
-        setPending(null);
-        setCursorWorld(null);
-        setSelectedConnIds(new Set());
+      // Finish current route draft
+      if (e.key === "Enter" && routeDraft && routeDraft.points.length >= 2) {
+        const id = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+        onRoutesChange([
+          ...routes,
+          {
+            id,
+            points: routeDraft.points,
+            anchors: [],  // ✅ initialize anchors array
+            cross: [],    // ✅ initialize cross array
+          },
+        ]);
+        setRouteDraft(null);
+        setCursorRoute(null);
         return;
       }
-      if ((e.key === "Delete" || e.key === "Backspace") && selectedConnIds.size > 0) {
-        const toDelete = new Set(selectedConnIds);
-        const next: GraphState = {
-          ...graph,
-          connections: graph.connections.filter((c) => !toDelete.has(c.id)),
-        };
-        setSelectedConnIds(new Set());
-        onChange(next);
+
+      // Pressing "-" removes the currently selected River point (anchor)
+      if (e.key === "-" || e.key === "_") {
+        if (selectedAnchor) {
+          const { routeId, anchorId } = selectedAnchor;
+          removeAnchorById(routeId, anchorId);
+          setSelectedAnchor(null);
+          e.preventDefault();
+        }
+        return;
+      }
+
+      if (e.key === "Escape") {
+        // cancel route draft if active
+        if (routeDraft) {
+          setRouteDraft(null);
+          setCursorRoute(null);
+          return;
+        }
+        // clear cable + route segment selection
+        onClearSelection();
+        onSelectedConnectionsChange(new Set());
+        setSelectedRouteSeg(null);
+        setSelectedRouteId(null);
+        setPending(null);
+        setCursorWorld(null);
+        setSelectedAnchor(null);
+        return;
+      }
+
+      // Delete key: cables first (if any), else selected route segment
+      if (e.key === "Delete" || e.key === "Backspace") {
+        // 1) delete selected cables
+        if (selectedConnIds.size > 0) {
+          const toDelete = new Set(selectedConnIds);
+          const next: GraphState = {
+            ...graph,
+            connections: graph.connections.filter((c) => !toDelete.has(c.id)),
+          };
+          onSelectedConnectionsChange(new Set());
+          onChange(next);
+          return;
+        }
+
+        // 2) delete whole route if selected
+        if (selectedRouteId) {
+          const nextRoutes = routes.filter((r) => r.id !== selectedRouteId);
+          onRoutesChange(nextRoutes);
+          setSelectedRouteId(null);
+          return;
+        }
+
+        // 3) delete selected route segment
+        if (selectedRouteSeg) {
+          const { routeId, segIndex } = selectedRouteSeg;
+          const idxRoute = routes.findIndex((r) => r.id === routeId);
+          if (idxRoute >= 0) {
+            const r = routes[idxRoute];
+            const pts = r.points;
+
+            // Nothing to do if malformed
+            if (pts.length < 2) {
+              // remove whole route
+              onRoutesChange(routes.filter(rr => rr.id !== routeId));
+              setSelectedRouteSeg(null);
+              return;
+            }
+
+            // Determine orientation of the selected segment
+            const p0 = pts[segIndex];
+            const p1 = pts[segIndex + 1];
+            if (!p0 || !p1) {
+              setSelectedRouteSeg(null);
+              return;
+            }
+            const EPS = 1e-6;
+            const isHorizontal = Math.abs(p0.y - p1.y) < EPS;
+
+            if (!isHorizontal) {
+              // Default behavior for vertical: remove the endpoint point (previous behavior)
+              if (pts.length <= 2) {
+                const nextRoutes = routes.filter((rr) => rr.id !== routeId);
+                onRoutesChange(nextRoutes);
+              } else {
+                const removePt = segIndex + 1; // end point of that segment
+                const nextPts = pts.filter((_, i) => i !== removePt);
+
+                // Clean anchors: drop any that sat on removed segment, and remap segIndex >= removePt
+                const removedSeg = segIndex;
+                const remappedAnchors = (r.anchors ?? []).filter(a => a.segIndex !== removedSeg).map(a => {
+                  // Segments after removed one shift left by 1
+                  return a.segIndex > removedSeg ? { ...a, segIndex: a.segIndex - 1 } : a;
+                });
+                // Clean cross refs
+                const keptAnchorIds = new Set(remappedAnchors.map(a => a.id));
+                const nextCross = (r.cross ?? []).filter(c => keptAnchorIds.has(c.fromAnchorId) && keptAnchorIds.has(c.toAnchorId));
+
+                const nextRoutes = routes.slice();
+                nextRoutes[idxRoute] = { ...r, points: nextPts, anchors: remappedAnchors, cross: nextCross };
+                onRoutesChange(nextRoutes);
+              }
+            } else {
+              // *** HORIZONTAL CASCADE DELETE ***
+              // Delete V(left) + H + V(right) -> remove points [h] and [h+1].
+              // (Segments removed: [segIndex-1, segIndex, segIndex+1])
+              const h = segIndex;
+
+              // If removing h,h+1 leaves < 2 points, delete the whole route
+              if (pts.length - 2 < 2) {
+                const nextRoutes = routes.filter((rr) => rr.id !== routeId);
+                onRoutesChange(nextRoutes);
+                setSelectedRouteSeg(null);
+                return;
+              }
+
+              // Build new points: drop indices h and h+1
+              const nextPts = pts.filter((_, i) => i !== h && i !== h + 1);
+
+              // === Anchor & cross cleanup ===
+              // Segments removed: s in [h-1, h+1]
+              const removedSegStart = Math.max(0, h - 1);
+              const removedSegEnd   = Math.min(pts.length - 2, h + 1);
+              const removedCount    = (removedSegEnd - removedSegStart + 1); // normally 3
+
+              // Keep anchors not on removed segments, and remap indices after the removed range
+              const keptAnchors = (r.anchors ?? []).filter(a => {
+                return !(a.segIndex >= removedSegStart && a.segIndex <= removedSegEnd);
+              }).map(a => {
+                // Segments after removedSegEnd shift left by removedCount
+                if (a.segIndex > removedSegEnd) {
+                  return { ...a, segIndex: a.segIndex - removedCount };
+                }
+                return a;
+              });
+
+              // Drop cross entries that reference removed anchors
+              const keptAnchorIds = new Set(keptAnchors.map(a => a.id));
+              const nextCross = (r.cross ?? []).filter(c => keptAnchorIds.has(c.fromAnchorId) && keptAnchorIds.has(c.toAnchorId));
+
+              const nextRoutes = routes.slice();
+              nextRoutes[idxRoute] = { ...r, points: nextPts, anchors: keptAnchors, cross: nextCross };
+              onRoutesChange(nextRoutes);
+            }
+          }
+
+          setSelectedRouteSeg(null);
+          return;
+        }
+        // 4) delete selected anchor (if any)
+        if (selectedAnchor) {
+          const { routeId, anchorId } = selectedAnchor;
+          removeAnchorById(routeId, anchorId);
+          setSelectedAnchor(null);
+          return;
+        }
       }
     }
+
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [graph, onChange, selectedConnIds]);
+  }, [
+    graph,
+    onChange,
+    selectedConnIds,
+    onSelectedConnectionsChange,
+    routeDraft,
+    routes,
+    onRoutesChange,
+    selectedRouteSeg,
+    setSelectedRouteSeg,
+    selectedRouteId,
+    selectedAnchor,
+  ]);
 
   // BODY ports SVG (header is a separate element and irrelevant here)
   function DevicePortsSVG({ d }: { d: Device }) {
@@ -321,13 +945,7 @@ export function Canvas({
                 stroke={selected ? "#34d399" : "white"}
                 strokeWidth={selected ? 3 : 2}
               />
-              <text
-                x={cx + 9}
-                y={cy + 0.5}
-                fontSize={PORT_FONT}
-                fill="#e2e8f0"
-                dominantBaseline="middle"
-              >
+              <text x={cx + 9} y={cy + 0.5} fontSize={PORT_FONT} fill="#e2e8f0" dominantBaseline="middle">
                 {p.name}
               </text>
             </g>
@@ -391,12 +1009,53 @@ export function Canvas({
         ref={wrapRef}
         className="absolute inset-0"
         onMouseDown={(e) => {
+          // Right button or explicit Pan tool
           if (e.button === 2 || mode === "pan") {
             setPanning({ sx: e.clientX, sy: e.clientY, px: pan.x, py: pan.y });
-          } else if (e.button === 0) {
-            if (e.target === wrapRef.current) {
+            return;
+          }
+
+          // Treat the overlay SVG background like empty canvas
+          const isSvgBackground =
+            e.target instanceof SVGElement &&
+            (e.target as SVGElement).tagName.toLowerCase() === "svg" &&
+            (e.target as SVGElement).hasAttribute("data-world-overlay");
+
+          if (e.button === 0) {
+            // --- Route drawing (also allow clicks on the world overlay SVG) ---
+            if (
+              mode === "routeDraw" &&
+              (e.target === wrapRef.current ||
+                (e.target instanceof Element && e.target.closest("[data-world-overlay]")))
+            ) {
+              const p = clientToWorld(e, zoom, pan);
+              if (!routeDraft) {
+                setRouteDraft({ points: [p] });
+                setCursorRoute(p);
+              } else {
+                const last = routeDraft.points[routeDraft.points.length - 1];
+                const snapped = orthogonalFrom(last, p);
+                setRouteDraft({ points: [...routeDraft.points, snapped] });
+                setCursorRoute(snapped);
+              }
+              return;
+            }
+
+            // Start marquee selection in selector tools
+            if (e.button === 0 && (mode === "selectCables" || mode === "selectDevices")) {
+              // In selector modes we always allow marquee, even if down started over a path
+              const p0 = clientToWorld(e, zoom, pan);
+              setMarquee({ start: p0, end: p0 });
+              return;
+            }
+
+            // Clicked empty canvas in other modes => clear selections & pending
+            if (e.target === wrapRef.current || isSvgBackground) {
               onClearSelection();
-              setSelectedConnIds(new Set());
+              onSelectedConnectionsChange(new Set());
+              setSelectedRouteSeg(null);
+              setSelectedRouteId(null);
+              setSelectedAnchor(null);
               if (pending) {
                 setPending(null);
                 setCursorWorld(null);
@@ -405,86 +1064,797 @@ export function Canvas({
           }
         }}
         onMouseMove={(e) => {
+          // 0) Resizing free vertical end
+          if (vertResize) {
+            const { routeId, pointIndex, startClientY, origY } = vertResize;
+            const dy = (e.clientY - startClientY) / zoom;
+
+            let newY = origY + dy;
+            if (snapEnabled) {
+              const g = gridSize ?? 16;
+              newY = Math.round(newY / g) * g;
+            }
+
+            const idx = routes.findIndex(r => r.id === routeId);
+            if (idx >= 0) {
+              const r0 = routes[idx];
+              const pts = r0.points.slice();
+              // constrain to Y only; keep X fixed
+              pts[pointIndex] = { x: pts[pointIndex].x, y: newY };
+
+              const next = routes.slice();
+              next[idx] = { ...r0, points: pts };
+              onRoutesChange(next);
+            }
+            return;
+          }
+
+          // 1) Drag-move the whole route (if active)
+          if (routeMove) {
+            const p0 = clientToWorld(e, zoom, pan);
+            const rdx = p0.x - routeMove.start.x;
+            const rdy = p0.y - routeMove.start.y;
+            const idx = routes.findIndex((rr) => rr.id === routeMove.routeId);
+            if (idx >= 0) {
+              const r0 = routes[idx];
+              const moved = routeMove.origPoints.map((pt) => ({ x: pt.x + rdx, y: pt.y + rdy }));
+              const nextRoutes = routes.slice();
+              nextRoutes[idx] = { ...r0, points: moved };
+              onRoutesChange(nextRoutes);
+            }
+          }
+
+          // 2) Live preview while drawing a route
+          if (mode === "routeDraw" && routeDraft) {
+            const p = clientToWorld(e, zoom, pan);
+            setCursorRoute(p);
+          }
+
+          // 3) Marquee update
+          if (marquee) {
+            const p1 = clientToWorld(e, zoom, pan);
+            setMarquee((m) => (m ? { ...m, end: p1 } : m));
+          }
+
+          // 4) Pending cable ghost line
           if (pending && wrapRef.current) {
-            const rect = wrapRef.current.getBoundingClientRect();
-            const worldX = (e.clientX - rect.left) / zoom - pan.x;
-            const worldY = (e.clientY - rect.top) / zoom - pan.y;
+            const { x: worldX, y: worldY } = clientToWorld(
+              e,
+              zoom,      // ← pass your current zoom here
+              pan        // ← and your current pan here
+            );
             setCursorWorld({ x: worldX, y: worldY });
           }
-          if (!panning) return;
-          const dx = (e.clientX - panning.sx) / zoom;
-          const dy = (e.clientY - panning.sy) / zoom;
-          onViewChange({ pan: { x: panning.px + dx, y: panning.py + dy } });
+
+          // 5) Panning
+          if (panning) {
+            const pdx = (e.clientX - panning.sx) / zoom;
+            const pdy = (e.clientY - panning.sy) / zoom;
+            onViewChange({ pan: { x: panning.px + pdx, y: panning.py + pdy } });
+          }
         }}
-        onMouseUp={() => setPanning(null)}
+        onMouseUp={() => {
+          if (routeMove) {
+            setRouteMove(null);
+          }
+          if (vertResize) {
+            setVertResize(null);
+          }
+          setPanning(null);
+          if (!marquee) return;
+
+          const R = normRect(marquee.start.x, marquee.start.y, marquee.end.x, marquee.end.y);
+
+          if (mode === "selectDevices") {
+            const picked = graph.devices
+              .filter((d) => {
+                const w = d.w ?? BOX_W,
+                  h = d.h ?? BOX_H;
+                const dx1 = d.x ?? 0,
+                  dy1 = d.y ?? 0;
+                const dx2 = dx1 + w,
+                  dy2 = dy1 + h;
+                const noOverlap = dx2 < R.left || dx1 > R.right || dy2 < R.top || dy1 > R.bottom;
+                return !noOverlap;
+              })
+              .map((d) => d.id);
+
+            onClearSelection();
+            picked.forEach((id) => onToggleSelect(id, true));
+            onSelectedConnectionsChange(new Set()); // clear cable selection when device-selecting
+          }
+
+          if (mode === "selectCables") {
+            const next = new Set<string>();
+            for (const c of graph.connections) {
+              const Adev = deviceMap.get(c.from.deviceId);
+              const Bdev = deviceMap.get(c.to.deviceId);
+              if (!Adev || !Bdev) continue;
+
+              const Aport = (Adev.ports ?? []).find(p => p.name === c.from.portName);
+              const Bport = (Bdev.ports ?? []).find(p => p.name === c.to.portName);
+              if (!Aport || !Bport) continue;
+
+              const A = portWorldPos(Adev, c.from.portName, (Aport.direction === "IN" ? "IN" : "OUT"));
+              const B = portWorldPos(Bdev, c.to.portName, (Bport.direction === "IN" ? "IN" : "OUT"));
+
+              if (cableHitsRect(A, B, R)) next.add(c.id);
+            }
+            onSelectedConnectionsChange(next);
+          }
+
+          setMarquee(null);
+        }}
         onContextMenu={(e) => e.preventDefault()}
         style={{
+          // Apply world transform ONCE to everything inside:
           transform: `translate(${pan.x * zoom}px, ${pan.y * zoom}px) scale(${zoom})`,
           transformOrigin: "0 0",
         }}
       >
-        {/* Connection overlay — BODY-only math */}
+        {/* === Everything below is now inside the transformed world === */}
+
+        {/* Device-to-device connections (existing graph.connections) */}
+        {graph.connections.map((c) => {
+          const Adev = deviceMap.get(c.from.deviceId);
+          const Bdev = deviceMap.get(c.to.deviceId);
+          if (!Adev || !Bdev) return null;
+
+          const Aport = (Adev.ports ?? []).find(p => p.name === c.from.portName);
+          const Bport = (Bdev.ports ?? []).find(p => p.name === c.to.portName);
+          if (!Aport || !Bport) return null;
+
+          const A = portWorldPos(Adev, c.from.portName, "OUT");
+          const B = portWorldPos(Bdev, c.to.portName, "IN");
+          const midX = (A.x + B.x) / 2;
+
+          return (
+            <path
+              key={c.id}
+              d={`M ${A.x},${A.y} C ${midX},${A.y} ${midX},${B.y} ${B.x},${B.y}`}
+              fill="none"
+              stroke={c.color ?? "rgba(148,163,184,0.9)"}
+              strokeWidth={2}
+              pointerEvents="none"
+            />
+          );
+        })}
+
+        {/* Connection + routes overlay */}
         <svg
+          data-world-overlay
           width="100%"
           height="100%"
           className="absolute inset-0"
-          style={{ overflow: "visible", pointerEvents: "none" }}
+          style={{ overflow: "visible" }}
         >
-          {graph.connections.map((c) => {
-            const Adev = deviceMap.get(c.from.deviceId);
-            const Bdev = deviceMap.get(c.to.deviceId);
-            if (!Adev || !Bdev) return null;
-            const A = portWorldPos(Adev, c.from.portName, "OUT");
-            const B = portWorldPos(Bdev, c.to.portName, "IN");
-            const midX = (A.x + B.x) / 2;
-            const isSelected = selectedConnIds.has(c.id);
+          {/* Device-to-device connections (interactive + selectable) */}
+          <g pointerEvents="visibleStroke">
+            {graph.connections.map((c) => {
+              const Adev = deviceMap.get(c.from.deviceId);
+              const Bdev = deviceMap.get(c.to.deviceId);
+              if (!Adev || !Bdev) return null;
+
+              const Aport = (Adev.ports ?? []).find((p) => p.name === c.from.portName);
+              const Bport = (Bdev.ports ?? []).find((p) => p.name === c.to.portName);
+              if (!Aport || !Bport) return null;
+
+              const A = portWorldPos(Adev, c.from.portName, (Aport.direction === "IN" ? "IN" : "OUT"));
+              const B = portWorldPos(Bdev, c.to.portName, (Bport.direction === "IN" ? "IN" : "OUT"));
+              const midX = (A.x + B.x) / 2;
+              const d = `M ${A.x},${A.y} C ${midX},${A.y} ${midX},${B.y} ${B.x},${B.y}`;
+              const isSelected = selectedConnIds.has(c.id);
+
+              const handleClick: React.MouseEventHandler<SVGPathElement> = (e) => {
+                e.stopPropagation();
+                const additive = e.shiftKey || e.ctrlKey || e.metaKey;
+                const next = new Set(selectedConnIds);
+                if (additive) {
+                  if (next.has(c.id)) next.delete(c.id); else next.add(c.id);
+                } else {
+                  if (!(next.size === 1 && next.has(c.id))) { next.clear(); next.add(c.id); }
+                  else next.clear();
+                }
+                onSelectedConnectionsChange(next);
+                setSelectedRouteSeg(null);
+                setSelectedRouteId(null);
+                setSelectedAnchor(null);
+              };
+
+              return (
+                <g key={c.id}>
+                  {/* fat, transparent hit area */}
+                  <path
+                    d={d}
+                    fill="none"
+                    stroke="transparent"
+                    strokeWidth={12}
+                    pointerEvents="stroke"
+                    style={{ cursor: "pointer" }}
+                    onClick={handleClick}
+                  />
+                  {/* visible cable */}
+                  <path
+                    d={d}
+                    fill="none"
+                    stroke={isSelected ? "rgba(59,130,246,0.95)" : (c.color ?? "rgba(148,163,184,0.9)")}
+                    strokeWidth={isSelected ? 3 : 2}
+                    pointerEvents="none"
+                  />
+                </g>
+              );
+            })}
+          </g>
+
+          {/* --- Main Routes (interactive + anchors) --- */}
+          {routes &&
+            routes.map((route) => {
+              const routeId = route.id;
+              const pts = route.points ?? [];
+              if (pts.length < 2) return null;
+
+              const segs: Array<[RoutePoint, RoutePoint]> = [];
+              for (let i = 1; i < pts.length; i++) segs.push([pts[i - 1], pts[i]]);
+
+              const wholeSelected = selectedRouteId === routeId;
+
+              return (
+                <g key={routeId} pointerEvents="visibleStroke">
+                  {/* --- Route Segments --- */}
+                  {segs.map(([p0, p1], idx) => {
+                    const segSelected =
+                      !!selectedRouteSeg &&
+                      selectedRouteSeg.routeId === routeId &&
+                      selectedRouteSeg.segIndex === idx;
+
+                    const stroke =
+                      wholeSelected || segSelected ? "rgba(59,130,246,0.95)" : routeStyle.color;
+
+                    const width =
+                      wholeSelected || segSelected ? Math.max(routeStyle.width, 3) + 2 : routeStyle.width;
+
+                    return (
+                      <line
+                        key={idx}
+                        x1={p0.x}
+                        y1={p0.y}
+                        x2={p1.x}
+                        y2={p1.y}
+                        stroke={stroke}
+                        strokeWidth={width}
+                        strokeLinecap="round"
+                        className="cursor-pointer"
+                        onClick={(e) => {
+                          e.stopPropagation();
+
+                          if (mode === "routePick") {
+                            const p = clientToWorld(e, zoom, pan);
+                            const idxRoute = routes.findIndex((rr) => rr.id === routeId);
+                            if (idxRoute >= 0) {
+                              const rr = routes[idxRoute];
+                              const anchors = [...(rr.anchors ?? [])];
+
+                              // --- Case 1: Armed port (connect port -> point) ---
+                              if (pending) {
+                                const { deviceId, portName } = pending.from;
+                                const A = deviceMap.get(deviceId);
+                                if (A) {
+                                  // get actual port direction by name
+                                  const portObj = (A.ports ?? []).find((pp) => pp.name === portName);
+                                  const portDir = (portObj?.direction === "IN" ? "IN" : "OUT") as
+                                    | "IN"
+                                    | "OUT";
+                                  const portW = portWorldPos(A, portName, portDir);
+
+                                  // nearest anchor on this segment
+                                  const SEG_ANCH = anchors.filter((a) => a.segIndex === idx);
+                                  const NEAR_RADIUS = 10; // px in world units
+                                  let nearest: typeof SEG_ANCH[number] | null = null;
+                                  let best = Infinity;
+
+                                  for (const aa of SEG_ANCH) {
+                                    const { x: ax, y: ay } = anchorXY(rr, aa);
+                                    const d = Math.hypot(ax - p.x, ay - p.y);
+                                    if (d < best) {
+                                      best = d;
+                                      nearest = aa;
+                                    }
+                                  }
+
+                                  if (nearest && best <= NEAR_RADIUS) {
+                                    // Link to existing nearby anchor (no new point)
+                                    const linked = anchors.map((a) => {
+                                      if (a.id !== nearest!.id) return a;
+                                      const already = (a.links ?? []).some(
+                                        (lnk) => lnk.deviceId === deviceId && lnk.portName === portName
+                                      );
+                                      if (already) return a; // prevent duplicate same-port link
+                                      const links = [...(a.links ?? []), { deviceId, portName }];
+                                      return { ...a, links };
+                                    });
+                                    const updated = relabelSegment({ ...rr, anchors: linked }, nearest.segIndex);
+                                    const next = routes.slice();
+                                    next[idxRoute] = updated;
+                                    onRoutesChange(next);
+
+                                    // clear pending/ghost and select the anchor
+                                    setPending(null);
+                                    setCursorWorld(null);
+                                    setSelectedAnchor({ routeId, anchorId: nearest.id });
+                                    onAnchorSelect?.({ routeId, anchorId: nearest.id });
+                                    setSelectedRouteSeg(null);
+                                    setSelectedRouteId(null);
+                                    return;
+                                  }
+
+                                  // --- Create new aligned anchor linked to the port ---
+                                  // Always align HORIZONTALLY to the port (same Y), regardless of segment orientation.
+                                  // If the segment is perfectly horizontal (no Δy), fall back to clamping by X.
+                                  const p0x = p0.x,
+                                    p0y = p0.y,
+                                    p1x = p1.x,
+                                    p1y = p1.y;
+                                  let tAligned: number;
+
+                                  const dyTotal = p1y - p0y;
+                                  if (Math.abs(dyTotal) > 1e-6) {
+                                    // Put the anchor at the intersection of the segment with y = portW.y
+                                    const segYmin = Math.min(p0y, p1y),
+                                      segYmax = Math.max(p0y, p1y);
+                                    const clampedY = Math.max(segYmin, Math.min(segYmax, portW.y));
+                                    tAligned = (clampedY - p0y) / dyTotal;
+                                  } else {
+                                    // Segment is horizontal -> no y variation to match. Choose closest X to the port.
+                                    const dxTotal = p1x - p0x;
+                                    const segXmin = Math.min(p0x, p1x),
+                                      segXmax = Math.max(p0x, p1x);
+                                    const clampedX = Math.max(segXmin, Math.min(segXmax, portW.x));
+                                    tAligned = dxTotal === 0 ? 0.5 : (clampedX - p0x) / dxTotal;
+                                  }
+
+                                  const anchorId = `${Date.now()
+                                    .toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+                                  const t = Math.max(0.02, Math.min(0.98, tAligned));
+                                  anchors.push({
+                                    id: anchorId,
+                                    segIndex: idx,
+                                    t,
+                                    links: [{ deviceId, portName }],
+                                  });
+
+                                  const updated = relabelSegment({ ...rr, anchors }, idx);
+                                  const next = routes.slice();
+                                  next[idxRoute] = updated;
+                                  onRoutesChange(next);
+
+                                  // finish connection: clear ghost + select
+                                  setPending(null);
+                                  setCursorWorld(null);
+                                  setSelectedAnchor({ routeId, anchorId });
+                                  onAnchorSelect?.({ routeId, anchorId });
+                                  setSelectedRouteSeg(null);
+                                  setSelectedRouteId(null);
+                                  return;
+                                }
+                              }
+
+                              // --- Case 2: No port armed -> add new point normally ---
+                              const proj = projectPointOnSegment(p0.x, p0.y, p1.x, p1.y, p.x, p.y);
+                              const anchorId = `${Date.now()
+                                .toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+                              const evenT = nextEvenT(anchors, idx);
+                              const t = anchors.some((a) => a.segIndex === idx) ? evenT : proj.t;
+
+                              anchors.push({
+                                id: anchorId,
+                                segIndex: idx,
+                                t: Math.max(0.02, Math.min(0.98, t)),
+                              });
+                              const updated = relabelSegment({ ...rr, anchors }, idx);
+                              const next = routes.slice();
+                              next[idxRoute] = updated;
+                              onRoutesChange(next);
+
+                              setSelectedAnchor({ routeId, anchorId });
+                              onAnchorSelect?.({ routeId, anchorId });
+                              setSelectedRouteSeg(null);
+                              setSelectedRouteId(null);
+                            }
+                            return;
+                          }
+
+                          // --- Default: select segment ---
+                          setSelectedRouteSeg({ routeId, segIndex: idx });
+                          setSelectedRouteId(null);
+                        }}
+                        onDoubleClick={(e) => {
+                          e.stopPropagation();
+                          setSelectedRouteId(routeId);
+                          setSelectedRouteSeg(null);
+                        }}
+                        onMouseDown={(e) => {
+                          if (!(selectedRouteId === routeId || selectedRouteSeg?.routeId === routeId)) return;
+                          if (e.button !== 0 || e.detail > 1) return; // ignore dblclick second tap
+                          e.stopPropagation();
+                          const p1 = clientToWorld(e, zoom, pan);
+                          setRouteMove({
+                            routeId,
+                            start: p1,
+                            origPoints: pts.map((pt) => ({ ...pt })),
+                          });
+                        }}
+                      />
+                    );
+                  })}
+
+                  {/* --- Free-end resize handles for boundary vertical segments --- */}
+                  {wholeSelected && pts.length >= 2 && (
+                    <>
+                      {/* First segment: V1 free end is pts[0] if [0]-[1] is vertical */}
+                      {isVertical(pts[0], pts[1]) && (
+                        <circle
+                          cx={pts[0].x}
+                          cy={pts[0].y}
+                          r={6}
+                          fill="#f0f9ff"
+                          stroke="rgba(59,130,246,0.95)"
+                          strokeWidth={2}
+                          style={{ cursor: "ns-resize" }}
+                          onMouseDown={(e) => {
+                            // start vertical resize on FREE end
+                            e.stopPropagation();
+                            if (e.button !== 0) return;
+                            setVertResize({
+                              routeId,
+                              pointIndex: 0,
+                              startClientY: e.clientY,
+                              origY: pts[0].y,
+                            });
+                          }}
+                        />
+                      )}
+
+                      {/* Last segment: Vn free end is pts[last] if [last-1]-[last] is vertical */}
+                      {isVertical(pts[pts.length - 2], pts[pts.length - 1]) && (
+                        <circle
+                          cx={pts[pts.length - 1].x}
+                          cy={pts[pts.length - 1].y}
+                          r={6}
+                          fill="#f0f9ff"
+                          stroke="rgba(59,130,246,0.95)"
+                          strokeWidth={2}
+                          style={{ cursor: "ns-resize" }}
+                          onMouseDown={(e) => {
+                            e.stopPropagation();
+                            if (e.button !== 0) return;
+                            setVertResize({
+                              routeId,
+                              pointIndex: pts.length - 1,
+                              startClientY: e.clientY,
+                              origY: pts[pts.length - 1].y,
+                            });
+                          }}
+                        />
+                      )}
+                    </>
+                  )}
+
+                  {/* --- Anchors (interactive points) --- */}
+                  {(route.anchors ?? []).map((a) => {
+                    const isSel =
+                      selectedAnchor?.routeId === routeId && selectedAnchor.anchorId === a.id;
+                    const { x: ax, y: ay } = anchorXY(route, a);
+
+                    return (
+                      <g key={a.id} style={{ cursor: pending ? "crosshair" : "pointer" }}>
+                        <circle
+                          cx={ax}
+                          cy={ay}
+                          r={isSel ? 6 : 5}
+                          fill={isSel ? "rgba(59,130,246,1)" : "rgba(203,213,225,1)"}
+                          stroke="rgba(15,23,42,0.9)"
+                          strokeWidth={1.5}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setSelectedAnchor({ routeId, anchorId: a.id });
+                            onAnchorSelect?.({ routeId, anchorId: a.id });
+                            setSelectedRouteSeg(null);
+                            setSelectedRouteId(null);
+
+                            // --- Pick tool interactions ---
+                            if (mode !== "routePick") return;
+
+                            // 1) Port → Anchor (if a port is armed)
+                            if (pending) {
+                              const deviceId = pending.from.deviceId;
+                              const portName = pending.from.portName;
+
+                              // 🧹 Step 1: Remove this port from all anchors globally
+                              let nextAll = removePortFromAllAnchors(routes, deviceId, portName);
+
+                              // 🧲 Step 2: Add the port to the clicked anchor
+                              const ix = nextAll.findIndex((r) => r.id === routeId);
+                              if (ix >= 0) {
+                                const r0 = nextAll[ix];
+                                const anchors = (r0.anchors ?? []).map((aa) => {
+                                  if (aa.id !== a.id) return aa;
+                                  const links = [{ deviceId, portName }]; // ensure one link only
+                                  return { ...aa, links };
+                                });
+                                nextAll = nextAll.slice();
+                                nextAll[ix] = { ...r0, anchors };
+                                onRoutesChange(nextAll);
+                              }
+
+                              setPending(null);
+                              setCursorWorld(null);
+                              return;
+                            }
+
+                            // 2) Anchor → Anchor chaining (Cross-Point)
+                            if (!pendingAnchor) {
+                              // start chain
+                              setPendingAnchor({ routeId, anchorId: a.id });
+                              return;
+                            }
+
+                            // complete chain (only if same route and not the same anchor)
+                            const start = pendingAnchor;
+                            setPendingAnchor(null);
+                            if (start.routeId !== routeId || start.anchorId === a.id) return;
+
+                            const ix = routes.findIndex((r) => r.id === routeId);
+                            if (ix < 0) return;
+
+                            const r0 = routes[ix];
+                            const A = (r0.anchors ?? []).find((x) => x.id === start.anchorId);
+                            const B = (r0.anchors ?? []).find((x) => x.id === a.id);
+                            if (!A || !B) return;
+
+                            // normalize order: left→right or top→bottom by segIndex,
+                            // so pairs are consistent regardless of click order
+                            const from = A.segIndex <= B.segIndex ? A : B;
+                            const to = from === A ? B : A;
+
+                            let cross = [...(r0.cross ?? [])];
+
+                            // de-dupe same pair
+                            const exists = cross.some(
+                              (c) =>
+                                c.fromAnchorId === from.id &&
+                                c.toAnchorId === to.id
+                            );
+                            if (!exists) {
+                              cross.push({
+                                fromAnchorId: from.id,
+                                toAnchorId: to.id,
+                                fromLabel: from.label,
+                                toLabel: to.label,
+                              });
+                              const next = routes.slice();
+                              next[ix] = { ...r0, cross };
+                              onRoutesChange(next);
+                            }
+                          }}
+                          onMouseDown={(e) => {
+                            // DRAG the point along its segment (update t)
+                            if (e.button !== 0) return;
+                            e.stopPropagation();
+
+                            const start = { x: e.clientX, y: e.clientY };
+                            const routeIndex = routes.findIndex((r) => r.id === routeId);
+                            if (routeIndex < 0) return;
+
+                            function onMove(ev: MouseEvent) {
+                              const dx = (ev.clientX - start.x) / zoom;
+                              const dy = (ev.clientY - start.y) / zoom;
+
+                              const cur = anchorXY(routes[routeIndex], a);
+                              const px = cur.x + dx;
+                              const py = cur.y + dy;
+
+                              const seg = segEndpoints(routes[routeIndex], a.segIndex);
+                              if (!seg) return;
+
+                              const proj = projectPointOnSegment(
+                                seg.ax,
+                                seg.ay,
+                                seg.bx,
+                                seg.by,
+                                px,
+                                py
+                              );
+                              const tNew = Math.max(0.02, Math.min(0.98, proj.t));
+
+                              const r0 = routes[routeIndex];
+                              const anchors = (r0.anchors ?? []).map((aa) =>
+                                aa.id === a.id ? { ...aa, t: tNew } : aa
+                              );
+
+                              // relabel this segment after moving
+                              const updated = relabelSegment({ ...r0, anchors }, a.segIndex);
+
+                              const next = routes.slice();
+                              next[routeIndex] = updated;
+                              onRoutesChange(next);
+                            }
+
+                            function onUp() {
+                              window.removeEventListener("mousemove", onMove);
+                              window.removeEventListener("mouseup", onUp);
+                            }
+                            window.addEventListener("mousemove", onMove);
+                            window.addEventListener("mouseup", onUp);
+                          }}
+                        />
+                        {a.label ? (
+                          <text
+                            x={ax}
+                            y={ay - 10 / zoom} // constant visual gap at any zoom
+                            fontSize={10 / zoom} // constant label size on screen
+                            fill="#cbd5e1"
+                            textAnchor="middle"
+                            dominantBaseline="baseline"
+                            style={{ userSelect: "none" }}
+                          >
+                            {a.label}
+                          </text>
+                        ) : null}
+                      </g>
+                    );
+                  })}
+
+                  {/* --- Cross-Points (anchor ↔ anchor) --- */}
+                  {(route.cross ?? []).map((cp, i) => {
+                    const A = (route.anchors ?? []).find(a => a.id === cp.fromAnchorId);
+                    const B = (route.anchors ?? []).find(a => a.id === cp.toAnchorId);
+                    if (!A || !B) return null;
+                    const aPos = anchorXY(route, A);
+                    const bPos = anchorXY(route, B);
+                    const midX = (aPos.x + bPos.x) / 2;
+
+                    return (
+                      <g key={`${route.id}-cross-${i}`} pointerEvents="none">
+                        <path
+                          d={`M ${aPos.x},${aPos.y} C ${midX},${aPos.y} ${midX},${bPos.y} ${bPos.x},${bPos.y}`}
+                          fill="none"
+                          stroke="rgba(99,102,241,0.95)" /* indigo */
+                          strokeWidth={2}
+                          strokeDasharray="4 4"
+                        />
+                        {/* optional tiny labels near ends */}
+                        {cp.fromLabel ? (
+                          <text
+                            x={aPos.x}
+                            y={aPos.y - 8 / zoom}
+                            fontSize={9 / zoom}
+                            fill="#a5b4fc"
+                            textAnchor="end"
+                          >
+                            {cp.fromLabel}
+                          </text>
+                        ) : null}
+                        {cp.toLabel ? (
+                          <text
+                            x={bPos.x}
+                            y={bPos.y - 8 / zoom}
+                            fontSize={9 / zoom}
+                            fill="#a5b4fc"
+                          >
+                            {cp.toLabel}
+                          </text>
+                        ) : null}
+                      </g>
+                    );
+                  })}
+                </g>
+              );
+            })}
+
+          {/* --- Route draft (live preview while drawing) --- */}
+          {routeDraft &&
+            routeDraft.points.length >= 1 &&
+            cursorRoute &&
+            (() => {
+              const pts = routeDraft.points;
+              const last = pts[pts.length - 1];
+              const snap = orthogonalFrom(last, cursorRoute);
+              const all = [...pts, snap]; // include preview endpoint
+
+              const segs: Array<[RoutePoint, RoutePoint]> = [];
+              for (let i = 1; i < all.length; i++) segs.push([all[i - 1], all[i]]);
+
+              return (
+                <g pointerEvents="none">
+                  {segs.map(([p0, p1], idx) => (
+                    <line
+                      key={idx}
+                      x1={p0.x}
+                      y1={p0.y}
+                      x2={p1.x}
+                      y2={p1.y}
+                      stroke={routeStyle.color}
+                      strokeOpacity={0.6}
+                      strokeWidth={routeStyle.width}
+                      strokeLinecap="round"
+                      strokeDasharray="8 6"
+                    />
+                  ))}
+                </g>
+              );
+            })()}
+
+          {/* Port ⇄ Point cables */}
+          {routes.map((route) =>
+            (route.anchors ?? []).flatMap((a) => {
+              const { x: ax, y: ay } = anchorXY(route, a);
+              return (a.links ?? []).map((lnk, i) => {
+                const dev = deviceMap.get(lnk.deviceId);
+                if (!dev) return null;
+                const port = (dev.ports ?? []).find((pp) => pp.name === lnk.portName);
+                if (!port) return null;
+
+                const P = portWorldPos(dev, lnk.portName, port.direction as "IN" | "OUT");
+                const midX = (P.x + ax) / 2;
+                return (
+                  <path
+                    key={`${route.id}:${a.id}:${lnk.deviceId}:${lnk.portName}:${i}`}
+                    d={`M ${P.x},${P.y} C ${midX},${P.y} ${midX},${ay} ${ax},${ay}`}
+                    fill="none"
+                    stroke="rgba(94,234,212,0.95)"
+                    strokeWidth={2}
+                    pointerEvents="none"
+                  />
+                );
+              });
+            })
+          )}
+
+          {/* Pending port ghost */}
+          {pending &&
+            cursorWorld &&
+            (() => {
+              const dev = deviceMap.get(pending.from.deviceId);
+              if (!dev) return null;
+              const firstPort = dev.ports.find((pp) => pp.name === pending.from.portName);
+              if (!firstPort) return null;
+              const A = portWorldPos(dev, pending.from.portName, firstPort.direction as "IN" | "OUT");
+              const B = cursorWorld;
+              const midX = (A.x + B.x) / 2;
+              return (
+                <path
+                  d={`M ${A.x},${A.y} C ${midX},${A.y} ${midX},${B.y} ${B.x},${B.y}`}
+                  fill="none"
+                  stroke={pendingConnColor || FALLBACK_CONN_COLOR}
+                  strokeDasharray="6 6"
+                  strokeWidth={2}
+                  pointerEvents="none"
+                />
+              );
+            })()}
+        </svg>
+
+        {/* Marquee overlay (world coords) */}
+        {marquee &&
+          (() => {
+            const x = Math.min(marquee.start.x, marquee.end.x);
+            const y = Math.min(marquee.start.y, marquee.end.y);
+            const w = Math.abs(marquee.end.x - marquee.start.x);
+            const h = Math.abs(marquee.end.y - marquee.start.y);
             return (
-              <path
-                key={c.id}
-                d={`M ${A.x},${A.y} C ${midX},${A.y} ${midX},${B.y} ${B.x},${B.y}`}
-                fill="none"
-                stroke={isSelected ? "rgba(59,130,246,1)" : "rgba(56,189,248,0.95)"}
-                strokeWidth={isSelected ? 3 : 2}
-                pointerEvents="stroke"
-                className="cursor-pointer"
-                onClick={(e) => {
-                  // allow clicking paths while canvas remains pointerEvents:none by default
-                  e.stopPropagation();
-                  setSelectedConnIds((prev) => {
-                    const next = new Set(prev);
-                    if (e.shiftKey || e.metaKey || e.ctrlKey) {
-                      if (next.has(c.id)) next.delete(c.id); else next.add(c.id);
-                    } else {
-                      next.clear();
-                      next.add(c.id);
-                    }
-                    return next;
-                  });
+              <div
+                className="absolute border border-sky-400/70 bg-sky-400/10"
+                style={{
+                  left: x,
+                  top: y,
+                  width: w,
+                  height: h,
+                  pointerEvents: "none",
+                  boxShadow: "0 0 0 1px rgba(56,189,248,0.4) inset",
                 }}
               />
             );
-          })}
-
-          {pending && cursorWorld && (() => {
-            const dev = deviceMap.get(pending.from.deviceId);
-            if (!dev) return null;
-            const firstPort = dev.ports.find((pp) => pp.name === pending.from.portName);
-            if (!firstPort) return null;
-            const A = portWorldPos(dev, pending.from.portName, firstPort.direction as "IN" | "OUT");
-            const B = cursorWorld;
-            const midX = (A.x + B.x) / 2;
-            return (
-              <path
-                d={`M ${A.x},${A.y} C ${midX},${A.y} ${midX},${B.y} ${B.x},${B.y}`}
-                fill="none"
-                stroke="rgba(148,163,184,0.9)"
-                strokeDasharray="6 6"
-                strokeWidth={2}
-                pointerEvents="none"
-              />
-            );
           })()}
-        </svg>
 
         {/* DEVICES */}
         {devices.map((d) => {
@@ -498,7 +1868,7 @@ export function Canvas({
 
           return (
             <React.Fragment key={d.id}>
-              {/* HEADER as a completely separate element ABOVE the body */}
+              {/* HEADER above the body */}
               <div
                 className="absolute rounded-t-xl border border-white/10"
                 style={{
@@ -547,12 +1917,11 @@ export function Canvas({
                       ? Array.from(new Set([...selectedIds, d.id]))
                       : [d.id];
 
-                  if (!(e.shiftKey || e.metaKey || e.ctrlKey))
-                    onToggleSelect(d.id, false);
+                  if (!(e.shiftKey || e.metaKey || e.ctrlKey)) onToggleSelect(d.id, false);
                   else onToggleSelect(d.id, true);
 
                   // selecting a device clears connection selection
-                  setSelectedConnIds(new Set());
+                  setConnIdsSafe(new Set());
 
                   setDrag({
                     ids,
@@ -593,15 +1962,50 @@ export function Canvas({
         })}
       </div>
 
+      {/* Connection color picker (appears when a connection is pending) */}
+      {pending && (
+        <div
+          className="absolute bottom-16 left-3 z-20 rounded-lg border border-white/15 bg-black/70 backdrop-blur px-2 py-2"
+          style={{ boxShadow: "0 6px 20px rgba(0,0,0,0.4)" }}
+        >
+          <div className="text-[11px] text-slate-200 mb-1">Cable color</div>
+          <div className="flex items-center gap-2">
+            {DEFAULT_CONN_COLORS.map(c => (
+              <button
+                key={c.hex}
+                title={c.name}
+                className="w-5 h-5 rounded-full border border-white/40"
+                style={{
+                  background: c.hex,
+                  outline: pendingConnColor === c.hex ? "2px solid rgba(59,130,246,0.9)" : "none",
+                  boxShadow: pendingConnColor === c.hex ? "0 0 8px rgba(59,130,246,0.6)" : "none",
+                }}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setPendingConnColor(c.hex);
+                }}
+              />
+            ))}
+            <label className="ml-2 text-[10px] text-slate-300">Custom</label>
+            <input
+              type="color"
+              value={pendingConnColor}
+              onClick={(e) => e.stopPropagation()}
+              onChange={(e) => setPendingConnColor(e.target.value)}
+              className="w-6 h-6 rounded border border-white/30 bg-transparent p-0"
+              style={{ cursor: "pointer" }}
+            />
+          </div>
+        </div>
+      )}
+
       {/* Diagnostics */}
       <div className="absolute bottom-2 right-3 text-[11px] text-slate-200 bg-black/40 px-2 py-1 rounded border border-white/10">
-        {devices.length} devices • {graph.connections.length} connections{" "}
-        {snapEnabled ? "• snap: ON" : "• snap: OFF"}
+        {devices.length} devices • {graph.connections.length} connections {snapEnabled ? "• snap: ON" : "• snap: OFF"}
       </div>
 
       <div className="absolute bottom-2 left-3 text-[11px] text-slate-400 bg-black/30 px-2 py-1 rounded">
-        Select/Move: Drag • Pan: Right-drag / Pan tool • Wheel: Zoom • Connect:
-        OUT → IN
+        Select/Move: Drag • Pan: Right-drag / Pan tool • Wheel: Zoom • Connect: OUT → IN
       </div>
     </div>
   );
