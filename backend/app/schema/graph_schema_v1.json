@@ -23,7 +23,12 @@
       }
     },
     "policy": {
-      "type": "string"
+      "type": "string",
+      "enum": [
+        "mixed-allowed",
+        "video-only",
+        "audio-only"
+      ]
     }
   },
   "definitions": {
@@ -45,7 +50,8 @@
           "enum": [
             "SDI",
             "IP",
-            "AUDIO"
+            "AUDIO",
+            "CONTROL"
           ]
         },
         "direction": {
@@ -116,7 +122,8 @@
           "enum": [
             "SDI",
             "IP",
-            "AUDIO"
+            "AUDIO",
+            "CONTROL"
           ]
         }
       }
