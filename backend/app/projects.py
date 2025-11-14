@@ -1,9 +1,9 @@
 # backend/app/projects.py
 from __future__ import annotations
-from fastapi import APIRouter, HTTPException, Header
+from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
-from typing import Dict, Optional, Any, List
+from typing import Any, Dict, List, Optional
 from uuid import uuid4
 from datetime import datetime, timezone
 from pathlib import Path
@@ -12,6 +12,8 @@ from copy import deepcopy
 import json
 import re
 
+from .auth import get_current_user
+from .users import User
 
 DATA_DIR = Path(__file__).resolve().parent / "data"
 PROJECTS_DIR = DATA_DIR / "projects"
@@ -80,6 +82,7 @@ class ProjectDTO(BaseModel):
     id: str
     name: Optional[str] = None
     ownerId: Optional[str] = None
+    sharedWith: List[str] = Field(default_factory=list)
     createdAt: str
     updatedAt: str
     state: ProjectState
@@ -88,6 +91,11 @@ class ProjectDTO(BaseModel):
 class ProjectUpdate(BaseModel):
     name: Optional[str] = None
     state: Optional[ProjectState] = None
+
+
+class ShareIn(BaseModel):
+    userIds: List[str] = Field(default_factory=list)
+    mode: str = Field(default="read-write")
 
 class CableCreate(BaseModel):
     connectionType: str                # e.g. "SDI", "IP", "AA", ...
@@ -128,13 +136,36 @@ def _get_project_lock(project_id: str) -> Lock:
 def _now_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
 
-def _get_owner_id(x_user_id: Optional[str]) -> Optional[str]:
-    return x_user_id
+def _normalize_project(project: Dict[str, Any]) -> Dict[str, Any]:
+    """Ensure legacy projects include the new sharing metadata."""
 
-def _require_owner(project: Dict[str, Any], x_user_id: Optional[str]):
+    shared = project.get("sharedWith")
+    if isinstance(shared, list):
+        project["sharedWith"] = [str(uid) for uid in shared if isinstance(uid, str)]
+    elif shared is None:
+        project["sharedWith"] = []
+    else:
+        project["sharedWith"] = [str(shared)]
+    return project
+
+
+def _require_project_access(user: User, project: Dict[str, Any], access: str = "read") -> None:
+    """Raise if the user does not have the requested access to the project."""
+
+    if user.is_admin:
+        return
+
     owner = project.get("ownerId")
-    if owner and owner != x_user_id:
-        raise HTTPException(status_code=403, detail="Not your project")
+    if not owner:
+        return
+    if owner == user.id:
+        return
+
+    shared_with = project.get("sharedWith") or []
+    if isinstance(shared_with, list) and user.id in shared_with:
+        return
+
+    raise HTTPException(status_code=403, detail="Not authorized for this project")
 
 
 def load_all_projects() -> Dict[str, Dict[str, Any]]:
@@ -154,7 +185,7 @@ def load_all_projects() -> Dict[str, Dict[str, Any]]:
         project_id = str(payload.get("id") or file_path.stem)
         payload["id"] = project_id
         payload.setdefault("version", 1)
-        projects[project_id] = payload
+        projects[project_id] = _normalize_project(payload)
 
     return projects
 
@@ -235,6 +266,7 @@ def load_project(project_id: str) -> Optional[Dict[str, Any]]:
 
     payload.setdefault("id", project_id)
     payload.setdefault("version", 1)
+    payload = _normalize_project(payload)
     PROJECTS[project_id] = payload
     _ensure_history_initialized(payload)
     return payload
@@ -242,6 +274,7 @@ def load_project(project_id: str) -> Optional[Dict[str, Any]]:
 
 def save_project(project: Dict[str, Any]) -> None:
     _ensure_storage_dirs()
+    project = _normalize_project(project)
     project_id = project["id"]
     lock = _get_project_lock(project_id)
     with lock:
@@ -348,13 +381,14 @@ def _parse_manual_label(label: str) -> tuple[str, int]:
 # ---- Project endpoints ----
 
 @router.post("", response_model=ProjectDTO)
-def create_project(body: ProjectCreate, x_user_id: Optional[str] = Header(default=None)):
+def create_project(body: ProjectCreate, user: User = Depends(get_current_user)):
     pid = str(uuid4())
     ts = _now_iso()
     project = {
         "id": pid,
         "name": body.name or "Untitled Project",
-        "ownerId": _get_owner_id(x_user_id),
+        "ownerId": user.id,
+        "sharedWith": [],
         "createdAt": ts,
         "updatedAt": ts,
         "state": (body.state or ProjectState()).model_dump(),
@@ -369,12 +403,12 @@ def create_project(body: ProjectCreate, x_user_id: Optional[str] = Header(defaul
 def get_project(
     project_id: str,
     include_details: bool = True,
-    x_user_id: Optional[str] = Header(default=None),
+    user: User = Depends(get_current_user),
 ):
     project = load_project(project_id)
     if not project:
         raise HTTPException(404, "Project not found")
-    _require_owner(project, x_user_id)
+    _require_project_access(user, project, "read")
     if include_details:
         return project
 
@@ -394,12 +428,12 @@ def get_project(
 def update_project(
     project_id: str,
     body: ProjectUpdate,
-    x_user_id: Optional[str] = Header(default=None),
+    user: User = Depends(get_current_user),
 ):
     project = load_project(project_id)
     if not project:
         raise HTTPException(404, "Project not found")
-    _require_owner(project, x_user_id)
+    _require_project_access(user, project, "write")
 
     changed = False
     if body.name is not None:
@@ -414,25 +448,44 @@ def update_project(
     return project
 
 @router.delete("/{project_id}")
-def delete_project(project_id: str, x_user_id: Optional[str] = Header(default=None)):
+def delete_project(project_id: str, user: User = Depends(get_current_user)):
     project = load_project(project_id)
     if not project:
         raise HTTPException(404, "Project not found")
-    _require_owner(project, x_user_id)
+    _require_project_access(user, project, "write")
     delete_project_file(project_id)
     return {"ok": True}
+
+
+@router.post("/{project_id}/share", response_model=ProjectDTO)
+def share_project(project_id: str, body: ShareIn, user: User = Depends(get_current_user)):
+    project = load_project(project_id)
+    if not project:
+        raise HTTPException(404, "Project not found")
+
+    if not (user.is_admin or project.get("ownerId") == user.id):
+        raise HTTPException(status_code=403, detail="Only the owner or an admin may share the project")
+
+    sharees = sorted({uid for uid in body.userIds if isinstance(uid, str) and uid})
+    owner_id = project.get("ownerId")
+    if owner_id:
+        sharees = [uid for uid in sharees if uid != owner_id]
+
+    project["sharedWith"] = sharees
+    _commit_project_change(project, bump_version=False, snapshot=False)
+    return project
 
 # Export: return JSON (or downloadable response if you later add ?download=1)
 @router.get("/{project_id}/export", response_model=ProjectDTO)
 def export_project(
     project_id: str,
     download: bool = False,
-    x_user_id: Optional[str] = Header(default=None),
+    user: User = Depends(get_current_user),
 ):
     project = load_project(project_id)
     if not project:
         raise HTTPException(404, "Project not found")
-    _require_owner(project, x_user_id)
+    _require_project_access(user, project, "read")
 
     if download:
         safe = (project.get("name") or "Leonardo_Project").replace(" ", "_")
@@ -444,7 +497,7 @@ def export_project(
 
 # Import: accept either full Project JSON or a plain State JSON
 @router.post("/import", response_model=ProjectDTO)
-def import_project(payload: dict, x_user_id: Optional[str] = Header(default=None)):
+def import_project(payload: dict, user: User = Depends(get_current_user)):
     """
     Be generous with input:
       - If the file looks like { name?, state: { devices, connections, policy, ... } }, use it.
@@ -475,7 +528,8 @@ def import_project(payload: dict, x_user_id: Optional[str] = Header(default=None
     new_proj = {
         "id": new_id,
         "name": name or "Imported Project",
-        "ownerId": _get_owner_id(x_user_id),
+        "ownerId": user.id,
+        "sharedWith": [],
         "createdAt": ts,
         "updatedAt": ts,
         "state": state.model_dump(),
@@ -488,30 +542,30 @@ def import_project(payload: dict, x_user_id: Optional[str] = Header(default=None
 # ---- Labeling endpoints ----
 
 @router.get("/{project_id}/labels/preview")
-def preview_next_label(project_id: str, prefix: str, x_user_id: Optional[str] = Header(default=None)):
+def preview_next_label(project_id: str, prefix: str, user: User = Depends(get_current_user)):
     project = load_project(project_id)
     if not project:
         raise HTTPException(404, "Project not found")
-    _require_owner(project, x_user_id)
+    _require_project_access(user, project, "read")
     pfx = (prefix or "").upper()
     counters = project["state"].setdefault("labelCounters", {})
     nxt = int(counters.get(pfx, 0)) + 1
     return {"label": f"{pfx}{nxt:04d}", "number": nxt}
 
 @router.get("/{project_id}/cables", response_model=List[CableRecord])
-def list_cables(project_id: str, x_user_id: Optional[str] = Header(default=None)):
+def list_cables(project_id: str, user: User = Depends(get_current_user)):
     project = load_project(project_id)
     if not project:
         raise HTTPException(404, "Project not found")
-    _require_owner(project, x_user_id)
+    _require_project_access(user, project, "read")
     return [CableRecord(**c) for c in project["state"].get("cables", [])]
 
 @router.post("/{project_id}/cables", response_model=CableRecord)
-def create_cable(project_id: str, body: CableCreate, x_user_id: Optional[str] = Header(default=None)):
+def create_cable(project_id: str, body: CableCreate, user: User = Depends(get_current_user)):
     project = load_project(project_id)
     if not project:
         raise HTTPException(404, "Project not found")
-    _require_owner(project, x_user_id)
+    _require_project_access(user, project, "write")
 
     # decide prefix from type map or explicit override
     prefix = _type_to_prefix(project, body.connectionType, body.prefix).upper()
@@ -546,11 +600,11 @@ def create_cable(project_id: str, body: CableCreate, x_user_id: Optional[str] = 
     return CableRecord(**record)
 
 @router.patch("/{project_id}/cables/{label}", response_model=CableRecord)
-def rename_cable(project_id: str, label: str, body: CableRename, x_user_id: Optional[str] = Header(default=None)):
+def rename_cable(project_id: str, label: str, body: CableRename, user: User = Depends(get_current_user)):
     project = load_project(project_id)
     if not project:
         raise HTTPException(404, "Project not found")
-    _require_owner(project, x_user_id)
+    _require_project_access(user, project, "write")
 
     cables = project["state"].get("cables", [])
     idx = next((i for i, c in enumerate(cables) if c["label"].upper() == (label or "").upper()), -1)
@@ -576,11 +630,11 @@ def rename_cable(project_id: str, label: str, body: CableRename, x_user_id: Opti
 
 
 @router.get("/{project_id}/history")
-def get_project_history(project_id: str, x_user_id: Optional[str] = Header(default=None)):
+def get_project_history(project_id: str, user: User = Depends(get_current_user)):
     project = load_project(project_id)
     if not project:
         raise HTTPException(404, "Project not found")
-    _require_owner(project, x_user_id)
+    _require_project_access(user, project, "read")
 
     history = PROJECT_HISTORY.get(project_id)
     if not history:
@@ -603,11 +657,11 @@ def get_project_history(project_id: str, x_user_id: Optional[str] = Header(defau
 
 
 @router.post("/{project_id}/history/undo", response_model=ProjectDTO)
-def undo_project_history(project_id: str, x_user_id: Optional[str] = Header(default=None)):
+def undo_project_history(project_id: str, user: User = Depends(get_current_user)):
     project = load_project(project_id)
     if not project:
         raise HTTPException(404, "Project not found")
-    _require_owner(project, x_user_id)
+    _require_project_access(user, project, "write")
 
     history = PROJECT_HISTORY.get(project_id)
     if not history:
@@ -631,11 +685,11 @@ def undo_project_history(project_id: str, x_user_id: Optional[str] = Header(defa
 
 
 @router.post("/{project_id}/history/redo", response_model=ProjectDTO)
-def redo_project_history(project_id: str, x_user_id: Optional[str] = Header(default=None)):
+def redo_project_history(project_id: str, user: User = Depends(get_current_user)):
     project = load_project(project_id)
     if not project:
         raise HTTPException(404, "Project not found")
-    _require_owner(project, x_user_id)
+    _require_project_access(user, project, "write")
 
     history = PROJECT_HISTORY.get(project_id)
     if not history:

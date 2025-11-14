@@ -9,13 +9,18 @@ import re
 import time
 import time as _time
 from typing import Any, Dict, Iterable, List, Optional, Tuple
+from uuid import uuid4
 
 import httpx
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel
 
 from . import graph_engine
+from .audit import AuditEntry, now_iso, write_audit
+from .auth import get_current_user
+from .metrics import EXPORT_ATTEMPTS, NETBOX_FAILURES, observe_graph
 from .netbox_export import DEFAULT_INTERFACE_TYPES, ExportPlan, PlannedPort, build_export_plan
+from .users import User
 
 
 logger = logging.getLogger("leonardo.netbox")
@@ -1324,9 +1329,12 @@ class ExportPlanIn(BaseModel):
 
 
 @router.post("/export-plan")
-async def export_plan(body: ExportPlanIn):
+async def export_plan(body: ExportPlanIn, _user: User = Depends(get_current_user)):
     graph_payload = body.graph or {}
     config_payload = body.config or {}
+
+    observe_graph(graph_payload)
+    EXPORT_ATTEMPTS.labels(result="plan").inc()
 
     if hasattr(graph_engine, "validate_graph"):
         ok, errors = graph_engine.validate_graph(graph_payload)
@@ -1334,19 +1342,30 @@ async def export_plan(body: ExportPlanIn):
             return {"ok": False, "errors": errors}
 
     client = ExportPlannerClient()
-    plan = await build_export_plan(graph_payload, config_payload, client)
+    try:
+        plan = await build_export_plan(graph_payload, config_payload, client)
+    except HTTPException:
+        NETBOX_FAILURES.labels(operation="export_plan").inc()
+        raise
+    except Exception:
+        NETBOX_FAILURES.labels(operation="export_plan").inc()
+        raise
     return {"ok": True, "plan": plan.dict()}
 
 
 class ApplyExportIn(BaseModel):
     graph: Dict[str, Any]
     config: Dict[str, Any]
+    projectId: Optional[str] = None
 
 
 @router.post("/apply-export")
-async def apply_export(body: ApplyExportIn):
+async def apply_export(body: ApplyExportIn, user: User = Depends(get_current_user)):
     graph_payload = body.graph or {}
     config_payload = body.config or {}
+
+    observe_graph(graph_payload)
+    EXPORT_ATTEMPTS.labels(result="apply").inc()
 
     if hasattr(graph_engine, "validate_graph"):
         ok, errors = graph_engine.validate_graph(graph_payload)
@@ -1359,6 +1378,8 @@ async def apply_export(body: ApplyExportIn):
         text = str(value).strip()
         return text or None
 
+    project_id = body.projectId or config_payload.get("projectId")
+
     site_key = _coerce(config_payload.get("site"))
     if not site_key:
         raise HTTPException(status_code=400, detail="config.site is required")
@@ -1366,6 +1387,7 @@ async def apply_export(body: ApplyExportIn):
     try:
         await create_site({"name": site_key, "slug": _nb_slugify(site_key)})
     except HTTPException as exc:
+        NETBOX_FAILURES.labels(operation="create_site").inc()
         raise HTTPException(status_code=exc.status_code, detail={"detail": exc.detail, "step": "ensure_site"})
 
     location_name = _coerce(config_payload.get("location"))
@@ -1373,13 +1395,25 @@ async def apply_export(body: ApplyExportIn):
         try:
             await create_location({"site": site_key, "name": location_name, "slug": _nb_slugify(location_name)})
         except HTTPException as exc:
+            NETBOX_FAILURES.labels(operation="create_location").inc()
             raise HTTPException(
                 status_code=exc.status_code,
                 detail={"detail": exc.detail, "step": "ensure_location"},
             )
 
     client = ExportPlannerClient()
-    plan = await build_export_plan(graph_payload, config_payload, client)
+    try:
+        plan = await build_export_plan(graph_payload, config_payload, client)
+    except HTTPException:
+        NETBOX_FAILURES.labels(operation="apply_export_plan").inc()
+        raise
+    except Exception:
+        NETBOX_FAILURES.labels(operation="apply_export_plan").inc()
+        raise
+
+    created_devices_count = sum(1 for device in plan.devices if not device.exists)
+    created_ports_count = sum(1 for port in plan.ports if not port.exists)
+    created_cables_count = sum(1 for cable in plan.cables if not cable.exists)
 
     def _plan_has_conflicts(current: ExportPlan) -> bool:
         if current.conflicts:
@@ -1427,6 +1461,7 @@ async def apply_export(body: ApplyExportIn):
         try:
             await create_device_role({"name": role, "slug": _nb_slugify(role)})
         except HTTPException as exc:
+            NETBOX_FAILURES.labels(operation="create_role").inc()
             raise HTTPException(
                 status_code=exc.status_code,
                 detail={"detail": exc.detail, "step": "ensure_role", "role": role},
@@ -1455,6 +1490,7 @@ async def apply_export(body: ApplyExportIn):
         try:
             await create_manufacturer({"name": manufacturer, "slug": _nb_slugify(manufacturer)})
         except HTTPException as exc:
+            NETBOX_FAILURES.labels(operation="create_manufacturer").inc()
             raise HTTPException(
                 status_code=exc.status_code,
                 detail={"detail": exc.detail, "step": "ensure_manufacturer", "manufacturer": manufacturer},
@@ -1464,6 +1500,7 @@ async def apply_export(body: ApplyExportIn):
         try:
             await create_device_type({"manufacturer": manufacturer, "model": model, "slug": _nb_slugify(model)})
         except HTTPException as exc:
+            NETBOX_FAILURES.labels(operation="create_device_type").inc()
             raise HTTPException(
                 status_code=exc.status_code,
                 detail={
@@ -1503,7 +1540,11 @@ async def apply_export(body: ApplyExportIn):
         if manufacturer:
             prepare_body["manufacturer"] = manufacturer
 
-        prepared = await prepare_device(prepare_body)
+        try:
+            prepared = await prepare_device(prepare_body)
+        except HTTPException as exc:
+            NETBOX_FAILURES.labels(operation="prepare_device").inc()
+            raise
         payload = dict(prepared.get("payload") or {})
         if location_obj:
             payload["location"] = location_obj.get("id")
@@ -1511,6 +1552,7 @@ async def apply_export(body: ApplyExportIn):
         try:
             await create_device({"payload": payload})
         except HTTPException as exc:
+            NETBOX_FAILURES.labels(operation="create_device").inc()
             raise HTTPException(
                 status_code=exc.status_code,
                 detail={"detail": exc.detail, "step": "create_device", "device": device.name},
@@ -1550,6 +1592,7 @@ async def apply_export(body: ApplyExportIn):
         try:
             await create_interfaces({"device_id": device_obj["id"], "interfaces": port_payloads})
         except HTTPException as exc:
+            NETBOX_FAILURES.labels(operation="create_interfaces").inc()
             raise HTTPException(
                 status_code=exc.status_code,
                 detail={"detail": exc.detail, "step": "create_interfaces", "device": device_name},
@@ -1572,12 +1615,37 @@ async def apply_export(body: ApplyExportIn):
         try:
             await create_cable(payload)
         except HTTPException as exc:
+            NETBOX_FAILURES.labels(operation="create_cable").inc()
             raise HTTPException(
                 status_code=exc.status_code,
                 detail={"detail": exc.detail, "step": "create_cable", "cable": payload},
             )
 
-    final_plan = await build_export_plan(graph_payload, config_payload, ExportPlannerClient())
+    try:
+        final_plan = await build_export_plan(graph_payload, config_payload, ExportPlannerClient())
+    except HTTPException:
+        NETBOX_FAILURES.labels(operation="apply_export_plan").inc()
+        raise
+    except Exception:
+        NETBOX_FAILURES.labels(operation="apply_export_plan").inc()
+        raise
+
+    entry = AuditEntry(
+        id=str(uuid4()),
+        timestamp=now_iso(),
+        userId=user.id if user else None,
+        action="netbox.apply-export",
+        projectId=str(project_id) if project_id else None,
+        details={
+            "site": site_key,
+            "location": location_name,
+            "createdDevices": created_devices_count,
+            "createdInterfaces": created_ports_count,
+            "createdCables": created_cables_count,
+        },
+    )
+    write_audit(entry)
+
     return {"ok": True, "plan": final_plan.dict()}
 
 
