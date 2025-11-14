@@ -1,10 +1,26 @@
-# backend/app/main.py
-from fastapi import FastAPI
-from pydantic import BaseModel
+"""FastAPI application entrypoint."""
+
+from __future__ import annotations
+
+import logging
 from typing import List
+
+from fastapi import FastAPI, Request
+from fastapi.responses import JSONResponse
+from pydantic import BaseModel
+
 from . import projects
+from .logging_utils import setup_logging
+from .middleware import RequestIDMiddleware
+from .netbox import NetBoxError, collect_netbox_diagnostics, router as netbox_router
+
+
+setup_logging()
 
 app = FastAPI(title="Leonardo Backend")
+app.add_middleware(RequestIDMiddleware)
+
+logger = logging.getLogger("leonardo.main")
 
 # --- Health ---
 @app.get("/api/health")
@@ -41,6 +57,23 @@ def generate(body: GenerateIn):
     return {"ok": True, "message": f"Generated for: {text}"}
 
 # --- NetBox router we added earlier ---
-from . import netbox  # keep your netbox.py file
 app.include_router(projects.router)
-app.include_router(netbox.router)  # exposes /api/netbox/*
+app.include_router(netbox_router)  # exposes /api/netbox/*
+
+
+@app.exception_handler(NetBoxError)
+async def netbox_error_handler(request: Request, exc: NetBoxError):
+    """Ensure NetBox errors are logged consistently before returning to caller."""
+
+    context = {"event": "netbox_error", **exc.context, "status_code": exc.status_code}
+    logging.getLogger("leonardo.netbox").error(exc.detail, extra=context)
+    return JSONResponse(status_code=exc.status_code, content={"detail": exc.detail})
+
+
+@app.on_event("startup")
+async def startup_diagnostics():  # pragma: no cover - startup hook
+    diagnostics = collect_netbox_diagnostics()
+    logger.info(
+        "Startup diagnostics",
+        extra={"event": "startup", **diagnostics},
+    )
