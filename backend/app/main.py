@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
-import json
 import logging
 from pathlib import Path
+
+import json
 
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
@@ -14,6 +15,11 @@ from pydantic import BaseModel
 from . import projects
 from .bom import build_bom
 from .device_registry import get_registry
+from .generation_orchestrator import (
+    GenerationRequest,
+    GenerationResult,
+    orchestrate_generation,
+)
 from .logging_utils import setup_logging
 from .middleware import RequestIDMiddleware
 from .netbox import NetBoxError, collect_netbox_diagnostics, router as netbox_router
@@ -138,25 +144,22 @@ def get_catalog(limit: int = 100, offset: int = 0, role: str | None = None, incl
     }
 
 # --- Simple generate stub so the UI doesn't 404 ---
-class GenerateIn(BaseModel):
-    prompt: str | None = None
-    instruction: str | None = None
+async def _default_model_runner(prompt: str) -> str:
+    """Fallback model runner returning a minimal valid graph."""
 
-@app.post("/api/generate")
-def generate(body: GenerateIn):
-    text = body.instruction or body.prompt or ""
-    # For now just echo; you can hook this to GenAI later
+    logger.debug("Default model runner invoked with prompt length %s", len(prompt))
     graph_json = {
         "devices": [],
         "connections": [],
         "policy": "mixed-allowed",
     }
+    return json.dumps(graph_json)
 
-    ok, errors = _validate_graph(graph_json)
-    if not ok:
-        return {"ok": False, "errors": errors}
 
-    return {"ok": True, "message": f"Generated for: {text}", "graph": graph_json}
+@app.post("/api/generate", response_model=GenerationResult)
+async def generate(body: GenerationRequest) -> GenerationResult:
+    result = await orchestrate_generation(body, _default_model_runner, GRAPH_SCHEMA)
+    return result
 
 
 class GraphValidateIn(BaseModel):
