@@ -7,8 +7,8 @@ from pathlib import Path
 
 import json
 
-from fastapi import FastAPI, Request
-from fastapi.responses import JSONResponse
+from fastapi import Depends, FastAPI, Request
+from fastapi.responses import JSONResponse, Response
 from jsonschema import Draft7Validator
 from pydantic import BaseModel
 
@@ -20,15 +20,21 @@ from .generation_orchestrator import (
     GenerationResult,
     orchestrate_generation,
 )
+from .auth import get_current_user, require_admin
+from .audit import list_audit
 from .logging_utils import setup_logging
 from .middleware import RequestIDMiddleware
 from .netbox import NetBoxError, collect_netbox_diagnostics, router as netbox_router
 from .layout_engine import compute_layout
 from .analytics import analyze_graph
 from backend.app.graph_engine import validate_graph
+from .metrics import CONTENT_TYPE_LATEST, VALIDATION_ERRORS, get_metrics, observe_graph
+from .observability import init_sentry
+from .users import User
 
 
 setup_logging()
+init_sentry()
 
 app = FastAPI(title="Leonardo Backend")
 app.add_middleware(RequestIDMiddleware)
@@ -98,12 +104,17 @@ def _wrap_graph_errors(graph_errors):
 
 
 def _validate_graph(graph_json):
+    observe_graph(graph_json)
     schema_errors = _validate_against_schema(graph_json)
     if schema_errors:
+        VALIDATION_ERRORS.labels(type="schema").inc(len(schema_errors))
         return False, schema_errors
 
     ok, graph_errors = validate_graph(graph_json)
     if not ok:
+        count = len(graph_errors or [])
+        if count:
+            VALIDATION_ERRORS.labels(type="graph").inc(count)
         return False, _wrap_graph_errors(graph_errors)
 
     return True, []
@@ -112,6 +123,12 @@ def _validate_graph(graph_json):
 @app.get("/api/health")
 def health():
     return {"ok": True}
+
+
+@app.get("/metrics")
+def metrics():
+    data = get_metrics()
+    return Response(content=data, media_type=CONTENT_TYPE_LATEST)
 
 # --- Minimal catalog the UI expects ---
 # Feel free to expand this later
@@ -215,6 +232,16 @@ async def bom_endpoint(body: GraphValidateIn):
 # --- NetBox router we added earlier ---
 app.include_router(projects.router)
 app.include_router(netbox_router)  # exposes /api/netbox/*
+
+
+@app.get("/api/audit")
+def get_audit_entries(
+    limit: int = 100,
+    user: User = Depends(get_current_user),
+):
+    require_admin(user)
+    entries = list_audit(limit)
+    return [entry.model_dump() for entry in entries]
 
 
 @app.exception_handler(NetBoxError)
