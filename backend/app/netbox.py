@@ -527,6 +527,21 @@ async def list_device_types(limit: int = 200, manufacturer: Optional[str] = None
         except Exception:
             raise e
 
+
+async def fetch_device_types(limit: int = 200, manufacturer: Optional[str] = None, model_ic: Optional[str] = None):
+    """Helper for internal callers needing the raw device type list."""
+
+    payload = await list_device_types(limit=limit, manufacturer=manufacturer, model_ic=model_ic)
+    if isinstance(payload, dict):
+        for key in ("results", "result", "data"):
+            value = payload.get(key)
+            if isinstance(value, list):
+                return value
+        return []
+    if isinstance(payload, list):
+        return payload
+    return []
+
 @router.get("/devices-by-site")
 async def list_devices_by_site(site: str, limit: int = 200):
     try:

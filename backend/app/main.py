@@ -12,6 +12,8 @@ from jsonschema import Draft7Validator
 from pydantic import BaseModel
 
 from . import projects
+from .bom import build_bom
+from .device_registry import get_registry
 from .logging_utils import setup_logging
 from .middleware import RequestIDMiddleware
 from .netbox import NetBoxError, collect_netbox_diagnostics, router as netbox_router
@@ -151,6 +153,18 @@ class GraphValidateIn(BaseModel):
 def validate_graph_endpoint(body: GraphValidateIn):
     ok, errors = _validate_graph(body.graph)
     return {"ok": ok, "errors": errors}
+
+
+@app.post("/api/bom")
+async def bom_endpoint(body: GraphValidateIn):
+    ok, errors = _validate_graph(body.graph)
+    if not ok:
+        return {"ok": False, "errors": errors}
+
+    registry = get_registry()
+    await registry.ensure_fresh()
+    bom = build_bom(body.graph, registry)
+    return {"ok": True, "bom": bom}
 
 # --- NetBox router we added earlier ---
 app.include_router(projects.router)
