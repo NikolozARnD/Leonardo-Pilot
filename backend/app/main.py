@@ -12,10 +12,10 @@ from jsonschema import Draft7Validator
 from pydantic import BaseModel
 
 from . import projects
-from .graph_engine import validate_graph as validate_graph_engine
 from .logging_utils import setup_logging
 from .middleware import RequestIDMiddleware
 from .netbox import NetBoxError, collect_netbox_diagnostics, router as netbox_router
+from backend.app.graph_engine import validate_graph
 
 
 setup_logging()
@@ -68,29 +68,33 @@ def _validate_against_schema(graph_json):
     return schema_errors
 
 
+def _wrap_graph_errors(graph_errors):
+    wrapped_errors = []
+    for err in graph_errors:
+        path = err.get("path", "graph")
+        if path and not path.startswith("graph"):
+            if path.startswith("["):
+                path = f"graph{path}"
+            else:
+                path = f"graph.{path}"
+        wrapped_errors.append(
+            {
+                "code": "GRAPH_ERROR",
+                "message": f"{err['code']}: {err['message']}",
+                "path": path,
+            }
+        )
+    return wrapped_errors
+
+
 def _validate_graph(graph_json):
     schema_errors = _validate_against_schema(graph_json)
     if schema_errors:
         return False, schema_errors
 
-    ok, graph_errors = validate_graph_engine(graph_json)
+    ok, graph_errors = validate_graph(graph_json)
     if not ok:
-        wrapped_errors = []
-        for err in graph_errors:
-            path = err.get("path", "graph")
-            if path and not path.startswith("graph"):
-                if path.startswith("["):
-                    path = f"graph{path}"
-                else:
-                    path = f"graph.{path}"
-            wrapped_errors.append(
-                {
-                    "code": "GRAPH_ERROR",
-                    "message": f"{err['code']}: {err['message']}",
-                    "path": path,
-                }
-            )
-        return False, wrapped_errors
+        return False, _wrap_graph_errors(graph_errors)
 
     return True, []
 
@@ -139,12 +143,12 @@ def generate(body: GenerateIn):
     return {"ok": True, "message": f"Generated for: {text}", "graph": graph_json}
 
 
-class ValidateGraphIn(BaseModel):
+class GraphValidateIn(BaseModel):
     graph: dict
 
 
 @app.post("/api/validate-graph")
-def validate_graph(body: ValidateGraphIn):
+def validate_graph_endpoint(body: GraphValidateIn):
     ok, errors = _validate_graph(body.graph)
     return {"ok": ok, "errors": errors}
 
