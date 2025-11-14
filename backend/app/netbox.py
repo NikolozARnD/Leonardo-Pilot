@@ -1,6 +1,7 @@
 # backend/app/netbox.py
 from __future__ import annotations
 
+import copy
 import functools
 import logging
 import os
@@ -110,6 +111,9 @@ async def mcp_call_tool(name: str, arguments: dict):
 # naive in-memory TTL cache
 __mcp_cache = {"ts": 0.0, "tools": None, "server_info": None}
 __MCP_TTL = 5.0  # seconds
+
+_METADATA_CACHE: Dict[Tuple[str, Tuple[Tuple[str, Any], ...]], Tuple[float, Any]] = {}
+_METADATA_CACHE_TTL = 30.0
 
 def unwrap_result(payload: Dict[str, Any]) -> Any:
     return payload.get("result", payload)
@@ -564,6 +568,34 @@ def _page_params(limit: int, extra: Optional[Dict[str, Any]] = None) -> Dict[str
         p.update({k: v for k, v in extra.items() if v is not None})
     return p
 
+
+def _freeze_cache_value(value: Any) -> Any:
+    if isinstance(value, dict):
+        return tuple(sorted((k, _freeze_cache_value(v)) for k, v in value.items()))
+    if isinstance(value, (list, tuple)):
+        return tuple(_freeze_cache_value(v) for v in value)
+    return value
+
+
+def _metadata_cache_key(name: str, params: Dict[str, Any]) -> Tuple[str, Tuple[Tuple[str, Any], ...]]:
+    normalized = tuple(sorted((k, _freeze_cache_value(v)) for k, v in (params or {}).items()))
+    return (name, normalized)
+
+
+def _metadata_cache_get(key: Tuple[str, Tuple[Tuple[str, Any], ...]]):
+    entry = _METADATA_CACHE.get(key)
+    if not entry:
+        return None
+    ts, payload = entry
+    if _time.time() - ts > _METADATA_CACHE_TTL:
+        _METADATA_CACHE.pop(key, None)
+        return None
+    return copy.deepcopy(payload)
+
+
+def _metadata_cache_set(key: Tuple[str, Tuple[Tuple[str, Any], ...]], value: Any) -> None:
+    _METADATA_CACHE[key] = (_time.time(), copy.deepcopy(value))
+
 @router.get("/mcp/tools")
 async def mcp_tools():
     """
@@ -611,21 +643,27 @@ async def list_sites(limit: int = 200, name_ic: Optional[str] = None):
     NOTE: name_ic -> name__ic (NetBox filter) is preserved.
     """
     params = _page_params(limit, {"name__ic": name_ic})
+    cache_key = _metadata_cache_key("sites", params)
+    cached = _metadata_cache_get(cache_key)
+    if cached is not None:
+        return cached
     # 1) MCP first
     try:
         data = await mcp_call_tool("netbox_get_sites", params)
         _log_mcp_used("/api/netbox/sites[GET]", "netbox_get_sites")
-        return unwrap_result(data)
+        result = unwrap_result(data)
     except Exception as e:  # fallback on any MCP error (HTTP/network/parse)
         # 2) REST fallback
         try:
             _log_rest_fallback("/api/netbox/sites[GET]", str(e))
-            return await nb_get("/api/dcim/sites/", params=params)
+            result = await nb_get("/api/dcim/sites/", params=params)
         except Exception:
             # propagate the original MCP exception if REST also fails
             if isinstance(e, HTTPException):
                 raise e
             raise
+    _metadata_cache_set(cache_key, result)
+    return result
 
 
 @router.post("/sites")
@@ -685,48 +723,62 @@ async def create_site(body: Dict[str, Any]):
 @router.get("/roles")
 async def list_device_roles(limit: int = 200, name_ic: Optional[str] = None):
     # NetBox v3 uses /device-roles/, v4 may use /roles/
+    params = _page_params(limit, {"name__ic": name_ic})
+    cache_key = _metadata_cache_key("device_roles", params)
+    cached = _metadata_cache_get(cache_key)
+    if cached is not None:
+        return cached
     try:
-        params = _page_params(limit, {"name__ic": name_ic})
         data = await mcp_call_tool("netbox_get_device_roles", params)
-        return unwrap_result(data)
+        result = unwrap_result(data)
     except HTTPException as e:
         # try REST primary path
         try:
-            params = _page_params(limit, {"name__ic": name_ic})
-            return await nb_get("/api/dcim/device-roles/", params=params)
+            result = await nb_get("/api/dcim/device-roles/", params=params)
         except Exception:
             # try REST alt path
             try:
-                params = _page_params(limit, {"name__ic": name_ic})
-                return await nb_get("/api/dcim/roles/", params=params)
+                result = await nb_get("/api/dcim/roles/", params=params)
             except Exception:
                 raise e
+    _metadata_cache_set(cache_key, result)
+    return result
 
 @router.get("/manufacturers")
 async def list_manufacturers(limit: int = 200, name_ic: Optional[str] = None):
+    params = _page_params(limit, {"name__ic": name_ic})
+    cache_key = _metadata_cache_key("manufacturers", params)
+    cached = _metadata_cache_get(cache_key)
+    if cached is not None:
+        return cached
     try:
-        params = _page_params(limit, {"name__ic": name_ic})
         data = await mcp_call_tool("netbox_get_manufacturers", params)
-        return unwrap_result(data)
+        result = unwrap_result(data)
     except HTTPException as e:
         try:
-            params = _page_params(limit, {"name__ic": name_ic})
-            return await nb_get("/api/dcim/manufacturers/", params=params)
+            result = await nb_get("/api/dcim/manufacturers/", params=params)
         except Exception:
             raise e
+    _metadata_cache_set(cache_key, result)
+    return result
 
 @router.get("/device-types")
 async def list_device_types(limit: int = 200, manufacturer: Optional[str] = None, model_ic: Optional[str] = None):
+    params = _page_params(limit, {"manufacturer": manufacturer, "model__ic": model_ic})
+    cache_key = _metadata_cache_key("device_types", params)
+    cached = _metadata_cache_get(cache_key)
+    if cached is not None:
+        return cached
     try:
-        params = _page_params(limit, {"manufacturer": manufacturer, "model__ic": model_ic})
         data = await mcp_call_tool("netbox_get_device_types", params)
-        return unwrap_result(data)
+        result = unwrap_result(data)
     except HTTPException as e:
         try:
-            params = _page_params(limit, {"manufacturer": manufacturer, "model__ic": model_ic})
-            return await nb_get("/api/dcim/device-types/", params=params)
+            result = await nb_get("/api/dcim/device-types/", params=params)
         except Exception:
             raise e
+    _metadata_cache_set(cache_key, result)
+    return result
 
 
 async def fetch_device_types(limit: int = 200, manufacturer: Optional[str] = None, model_ic: Optional[str] = None):

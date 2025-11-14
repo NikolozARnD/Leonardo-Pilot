@@ -366,12 +366,29 @@ def create_project(body: ProjectCreate, x_user_id: Optional[str] = Header(defaul
     return project
 
 @router.get("/{project_id}", response_model=ProjectDTO)
-def get_project(project_id: str, x_user_id: Optional[str] = Header(default=None)):
+def get_project(
+    project_id: str,
+    include_details: bool = True,
+    x_user_id: Optional[str] = Header(default=None),
+):
     project = load_project(project_id)
     if not project:
         raise HTTPException(404, "Project not found")
     _require_owner(project, x_user_id)
-    return project
+    if include_details:
+        return project
+
+    slim = deepcopy(project)
+    state = deepcopy(slim.get("state") or {})
+    summary = {
+        "deviceCount": len(state.get("devices") or []),
+        "connectionCount": len(state.get("connections") or []),
+    }
+    state["devices"] = []
+    state["connections"] = []
+    slim["state"] = state
+    slim["stateSummary"] = summary
+    return slim
 
 @router.patch("/{project_id}", response_model=ProjectDTO)
 def update_project(
