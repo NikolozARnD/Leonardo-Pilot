@@ -71,6 +71,7 @@ class DeviceRegistry:
         self._netbox_last_refresh: float = 0.0
         self._netbox_lock = asyncio.Lock()
         self._overrides_store: Dict[str, dict] = overrides or {}
+        self._netbox_device_type_cache: tuple[float, List[RegistryDeviceType]] | None = None
 
         self._load_catalog()
         self._apply_overrides()
@@ -179,6 +180,11 @@ class DeviceRegistry:
         if netbox is None:
             return []
 
+        now = time.time()
+        cache = self._netbox_device_type_cache
+        if cache and now - cache[0] < self._netbox_ttl:
+            return cache[1]
+
         if hasattr(netbox, "fetch_device_types"):
             rows = await netbox.fetch_device_types(limit=1000)
         elif hasattr(netbox, "list_device_types"):
@@ -213,6 +219,7 @@ class DeviceRegistry:
                     source="netbox",
                 )
             )
+        self._netbox_device_type_cache = (time.time(), devices)
         return devices
 
     # ------------------------------------------------------------------

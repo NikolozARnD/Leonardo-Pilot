@@ -17,6 +17,8 @@ from .device_registry import get_registry
 from .logging_utils import setup_logging
 from .middleware import RequestIDMiddleware
 from .netbox import NetBoxError, collect_netbox_diagnostics, router as netbox_router
+from .layout_engine import compute_layout
+from .analytics import analyze_graph
 from backend.app.graph_engine import validate_graph
 
 
@@ -108,19 +110,31 @@ def health():
 # --- Minimal catalog the UI expects ---
 # Feel free to expand this later
 @app.get("/api/catalog")
-def get_catalog():
+def get_catalog(limit: int = 100, offset: int = 0, role: str | None = None, include_ports: bool = True):
+    registry = get_registry()
+    device_types = registry.list_device_types(role=role)
+    total = len(device_types)
+
+    safe_offset = max(offset, 0)
+    if limit is None or limit < 0:
+        window = device_types[safe_offset:]
+    else:
+        window = device_types[safe_offset : safe_offset + limit]
+
+    devices_payload = []
+    for device in window:
+        payload = device.model_dump()
+        if not include_ports:
+            payload["portCount"] = len(payload.get("ports", []) or [])
+            payload["ports"] = []
+        devices_payload.append(payload)
+
     return {
-        "devices": [
-            {"type": "camera"},
-            {"type": "router"},
-            {"type": "vision mixer"},
-            {"type": "server"},
-            {"type": "camera control unit"},
-            {"type": "embeder"},
-            {"type": "encoder"},
-            {"type": "replay system"},
-            {"type": "monitors"},
-        ]
+        "devices": devices_payload,
+        "total": total,
+        "limit": limit,
+        "offset": safe_offset,
+        "role": role,
     }
 
 # --- Simple generate stub so the UI doesn't 404 ---
@@ -153,6 +167,35 @@ class GraphValidateIn(BaseModel):
 def validate_graph_endpoint(body: GraphValidateIn):
     ok, errors = _validate_graph(body.graph)
     return {"ok": ok, "errors": errors}
+
+
+class LayoutIn(BaseModel):
+    graph: dict
+    options: dict | None = None
+
+
+@app.post("/api/layout")
+def layout(body: LayoutIn):
+    ok, errors = _validate_graph(body.graph)
+    if not ok:
+        return {"ok": False, "errors": errors}
+
+    layout_result = compute_layout(body.graph, body.options)
+    return {"ok": True, "layout": layout_result}
+
+
+class AnalyticsIn(BaseModel):
+    graph: dict
+
+
+@app.post("/api/analytics")
+def analytics(body: AnalyticsIn):
+    ok, errors = _validate_graph(body.graph)
+    if not ok:
+        return {"ok": False, "errors": errors}
+
+    analytics_result = analyze_graph(body.graph)
+    return {"ok": True, "analytics": analytics_result.model_dump()}
 
 
 @app.post("/api/bom")
