@@ -6,12 +6,24 @@ from pydantic import BaseModel, Field
 from typing import Dict, Optional, Any, List
 from uuid import uuid4
 from datetime import datetime, timezone
+from pathlib import Path
+from threading import Lock
+from copy import deepcopy
+import json
 import re
+
+
+DATA_DIR = Path(__file__).resolve().parent / "data"
+PROJECTS_DIR = DATA_DIR / "projects"
+HISTORY_DIR = DATA_DIR / "history"
 
 router = APIRouter(prefix="/api/projects", tags=["projects"])
 
-# Simple in-memory store (ephemeral).
+# Simple in-memory caches backed by on-disk JSON files.
 PROJECTS: Dict[str, Dict[str, Any]] = {}
+PROJECT_HISTORY: Dict[str, Dict[str, Any]] = {}
+_PROJECT_LOCKS: Dict[str, Lock] = {}
+_LOCKS_LOCK = Lock()
 
 # ---- Labeling defaults ----
 
@@ -71,6 +83,7 @@ class ProjectDTO(BaseModel):
     createdAt: str
     updatedAt: str
     state: ProjectState
+    version: int
 
 class ProjectUpdate(BaseModel):
     name: Optional[str] = None
@@ -90,6 +103,28 @@ class CableRename(BaseModel):
 
 # ---- Helpers ----
 
+def _ensure_storage_dirs() -> None:
+    PROJECTS_DIR.mkdir(parents=True, exist_ok=True)
+    HISTORY_DIR.mkdir(parents=True, exist_ok=True)
+
+
+def _project_file(project_id: str) -> Path:
+    return PROJECTS_DIR / f"{project_id}.json"
+
+
+def _history_file(project_id: str) -> Path:
+    return HISTORY_DIR / f"{project_id}.history.json"
+
+
+def _get_project_lock(project_id: str) -> Lock:
+    with _LOCKS_LOCK:
+        lock = _PROJECT_LOCKS.get(project_id)
+        if lock is None:
+            lock = Lock()
+            _PROJECT_LOCKS[project_id] = lock
+        return lock
+
+
 def _now_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
 
@@ -100,6 +135,180 @@ def _require_owner(project: Dict[str, Any], x_user_id: Optional[str]):
     owner = project.get("ownerId")
     if owner and owner != x_user_id:
         raise HTTPException(status_code=403, detail="Not your project")
+
+
+def load_all_projects() -> Dict[str, Dict[str, Any]]:
+    """Scan the project storage directory and load every project file."""
+    _ensure_storage_dirs()
+    projects: Dict[str, Dict[str, Any]] = {}
+    for file_path in PROJECTS_DIR.glob("*.json"):
+        try:
+            with file_path.open("r", encoding="utf-8") as fh:
+                payload = json.load(fh)
+        except Exception:
+            continue
+
+        if not isinstance(payload, dict):
+            continue
+
+        project_id = str(payload.get("id") or file_path.stem)
+        payload["id"] = project_id
+        payload.setdefault("version", 1)
+        projects[project_id] = payload
+
+    return projects
+
+
+def _load_history_entries(project_id: str) -> List[Dict[str, Any]]:
+    """Read history snapshots for a project from disk."""
+    _ensure_storage_dirs()
+    path = _history_file(project_id)
+    lock = _get_project_lock(project_id)
+    with lock:
+        if not path.exists():
+            return []
+        try:
+            with path.open("r", encoding="utf-8") as fh:
+                payload = json.load(fh)
+        except Exception:
+            return []
+
+    if isinstance(payload, list):
+        return payload
+    return []
+
+
+def _save_history_entries(project_id: str, entries: List[Dict[str, Any]]) -> None:
+    _ensure_storage_dirs()
+    lock = _get_project_lock(project_id)
+    with lock:
+        with _history_file(project_id).open("w", encoding="utf-8") as fh:
+            json.dump(entries, fh, indent=2)
+
+
+def _make_history_entry(project: Dict[str, Any], *, timestamp: Optional[str] = None) -> Dict[str, Any]:
+    return {
+        "version": int(project.get("version", 1)),
+        "timestamp": timestamp or _now_iso(),
+        "name": project.get("name"),
+        "state": deepcopy(project.get("state", {})),
+    }
+
+
+def _ensure_history_initialized(project: Dict[str, Any]) -> None:
+    project_id = project["id"]
+    entries = _load_history_entries(project_id)
+    if entries:
+        PROJECT_HISTORY[project_id] = {
+            "entries": entries,
+            "index": len(entries) - 1,
+        }
+        return
+
+    entry = _make_history_entry(
+        project,
+        timestamp=project.get("updatedAt") or project.get("createdAt") or _now_iso(),
+    )
+    PROJECT_HISTORY[project_id] = {"entries": [entry], "index": 0}
+    _save_history_entries(project_id, [entry])
+
+
+def load_project(project_id: str) -> Optional[Dict[str, Any]]:
+    project = PROJECTS.get(project_id)
+    if project:
+        return project
+
+    _ensure_storage_dirs()
+    path = _project_file(project_id)
+    lock = _get_project_lock(project_id)
+    with lock:
+        if not path.exists():
+            return None
+        try:
+            with path.open("r", encoding="utf-8") as fh:
+                payload = json.load(fh)
+        except Exception:
+            return None
+
+    if not isinstance(payload, dict):
+        return None
+
+    payload.setdefault("id", project_id)
+    payload.setdefault("version", 1)
+    PROJECTS[project_id] = payload
+    _ensure_history_initialized(payload)
+    return payload
+
+
+def save_project(project: Dict[str, Any]) -> None:
+    _ensure_storage_dirs()
+    project_id = project["id"]
+    lock = _get_project_lock(project_id)
+    with lock:
+        with _project_file(project_id).open("w", encoding="utf-8") as fh:
+            json.dump(project, fh, indent=2)
+
+    PROJECTS[project_id] = project
+
+
+def delete_project_file(project_id: str) -> None:
+    _ensure_storage_dirs()
+    lock = _get_project_lock(project_id)
+    with lock:
+        project_path = _project_file(project_id)
+        if project_path.exists():
+            project_path.unlink()
+
+        history_path = _history_file(project_id)
+        if history_path.exists():
+            history_path.unlink()
+
+    PROJECTS.pop(project_id, None)
+    PROJECT_HISTORY.pop(project_id, None)
+
+
+def _append_history_snapshot(project: Dict[str, Any], *, timestamp: Optional[str] = None) -> None:
+    project_id = project["id"]
+    history = PROJECT_HISTORY.setdefault(project_id, {"entries": [], "index": -1})
+    entries: List[Dict[str, Any]] = history.setdefault("entries", [])
+
+    index = history.get("index", len(entries) - 1)
+    if index is None:
+        index = len(entries) - 1
+
+    # If we undid to an older snapshot, discard forward history.
+    if 0 <= index < len(entries) - 1:
+        del entries[index + 1 :]
+
+    entry = _make_history_entry(project, timestamp=timestamp)
+    entries.append(entry)
+    history["index"] = len(entries) - 1
+    _save_history_entries(project_id, entries)
+
+
+def _commit_project_change(
+    project: Dict[str, Any], *, bump_version: bool = True, snapshot: bool = True
+) -> None:
+    timestamp = _now_iso()
+    if bump_version:
+        project["version"] = int(project.get("version", 1)) + 1
+    project["updatedAt"] = timestamp
+    save_project(project)
+    if snapshot:
+        _append_history_snapshot(project, timestamp=timestamp)
+
+
+def _apply_history_entry(project: Dict[str, Any], entry: Dict[str, Any]) -> None:
+    project["name"] = entry.get("name")
+    project["state"] = deepcopy(entry.get("state", {}))
+    project["version"] = int(entry.get("version", project.get("version", 1)))
+
+
+# Prime the in-memory caches from disk on import.
+PROJECTS = load_all_projects()
+for _project in list(PROJECTS.values()):
+    _ensure_history_initialized(_project)
+
 
 def _ensure_unique_label(project: Dict[str, Any], label: str):
     for c in project["state"].get("cables", []):
@@ -149,13 +358,16 @@ def create_project(body: ProjectCreate, x_user_id: Optional[str] = Header(defaul
         "createdAt": ts,
         "updatedAt": ts,
         "state": (body.state or ProjectState()).model_dump(),
+        "version": 1,
     }
-    PROJECTS[pid] = project
+    # Persist the new project immediately and capture an initial history snapshot.
+    save_project(project)
+    _ensure_history_initialized(project)
     return project
 
 @router.get("/{project_id}", response_model=ProjectDTO)
 def get_project(project_id: str, x_user_id: Optional[str] = Header(default=None)):
-    project = PROJECTS.get(project_id)
+    project = load_project(project_id)
     if not project:
         raise HTTPException(404, "Project not found")
     _require_owner(project, x_user_id)
@@ -167,7 +379,7 @@ def update_project(
     body: ProjectUpdate,
     x_user_id: Optional[str] = Header(default=None),
 ):
-    project = PROJECTS.get(project_id)
+    project = load_project(project_id)
     if not project:
         raise HTTPException(404, "Project not found")
     _require_owner(project, x_user_id)
@@ -181,17 +393,16 @@ def update_project(
         changed = True
 
     if changed:
-        project["updatedAt"] = _now_iso()
-
+        _commit_project_change(project, bump_version=True, snapshot=True)
     return project
 
 @router.delete("/{project_id}")
 def delete_project(project_id: str, x_user_id: Optional[str] = Header(default=None)):
-    project = PROJECTS.get(project_id)
+    project = load_project(project_id)
     if not project:
         raise HTTPException(404, "Project not found")
     _require_owner(project, x_user_id)
-    PROJECTS.pop(project_id, None)
+    delete_project_file(project_id)
     return {"ok": True}
 
 # Export: return JSON (or downloadable response if you later add ?download=1)
@@ -201,7 +412,7 @@ def export_project(
     download: bool = False,
     x_user_id: Optional[str] = Header(default=None),
 ):
-    project = PROJECTS.get(project_id)
+    project = load_project(project_id)
     if not project:
         raise HTTPException(404, "Project not found")
     _require_owner(project, x_user_id)
@@ -251,15 +462,17 @@ def import_project(payload: dict, x_user_id: Optional[str] = Header(default=None
         "createdAt": ts,
         "updatedAt": ts,
         "state": state.model_dump(),
+        "version": 1,
     }
-    PROJECTS[new_id] = new_proj
+    save_project(new_proj)
+    _ensure_history_initialized(new_proj)
     return new_proj
 
 # ---- Labeling endpoints ----
 
 @router.get("/{project_id}/labels/preview")
 def preview_next_label(project_id: str, prefix: str, x_user_id: Optional[str] = Header(default=None)):
-    project = PROJECTS.get(project_id)
+    project = load_project(project_id)
     if not project:
         raise HTTPException(404, "Project not found")
     _require_owner(project, x_user_id)
@@ -270,7 +483,7 @@ def preview_next_label(project_id: str, prefix: str, x_user_id: Optional[str] = 
 
 @router.get("/{project_id}/cables", response_model=List[CableRecord])
 def list_cables(project_id: str, x_user_id: Optional[str] = Header(default=None)):
-    project = PROJECTS.get(project_id)
+    project = load_project(project_id)
     if not project:
         raise HTTPException(404, "Project not found")
     _require_owner(project, x_user_id)
@@ -278,7 +491,7 @@ def list_cables(project_id: str, x_user_id: Optional[str] = Header(default=None)
 
 @router.post("/{project_id}/cables", response_model=CableRecord)
 def create_cable(project_id: str, body: CableCreate, x_user_id: Optional[str] = Header(default=None)):
-    project = PROJECTS.get(project_id)
+    project = load_project(project_id)
     if not project:
         raise HTTPException(404, "Project not found")
     _require_owner(project, x_user_id)
@@ -312,12 +525,12 @@ def create_cable(project_id: str, body: CableCreate, x_user_id: Optional[str] = 
 
     state = project["state"]
     state.setdefault("cables", []).append(record)
-    project["updatedAt"] = _now_iso()
+    _commit_project_change(project, bump_version=True, snapshot=True)
     return CableRecord(**record)
 
 @router.patch("/{project_id}/cables/{label}", response_model=CableRecord)
 def rename_cable(project_id: str, label: str, body: CableRename, x_user_id: Optional[str] = Header(default=None)):
-    project = PROJECTS.get(project_id)
+    project = load_project(project_id)
     if not project:
         raise HTTPException(404, "Project not found")
     _require_owner(project, x_user_id)
@@ -341,5 +554,88 @@ def rename_cable(project_id: str, label: str, body: CableRename, x_user_id: Opti
 
     _bump_counter_for_label(project, new_prefix, new_num)
     cables[idx] = rec
-    project["updatedAt"] = _now_iso()
+    _commit_project_change(project, bump_version=True, snapshot=True)
     return CableRecord(**rec)
+
+
+@router.get("/{project_id}/history")
+def get_project_history(project_id: str, x_user_id: Optional[str] = Header(default=None)):
+    project = load_project(project_id)
+    if not project:
+        raise HTTPException(404, "Project not found")
+    _require_owner(project, x_user_id)
+
+    history = PROJECT_HISTORY.get(project_id)
+    if not history:
+        _ensure_history_initialized(project)
+        history = PROJECT_HISTORY.get(project_id, {"entries": [], "index": -1})
+
+    entries = history.get("entries", [])
+    current_index = history.get("index", len(entries) - 1)
+    response: List[Dict[str, Any]] = []
+    for idx, entry in enumerate(entries):
+        response.append(
+            {
+                "version": entry.get("version"),
+                "timestamp": entry.get("timestamp"),
+                "name": entry.get("name"),
+                "isCurrent": idx == current_index,
+            }
+        )
+    return response
+
+
+@router.post("/{project_id}/history/undo", response_model=ProjectDTO)
+def undo_project_history(project_id: str, x_user_id: Optional[str] = Header(default=None)):
+    project = load_project(project_id)
+    if not project:
+        raise HTTPException(404, "Project not found")
+    _require_owner(project, x_user_id)
+
+    history = PROJECT_HISTORY.get(project_id)
+    if not history:
+        _ensure_history_initialized(project)
+        history = PROJECT_HISTORY.get(project_id)
+
+    entries = (history or {}).get("entries", [])
+    if not entries:
+        raise HTTPException(400, "No undo history available")
+
+    index = history.get("index", len(entries) - 1) if history else -1
+    if index <= 0:
+        raise HTTPException(400, "No undo history available")
+
+    target_index = index - 1
+    entry = entries[target_index]
+    _apply_history_entry(project, entry)
+    history["index"] = target_index
+    _commit_project_change(project, bump_version=False, snapshot=False)
+    return project
+
+
+@router.post("/{project_id}/history/redo", response_model=ProjectDTO)
+def redo_project_history(project_id: str, x_user_id: Optional[str] = Header(default=None)):
+    project = load_project(project_id)
+    if not project:
+        raise HTTPException(404, "Project not found")
+    _require_owner(project, x_user_id)
+
+    history = PROJECT_HISTORY.get(project_id)
+    if not history:
+        _ensure_history_initialized(project)
+        history = PROJECT_HISTORY.get(project_id)
+
+    entries = (history or {}).get("entries", [])
+    if not entries:
+        raise HTTPException(400, "No redo history available")
+
+    index = history.get("index", len(entries) - 1) if history else -1
+    if index >= len(entries) - 1:
+        raise HTTPException(400, "No redo history available")
+
+    target_index = index + 1
+    entry = entries[target_index]
+    _apply_history_entry(project, entry)
+    history["index"] = target_index
+    _commit_project_change(project, bump_version=False, snapshot=False)
+    return project
