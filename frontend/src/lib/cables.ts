@@ -21,14 +21,14 @@ export type CableRecord = {
 
 export async function previewNextLabel(projectId: string, prefix: string) {
   const res = await fetch(`${BASE}/${projectId}/labels/preview?prefix=${encodeURIComponent(prefix)}`, {
-    headers: { ...authHeaders() },
+    headers: authHeaders(),
   });
   if (!res.ok) throw new Error(`previewNextLabel failed: ${res.status}`);
   return res.json() as Promise<{ label: string; number: number }>;
 }
 
 export async function listCables(projectId: string) {
-  const res = await fetch(`${BASE}/${projectId}/cables`, { headers: { ...authHeaders() } });
+  const res = await fetch(`${BASE}/${projectId}/cables`, { headers: authHeaders() });
   if (!res.ok) throw new Error(`listCables failed: ${res.status}`);
   return res.json() as Promise<CableRecord[]>;
 }
@@ -42,7 +42,7 @@ export async function allocateCable(
 ) {
   const res = await fetch(`${BASE}/${projectId}/cables`, {
     method: "POST",
-    headers: { "Content-Type": "application/json", ...authHeaders() },
+    headers: authHeaders({ "Content-Type": "application/json" }),
     body: JSON.stringify({ connectionType, a, b, ...opts }),
   });
   if (!res.ok) throw new Error(`allocateCable failed: ${res.status}`);
@@ -52,7 +52,7 @@ export async function allocateCable(
 export async function renameCable(projectId: string, currentLabel: string, newLabel: string, notes?: string) {
   const res = await fetch(`${BASE}/${projectId}/cables/${encodeURIComponent(currentLabel)}`, {
     method: "PATCH",
-    headers: { "Content-Type": "application/json", ...authHeaders() },
+    headers: authHeaders({ "Content-Type": "application/json" }),
     body: JSON.stringify({ newLabel, notes }),
   });
   if (!res.ok) throw new Error(`renameCable failed: ${res.status}`);
