@@ -800,18 +800,154 @@ async def fetch_device_types(limit: int = 200, manufacturer: Optional[str] = Non
         return payload
     return []
 
+async def _fetch_device_ports(dev_id: int) -> tuple[list[Dict[str, Any]], list[Dict[str, Any]], list[Dict[str, Any]]]:
+    try:
+        ints = unwrap_result(
+            await mcp_call_tool("netbox_get_interfaces", {"device_id": dev_id, "all": True})
+        ).get("results", [])
+    except HTTPException:
+        ints = await _nb_list_results("/api/dcim/interfaces/", {"device_id": dev_id, "limit": 2000})
+
+    try:
+        fps = unwrap_result(
+            await mcp_call_tool("netbox_get_front_ports", {"device_id": dev_id, "all": True})
+        ).get("results", [])
+    except HTTPException:
+        fps = await _nb_list_results("/api/dcim/front-ports/", {"device_id": dev_id, "limit": 2000})
+
+    try:
+        rps = unwrap_result(
+            await mcp_call_tool("netbox_get_rear_ports", {"device_id": dev_id, "all": True})
+        ).get("results", [])
+    except HTTPException:
+        rps = await _nb_list_results("/api/dcim/rear-ports/", {"device_id": dev_id, "limit": 2000})
+
+    return ints, fps, rps
+
+
+def _port_direction(description: Any, default: str = "IN") -> str:
+    desc = str(description or "").lower()
+    if "dir=out" in desc:
+        return "OUT"
+    if "dir=in" in desc:
+        return "IN"
+    return default
+
+
+def _port_type(raw: Any) -> str:
+    if isinstance(raw, dict):
+        raw = raw.get("value") or raw.get("slug") or raw.get("name") or raw.get("label")
+    return (str(raw or "GEN").strip() or "GEN").upper()
+
+
+def _map_nb_ports(
+    interfaces: list[Dict[str, Any]],
+    front_ports: list[Dict[str, Any]],
+    rear_ports: list[Dict[str, Any]],
+) -> list[Dict[str, Any]]:
+    ports: list[Dict[str, Any]] = []
+
+    for iface in interfaces or []:
+        pid = iface.get("id") or iface.get("name") or f"iface-{len(ports)+1}"
+        ports.append(
+            {
+                "id": f"if-{pid}",
+                "name": iface.get("name") or str(pid),
+                "type": _port_type(iface.get("type")),
+                "direction": _port_direction(iface.get("description")),
+            }
+        )
+
+    for rp in rear_ports or []:
+        pid = rp.get("id") or rp.get("name") or f"rear-{len(ports)+1}"
+        ports.append(
+            {
+                "id": f"rp-{pid}",
+                "name": rp.get("name") or str(pid),
+                "type": _port_type(rp.get("type")),
+                "direction": _port_direction(rp.get("description")),
+            }
+        )
+
+    for fp in front_ports or []:
+        pid = fp.get("id") or fp.get("name") or f"front-{len(ports)+1}"
+        ports.append(
+            {
+                "id": f"fp-{pid}",
+                "name": fp.get("name") or str(pid),
+                "type": _port_type(fp.get("type")),
+                "direction": _port_direction(fp.get("description")),
+            }
+        )
+
+    return ports
+
+
 @router.get("/devices-by-site")
-async def list_devices_by_site(site: str, limit: int = 200):
+async def list_devices_by_site(site: str, limit: int = 200, include_ports: bool = False):
     try:
         params = _page_params(limit, {"site": site})
         data = await mcp_call_tool("netbox_get_devices", params)
-        return unwrap_result(data)
+        payload: Any = unwrap_result(data)
     except HTTPException as e:
         try:
             params = _page_params(limit, {"site": site})
-            return await nb_get("/api/dcim/devices/", params=params)
+            payload = await nb_get("/api/dcim/devices/", params=params)
         except Exception:
             raise e
+
+    if not include_ports:
+        return payload
+
+    results = []
+    container: Dict[str, Any]
+    if isinstance(payload, dict):
+        for key in ("results", "result", "data"):
+            if isinstance(payload.get(key), list):
+                results = payload[key]
+                break
+        container = payload
+    elif isinstance(payload, list):
+        results = payload
+        container = {"results": payload}
+    else:
+        # unknown shape; return as-is
+        return payload
+
+    for dev in results:
+        if not isinstance(dev, dict):
+            continue
+        dev_id = dev.get("id") if isinstance(dev, dict) else None
+        if not isinstance(dev_id, int):
+            dev["ports"] = []
+            continue
+        try:
+            ints, fps, rps = await _fetch_device_ports(dev_id)
+            dev["ports"] = _map_nb_ports(ints, fps, rps)
+            logger.debug(
+                "Fetched ports for device %s (%s)",
+                dev.get("name") or dev_id,
+                dev_id,
+                extra={
+                    "event": "netbox.device_ports",
+                    "device_id": dev_id,
+                    "device": dev.get("name"),
+                    "interfaces": len(ints),
+                    "front_ports": len(fps),
+                    "rear_ports": len(rps),
+                },
+            )
+        except Exception as exc:  # pragma: no cover - defensive
+            logger.warning(
+                "Failed to fetch ports for device %s (%s): %s",
+                dev.get("name") or dev_id,
+                dev_id,
+                exc,
+                extra={"event": "netbox.device_ports_failed", "device_id": dev_id},
+            )
+            dev["ports"] = []
+
+    return container
 
 @router.get("/locations")
 async def list_locations(site: str, limit: int = 500):
@@ -1292,20 +1428,7 @@ async def device_with_ports(device: str, site: Optional[str] = None):
     dev_id = dev_obj["id"]
 
     # 2) Fetch ports (MCP first, REST fallback)
-    try:
-        ints = unwrap_result(await mcp_call_tool("netbox_get_interfaces", {"device_id": dev_id, "all": True})).get("results", [])
-    except HTTPException:
-        ints = await _nb_list_results("/api/dcim/interfaces/", {"device_id": dev_id, "limit": 2000})
-
-    try:
-        fps  = unwrap_result(await mcp_call_tool("netbox_get_front_ports", {"device_id": dev_id, "all": True})).get("results", [])
-    except HTTPException:
-        fps = await _nb_list_results("/api/dcim/front-ports/", {"device_id": dev_id, "limit": 2000})
-
-    try:
-        rps  = unwrap_result(await mcp_call_tool("netbox_get_rear_ports",  {"device_id": dev_id, "all": True})).get("results", [])
-    except HTTPException:
-        rps = await _nb_list_results("/api/dcim/rear-ports/", {"device_id": dev_id, "limit": 2000})
+    ints, fps, rps = await _fetch_device_ports(dev_id)
 
     # Slim device summary for UI badges
     summary = {

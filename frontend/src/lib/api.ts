@@ -61,6 +61,7 @@ export type NetboxDeviceType = {
   slug: string;
   manufacturer?: { id: number; name: string; slug: string };
 };
+export type NetboxPort = { id: string; name: string; type: string; direction: "IN" | "OUT" };
 export type NetboxDevice = {
   id: number;
   name: string;
@@ -68,6 +69,7 @@ export type NetboxDevice = {
   role?: { name?: string; slug?: string }; // sometimes returned as `role`
   device_type?: { model?: string; slug?: string };
   site?: { name?: string; slug?: string };
+  ports?: NetboxPort[];
 };
 export type NetboxRole = { id: number; name: string; slug?: string; color?: string };
 
@@ -130,8 +132,13 @@ export async function fetchNetboxDeviceTypes(params?: {
   return Array.isArray(data) ? data : (data.results ?? []);
 }
 
-export async function fetchNetboxDevicesBySite(site: string, limit = 200): Promise<NetboxDevice[]> {
+export async function fetchNetboxDevicesBySite(
+  site: string,
+  limit = 200,
+  opts?: { includePorts?: boolean }
+): Promise<NetboxDevice[]> {
   const q = new URLSearchParams({ site, limit: String(limit) });
+  if (opts?.includePorts) q.set("include_ports", "true");
   const data = await http<{ count: number; results: NetboxDevice[] }>(`/netbox/devices-by-site?${q.toString()}`);
   return data?.results ?? [];
 }
