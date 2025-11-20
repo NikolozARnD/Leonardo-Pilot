@@ -6,6 +6,7 @@ import {
   type NetboxDevice,
 } from "../../lib/api";
 import type { GraphState, Device } from "../../lib/editor";
+import { API_ROOT, authHeaders } from "../lib/auth";
 import { getSessionProjectId, setSessionProjectId } from "../../lib/projectSession";
 import { useSafeAsync } from "../../hooks/useSafeAsync";
 
@@ -58,7 +59,7 @@ export default function NetboxImportModal({ open, onClose, graph, setGraph }: Pr
       const id = getSessionProjectId();
       if (!id) return;
       // best-effort delete on tab close
-      fetch(`/api/projects/${id}`, { method: "DELETE", keepalive: true }).catch(() => {});
+      fetch(`${API_ROOT}/projects/${id}`, { method: "DELETE", keepalive: true, headers: authHeaders() }).catch(() => {});
       setSessionProjectId(null);
     }
     window.addEventListener("beforeunload", cleanup);

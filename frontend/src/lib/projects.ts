@@ -1,4 +1,5 @@
 // frontend/src/lib/projects.ts
+import { API_ROOT, authHeaders } from "../components/lib/auth";
 
 // ---- Types ----
 export type ProjectDTO = {
@@ -15,35 +16,7 @@ export type ProjectDTO = {
 };
 
 // ---- Constants ----
-const BASE = "/api/projects"; // nginx proxies this to the backend
-
-// ---- Stable per-browser userId + X-User-Id header (3.2) ----
-const USER_KEY = "leonardo:userId";
-
-function getUserId(): string {
-  try {
-    let id = localStorage.getItem(USER_KEY);
-    if (!id) {
-      // Prefer crypto.randomUUID if available
-      // @ts-ignore
-      id = typeof crypto !== "undefined" && crypto.randomUUID
-        ? crypto.randomUUID()
-        : Math.random().toString(36).slice(2);
-      localStorage.setItem(USER_KEY, id);
-    }
-    return id;
-  } catch {
-    // Fallback if storage is blocked
-    // @ts-ignore
-    return typeof crypto !== "undefined" && (crypto as any).randomUUID
-      ? (crypto as any).randomUUID()
-      : Math.random().toString(36).slice(2);
-  }
-}
-
-function authHeaders() {
-  return { "X-User-Id": getUserId() };
-}
+const BASE = `${API_ROOT}/projects`;
 
 // ---- API ----
 export async function createProject(name?: string): Promise<ProjectDTO> {

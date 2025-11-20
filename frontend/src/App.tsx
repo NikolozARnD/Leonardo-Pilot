@@ -2,9 +2,9 @@
 import React, { useEffect, useRef, useState } from "react";
 import { Canvas } from "./components/Canvas";
 import AddEquipmentModal from "./components/AddEquipmentModal";
+import LoginScreen from "./components/LoginScreen";
 import McpHealth from "./components/McpHealth";
 import { LuMousePointer, LuBoxSelect, LuCable, LuGitBranch, LuPlug } from "react-icons/lu";
-import React, { useState } from "react";
 
 // 🔧 NEW: Project toolbar + tab-scoped session helpers
 import ProjectToolbar from "./components/ProjectToolbar";
@@ -65,6 +65,7 @@ import {
   type RearPortInput,
   type FrontPortInput,
 } from "./lib/api";
+import { API_ROOT, AuthUser, authHeaders, loadAuthUser } from "./components/lib/auth";
 
 type Mode =
   | "select" | "pan" | "connect"
@@ -164,6 +165,7 @@ function nextEvenT(existing: RouteAnchor[], segIndex: number) {
    App
 ========================================================= */
 export default function App() {
+  const [user, setUser] = useState<AuthUser | null>(() => loadAuthUser());
   const [graph, setGraph] = useState<GraphState>({ devices: [], connections: [] });
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
 
@@ -384,7 +386,7 @@ export default function App() {
     function cleanup() {
       const id = getSessionProjectId();
       if (!id) return;
-      fetch(`/api/projects/${id}`, { method: "DELETE", keepalive: true }).catch(() => { });
+      fetch(`${API_ROOT}/projects/${id}`, { method: "DELETE", keepalive: true, headers: authHeaders() }).catch(() => { });
       setSessionProjectId(null);
     }
     window.addEventListener("beforeunload", cleanup);
@@ -1321,6 +1323,10 @@ export default function App() {
     return () => clearTimeout(id);
   }, [portSelector, zoom, graph]);
 
+  if (!user) {
+    return <LoginScreen onLoggedIn={setUser} />;
+  }
+
   return (
     <div
       className="min-h-screen flex flex-col text-white zoom-scope"
@@ -1349,43 +1355,48 @@ export default function App() {
       `}</style>
 
       {/* Top */}
-      <div className="flex items-center gap-3">
-        {projectName ? (
-          <div className="text-xs text-slate-300">
-            {projectName}
-          </div>
-        ) : null}
-        <ProjectToolbar
-          onProjectCleared={() => {
-            rightTab
-            // clear canvas state for a brand new project
-            setGraph({ devices: [], connections: [] });
-            setSelectedIds(new Set());
-            setProjectName("Untitled Project");
-          }}
-          onProjectLoaded={(proj) => {
-            const state = proj.state as any;
-            setGraph(withPortIds(state));
-            setSelectedIds(new Set());
-            setProjectName(proj.name || "Imported Project");
+      <div className="flex items-center gap-3 justify-between w-full">
+        <div className="flex items-center gap-3">
+          {projectName ? (
+            <div className="text-xs text-slate-300">
+              {projectName}
+            </div>
+          ) : null}
+          <ProjectToolbar
+            onProjectCleared={() => {
+              rightTab
+              // clear canvas state for a brand new project
+              setGraph({ devices: [], connections: [] });
+              setSelectedIds(new Set());
+              setProjectName("Untitled Project");
+            }}
+            onProjectLoaded={(proj) => {
+              const state = proj.state as any;
+              setGraph(withPortIds(state));
+              setSelectedIds(new Set());
+              setProjectName(proj.name || "Imported Project");
 
-            // Hydrate River
-            setRoutes(Array.isArray(state?.routes) ? state.routes : []);
-            if (state?.routeStyle && typeof state.routeStyle.width === "number" && typeof state.routeStyle.color === "string") {
-              setRouteStyle(state.routeStyle);
-            }
-          }}
-          getCurrentState={() => {
-            return {
-              devices: graph.devices,
-              connections: graph.connections,
-              routes,
-              routeStyle,
-              policy: "mixed-allowed", // or whatever you store
-            };
-          }}
-          setProjectName={(name) => setProjectName(name)}
-        />
+              // Hydrate River
+              setRoutes(Array.isArray(state?.routes) ? state.routes : []);
+              if (state?.routeStyle && typeof state.routeStyle.width === "number" && typeof state.routeStyle.color === "string") {
+                setRouteStyle(state.routeStyle);
+              }
+            }}
+            getCurrentState={() => {
+              return {
+                devices: graph.devices,
+                connections: graph.connections,
+                routes,
+                routeStyle,
+                policy: "mixed-allowed", // or whatever you store
+              };
+            }}
+            setProjectName={(name) => setProjectName(name)}
+          />
+        </div>
+        <div className="text-xs text-slate-300">
+          Signed in as {user.name || user.email} ({user.id})
+        </div>
       </div>
 
       {/* Body */}

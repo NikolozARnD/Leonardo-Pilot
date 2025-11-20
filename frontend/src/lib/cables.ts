@@ -1,10 +1,6 @@
 // frontend/src/lib/cables.ts
-import { getUserId } from "./userId"; // if you don't have this yet, ping me or inline a local getUserId()
-const BASE = "/api/projects";
-
-function authHeaders() {
-  return { "X-User-Id": getUserId() };
-}
+import { API_ROOT, authHeaders } from "../components/lib/auth";
+const BASE = `${API_ROOT}/projects`;
 
 export type PortEndpoint = {
   deviceId: string;
