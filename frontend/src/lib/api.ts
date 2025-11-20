@@ -1,15 +1,14 @@
 // frontend/src/lib/api.ts
-type Json = Record<string, any>;
+import { API_ROOT, authHeaders } from "../components/lib/auth";
 
-// When served via Nginx, /api/* is proxied to backend
-const BASE = "";
+type Json = Record<string, any>;
 
 /* =========================
    Low-level fetch helper
 ========================= */
 async function http<T = Json>(path: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(`${BASE}/api${path}`, {
-    headers: { "Content-Type": "application/json", ...(init?.headers || {}) },
+  const res = await fetch(`${API_ROOT}${path}`, {
+    headers: authHeaders(init?.headers),
     ...init,
   });
   if (!res.ok) {
@@ -118,8 +117,8 @@ export async function fetchNetboxDeviceTypes(params?: {
   limit?: number;
   offset?: number;
 }): Promise<any[]> {
-  const url = `/api/netbox/device-types${qs({ limit: 200, ...(params || {}) })}`;
-  const res = await fetch(url);
+  const url = `${API_ROOT}/netbox/device-types${qs({ limit: 200, ...(params || {}) })}`;
+  const res = await fetch(url, { headers: authHeaders() });
   if (!res.ok) throw new Error(`device-types failed: ${res.status}`);
   const data = await res.json();
   // Your backend sometimes returns a {results: []} shape, sometimes a list – normalize:
@@ -164,9 +163,9 @@ export async function prepareNetboxDevice(body: {
 
 // ---- Device Roles ----
 export async function createNetboxRole(input: { name: string; slug?: string; color?: string }) {
-  const res = await fetch("/api/netbox/roles", {
+  const res = await fetch(`${API_ROOT}/netbox/roles`, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: authHeaders(),
     body: JSON.stringify(input),
   });
   if (!res.ok) throw new Error(`createNetboxRole failed: ${res.status}`);
@@ -290,9 +289,9 @@ if (typeof window !== "undefined") window.leonardoApi = api;
 // ---------- Canvas Export helpers ----------
 
 export async function createNetboxSite(input: { name: string; slug?: string }) {
-  const res = await fetch("/api/netbox/sites", {
+  const res = await fetch(`${API_ROOT}/netbox/sites`, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: authHeaders(),
     body: JSON.stringify(input),
   });
   if (!res.ok) throw new Error(`createNetboxSite failed: ${res.status}`);
@@ -325,7 +324,8 @@ export async function fetchNetboxLocations(
   limit = 500
 ): Promise<NetboxLocation[]> {
   const res = await fetch(
-    `/api/netbox/locations?site=${encodeURIComponent(siteSlugOrName)}&limit=${limit}`
+    `${API_ROOT}/netbox/locations?site=${encodeURIComponent(siteSlugOrName)}&limit=${limit}`,
+    { headers: authHeaders() }
   );
   if (!res.ok) throw new Error(`fetchNetboxLocations failed: ${res.status}`);
   const data = await res.json();
@@ -339,9 +339,9 @@ export async function createNetboxLocation(input: {
   slug?: string;
   parent_id?: number | null;
 }): Promise<NetboxLocation> {
-  const res = await fetch("/api/netbox/locations", {
+  const res = await fetch(`${API_ROOT}/netbox/locations`, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: authHeaders(),
     body: JSON.stringify(input),
   });
   if (!res.ok) throw new Error(`createNetboxLocation failed: ${res.status}`);
@@ -378,9 +378,9 @@ export async function fetchMcpTools(): Promise<any> {
 }
 
 export async function createNetboxManufacturer(input: { name: string; slug?: string }) {
-  const res = await fetch("/api/netbox/manufacturers", {
+  const res = await fetch(`${API_ROOT}/netbox/manufacturers`, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: authHeaders(),
     body: JSON.stringify(input),
   });
   if (!res.ok) throw new Error(`createNetboxManufacturer failed: ${res.status}`);
@@ -402,9 +402,9 @@ export async function createNetboxDeviceType(input: {
   model: string;
   slug?: string;
 }) {
-  const res = await fetch("/api/netbox/device-types", {
+  const res = await fetch(`${API_ROOT}/netbox/device-types`, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: authHeaders(),
     body: JSON.stringify(input),
   });
   if (!res.ok) throw new Error(`createNetboxDeviceType failed: ${res.status}`);
@@ -499,11 +499,7 @@ export async function createNetboxCable(input: CreateCableInput) {
   if (input.a.kind === "rear_port" && input.a.position) payload.termination_a_position = input.a.position;
   if (input.b.kind === "rear_port" && input.b.position) payload.termination_b_position = input.b.position;
 
-  // 👉 add this line so we see *exactly* what we send
-  console.debug("[NetBox] POST /api/netbox/cables payload:", payload);
-
-  // See exactly what we send
-  console.debug("[NetBox] POST /api/netbox/cables payload:", payload);
+  console.debug(`[NetBox] POST ${API_ROOT}/netbox/cables payload:`, payload);
 
   // Guard: don’t even call server if A/B are missing
   if (!payload.termination_a_type || !payload.termination_a_id ||
@@ -511,9 +507,9 @@ export async function createNetboxCable(input: CreateCableInput) {
     throw new Error("[cable] missing A/B terminations");
   }
 
-  const res = await fetch("/api/netbox/cables", {
+  const res = await fetch(`${API_ROOT}/netbox/cables`, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: authHeaders(),
     body: JSON.stringify(payload),
   });
   
