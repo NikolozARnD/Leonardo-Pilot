@@ -40,7 +40,7 @@ export default function ImportFromNetbox({ graph, setGraph }: Props) {
             y: y + row * dy,
             w: 200,
             h: 100,
-            ports: [], // keep empty for now; can enrich later from NetBox interfaces
+            ports: (d as any).ports || [], // populate from NetBox interfaces when available
           };
           i += 1;
           return node;

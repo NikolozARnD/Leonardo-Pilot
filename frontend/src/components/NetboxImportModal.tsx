@@ -28,7 +28,7 @@ export default function NetboxImportModal({ open, onClose, graph, setGraph }: Pr
   useEffect(() => {
     if (!open || !site) return;
     setLoading(true);
-    fetchNetboxDevicesBySite(site, 500)
+    fetchNetboxDevicesBySite(site, 500, { includePorts: true })
       .then(setDevices)
       .finally(() => setLoading(false));
   }, [open, site]);
@@ -53,7 +53,7 @@ export default function NetboxImportModal({ open, onClose, graph, setGraph }: Pr
           y: y0 + row * dy,
           w: 200,
           h: 100,
-          ports: [],
+          ports: d.ports || [],
         };
       });
 
