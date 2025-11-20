@@ -20,23 +20,30 @@ const BASE = `${API_ROOT}/projects`;
 
 // ---- API ----
 export async function createProject(name?: string): Promise<ProjectDTO> {
+  const normalizedName = name?.trim();
+  const payload: { name?: string } = {};
+  if (normalizedName) payload.name = normalizedName;
+
   const res = await fetch(BASE, {
     method: "POST",
-    headers: { "Content-Type": "application/json", ...authHeaders() },
-    body: JSON.stringify({ name }),
+    headers: authHeaders({ "Content-Type": "application/json" }),
+    body: JSON.stringify(payload),
   });
-  if (!res.ok) throw new Error(`createProject failed: ${res.status}`);
+  if (!res.ok) {
+    const details = await res.text().catch(() => "");
+    throw new Error(`createProject failed: ${res.status} ${details}`.trim());
+  }
   return res.json();
 }
 
 export async function getProject(id: string): Promise<ProjectDTO> {
-  const res = await fetch(`${BASE}/${id}`, { headers: { ...authHeaders() } });
+  const res = await fetch(`${BASE}/${id}`, { headers: authHeaders() });
   if (!res.ok) throw new Error(`getProject failed: ${res.status}`);
   return res.json();
 }
 
 export async function exportProject(id: string): Promise<ProjectDTO> {
-  const res = await fetch(`${BASE}/${id}/export`, { headers: { ...authHeaders() } });
+  const res = await fetch(`${BASE}/${id}/export`, { headers: authHeaders() });
   if (!res.ok) throw new Error(`exportProject failed: ${res.status}`);
   return res.json();
 }
@@ -45,7 +52,7 @@ export async function importProjectFromJSON(file: File): Promise<ProjectDTO> {
   const text = await file.text();
   const res = await fetch(`${BASE}/import`, {
     method: "POST",
-    headers: { "Content-Type": "application/json", ...authHeaders() },
+    headers: authHeaders({ "Content-Type": "application/json" }),
     body: text, // send the file contents directly
   });
   if (!res.ok) throw new Error(`importProject failed: ${res.status}`);
@@ -55,7 +62,7 @@ export async function importProjectFromJSON(file: File): Promise<ProjectDTO> {
 export async function deleteProject(id: string): Promise<void> {
   const res = await fetch(`${BASE}/${id}`, {
     method: "DELETE",
-    headers: { ...authHeaders() },
+    headers: authHeaders(),
   });
   if (!res.ok) throw new Error(`deleteProject failed: ${res.status}`);
 }
@@ -66,7 +73,7 @@ export async function updateProject(
 ): Promise<ProjectDTO> {
   const res = await fetch(`${BASE}/${id}`, {
     method: "PATCH",
-    headers: { "Content-Type": "application/json", ...authHeaders() },
+    headers: authHeaders({ "Content-Type": "application/json" }),
     body: JSON.stringify(patch),
   });
   if (!res.ok) throw new Error(`updateProject failed: ${res.status}`);

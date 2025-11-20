@@ -40,7 +40,6 @@ export const API_ROOT =
 
 export function authHeaders(extraHeaders?: HeadersInit): HeadersInit {
   const headers = new Headers(extraHeaders || undefined);
-  headers.set("Content-Type", "application/json");
 
   const user = loadAuthUser();
   if (user?.id) headers.set("X-User-Id", user.id);

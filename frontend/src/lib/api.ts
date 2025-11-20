@@ -7,9 +7,14 @@ type Json = Record<string, any>;
    Low-level fetch helper
 ========================= */
 async function http<T = Json>(path: string, init?: RequestInit): Promise<T> {
+  const baseHeaders = new Headers(init?.headers || undefined);
+  if (typeof init?.body === "string" && !baseHeaders.has("Content-Type")) {
+    baseHeaders.set("Content-Type", "application/json");
+  }
+
   const res = await fetch(`${API_ROOT}${path}`, {
-    headers: authHeaders(init?.headers),
     ...init,
+    headers: authHeaders(baseHeaders),
   });
   if (!res.ok) {
     const text = await res.text().catch(() => "");
@@ -165,7 +170,7 @@ export async function prepareNetboxDevice(body: {
 export async function createNetboxRole(input: { name: string; slug?: string; color?: string }) {
   const res = await fetch(`${API_ROOT}/netbox/roles`, {
     method: "POST",
-    headers: authHeaders(),
+    headers: authHeaders({ "Content-Type": "application/json" }),
     body: JSON.stringify(input),
   });
   if (!res.ok) throw new Error(`createNetboxRole failed: ${res.status}`);
@@ -291,7 +296,7 @@ if (typeof window !== "undefined") window.leonardoApi = api;
 export async function createNetboxSite(input: { name: string; slug?: string }) {
   const res = await fetch(`${API_ROOT}/netbox/sites`, {
     method: "POST",
-    headers: authHeaders(),
+    headers: authHeaders({ "Content-Type": "application/json" }),
     body: JSON.stringify(input),
   });
   if (!res.ok) throw new Error(`createNetboxSite failed: ${res.status}`);
@@ -341,7 +346,7 @@ export async function createNetboxLocation(input: {
 }): Promise<NetboxLocation> {
   const res = await fetch(`${API_ROOT}/netbox/locations`, {
     method: "POST",
-    headers: authHeaders(),
+    headers: authHeaders({ "Content-Type": "application/json" }),
     body: JSON.stringify(input),
   });
   if (!res.ok) throw new Error(`createNetboxLocation failed: ${res.status}`);
@@ -380,7 +385,7 @@ export async function fetchMcpTools(): Promise<any> {
 export async function createNetboxManufacturer(input: { name: string; slug?: string }) {
   const res = await fetch(`${API_ROOT}/netbox/manufacturers`, {
     method: "POST",
-    headers: authHeaders(),
+    headers: authHeaders({ "Content-Type": "application/json" }),
     body: JSON.stringify(input),
   });
   if (!res.ok) throw new Error(`createNetboxManufacturer failed: ${res.status}`);
@@ -404,7 +409,7 @@ export async function createNetboxDeviceType(input: {
 }) {
   const res = await fetch(`${API_ROOT}/netbox/device-types`, {
     method: "POST",
-    headers: authHeaders(),
+    headers: authHeaders({ "Content-Type": "application/json" }),
     body: JSON.stringify(input),
   });
   if (!res.ok) throw new Error(`createNetboxDeviceType failed: ${res.status}`);
@@ -509,7 +514,7 @@ export async function createNetboxCable(input: CreateCableInput) {
 
   const res = await fetch(`${API_ROOT}/netbox/cables`, {
     method: "POST",
-    headers: authHeaders(),
+    headers: authHeaders({ "Content-Type": "application/json" }),
     body: JSON.stringify(payload),
   });
   
