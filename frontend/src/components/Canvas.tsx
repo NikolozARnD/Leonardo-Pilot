@@ -2,6 +2,13 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import type { GraphState, Device, Port } from "../lib/editor";
 import { clampZoom, addConnection, moveDevice } from "../lib/editor";
+import type {
+  RouteAnchor,
+  RouteCross,
+  RoutePoint,
+  RouteShape,
+  RouteStyle,
+} from "../lib/routes";
 
 type Mode =
   | "select"
@@ -13,34 +20,6 @@ type Mode =
   | "routeDraw"
   | "routePick";
 
-type RoutePoint = { x: number; y: number };
-type RouteAnchor = {
-  id: string;
-  /** which segment (between points[i] and points[i+1]) this anchor belongs to */
-  segIndex: number;
-  /** parametric position along the segment: 0 at start, 1 at end */
-  t: number;
-  label?: string;
-  links?: {
-    deviceId: string;
-    portName: string;
-  }[];
-};
-type RouteCross = {
-  fromAnchorId: string;
-  toAnchorId: string;
-  fromLabel?: string;
-  toLabel?: string;
-};
-
-type RouteShape = {
-  id: string;
-  name?: string;
-  points: RoutePoint[]; // polyline points (V > H > V)
-  anchors?: RouteAnchor[]; // “Route points”
-  cross?: RouteCross[]; // “Cross-Points”
-};
-
 type Props = {
   graph: GraphState;
   selectedIds: Set<string>;
@@ -51,7 +30,7 @@ type Props = {
   routes: RouteShape[];
   onRoutesChange: (next: RouteShape[]) => void;
   /** style coming from Control tab */
-  routeStyle: { width: number; color: string };
+  routeStyle: RouteStyle;
 
   mode: Mode;
   onToggleSelect: (id: string, additive: boolean) => void;

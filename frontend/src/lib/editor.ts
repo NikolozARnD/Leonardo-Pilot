@@ -1,4 +1,5 @@
 // frontend/src/lib/editor.ts
+import type { RouteShape, RouteStyle } from "./routes";
 
 export type PortDirection = "IN" | "OUT";
 export type PortType = string;
@@ -43,6 +44,9 @@ export interface Connection {
 export interface GraphState {
   devices: Device[];
   connections: Connection[];
+  routes?: RouteShape[];
+  routeStyle?: RouteStyle;
+  policy?: string;
 }
 
 // ---------- Utils ----------

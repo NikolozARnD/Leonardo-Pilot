@@ -12,6 +12,11 @@ export type ProjectDTO = {
     devices: any[];
     connections: any[];
     policy: string;
+    routes?: any[];
+    routeStyle?: { width: number; color: string };
+    cables?: any[];
+    labelCounters?: Record<string, number>;
+    labelPrefixMap?: Record<string, string>;
   };
 };
 

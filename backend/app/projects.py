@@ -68,6 +68,8 @@ class ProjectState(BaseModel):
     devices: list[dict] = Field(default_factory=list)
     connections: list[dict] = Field(default_factory=list)
     policy: str = "mixed-allowed"
+    routes: List[Dict[str, Any]] = Field(default_factory=list)
+    routeStyle: Dict[str, Any] = Field(default_factory=lambda: {"width": 8, "color": "#94a3b8"})
 
     # Cable labeling storage
     cables: List[CableRecord] = Field(default_factory=list)
@@ -512,7 +514,16 @@ def import_project(payload: dict, user: User = Depends(get_current_user)):
         # maybe the whole payload *is* the state
         state_dict = {
             k: payload.get(k)
-            for k in ("devices", "connections", "policy", "cables", "labelCounters", "labelPrefixMap")
+            for k in (
+                "devices",
+                "connections",
+                "policy",
+                "cables",
+                "labelCounters",
+                "labelPrefixMap",
+                "routes",
+                "routeStyle",
+            )
         }
 
     try:
