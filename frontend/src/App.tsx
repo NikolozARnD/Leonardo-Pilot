@@ -8,7 +8,6 @@ import { LuMousePointer, LuBoxSelect, LuCable, LuGitBranch, LuPlug } from "react
 
 // 🔧 NEW: Project toolbar + tab-scoped session helpers
 import ProjectToolbar from "./components/ProjectToolbar";
-import { getSessionProjectId, setSessionProjectId } from "./lib/projectSession";
 
 // Modals 
 import NetboxImportModal from "./components/modals/NetboxImportModal";
@@ -66,6 +65,7 @@ import {
   type RearPortInput,
   type FrontPortInput,
 } from "./lib/api";
+import { fetchPresence, heartbeatPresence } from "./lib/projects";
 import { API_ROOT, AuthUser, authHeaders, loadAuthUser } from "./components/lib/auth";
 
 type Mode =
@@ -167,6 +167,8 @@ function nextEvenT(existing: RouteAnchor[], segIndex: number) {
 ========================================================= */
 export default function App() {
   const [user, setUser] = useState<AuthUser | null>(() => loadAuthUser());
+  const [activeProjectId, setActiveProjectId] = useState<string | null>(null);
+  const [presentUsers, setPresentUsers] = useState<string[]>([]);
   const [graph, setGraph] = useState<GraphState>({ devices: [], connections: [] });
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
 
@@ -366,15 +368,32 @@ export default function App() {
   }, [graph]);
 
   useEffect(() => {
-    function cleanup() {
-      const id = getSessionProjectId();
-      if (!id) return;
-      fetch(`${API_ROOT}/projects/${id}`, { method: "DELETE", keepalive: true, headers: authHeaders() }).catch(() => { });
-      setSessionProjectId(null);
+    if (!activeProjectId || !user) {
+      setPresentUsers([]);
+      return;
     }
-    window.addEventListener("beforeunload", cleanup);
-    return () => window.removeEventListener("beforeunload", cleanup);
-  }, []);
+
+    let cancelled = false;
+
+    async function tick() {
+      try {
+        await heartbeatPresence(activeProjectId);
+        const list = await fetchPresence(activeProjectId);
+        if (!cancelled) {
+          setPresentUsers(list.map((p) => p.userId));
+        }
+      } catch {
+        /* ignore presence errors */
+      }
+    }
+
+    tick();
+    const handle = window.setInterval(tick, 10000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(handle);
+    };
+  }, [activeProjectId, user]);
 
   function applyCanvasState(state: CanvasState) {
     const nextGraph = withPortIds({
@@ -1402,6 +1421,8 @@ export default function App() {
               updateRouteStyle(DEFAULT_ROUTE_STYLE, { skipHistory: true });
               setSelectedIds(new Set());
               setProjectName("Untitled Project");
+              setActiveProjectId(null);
+              setPresentUsers([]);
             }}
             onProjectLoaded={(proj) => {
               const state = proj.state as any;
@@ -1416,6 +1437,8 @@ export default function App() {
               updateRouteStyle(styleFromState, { skipHistory: true });
               setSelectedIds(new Set());
               setProjectName(proj.name || "Imported Project");
+              setActiveProjectId(proj.id);
+              if (user?.id) setPresentUsers([user.id]);
             }}
             getCurrentState={() => {
               return { ...getCanvasState(), policy: "mixed-allowed" };
@@ -1423,8 +1446,11 @@ export default function App() {
             setProjectName={(name) => setProjectName(name)}
           />
         </div>
-        <div className="text-xs text-slate-300">
-          Signed in as {user.name || user.email} ({user.id})
+        <div className="text-xs text-slate-300 text-right">
+          <div>Signed in as {user.name || user.email} ({user.id})</div>
+          {activeProjectId ? (
+            <div className="text-[11px] text-slate-400">Editing: {(presentUsers.length ? presentUsers : [user.id]).join(", ")}</div>
+          ) : null}
         </div>
       </div>
 

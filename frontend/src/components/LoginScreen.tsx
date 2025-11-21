@@ -1,24 +1,74 @@
 import React, { useState } from "react";
-import { AuthUser, saveAuthUser } from "./lib/auth";
+import {
+  type CurrentUser,
+  fetchCurrentUser,
+  registerUser,
+  setCurrentUser,
+} from "./lib/auth";
 
 type Props = {
-  onLoggedIn: (user: AuthUser) => void;
+  onLoggedIn: (user: CurrentUser) => void;
 };
 
 export default function LoginScreen({ onLoggedIn }: Props) {
   const [id, setId] = useState("admin");
   const [email, setEmail] = useState("admin@example.com");
   const [name, setName] = useState("Administrator");
+  const [role, setRole] = useState<"engineer" | "guest">("engineer");
+  const [error, setError] = useState<string | null>(null);
+  const [loading, setLoading] = useState(false);
 
-  function handleSubmit(e: React.FormEvent) {
+  async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
-    const user: AuthUser = {
-      id: (id || "admin").trim(),
-      email: (email || "admin@example.com").trim(),
+    setError(null);
+
+    const payload = {
+      id: (id || "").trim(),
+      email: (email || "").trim(),
       name: name.trim() || undefined,
+      role,
     };
-    saveAuthUser(user);
-    onLoggedIn(user);
+
+    if (!payload.id || !payload.email) {
+      setError("User ID and email are required");
+      return;
+    }
+
+    const optimistic: CurrentUser = {
+      id: payload.id,
+      email: payload.email,
+      name: payload.name,
+      role,
+      is_admin: false,
+    };
+
+    setLoading(true);
+    setCurrentUser(optimistic);
+
+    try {
+      const me = await fetchCurrentUser();
+      setCurrentUser(me);
+      onLoggedIn(me);
+      return;
+    } catch (err: any) {
+      if (err?.status !== 401) {
+        setCurrentUser(null);
+        setError(err?.message || "Sign-in failed");
+        setLoading(false);
+        return;
+      }
+    }
+
+    try {
+      const created = await registerUser(payload);
+      setCurrentUser(created);
+      onLoggedIn(created);
+    } catch (err: any) {
+      setCurrentUser(null);
+      setError(err?.message || "Sign-up failed");
+    } finally {
+      setLoading(false);
+    }
   }
 
   return (
@@ -63,11 +113,26 @@ export default function LoginScreen({ onLoggedIn }: Props) {
           />
         </label>
 
+        <label className="block text-sm">
+          <span className="text-slate-300">Role</span>
+          <select
+            className="mt-1 w-full rounded bg-slate-800 border border-slate-700 px-3 py-2"
+            value={role}
+            onChange={(e) => setRole(e.target.value as "engineer" | "guest")}
+          >
+            <option value="engineer">Engineer</option>
+            <option value="guest">Guest</option>
+          </select>
+        </label>
+
+        {error ? <div className="text-sm text-red-400">{error}</div> : null}
+
         <button
           type="submit"
-          className="w-full bg-sky-600 hover:bg-sky-500 text-white font-medium py-2 rounded"
+          disabled={loading}
+          className="w-full bg-sky-600 hover:bg-sky-500 disabled:opacity-50 disabled:cursor-not-allowed text-white font-medium py-2 rounded"
         >
-          Continue
+          {loading ? "Working…" : "Continue"}
         </button>
       </form>
     </div>
