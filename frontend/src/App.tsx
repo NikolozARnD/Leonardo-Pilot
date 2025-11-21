@@ -35,6 +35,7 @@ import {
   type Device,
   type Port,
 } from "./lib/editor";
+import { DEFAULT_ROUTE_STYLE, RouteAnchor, RoutePoint, RouteShape, RouteStyle } from "./lib/routes";
 
 import {
   fetchNetboxSites,
@@ -170,38 +171,19 @@ export default function App() {
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
 
   // --- ROUTES ---
-  type RoutePoint = { x: number; y: number };
-  type RouteAnchor = {
-    id: string;
-    /** which segment (between points[i] and points[i+1]) this anchor belongs to */
-    segIndex: number;
-    /** parametric position along the segment: 0 at start, 1 at end */
-    t: number;
-    label?: string;
-    links?: {
-      deviceId: string;
-      portName: string;
-    }[];
-  };
-  type RouteCross = {
-    fromAnchorId: string;
-    toAnchorId: string;
-    fromLabel?: string;
-    toLabel?: string;
-  };
-  type RouteShape = {
-    id: string;
-    name?: string;
-    points: RoutePoint[];                // polyline points (V > H > V)
-    anchors?: RouteAnchor[];             // “Route points” (parametric)
-    cross?: RouteCross[];                // “Cross-Points”
-  };
   const [routes, setRoutes] = useState<RouteShape[]>([]);
 
   // Route drawing style (applies to saved + draft for now)
-  const [routeStyle, setRouteStyle] = useState<{ width: number; color: string }>({
-    width: 8,                 // current thick look
-    color: "#94a3b8",         // slate-400
+  const [routeStyle, setRouteStyle] = useState<RouteStyle>(DEFAULT_ROUTE_STYLE);
+
+  type CanvasState = GraphState & { routes: RouteShape[]; routeStyle: RouteStyle };
+
+  const getCanvasState = (overrides?: Partial<CanvasState>): CanvasState => ({
+    devices: graph.devices,
+    connections: graph.connections,
+    routes,
+    routeStyle,
+    ...(overrides || {}),
   });
 
   function addDefaultRoute() {
@@ -217,7 +199,7 @@ export default function App() {
       { x: rightX, y: topY },  // horizontal
       { x: rightX, y: botY },  // vertical B
     ];
-    setRoutes((r) => [...r, { id, points: pts }]);
+    updateRoutes((r) => [...r, { id, points: pts }]);
   }
 
   const [showRightPanel, setShowRightPanel] = useState(true);
@@ -254,8 +236,8 @@ export default function App() {
   const [nbTypesList, setNbTypesList] = useState<NetboxDeviceType[]>([]);
 
   const [clipboard, setClipboard] = useState<Device[]>([]);
-  const undoStack = useRef<GraphState[]>([]);
-  const redoStack = useRef<GraphState[]>([]);
+  const undoStack = useRef<CanvasState[]>([]);
+  const redoStack = useRef<CanvasState[]>([]);
 
   const [aiPrompt, setAiPrompt] = useState("");
   const [addOpen, setAddOpen] = useState(false);
@@ -317,8 +299,9 @@ export default function App() {
   useEffect(() => {
     try {
       const txt = localStorage.getItem(LS_KEY);
-      if (txt) setGraph(withPortIds(JSON.parse(txt)));
+      if (txt) updateGraph(withPortIds(JSON.parse(txt)), { skipHistory: true });
     } catch { }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   // load saved text tweaks on mount
@@ -344,13 +327,13 @@ export default function App() {
       const raw = localStorage.getItem("leonardo.routes.v1");
       if (raw) {
         const parsed = JSON.parse(raw);
-        if (Array.isArray(parsed)) setRoutes(parsed);
+        if (Array.isArray(parsed)) updateRoutes(parsed, { skipHistory: true });
       }
       const rawStyle = localStorage.getItem("leonardo.routeStyle.v1");
       if (rawStyle) {
         const st = JSON.parse(rawStyle);
         if (st && typeof st.width === "number" && typeof st.color === "string") {
-          setRouteStyle(st);
+          updateRouteStyle(st, { skipHistory: true });
         }
       }
     } catch (e) {
@@ -393,21 +376,70 @@ export default function App() {
     return () => window.removeEventListener("beforeunload", cleanup);
   }, []);
 
-  const pushHistory = (state: GraphState) => {
-    undoStack.current.push(state);
+  function applyCanvasState(state: CanvasState) {
+    const nextGraph = withPortIds({
+      devices: state.devices ?? [],
+      connections: state.connections ?? [],
+      routes: state.routes,
+      routeStyle: state.routeStyle,
+    } as GraphState);
+
+    setGraph(nextGraph);
+    setRoutes(state.routes ?? []);
+    setRouteStyle(state.routeStyle ?? DEFAULT_ROUTE_STYLE);
+    setSelectedIds(new Set());
+    setSelectedCableIds(new Set());
+    setSelectedRouteId(null);
+    setSelectedAnchor(null);
+  }
+
+  function pushHistory(state?: CanvasState) {
+    const snapshot = state ?? getCanvasState();
+    undoStack.current.push(snapshot);
     if (undoStack.current.length > 100) undoStack.current.shift();
     redoStack.current = [];
-  };
-  const updateGraph = (next: GraphState) =>
+  }
+
+  function updateGraph(
+    next: GraphState | ((prev: GraphState) => GraphState),
+    opts?: { skipHistory?: boolean }
+  ) {
     setGraph((prev) => {
-      pushHistory(prev);
-      return next;
+      if (!opts?.skipHistory) {
+        pushHistory(getCanvasState({ devices: prev.devices, connections: prev.connections }));
+      }
+      return typeof next === "function" ? (next as any)(prev) : next;
     });
+  }
   const onCanvasChange = (next: GraphState) => updateGraph(next);
+
+  function updateRoutes(
+    next: RouteShape[] | ((prev: RouteShape[]) => RouteShape[]),
+    opts?: { skipHistory?: boolean }
+  ) {
+    setRoutes((prev) => {
+      if (!opts?.skipHistory) {
+        pushHistory(getCanvasState({ routes: prev }));
+      }
+      return typeof next === "function" ? (next as any)(prev) : next;
+    });
+  }
+
+  function updateRouteStyle(
+    next: RouteStyle | ((prev: RouteStyle) => RouteStyle),
+    opts?: { skipHistory?: boolean }
+  ) {
+    setRouteStyle((prev) => {
+      if (!opts?.skipHistory) {
+        pushHistory(getCanvasState({ routeStyle: prev }));
+      }
+      return typeof next === "function" ? (next as any)(prev) : next;
+    });
+  }
 
   function renameConnectionLabel(connId: string, label: string) {
     const trimmed = (label ?? "").trim();
-    setGraph((g) => ({
+    updateGraph((g) => ({
       ...g,
       connections: g.connections.map((c: any) =>
         c.id === connId ? { ...c, label: trimmed } : c
@@ -423,9 +455,8 @@ export default function App() {
         e.preventDefault();
         if (undoStack.current.length) {
           const prev = undoStack.current.pop()!;
-          redoStack.current.push(graph);
-          setGraph(prev);
-          setSelectedIds(new Set());
+          redoStack.current.push(getCanvasState());
+          applyCanvasState(prev);
         }
         return;
       }
@@ -436,9 +467,8 @@ export default function App() {
         e.preventDefault();
         if (redoStack.current.length) {
           const nxt = redoStack.current.pop()!;
-          undoStack.current.push(graph);
-          setGraph(nxt);
-          setSelectedIds(new Set());
+          undoStack.current.push(getCanvasState());
+          applyCanvasState(nxt);
         }
         return;
       }
@@ -464,7 +494,7 @@ export default function App() {
     window.addEventListener("keydown", onKey, { capture: true });
     return () =>
       window.removeEventListener("keydown", onKey, { capture: true } as any);
-  }, [graph, selectedIds, clipboard]);
+  }, [graph, routes, routeStyle, selectedIds, clipboard]);
 
   useEffect(() => {
     function onKeyDown(e: KeyboardEvent) {
@@ -541,7 +571,7 @@ export default function App() {
   }, [rightTab, selectedIds]);
 
   function patchSelectedDevice(patch: Record<string, any>) {
-    setGraph((g) => {
+    updateGraph((g) => {
       const id = Array.from(selectedIds)[0];
       const i = g.devices.findIndex((d) => d.id === id);
       if (i < 0) return g;
@@ -639,7 +669,7 @@ export default function App() {
 
     const labels = makeSequentialCableLabels(pfx, ids.length, start, pad);
 
-    setGraph((g) => {
+    updateGraph((g) => {
       const map = new Map<string, string>();
       ids.forEach((id, i) => map.set(id, labels[i]));
       return {
@@ -713,7 +743,7 @@ export default function App() {
   }) {
     setAddOpen(false);
 
-    setGraph((g) => {
+    updateGraph((g) => {
       let next = g;
 
       const qty = Math.max(1, Number(p.quantity || 1));
@@ -915,7 +945,7 @@ export default function App() {
       return;
     }
 
-    setGraph((g) => ({
+    updateGraph((g) => ({
       ...g,
       devices: g.devices.map((d) => (d.id === oldId ? { ...d, id: newId } : d)),
       connections: g.connections.map((c) => ({
@@ -956,7 +986,7 @@ export default function App() {
   };
 
   const addNBPort = (payload: any) => {
-    setGraph((g) => {
+    updateGraph((g) => {
       const selId = Array.from(selectedIds)[0];
       const idx = g.devices.findIndex((d) => d.id === selId);
       if (idx < 0) return g;
@@ -1184,7 +1214,7 @@ export default function App() {
   }
 
   const cloneLastNBPort = (kind: "interface" | "rear" | "front") => {
-    setGraph((g) => {
+    updateGraph((g) => {
       const selId = Array.from(selectedIds)[0];
       const idx = g.devices.findIndex((d) => d.id === selId);
       if (idx < 0) return g;
@@ -1364,32 +1394,31 @@ export default function App() {
           ) : null}
           <ProjectToolbar
             onProjectCleared={() => {
-              rightTab
               // clear canvas state for a brand new project
-              setGraph({ devices: [], connections: [] });
+              undoStack.current = [];
+              redoStack.current = [];
+              updateGraph({ devices: [], connections: [] }, { skipHistory: true });
+              updateRoutes([], { skipHistory: true });
+              updateRouteStyle(DEFAULT_ROUTE_STYLE, { skipHistory: true });
               setSelectedIds(new Set());
               setProjectName("Untitled Project");
             }}
             onProjectLoaded={(proj) => {
               const state = proj.state as any;
-              setGraph(withPortIds(state));
+              undoStack.current = [];
+              redoStack.current = [];
+              updateGraph(withPortIds(state), { skipHistory: true });
+              updateRoutes(Array.isArray(state?.routes) ? state.routes : [], { skipHistory: true });
+              const styleFromState =
+                state?.routeStyle && typeof state.routeStyle.width === "number" && typeof state.routeStyle.color === "string"
+                  ? state.routeStyle
+                  : DEFAULT_ROUTE_STYLE;
+              updateRouteStyle(styleFromState, { skipHistory: true });
               setSelectedIds(new Set());
               setProjectName(proj.name || "Imported Project");
-
-              // Hydrate River
-              setRoutes(Array.isArray(state?.routes) ? state.routes : []);
-              if (state?.routeStyle && typeof state.routeStyle.width === "number" && typeof state.routeStyle.color === "string") {
-                setRouteStyle(state.routeStyle);
-              }
             }}
             getCurrentState={() => {
-              return {
-                devices: graph.devices,
-                connections: graph.connections,
-                routes,
-                routeStyle,
-                policy: "mixed-allowed", // or whatever you store
-              };
+              return { ...getCanvasState(), policy: "mixed-allowed" };
             }}
             setProjectName={(name) => setProjectName(name)}
           />
@@ -1675,7 +1704,7 @@ export default function App() {
 
               /* Routes (visual “river”) */
               routes={routes}
-              onRoutesChange={setRoutes}
+              onRoutesChange={(next) => updateRoutes(next)}
               routeStyle={routeStyle}
 
               /* Modes & selection */
@@ -1733,7 +1762,7 @@ export default function App() {
                     max={16}          // generous max
                     step={1}
                     value={routeStyle.width}
-                    onChange={(e) => setRouteStyle(s => ({ ...s, width: Number(e.target.value) }))}
+                    onChange={(e) => updateRouteStyle((s) => ({ ...s, width: Number(e.target.value) }))}
                     className="w-full mb-3"
                   />
 
@@ -1742,14 +1771,14 @@ export default function App() {
                     <input
                       type="color"
                       value={routeStyle.color.startsWith("#") ? routeStyle.color : "#94a3b8"}
-                      onChange={(e) => setRouteStyle(s => ({ ...s, color: e.target.value }))}
+                      onChange={(e) => updateRouteStyle((s) => ({ ...s, color: e.target.value }))}
                       className="h-7 w-10 p-0 bg-transparent border border-slate-700 rounded"
                       title="Route color"
                     />
                     <input
                       type="text"
                       value={routeStyle.color}
-                      onChange={(e) => setRouteStyle(s => ({ ...s, color: e.target.value }))}
+                      onChange={(e) => updateRouteStyle((s) => ({ ...s, color: e.target.value }))}
                       className="flex-1 text-xs bg-slate-800 text-slate-200 border border-slate-700 rounded px-2 py-1"
                       placeholder="#94a3b8 or rgba(...)"
                       title="Hex or rgba()"
@@ -2041,7 +2070,7 @@ export default function App() {
                             value={(dev as any).color || "#334155"}
                             onChange={(e) => {
                               const color = e.target.value;
-                              setGraph((g) => ({
+                              updateGraph((g) => ({
                                 ...g,
                                 devices: g.devices.map((d) => (d.id === dev.id ? { ...d, color } : d)),
                               }));
@@ -2053,7 +2082,7 @@ export default function App() {
                             value={(dev as any).color || "#334155"}
                             onChange={(e) => {
                               const color = e.target.value;
-                              setGraph((g) => ({
+                              updateGraph((g) => ({
                                 ...g,
                                 devices: g.devices.map((d) => (d.id === dev.id ? { ...d, color } : d)),
                               }));
@@ -2272,7 +2301,7 @@ export default function App() {
                                 <button
                                   className="px-2 py-1 rounded bg-slate-700 hover:bg-slate-600 text-xs"
                                   onClick={() => {
-                                    setGraph((g) => ({
+                                    updateGraph((g) => ({
                                       ...g,
                                       devices: g.devices.map((d) =>
                                         d.id === dev.id ? { ...d, ports: d.ports.filter((x) => x.id !== p.id) } : d
@@ -2498,7 +2527,7 @@ export default function App() {
                             value={route.name ?? ""}
                             onChange={(e) => {
                               const name = e.target.value;
-                              setRoutes(rs => rs.map((x, idx) => idx === rIdx ? { ...x, name } : x));
+                              updateRoutes((rs) => rs.map((x, idx) => (idx === rIdx ? { ...x, name } : x)));
                             }}
                             placeholder="name"
                           />
@@ -2542,11 +2571,15 @@ export default function App() {
                                           value={a.label || ""}
                                           onChange={(e) => {
                                             const v = e.target.value;
-                                            setRoutes(rs => rs.map((x) => {
-                                              if (x.id !== route.id) return x;
-                                              const anchors = (x.anchors || []).map(aa => aa.id === a.id ? { ...aa, label: v } : aa);
-                                              return { ...x, anchors };
-                                            }));
+                                            updateRoutes((rs) =>
+                                              rs.map((x) => {
+                                                if (x.id !== route.id) return x;
+                                                const anchors = (x.anchors || []).map((aa) =>
+                                                  aa.id === a.id ? { ...aa, label: v } : aa
+                                                );
+                                                return { ...x, anchors };
+                                              })
+                                            );
                                           }}
                                           placeholder="label"
                                           title="Rename point"
@@ -2564,7 +2597,7 @@ export default function App() {
                                             onChange={(e) => {
                                               const tPct = Number(e.target.value);
                                               const tNew = Math.max(0.02, Math.min(0.98, tPct / 100));
-                                              setRoutes(rs => rs.map((x) => {
+                                              updateRoutes((rs) => rs.map((x) => {
                                                 if (x.id !== route.id) return x;
                                                 const anchors = (x.anchors || []).map(aa => aa.id === a.id ? { ...aa, t: tNew } : aa);
 
@@ -2597,7 +2630,7 @@ export default function App() {
                                   className="px-2 py-1 text-xs rounded bg-slate-700 hover:bg-slate-600"
                                   onClick={() => {
                                     const id = `anc_${Math.random().toString(36).slice(2, 8)}`;
-                                    setRoutes(rs => rs.map((x, idx) => {
+                                    updateRoutes((rs) => rs.map((x, idx) => {
                                       if (idx !== rIdx) return x;
                                       const anchors = [...(x.anchors || [])];
                                       const t = nextEvenT(anchors as RouteAnchor[], i);
@@ -2707,7 +2740,7 @@ export default function App() {
                               const from = A.segIndex <= B.segIndex ? A : B;
                               const to   = from === A ? B : A;
 
-                              setRoutes(rs => rs.map(r => {
+                              updateRoutes((rs) => rs.map(r => {
                                 if (r.id !== route.id) return r;
                                 const cross = [...(r.cross || [])];
                                 const exists = cross.some(c => c.fromAnchorId === from.id && c.toAnchorId === to.id);
@@ -2816,7 +2849,7 @@ export default function App() {
                                         <button
                                           className="text-red-400 hover:text-red-300 text-[11px]"
                                           onClick={() => {
-                                            setRoutes(rs => rs.map(r =>
+                                            updateRoutes((rs) => rs.map(r =>
                                               r.id === route.id
                                                 ? { ...r, cross: (r.cross || []).filter((_, j) => j !== idx) }
                                                 : r
@@ -2904,7 +2937,7 @@ export default function App() {
           onClose={() => setBulkAssignOpen(false)}
           onApply={(p) => {
             // write the same fields onto all selected devices
-            setGraph((g) => {
+            updateGraph((g) => {
               const devices = g.devices.map((d) => {
                 if (!selectedIds.has(d.id)) return d;
                 const patch: any = {};
