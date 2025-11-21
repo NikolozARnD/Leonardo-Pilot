@@ -3,6 +3,7 @@
     "id": "admin",
     "email": "admin@example.com",
     "name": "Administrator",
-    "is_admin": true
+    "is_admin": true,
+    "role": "admin"
   }
 ]

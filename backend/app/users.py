@@ -20,6 +20,7 @@ class User(BaseModel):
     email: str
     name: str | None = None
     is_admin: bool = False
+    role: str | None = None
 
 
 _LOCK = Lock()
@@ -50,6 +51,11 @@ def _load_users_from_disk() -> Dict[str, User]:
     for raw in records:
         if not isinstance(raw, dict):
             continue
+
+        # Backwards-compatibility: infer role when missing on disk
+        if "role" not in raw:
+            raw["role"] = "admin" if raw.get("is_admin") else "engineer"
+
         try:
             user = User(**raw)
         except Exception:

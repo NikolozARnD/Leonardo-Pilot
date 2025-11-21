@@ -6,8 +6,6 @@ import {
   type NetboxDevice,
 } from "../../lib/api";
 import type { GraphState, Device } from "../../lib/editor";
-import { API_ROOT, authHeaders } from "../lib/auth";
-import { getSessionProjectId, setSessionProjectId } from "../../lib/projectSession";
 import { useSafeAsync } from "../../hooks/useSafeAsync";
 
 type Props = {
@@ -25,7 +23,6 @@ export default function NetboxImportModal({ open, onClose, graph, setGraph }: Pr
   const [loading, setLoading] = useState(false);
   const [checked, setChecked] = useState<Record<number, boolean>>({});
   const [q, setQ] = useState("");
-  const [projectName, setProjectName] = useState<string | null>(null);
 
   // Load sites when modal opens
   useEffect(() => {
@@ -52,19 +49,6 @@ export default function NetboxImportModal({ open, onClose, graph, setGraph }: Pr
       });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, site]);
-
-  // Cleanup project on tab close
-  useEffect(() => {
-    function cleanup() {
-      const id = getSessionProjectId();
-      if (!id) return;
-      // best-effort delete on tab close
-      fetch(`${API_ROOT}/projects/${id}`, { method: "DELETE", keepalive: true, headers: authHeaders() }).catch(() => {});
-      setSessionProjectId(null);
-    }
-    window.addEventListener("beforeunload", cleanup);
-    return () => window.removeEventListener("beforeunload", cleanup);
-  }, []);
 
   const toggle = (id: number) => setChecked((c) => ({ ...c, [id]: !c[id] }));
 

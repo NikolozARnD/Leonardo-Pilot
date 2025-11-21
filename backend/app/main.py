@@ -12,7 +12,7 @@ from fastapi.responses import JSONResponse, Response
 from jsonschema import Draft7Validator
 from pydantic import BaseModel
 
-from . import projects
+from . import projects, users_api
 from .bom import build_bom
 from .device_registry import get_registry
 from .generation_orchestrator import (
@@ -231,6 +231,7 @@ async def bom_endpoint(body: GraphValidateIn):
 
 # --- NetBox router we added earlier ---
 app.include_router(projects.router)
+app.include_router(users_api.router)
 app.include_router(netbox_router)  # exposes /api/netbox/*
 
 

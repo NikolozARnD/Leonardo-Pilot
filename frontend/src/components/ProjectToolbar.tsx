@@ -1,14 +1,14 @@
 // frontend/src/components/ProjectToolbar.tsx
-import React, { useRef, useState } from "react";
+import React, { useState } from "react";
 import {
   createProject,
   exportProject,
-  importProjectFromJSON,
   deleteProject,
   updateProject,
   type ProjectDTO,
 } from "../lib/projects";
 import { getSessionProjectId, setSessionProjectId } from "../lib/projectSession";
+import ProjectLibraryModal from "./ProjectLibraryModal";
 
 type Props = {
   onProjectLoaded?: (p: ProjectDTO) => void; // hydrate your editor with proj.state
@@ -25,8 +25,15 @@ export default function ProjectToolbar({
   getCurrentState,
   setProjectName,
 }: Props) {
-  const fileInputRef = useRef<HTMLInputElement>(null);
   const [projectId, setProjectId] = useState<string | null>(getSessionProjectId());
+  const [libraryOpen, setLibraryOpen] = useState(false);
+
+  function applyLoadedProject(proj: ProjectDTO, fallbackName: string) {
+    setSessionProjectId(proj.id);
+    setProjectId(proj.id);
+    onProjectLoaded?.(proj);
+    setProjectName?.(proj.name || fallbackName);
+  }
 
   async function handleNew() {
     if (isDirty && !confirm("Start a new project? Unsaved changes in this tab will be lost.")) {
@@ -45,24 +52,7 @@ export default function ProjectToolbar({
   }
 
   function handleOpen() {
-    fileInputRef.current?.click();
-  }
-
-  async function onFilePicked(e: React.ChangeEvent<HTMLInputElement>) {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    try {
-      const proj = await importProjectFromJSON(file);
-      setSessionProjectId(proj.id);
-      setProjectId(proj.id);
-      onProjectLoaded?.(proj);
-      setProjectName?.(proj.name || "Imported Project");
-    } catch (err: any) {
-      alert("Failed to open project file. Make sure it's a valid Leonardo JSON.");
-    } finally {
-      // allow picking same file again
-      e.currentTarget.value = "";
-    }
+    setLibraryOpen(true);
   }
 
   // Push latest state to server (optional but recommended so export contains newest)
@@ -192,12 +182,13 @@ export default function ProjectToolbar({
         Rename
       </button>
 
-      <input
-        ref={fileInputRef}
-        type="file"
-        accept="application/json"
-        className="hidden"
-        onChange={onFilePicked}
+      <ProjectLibraryModal
+        open={libraryOpen}
+        onClose={() => setLibraryOpen(false)}
+        onOpen={(proj) => {
+          applyLoadedProject(proj, proj.name || "Imported Project");
+          setLibraryOpen(false);
+        }}
       />
     </div>
   );

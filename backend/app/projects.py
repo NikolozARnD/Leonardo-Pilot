@@ -5,7 +5,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 from typing import Any, Dict, List, Optional
 from uuid import uuid4
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
 from pathlib import Path
 from threading import Lock
 from copy import deepcopy
@@ -26,6 +26,8 @@ PROJECTS: Dict[str, Dict[str, Any]] = {}
 PROJECT_HISTORY: Dict[str, Dict[str, Any]] = {}
 _PROJECT_LOCKS: Dict[str, Lock] = {}
 _LOCKS_LOCK = Lock()
+PROJECT_PRESENCE: Dict[str, Dict[str, str]] = {}
+PRESENCE_TTL = timedelta(seconds=60)
 
 # ---- Labeling defaults ----
 
@@ -90,6 +92,16 @@ class ProjectDTO(BaseModel):
     state: ProjectState
     version: int
 
+
+class ProjectSummary(BaseModel):
+    id: str
+    name: str | None = None
+    ownerId: str | None = None
+    sharedWith: List[str] = Field(default_factory=list)
+    createdAt: str
+    updatedAt: str
+    stateSummary: dict | None = None
+
 class ProjectUpdate(BaseModel):
     name: Optional[str] = None
     state: Optional[ProjectState] = None
@@ -98,6 +110,10 @@ class ProjectUpdate(BaseModel):
 class ShareIn(BaseModel):
     userIds: List[str] = Field(default_factory=list)
     mode: str = Field(default="read-write")
+
+class PresenceEntry(BaseModel):
+    userId: str
+    lastSeen: str
 
 class CableCreate(BaseModel):
     connectionType: str                # e.g. "SDI", "IP", "AA", ...
@@ -168,6 +184,25 @@ def _require_project_access(user: User, project: Dict[str, Any], access: str = "
         return
 
     raise HTTPException(status_code=403, detail="Not authorized for this project")
+
+
+def _touch_presence(project_id: str, user: User) -> None:
+    now = datetime.now(timezone.utc).isoformat()
+    bucket = PROJECT_PRESENCE.setdefault(project_id, {})
+    bucket[user.id] = now
+
+    cutoff = datetime.now(timezone.utc) - PRESENCE_TTL
+    for pid, users in list(PROJECT_PRESENCE.items()):
+        for uid, ts in list(users.items()):
+            try:
+                seen_at = datetime.fromisoformat(ts)
+            except Exception:
+                del users[uid]
+                continue
+            if seen_at < cutoff:
+                del users[uid]
+        if not users:
+            del PROJECT_PRESENCE[pid]
 
 
 def load_all_projects() -> Dict[str, Dict[str, Any]]:
@@ -382,6 +417,44 @@ def _parse_manual_label(label: str) -> tuple[str, int]:
 
 # ---- Project endpoints ----
 
+
+@router.get("", response_model=List[ProjectSummary])
+def list_projects(
+    include_details: bool = False,
+    user: User = Depends(get_current_user),
+):
+    projects: List[ProjectSummary] = []
+    for project in PROJECTS.values():
+        owner_id = project.get("ownerId")
+        shared = project.get("sharedWith") or []
+
+        if not (user.is_admin or owner_id == user.id or user.id in shared):
+            continue
+
+        if include_details:
+            state = project.get("state") or {}
+            summary = {
+                "deviceCount": len(state.get("devices") or []),
+                "connectionCount": len(state.get("connections") or []),
+            }
+        else:
+            summary = None
+
+        projects.append(
+            ProjectSummary(
+                id=project["id"],
+                name=project.get("name"),
+                ownerId=owner_id,
+                sharedWith=list(shared),
+                createdAt=project.get("createdAt"),
+                updatedAt=project.get("updatedAt"),
+                stateSummary=summary,
+            )
+        )
+
+    projects.sort(key=lambda x: x.updatedAt or "", reverse=True)
+    return projects
+
 @router.post("", response_model=ProjectDTO)
 def create_project(body: ProjectCreate, user: User = Depends(get_current_user)):
     pid = str(uuid4())
@@ -476,6 +549,27 @@ def share_project(project_id: str, body: ShareIn, user: User = Depends(get_curre
     project["sharedWith"] = sharees
     _commit_project_change(project, bump_version=False, snapshot=False)
     return project
+
+
+@router.post("/{project_id}/presence")
+def heartbeat_presence(project_id: str, user: User = Depends(get_current_user)):
+    project = load_project(project_id)
+    if not project:
+        raise HTTPException(404, "Project not found")
+    _require_project_access(user, project, "read")
+    _touch_presence(project_id, user)
+    return {"ok": True}
+
+
+@router.get("/{project_id}/presence", response_model=List[PresenceEntry])
+def get_presence(project_id: str, user: User = Depends(get_current_user)):
+    project = load_project(project_id)
+    if not project:
+        raise HTTPException(404, "Project not found")
+    _require_project_access(user, project, "read")
+    _touch_presence(project_id, user)
+    bucket = PROJECT_PRESENCE.get(project_id) or {}
+    return [PresenceEntry(userId=uid, lastSeen=ts) for uid, ts in bucket.items()]
 
 # Export: return JSON (or downloadable response if you later add ?download=1)
 @router.get("/{project_id}/export", response_model=ProjectDTO)
