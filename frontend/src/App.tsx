@@ -246,7 +246,6 @@ export default function App() {
   const undoStack = useRef<CanvasState[]>([]);
   const redoStack = useRef<CanvasState[]>([]);
 
-  const [aiPrompt, setAiPrompt] = useState("");
   const [addOpen, setAddOpen] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
   const [exportCanvasOpen, setExportCanvasOpen] = useState(false);
@@ -3174,27 +3173,7 @@ export default function App() {
         })()}
       />
 
-      {/* Bottom bar */}
-      <footer className="h-12 shrink-0 border-t border-slate-700/60 px-4 flex items-center justify-between">
-        <div className="flex items-center gap-2">
-          <input
-            value={aiPrompt}
-            onChange={(e) => setAiPrompt(e.target.value)}
-            placeholder="AI: 'add 3 cameras'"
-            className="bg-slate-800 border border-slate-700 rounded px-3 py-2 w-[28rem]"
-          />
-        </div>
-        <div className="flex items-center gap-2">
-          <button
-            onClick={handleSaveFile}
-            className="px-3 py-2 rounded bg-slate-700 hover:bg-slate-600"
-          >
-            Save
-          </button>
-        </div>
-      </footer>
-
-      <Chat onApplyGraph={(graphJson) => applyCanvasState(graphJson)} />
+      <Chat />
     </div>
   );
 }
