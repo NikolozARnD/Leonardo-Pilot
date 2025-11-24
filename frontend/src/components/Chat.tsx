@@ -1,80 +1,79 @@
 import React, { useState } from "react";
 import { generate } from "../lib/api";
 
-type Props = {
-  onApplyGraph: (graph: any) => void;
-};
+function friendlyErrorMessage(msg: string): string {
+  if (msg.includes("504") || msg.toLowerCase().includes("gateway time-out")) {
+    return "Backend timed out while talking to the AI model. It might still be loading or is too slow. Please try again in a bit.";
+  }
 
-export default function Chat({ onApplyGraph }: Props) {
+  const withoutHtml = msg.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim();
+  if (!withoutHtml) return "AI request failed. See console for details.";
+
+  const firstLine = withoutHtml.split(/\r?\n/)[0]?.trim() || withoutHtml;
+  if (!firstLine) return "AI request failed. See console for details.";
+
+  return firstLine.length > 200 ? `${firstLine.slice(0, 200).trim()}…` : firstLine;
+}
+
+export default function Chat() {
   const [input, setInput] = useState("");
-  const [loading, setLoading] = useState(false);
+  const [lastPrompt, setLastPrompt] = useState<string | null>(null);
+  const [status, setStatus] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [uiMessage, setUiMessage] = useState<string | null>(null);
+  const [isWorking, setIsWorking] = useState(false);
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
-    if (!input.trim() || loading) return;
-    setLoading(true);
+    const trimmed = input.trim();
+    if (!trimmed || isWorking) return;
+
     setError(null);
-    setUiMessage(null);
+    setLastPrompt(trimmed);
+    setStatus("Working…");
+    setIsWorking(true);
+
     try {
-      const res: any = await generate(input.trim());
-      setUiMessage(res.uiMessage || null);
-      if (res.ok && res.graph) {
-        onApplyGraph(res.graph);
-      } else if (res.errors?.length) {
-        setError(res.errors.map((e: any) => e.message).join("; "));
-      } else {
-        setError("Generation failed. See console for details.");
-        console.warn("Unexpected /generate response", res);
-      }
-    } catch (err: any) {
-      console.error(err);
-      setError(err?.message || "Request failed");
+      const data = await generate(trimmed);
+      console.log("AI response", data);
+      setStatus("Done");
+    } catch (err) {
+      console.error("AI generate failed", err);
+      const msg = err instanceof Error ? err.message : String(err);
+      setError(friendlyErrorMessage(msg));
+      setStatus("Error");
     } finally {
-      setLoading(false);
+      setIsWorking(false);
     }
   }
 
+  const buttonDisabled = isWorking || !input.trim();
+
   return (
-    <div style={{ borderTop: "1px solid #1f2937", padding: 8, background: "#020617", color: "#e5e7eb" }}>
-      <form onSubmit={handleSubmit} style={{ display: "flex", gap: 8 }}>
+    <div className="border-t border-slate-800 bg-slate-950 px-4 py-3 text-slate-100">
+      <form onSubmit={handleSubmit} className="flex items-center gap-2">
         <input
           value={input}
           onChange={(e) => setInput(e.target.value)}
-          placeholder='e.g. "add 3 cameras and connect them to the router"'
-          style={{
-            flex: 1,
-            padding: "6px 8px",
-            borderRadius: 6,
-            border: "1px solid #334155",
-            background: "#020617",
-            color: "#e5e7eb",
-          }}
+          placeholder='Ask AI to modify the canvas, e.g. "add 3 cameras"'
+          className="flex-1 rounded-md border border-slate-700 bg-slate-900 px-3 py-2 text-sm text-slate-100 placeholder:text-slate-500 focus:border-slate-500 focus:outline-none focus:ring-2 focus:ring-sky-600"
         />
         <button
           type="submit"
-          disabled={loading || !input.trim()}
-          style={{
-            padding: "6px 12px",
-            borderRadius: 6,
-            border: "1px solid #0ea5e9",
-            background: loading ? "#075985" : "#0ea5e9",
-            color: "#0b1120",
-            fontWeight: 600,
-            cursor: loading ? "default" : "pointer",
-          }}
+          disabled={buttonDisabled}
+          className="rounded-md bg-sky-600 px-4 py-2 text-sm font-semibold text-slate-50 transition hover:bg-sky-500 disabled:cursor-not-allowed disabled:opacity-50"
         >
-          {loading ? "Working…" : "Ask AI"}
+          {isWorking ? "Working…" : "Ask AI"}
         </button>
       </form>
-      {uiMessage && (
-        <div style={{ marginTop: 4, fontSize: 12, opacity: 0.8 }}>
-          {uiMessage}
+
+      {lastPrompt && status && (
+        <div className="mt-2 text-xs text-slate-400">
+          AI: '{lastPrompt}' — {status}
         </div>
       )}
+
       {error && (
-        <div style={{ marginTop: 4, fontSize: 12, color: "#fca5a5" }}>
+        <div className="mt-1 text-xs text-red-400">
           {error}
         </div>
       )}
