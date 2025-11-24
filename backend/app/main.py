@@ -3,17 +3,19 @@
 from __future__ import annotations
 
 import logging
-import os
 from pathlib import Path
 
 import json
+
+from . import projects, users_api
 
 from fastapi import Depends, FastAPI, Request
 from fastapi.responses import JSONResponse, Response
 from jsonschema import Draft7Validator
 from pydantic import BaseModel
 
-from . import projects, users_api
+from .auth import get_current_user, require_admin
+from .audit import list_audit
 from .bom import build_bom
 from .device_registry import get_registry
 from .generation_orchestrator import (
@@ -21,10 +23,9 @@ from .generation_orchestrator import (
     GenerationResult,
     orchestrate_generation,
 )
-from .auth import get_current_user, require_admin
-from .audit import list_audit
 from .logging_utils import setup_logging
 from .middleware import RequestIDMiddleware
+from .model_runner import get_graph_model_runner
 from .netbox import NetBoxError, collect_netbox_diagnostics, router as netbox_router
 from .layout_engine import compute_layout
 from .analytics import analyze_graph
@@ -32,7 +33,6 @@ from backend.app.graph_engine import validate_graph
 from .metrics import CONTENT_TYPE_LATEST, VALIDATION_ERRORS, get_metrics, observe_graph
 from .observability import init_sentry
 from .users import User
-from .model_runner import hf_model_runner
 
 
 setup_logging()
@@ -48,8 +48,7 @@ with GRAPH_SCHEMA_PATH.open("r", encoding="utf-8") as fp:
     GRAPH_SCHEMA = json.load(fp)
 
 GRAPH_SCHEMA_VALIDATOR = Draft7Validator(GRAPH_SCHEMA)
-
-USE_HF_MODEL = os.getenv("USE_HF_MODEL", "1") != "0"
+_GRAPH_MODEL_RUNNER = get_graph_model_runner()
 
 
 def _format_error_path(path) -> str:
@@ -164,23 +163,9 @@ def get_catalog(limit: int = 100, offset: int = 0, role: str | None = None, incl
         "role": role,
     }
 
-# --- Simple generate stub so the UI doesn't 404 ---
-async def _default_model_runner(prompt: str) -> str:
-    """Fallback model runner returning a minimal valid graph."""
-
-    logger.debug("Default model runner invoked with prompt length %s", len(prompt))
-    graph_json = {
-        "devices": [],
-        "connections": [],
-        "policy": "mixed-allowed",
-    }
-    return json.dumps(graph_json)
-
-
 @app.post("/api/generate", response_model=GenerationResult)
 async def generate(body: GenerationRequest) -> GenerationResult:
-    runner = hf_model_runner if USE_HF_MODEL else _default_model_runner
-    result = await orchestrate_generation(body, runner, GRAPH_SCHEMA)
+    result = await orchestrate_generation(body, _GRAPH_MODEL_RUNNER, GRAPH_SCHEMA)
     return result
 
 

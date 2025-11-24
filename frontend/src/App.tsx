@@ -4,6 +4,7 @@ import { Canvas } from "./components/Canvas";
 import AddEquipmentModal from "./components/AddEquipmentModal";
 import LoginScreen from "./components/LoginScreen";
 import McpHealth from "./components/McpHealth";
+import Chat from "./components/Chat";
 import { LuMousePointer, LuBoxSelect, LuCable, LuGitBranch, LuPlug } from "react-icons/lu";
 
 // 🔧 NEW: Project toolbar + tab-scoped session helpers
@@ -3192,6 +3193,8 @@ export default function App() {
           </button>
         </div>
       </footer>
+
+      <Chat onApplyGraph={(graphJson) => applyCanvasState(graphJson)} />
     </div>
   );
 }
