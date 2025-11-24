@@ -66,8 +66,8 @@ import {
   type FrontPortInput,
 } from "./lib/api";
 import { fetchPresence, getProject, heartbeatPresence, updateProject } from "./lib/projects";
-import { API_ROOT, AuthUser, authHeaders, loadAuthUser } from "./components/lib/auth";
-import { getSessionProjectId } from "./lib/projectSession";
+import { API_ROOT, AuthUser, authHeaders, loadAuthUser, setCurrentUser } from "./components/lib/auth";
+import { getSessionProjectId, setSessionProjectId } from "./lib/projectSession";
 
 type Mode =
   | "select" | "pan" | "connect"
@@ -458,8 +458,15 @@ export default function App() {
           }
           return prev;
         });
-      } catch (e) {
+      } catch (e: any) {
         console.warn("poll getProject failed:", e);
+        const message = e?.message || "";
+        if (message.includes("404") || message.includes("Not Found")) {
+          // Stop polling a project that no longer exists
+          setCurrentProjectId(null);
+          setSessionProjectId(null);
+          setIsDirty(false);
+        }
       }
     }
 
@@ -489,6 +496,28 @@ export default function App() {
     setSelectedRouteId(null);
     setSelectedAnchor(null);
     setIsDirty(true);
+  }
+
+  function handleLogout() {
+    // Clear persisted auth + project session
+    setCurrentUser(null);
+    setSessionProjectId(null);
+
+    // Reset React state
+    setUser(null);
+    setCurrentProjectId(null);
+    setCurrentProjectVersion(null);
+    setPresentUsers([]);
+    setIsDirty(false);
+
+    // Optionally clear the canvas so we don't show stale data
+    applyCanvasState({
+      devices: [],
+      connections: [],
+      routes: [],
+      routeStyle: DEFAULT_ROUTE_STYLE,
+      policy: "mixed-allowed",
+    });
   }
 
   function pushHistory(state?: CanvasState) {
@@ -1513,6 +1542,7 @@ export default function App() {
               setCurrentProjectVersion(null);
               setPresentUsers([]);
               setIsDirty(false);
+              setSessionProjectId(null);
             }}
             onProjectLoaded={(proj) => {
               const state = proj.state as any;
@@ -1535,6 +1565,7 @@ export default function App() {
               setCurrentProjectId(proj.id);
               setCurrentProjectVersion(proj.version ?? 1);
               setIsDirty(false);
+              setSessionProjectId(proj.id);
               if (user?.id) setPresentUsers([user.id]);
             }}
             getCurrentState={() => {
@@ -1543,11 +1574,23 @@ export default function App() {
             setProjectName={(name) => setProjectName(name)}
           />
         </div>
-        <div className="text-xs text-slate-300 text-right">
-          <div>Signed in as {user.name || user.email} ({user.id})</div>
-          {currentProjectId ? (
-            <div className="text-[11px] text-slate-400">Editing: {(presentUsers.length ? presentUsers : [user.id]).join(", ")}</div>
-          ) : null}
+        <div className="flex items-center justify-between text-xs text-slate-300">
+          <div>
+            <div>Signed in as {user.name || user.email} ({user.id})</div>
+            {currentProjectId ? (
+              <div className="text-[11px] text-slate-400">
+                Editing: {(presentUsers.length ? presentUsers : [user.id]).join(", ")}
+              </div>
+            ) : null}
+          </div>
+
+          <button
+            type="button"
+            onClick={handleLogout}
+            className="ml-2 px-2 py-1 rounded bg-slate-700 hover:bg-slate-600"
+          >
+            Log out
+          </button>
         </div>
       </div>
 
