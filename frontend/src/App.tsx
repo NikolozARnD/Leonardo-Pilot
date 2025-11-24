@@ -65,8 +65,9 @@ import {
   type RearPortInput,
   type FrontPortInput,
 } from "./lib/api";
-import { fetchPresence, heartbeatPresence } from "./lib/projects";
+import { fetchPresence, getProject, heartbeatPresence, updateProject } from "./lib/projects";
 import { API_ROOT, AuthUser, authHeaders, loadAuthUser } from "./components/lib/auth";
+import { getSessionProjectId } from "./lib/projectSession";
 
 type Mode =
   | "select" | "pan" | "connect"
@@ -167,9 +168,11 @@ function nextEvenT(existing: RouteAnchor[], segIndex: number) {
 ========================================================= */
 export default function App() {
   const [user, setUser] = useState<AuthUser | null>(() => loadAuthUser());
-  const [activeProjectId, setActiveProjectId] = useState<string | null>(null);
+  const [currentProjectId, setCurrentProjectId] = useState<string | null>(getSessionProjectId());
+  const [currentProjectVersion, setCurrentProjectVersion] = useState<number | null>(null);
+  const [isDirty, setIsDirty] = useState(false);
   const [presentUsers, setPresentUsers] = useState<string[]>([]);
-  const [graph, setGraph] = useState<GraphState>({ devices: [], connections: [] });
+  const [graph, setGraph] = useState<GraphState>({ devices: [], connections: [], policy: "mixed-allowed" });
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
 
   // --- ROUTES ---
@@ -185,6 +188,7 @@ export default function App() {
     connections: graph.connections,
     routes,
     routeStyle,
+    policy: graph.policy || "mixed-allowed",
     ...(overrides || {}),
   });
 
@@ -368,7 +372,7 @@ export default function App() {
   }, [graph]);
 
   useEffect(() => {
-    if (!activeProjectId || !user) {
+    if (!currentProjectId || !user) {
       setPresentUsers([]);
       return;
     }
@@ -377,8 +381,8 @@ export default function App() {
 
     async function tick() {
       try {
-        await heartbeatPresence(activeProjectId);
-        const list = await fetchPresence(activeProjectId);
+        await heartbeatPresence(currentProjectId);
+        const list = await fetchPresence(currentProjectId);
         if (!cancelled) {
           setPresentUsers(list.map((p) => p.userId));
         }
@@ -393,7 +397,80 @@ export default function App() {
       cancelled = true;
       window.clearInterval(handle);
     };
-  }, [activeProjectId, user]);
+  }, [currentProjectId, user]);
+
+  useEffect(() => {
+    if (!currentProjectId) return;
+    if (!isDirty) return;
+
+    const timeout = window.setTimeout(async () => {
+      try {
+        const state = { ...getCanvasState(), policy: graph.policy || "mixed-allowed" } as GraphState;
+        const updated = await updateProject(currentProjectId, { state } as any);
+        setCurrentProjectVersion(updated.version ?? null);
+        setIsDirty(false);
+      } catch (e) {
+        console.warn("Auto-save updateProject failed:", e);
+      }
+    }, 1500);
+
+    return () => {
+      window.clearTimeout(timeout);
+    };
+  }, [graph, routes, routeStyle, currentProjectId, isDirty]);
+
+  useEffect(() => {
+    if (!currentProjectId) return;
+
+    let cancelled = false;
+
+    function applyIncomingState(state: any) {
+      const routesFromState = Array.isArray(state?.routes) ? state.routes : [];
+      const styleFromState =
+        state?.routeStyle && typeof state.routeStyle.width === "number" && typeof state.routeStyle.color === "string"
+          ? state.routeStyle
+          : DEFAULT_ROUTE_STYLE;
+      applyCanvasState({
+        devices: state?.devices ?? [],
+        connections: state?.connections ?? [],
+        routes: routesFromState,
+        routeStyle: styleFromState,
+        policy: state?.policy ?? "mixed-allowed",
+      });
+    }
+
+    async function pollOnce() {
+      try {
+        const proj = await getProject(currentProjectId);
+        setCurrentProjectVersion((prev) => {
+          const incomingVersion = proj.version ?? prev ?? 1;
+          if (prev == null) {
+            if (!cancelled) applyIncomingState(proj.state);
+            setIsDirty(false);
+            return incomingVersion;
+          }
+          if (incomingVersion > prev) {
+            if (!cancelled) {
+              applyIncomingState(proj.state);
+              setIsDirty(false);
+            }
+            return incomingVersion;
+          }
+          return prev;
+        });
+      } catch (e) {
+        console.warn("poll getProject failed:", e);
+      }
+    }
+
+    const interval = window.setInterval(pollOnce, 2000);
+    pollOnce();
+
+    return () => {
+      cancelled = true;
+      window.clearInterval(interval);
+    };
+  }, [currentProjectId]);
 
   function applyCanvasState(state: CanvasState) {
     const nextGraph = withPortIds({
@@ -401,6 +478,7 @@ export default function App() {
       connections: state.connections ?? [],
       routes: state.routes,
       routeStyle: state.routeStyle,
+      policy: state.policy ?? "mixed-allowed",
     } as GraphState);
 
     setGraph(nextGraph);
@@ -410,6 +488,7 @@ export default function App() {
     setSelectedCableIds(new Set());
     setSelectedRouteId(null);
     setSelectedAnchor(null);
+    setIsDirty(true);
   }
 
   function pushHistory(state?: CanvasState) {
@@ -423,6 +502,9 @@ export default function App() {
     next: GraphState | ((prev: GraphState) => GraphState),
     opts?: { skipHistory?: boolean }
   ) {
+    if (!opts?.skipHistory) {
+      setIsDirty(true);
+    }
     setGraph((prev) => {
       if (!opts?.skipHistory) {
         pushHistory(getCanvasState({ devices: prev.devices, connections: prev.connections }));
@@ -436,6 +518,9 @@ export default function App() {
     next: RouteShape[] | ((prev: RouteShape[]) => RouteShape[]),
     opts?: { skipHistory?: boolean }
   ) {
+    if (!opts?.skipHistory) {
+      setIsDirty(true);
+    }
     setRoutes((prev) => {
       if (!opts?.skipHistory) {
         pushHistory(getCanvasState({ routes: prev }));
@@ -448,6 +533,9 @@ export default function App() {
     next: RouteStyle | ((prev: RouteStyle) => RouteStyle),
     opts?: { skipHistory?: boolean }
   ) {
+    if (!opts?.skipHistory) {
+      setIsDirty(true);
+    }
     setRouteStyle((prev) => {
       if (!opts?.skipHistory) {
         pushHistory(getCanvasState({ routeStyle: prev }));
@@ -1416,39 +1504,48 @@ export default function App() {
               // clear canvas state for a brand new project
               undoStack.current = [];
               redoStack.current = [];
-              updateGraph({ devices: [], connections: [] }, { skipHistory: true });
+              updateGraph({ devices: [], connections: [], policy: "mixed-allowed" }, { skipHistory: true });
               updateRoutes([], { skipHistory: true });
               updateRouteStyle(DEFAULT_ROUTE_STYLE, { skipHistory: true });
               setSelectedIds(new Set());
               setProjectName("Untitled Project");
-              setActiveProjectId(null);
+              setCurrentProjectId(null);
+              setCurrentProjectVersion(null);
               setPresentUsers([]);
+              setIsDirty(false);
             }}
             onProjectLoaded={(proj) => {
               const state = proj.state as any;
               undoStack.current = [];
               redoStack.current = [];
-              updateGraph(withPortIds(state), { skipHistory: true });
-              updateRoutes(Array.isArray(state?.routes) ? state.routes : [], { skipHistory: true });
+              const routesFromState = Array.isArray(state?.routes) ? state.routes : [];
               const styleFromState =
                 state?.routeStyle && typeof state.routeStyle.width === "number" && typeof state.routeStyle.color === "string"
                   ? state.routeStyle
                   : DEFAULT_ROUTE_STYLE;
-              updateRouteStyle(styleFromState, { skipHistory: true });
+              applyCanvasState({
+                devices: state?.devices ?? [],
+                connections: state?.connections ?? [],
+                routes: routesFromState,
+                routeStyle: styleFromState,
+                policy: state?.policy ?? "mixed-allowed",
+              });
               setSelectedIds(new Set());
               setProjectName(proj.name || "Imported Project");
-              setActiveProjectId(proj.id);
+              setCurrentProjectId(proj.id);
+              setCurrentProjectVersion(proj.version ?? 1);
+              setIsDirty(false);
               if (user?.id) setPresentUsers([user.id]);
             }}
             getCurrentState={() => {
-              return { ...getCanvasState(), policy: "mixed-allowed" };
+              return { ...getCanvasState(), policy: graph.policy || "mixed-allowed" };
             }}
             setProjectName={(name) => setProjectName(name)}
           />
         </div>
         <div className="text-xs text-slate-300 text-right">
           <div>Signed in as {user.name || user.email} ({user.id})</div>
-          {activeProjectId ? (
+          {currentProjectId ? (
             <div className="text-[11px] text-slate-400">Editing: {(presentUsers.length ? presentUsers : [user.id]).join(", ")}</div>
           ) : null}
         </div>
