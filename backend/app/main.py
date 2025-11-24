@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import os
 from pathlib import Path
 
 import json
@@ -31,6 +32,7 @@ from backend.app.graph_engine import validate_graph
 from .metrics import CONTENT_TYPE_LATEST, VALIDATION_ERRORS, get_metrics, observe_graph
 from .observability import init_sentry
 from .users import User
+from .model_runner import hf_model_runner
 
 
 setup_logging()
@@ -46,6 +48,8 @@ with GRAPH_SCHEMA_PATH.open("r", encoding="utf-8") as fp:
     GRAPH_SCHEMA = json.load(fp)
 
 GRAPH_SCHEMA_VALIDATOR = Draft7Validator(GRAPH_SCHEMA)
+
+USE_HF_MODEL = os.getenv("USE_HF_MODEL", "1") != "0"
 
 
 def _format_error_path(path) -> str:
@@ -175,7 +179,8 @@ async def _default_model_runner(prompt: str) -> str:
 
 @app.post("/api/generate", response_model=GenerationResult)
 async def generate(body: GenerationRequest) -> GenerationResult:
-    result = await orchestrate_generation(body, _default_model_runner, GRAPH_SCHEMA)
+    runner = hf_model_runner if USE_HF_MODEL else _default_model_runner
+    result = await orchestrate_generation(body, runner, GRAPH_SCHEMA)
     return result
 
 
