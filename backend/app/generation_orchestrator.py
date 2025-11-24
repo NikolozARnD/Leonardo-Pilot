@@ -162,9 +162,27 @@ def build_system_prompt(req: GenerationRequest) -> str:
 def _extract_json_substring(text: str) -> Optional[str]:
     start = text.find("{")
     end = text.rfind("}")
-    if start == -1 or end == -1 or end <= start:
-        return None
-    return text[start : end + 1]
+    if start != -1 and end != -1 and end > start:
+        return text[start : end + 1]
+
+    # Fallback: scan for the longest balanced substring
+    best: Optional[str] = None
+    depth = 0
+    current_start: Optional[int] = None
+    for idx, ch in enumerate(text):
+        if ch == "{":
+            if depth == 0:
+                current_start = idx
+            depth += 1
+        elif ch == "}" and depth > 0:
+            depth -= 1
+            if depth == 0 and current_start is not None:
+                candidate = text[current_start : idx + 1]
+                if best is None or len(candidate) > len(best):
+                    best = candidate
+                current_start = None
+
+    return best
 
 
 _TRAILING_COMMA_PATTERN = re.compile(r",(\s*[}\]])")
@@ -181,6 +199,19 @@ def _attempt_json_repairs(raw: str) -> Optional[dict[str, Any]]:
     # Attempt naive single-quote replacement
     if "'" in raw:
         candidates.append(_SINGLE_QUOTE_PATTERN.sub(lambda m: f'"{m.group(1)}"', raw))
+
+    if "```" in raw:
+        fence_start = raw.find("```")
+        fence_end = raw.rfind("```")
+        if fence_end > fence_start >= 0:
+            fenced = raw[fence_start + 3 : fence_end].strip()
+            if fenced.lower().startswith("json"):
+                fenced = fenced[4:].lstrip("\n").lstrip()
+            candidates.append(fenced)
+
+    balanced_substring = _extract_json_substring(raw)
+    if balanced_substring:
+        candidates.append(balanced_substring)
 
     for candidate in candidates:
         try:
@@ -226,6 +257,9 @@ def _parse_model_output(raw_output: str) -> tuple[Optional[dict[str, Any]], list
     if isinstance(repaired, dict):
         return repaired, []
 
+    logger.warning(
+        "Model output could not be parsed as JSON", extra={"snippet": raw_output[:512]}
+    )
     error = GenerationError(
         code="PARSING_ERROR",
         message="Model output could not be parsed as valid JSON graph.",
