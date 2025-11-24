@@ -3,7 +3,7 @@ from __future__ import annotations
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Literal
 from uuid import uuid4
 from datetime import datetime, timezone, timedelta
 from pathlib import Path
@@ -167,23 +167,54 @@ def _normalize_project(project: Dict[str, Any]) -> Dict[str, Any]:
     return project
 
 
+def _normalized_role(user: User) -> str:
+    return (user.role or "").strip().lower()
+
+
+AccessType = Literal["read", "write"]
+
+
+def _has_project_access(user: User, project: Dict[str, Any], access: AccessType = "read") -> bool:
+    """
+    Centralized ACL for projects.
+
+    Rules:
+    - Admin: full access to everything.
+    - Owner: always has full access to their own project.
+    - Guest: only own projects or those explicitly shared via sharedWith.
+    - Engineer: can see/edit all projects.
+    - Fallback: previous behavior (owner or shared).
+    """
+
+    owner_id = project.get("ownerId")
+    shared = project.get("sharedWith") or []
+    role = _normalized_role(user)
+
+    # Admins can do anything
+    if user.is_admin:
+        return True
+
+    # Owner always allowed
+    if owner_id == user.id:
+        return True
+
+    # Guests: only shared projects beyond their own
+    if role == "guest":
+        return user.id in shared
+
+    # Engineers: can see/edit all projects
+    if role == "engineer":
+        return True
+
+    # Fallback: preserve previous semantics (owner or shared)
+    return user.id in shared
+
+
 def _require_project_access(user: User, project: Dict[str, Any], access: str = "read") -> None:
     """Raise if the user does not have the requested access to the project."""
 
-    if user.is_admin:
-        return
-
-    owner = project.get("ownerId")
-    if not owner:
-        return
-    if owner == user.id:
-        return
-
-    shared_with = project.get("sharedWith") or []
-    if isinstance(shared_with, list) and user.id in shared_with:
-        return
-
-    raise HTTPException(status_code=403, detail="Not authorized for this project")
+    if not _has_project_access(user, project, access=access):  # type: ignore[arg-type]
+        raise HTTPException(status_code=403, detail="Not authorized for this project")
 
 
 def _touch_presence(project_id: str, user: User) -> None:
@@ -425,11 +456,11 @@ def list_projects(
 ):
     projects: List[ProjectSummary] = []
     for project in PROJECTS.values():
+        if not _has_project_access(user, project, access="read"):
+            continue
+
         owner_id = project.get("ownerId")
         shared = project.get("sharedWith") or []
-
-        if not (user.is_admin or owner_id == user.id or user.id in shared):
-            continue
 
         if include_details:
             state = project.get("state") or {}
