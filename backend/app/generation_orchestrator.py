@@ -2,12 +2,11 @@
 
 from __future__ import annotations
 
-import ast
 import json
 import logging
 import re
 from pathlib import Path
-from typing import Any, Awaitable, Callable, Iterable, Optional
+from typing import Any, Awaitable, Callable, Dict, Iterable, Optional
 
 from jsonschema import Draft7Validator
 from pydantic import BaseModel, Field
@@ -159,113 +158,79 @@ def build_system_prompt(req: GenerationRequest) -> str:
     return "\n".join(lines)
 
 
-def _extract_json_substring(text: str) -> Optional[str]:
-    start = text.find("{")
-    end = text.rfind("}")
-    if start != -1 and end != -1 and end > start:
-        return text[start : end + 1]
-
-    # Fallback: scan for the longest balanced substring
-    best: Optional[str] = None
-    depth = 0
-    current_start: Optional[int] = None
-    for idx, ch in enumerate(text):
-        if ch == "{":
-            if depth == 0:
-                current_start = idx
-            depth += 1
-        elif ch == "}" and depth > 0:
-            depth -= 1
-            if depth == 0 and current_start is not None:
-                candidate = text[current_start : idx + 1]
-                if best is None or len(candidate) > len(best):
-                    best = candidate
-                current_start = None
-
-    return best
-
-
 _TRAILING_COMMA_PATTERN = re.compile(r",(\s*[}\]])")
-_SINGLE_QUOTE_PATTERN = re.compile(r"'(.*?)'")
+_JSON_FENCE_PATTERN = re.compile(r"```(?:json)?\s*(.*?)```", re.DOTALL | re.IGNORECASE)
 
 
-def _attempt_json_repairs(raw: str) -> Optional[dict[str, Any]]:
-    candidates = []
-    # Remove trailing commas
-    cleaned = _TRAILING_COMMA_PATTERN.sub(r"\1", raw)
-    if cleaned != raw:
-        candidates.append(cleaned)
+def _remove_trailing_commas(text: str) -> str:
+    return _TRAILING_COMMA_PATTERN.sub(r"\1", text)
 
-    # Attempt naive single-quote replacement
-    if "'" in raw:
-        candidates.append(_SINGLE_QUOTE_PATTERN.sub(lambda m: f'"{m.group(1)}"', raw))
 
-    if "```" in raw:
-        fence_start = raw.find("```")
-        fence_end = raw.rfind("```")
-        if fence_end > fence_start >= 0:
-            fenced = raw[fence_start + 3 : fence_end].strip()
-            if fenced.lower().startswith("json"):
-                fenced = fenced[4:].lstrip("\n").lstrip()
-            candidates.append(fenced)
+def extract_graph_json(raw: str) -> Dict[str, Any]:
+    """
+    Try to extract a JSON object from the raw model text and return it as a Python dict.
+    Raises json.JSONDecodeError if we cannot get a valid JSON object after several attempts.
+    """
 
-    balanced_substring = _extract_json_substring(raw)
-    if balanced_substring:
-        candidates.append(balanced_substring)
+    text = raw.strip()
+    last_error: json.JSONDecodeError | None = None
 
-    for candidate in candidates:
+    def _attempt_load(candidate: str) -> Optional[Dict[str, Any]]:
+        nonlocal last_error
         try:
             return json.loads(candidate)
-        except json.JSONDecodeError:
-            try:
-                parsed = ast.literal_eval(candidate)
-                if isinstance(parsed, dict):
-                    return parsed
-            except (ValueError, SyntaxError):
-                continue
-    # Final attempt using literal_eval directly on the raw string
-    try:
-        parsed = ast.literal_eval(raw)
-        if isinstance(parsed, dict):
-            return parsed
-    except (ValueError, SyntaxError):
-        pass
-    return None
+        except json.JSONDecodeError as exc:  # pragma: no cover - defensive
+            last_error = exc
+            return None
 
+    candidates: list[str] = []
 
-def _parse_model_output(raw_output: str) -> tuple[Optional[dict[str, Any]], list[GenerationError]]:
-    try:
-        parsed = json.loads(raw_output)
-        if isinstance(parsed, dict):
-            return parsed, []
-    except json.JSONDecodeError:
-        logger.debug("Failed to parse raw output directly as JSON.")
-
-    substring = _extract_json_substring(raw_output)
-    if substring:
-        try:
-            parsed = json.loads(substring)
-            if isinstance(parsed, dict):
-                return parsed, []
-        except json.JSONDecodeError:
-            logger.debug("Failed to parse extracted substring as JSON.")
+    fence_match = _JSON_FENCE_PATTERN.search(text)
+    if fence_match:
+        candidates.append(fence_match.group(1).strip())
     else:
-        logger.debug("No JSON-like substring detected in model output.")
+        first_brace = text.find("{")
+        last_brace = text.rfind("}")
+        if first_brace != -1 and last_brace != -1 and last_brace > first_brace:
+            candidates.append(text[first_brace : last_brace + 1])
+        elif text:
+            candidates.append(text)
 
-    candidate = substring or raw_output
-    repaired = _attempt_json_repairs(candidate)
-    if isinstance(repaired, dict):
-        return repaired, []
+    for candidate in candidates:
+        base_candidate = candidate.strip()
+        parsed = _attempt_load(base_candidate)
+        if parsed is not None:
+            return parsed
 
-    logger.warning(
-        "Model output could not be parsed as JSON", extra={"snippet": raw_output[:512]}
-    )
-    error = GenerationError(
-        code="PARSING_ERROR",
-        message="Model output could not be parsed as valid JSON graph.",
-        path=None,
-    )
-    return None, [error]
+        stripped_candidate = base_candidate.strip("`").strip()
+        if stripped_candidate != base_candidate:
+            parsed = _attempt_load(stripped_candidate)
+            if parsed is not None:
+                return parsed
+
+        looks_jsonish = stripped_candidate.lstrip().startswith(("{", "["))
+        has_double_quotes = bool(re.search(r'"[^"\\]*(?:\\.[^"\\]*)*"', stripped_candidate))
+        if "'" in stripped_candidate and looks_jsonish and not has_double_quotes:
+            single_to_double = stripped_candidate.replace("'", '"')
+            parsed = _attempt_load(single_to_double)
+            if parsed is not None:
+                return parsed
+
+            repaired_commas = _remove_trailing_commas(single_to_double)
+            if repaired_commas != single_to_double:
+                parsed = _attempt_load(repaired_commas)
+                if parsed is not None:
+                    return parsed
+
+        repaired_commas = _remove_trailing_commas(stripped_candidate)
+        if repaired_commas != stripped_candidate:
+            parsed = _attempt_load(repaired_commas)
+            if parsed is not None:
+                return parsed
+
+    if last_error is not None:
+        raise last_error
+    raise json.JSONDecodeError("No JSON object could be decoded", text, 0)
 
 
 def _schema_errors(graph_json: dict[str, Any], schema: dict[str, Any]) -> list[GenerationError]:
@@ -353,8 +318,22 @@ async def orchestrate_generation(
     if not isinstance(model_output, str):
         model_output = str(model_output)
 
-    graph_json, parse_errors = _parse_model_output(model_output)
-    if parse_errors:
+    try:
+        graph_json = extract_graph_json(model_output)
+    except json.JSONDecodeError:
+        logger.warning(
+            "Model output could not be parsed as JSON", extra={"snippet": model_output[:512]}
+        )
+        logger.debug(
+            "Raw model output for parsing failure: %s", model_output[:2048]
+        )
+        parse_errors = [
+            GenerationError(
+                code="PARSING_ERROR",
+                message="Model output could not be parsed as valid JSON graph.",
+                path=None,
+            )
+        ]
         return GenerationResult(
             ok=False,
             graph=None,
