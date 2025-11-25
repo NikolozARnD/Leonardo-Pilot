@@ -1,23 +1,22 @@
-FROM python:3.11-slim
+# GPU-enabled backend image with CUDA + PyTorch
+FROM pytorch/pytorch:2.3.1-cuda12.1-cudnn8-runtime
 
 WORKDIR /app
 
-# Optional build tools (keeps manylibs happy); safe to keep
+# Basic build tools
 RUN apt-get update && apt-get install -y --no-install-recommends \
-    build-essential && \
-    rm -rf /var/lib/apt/lists/*
+    build-essential \
+ && rm -rf /var/lib/apt/lists/*
 
-# Install Python deps defined by your repo
+# Install Python dependencies (torch is already in the base image)
 COPY backend/requirements.txt ./backend/requirements.txt
 RUN pip install --no-cache-dir -r backend/requirements.txt
 
 # App code
 COPY backend/app ./backend/app
-# Include your adapter directory with model files
 COPY backend/Leonardo ./backend/Leonardo
 
-# The backend calls a runner at the repo root named Test.py
-# (main.py builds the path to ../../Test.py). :contentReference[oaicite:1]{index=1}
+# Test runner script at repo root (used by tooling)
 COPY Test.py ./Test.py
 
 EXPOSE 10001

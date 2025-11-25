@@ -31,6 +31,21 @@ _tokenizer: AutoTokenizer | None = None
 _lock = threading.Lock()
 
 
+def _debug_cuda_status() -> None:
+    import torch
+
+    try:
+        print(
+            "CUDA status:",
+            "available=", torch.cuda.is_available(),
+            "device_count=", torch.cuda.device_count(),
+            "current_device=", torch.cuda.current_device() if torch.cuda.is_available() else None,
+            flush=True,
+        )
+    except Exception as exc:
+        print("CUDA status check failed:", repr(exc), flush=True)
+
+
 def _load_model_once() -> Tuple[torch.nn.Module, AutoTokenizer]:
     global _model, _tokenizer
     if _model is not None and _tokenizer is not None:
@@ -44,6 +59,8 @@ def _load_model_once() -> Tuple[torch.nn.Module, AutoTokenizer]:
             load_in_4bit=True,
             bnb_4bit_compute_dtype=torch.bfloat16,
         )
+
+        _debug_cuda_status()
 
         base = AutoModelForCausalLM.from_pretrained(
             _BASE_MODEL_ID,
