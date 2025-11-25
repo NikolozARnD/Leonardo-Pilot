@@ -25,7 +25,7 @@ from .generation_orchestrator import (
 )
 from .logging_utils import setup_logging
 from .middleware import RequestIDMiddleware
-from .model_runner import get_graph_model_runner
+from .model_runner import get_graph_model_runner, warmup_model
 from .netbox import NetBoxError, collect_netbox_diagnostics, router as netbox_router
 from .layout_engine import compute_layout
 from .analytics import analyze_graph
@@ -242,6 +242,16 @@ async def netbox_error_handler(request: Request, exc: NetBoxError):
     context = {"event": "netbox_error", **exc.context, "status_code": exc.status_code}
     logging.getLogger("leonardo.netbox").error(exc.detail, extra=context)
     return JSONResponse(status_code=exc.status_code, content={"detail": exc.detail})
+
+
+@app.on_event("startup")
+async def startup_warmup_model() -> None:  # pragma: no cover - startup hook
+    try:
+        await warmup_model()
+    except Exception:
+        logger.exception(
+            "Graph model warmup failed", extra={"event": "warmup_failed"}
+        )
 
 
 @app.on_event("startup")
