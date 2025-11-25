@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import asyncio
+import logging
 import os
 import threading
 from functools import lru_cache
@@ -21,6 +23,8 @@ _ADAPTER_PATH = os.getenv(
         / "checkpoint-2100"
     ),
 )
+
+logger = logging.getLogger("leonardo.model_runner")
 
 _model: torch.nn.Module | None = None
 _tokenizer: AutoTokenizer | None = None
@@ -91,3 +95,30 @@ def get_graph_model_runner() -> GraphRunner:
         return _cached_generate(prompt)
 
     return _runner
+
+
+async def warmup_model() -> None:
+    """
+    Load the graph model and run a tiny generation once at startup.
+
+    This is called from FastAPI's startup hook so that the first
+    user request does not incur model load + compile latency.
+    """
+    logger.info("Starting graph model warmup...", extra={"event": "warmup_start"})
+
+    def _init() -> None:
+        # Force weights + tokenizer to load
+        _load_model_once()
+        # Optionally do a tiny generation to build any internal caches
+        try:
+            _cached_generate("Warm up Leonardo graph model. Return {}.")
+        except Exception:
+            # If warmup generation fails, keep the model loaded but log the issue
+            logger.exception(
+                "Warmup generation failed", extra={"event": "warmup_generate_failed"}
+            )
+
+    loop = asyncio.get_running_loop()
+    await loop.run_in_executor(None, _init)
+
+    logger.info("Graph model warmup complete", extra={"event": "warmup_done"})
