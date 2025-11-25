@@ -13,6 +13,7 @@ services:
       GENAI_API_BASE: ${GENAI_API_BASE}
     ports:
       - "10001:10001"
+    gpus: all  
     networks:
       - default
       - genai_local-genai-network
