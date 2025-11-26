@@ -334,7 +334,7 @@ async def orchestrate_generation(
             "Model output could not be parsed as JSON", extra={"snippet": model_output[:512]}
         )
         logger.debug(
-            "Raw model output for parsing failure: %s", model_output[:2048]
+            "Model raw output (truncated)", extra={"raw": model_output[:2048]}
         )
         parse_errors = [
             GenerationError(
@@ -381,6 +381,6 @@ async def orchestrate_generation(
         partialGraph=None,
         errors=[],
         uiMessage=_summarize_ui_message(True, []),
-        raw_output=raw_output,
+        raw_output=None,
     )
     return result
