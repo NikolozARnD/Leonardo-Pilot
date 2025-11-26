@@ -4,6 +4,12 @@ import { API_ROOT, authHeaders } from "../components/lib/auth";
 type Json = Record<string, any>;
 
 export type GenerationError = { code: string; message: string; path?: string | null };
+export type GenerationContext = {
+  projectId?: string | null;
+  currentGraph?: Json | null;
+  mode?: string | null;
+};
+
 export type GenerateResponse = {
   ok: boolean;
   graph?: Json | null;
@@ -53,10 +59,21 @@ export async function getCatalog() {
   return http("/catalog");
 }
 
-export async function generate(instruction: string): Promise<GenerateResponse> {
+export async function generate(
+  instruction: string,
+  context?: GenerationContext
+): Promise<GenerateResponse> {
+  const payload: Record<string, any> = { prompt: instruction, instruction };
+  if (context) {
+    payload.context = {
+      projectId: context.projectId ?? undefined,
+      currentGraph: context.currentGraph ?? undefined,
+      mode: context.mode ?? undefined,
+    };
+  }
   return http("/generate", {
     method: "POST",
-    body: JSON.stringify({ prompt: instruction, instruction }),
+    body: JSON.stringify(payload),
   });
 }
 
