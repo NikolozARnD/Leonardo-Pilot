@@ -6,6 +6,7 @@ import logging
 from pathlib import Path
 
 import json
+import os
 
 from . import projects, users_api
 
@@ -14,7 +15,7 @@ from fastapi.responses import JSONResponse, Response
 from jsonschema import Draft7Validator
 from pydantic import BaseModel
 
-from .auth import get_current_user, require_admin
+from .auth import API_USER_HEADER, get_current_user, require_admin
 from .audit import list_audit
 from .bom import build_bom
 from .device_registry import get_registry
@@ -32,7 +33,7 @@ from .analytics import analyze_graph
 from backend.app.graph_engine import validate_graph
 from .metrics import CONTENT_TYPE_LATEST, VALIDATION_ERRORS, get_metrics, observe_graph
 from .observability import init_sentry
-from .users import User
+from .users import User, get_user
 
 
 setup_logging()
@@ -49,6 +50,12 @@ with GRAPH_SCHEMA_PATH.open("r", encoding="utf-8") as fp:
 
 GRAPH_SCHEMA_VALIDATOR = Draft7Validator(GRAPH_SCHEMA)
 _GRAPH_MODEL_RUNNER = get_graph_model_runner()
+DEBUG_LLM_OUTPUT = os.getenv("LEONARDO_DEBUG_LLM_OUTPUT", "false").lower() in (
+    "1",
+    "true",
+    "yes",
+    "on",
+)
 
 
 def _format_error_path(path) -> str:
@@ -122,6 +129,13 @@ def _validate_graph(graph_json):
 
     return True, []
 
+
+def _get_request_user(request: Request) -> User | None:
+    user_id = request.headers.get(API_USER_HEADER)
+    if not user_id:
+        return None
+    return get_user(user_id)
+
 # --- Health ---
 @app.get("/api/health")
 def health():
@@ -164,9 +178,21 @@ def get_catalog(limit: int = 100, offset: int = 0, role: str | None = None, incl
     }
 
 @app.post("/api/generate", response_model=GenerationResult)
-async def generate(body: GenerationRequest) -> GenerationResult:
+async def generate(body: GenerationRequest, request: Request) -> GenerationResult:
     result = await orchestrate_generation(body, _GRAPH_MODEL_RUNNER, GRAPH_SCHEMA)
-    return result
+
+    include_raw_output = False
+    if DEBUG_LLM_OUTPUT:
+        user = _get_request_user(request)
+        include_raw_output = bool(user and user.is_admin)
+
+    if not include_raw_output:
+        return result.model_dump(by_alias=True, exclude={"raw_output"})
+
+    payload = result.model_dump(by_alias=True)
+    if result.raw_output is None:
+        payload.pop("rawModelOutput", None)
+    return payload
 
 
 class GraphValidateIn(BaseModel):

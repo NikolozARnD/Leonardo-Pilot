@@ -47,6 +47,11 @@ class GenerationResult(BaseModel):
     partialGraph: Optional[dict] = None
     errors: list[GenerationError] = Field(default_factory=list)
     uiMessage: Optional[str] = None
+    raw_output: Optional[str] = Field(default=None, alias="rawModelOutput", serialization_alias="rawModelOutput")
+
+    model_config = {
+        "populate_by_name": True,
+    }
 
 
 GraphRunner = Callable[[str], Awaitable[str]] | Callable[[str], str]
@@ -300,6 +305,8 @@ async def orchestrate_generation(
     user_instruction = req.instruction.strip()
     prompt = f"{system_prompt}\n\nUser instruction:\n{user_instruction}"
 
+    raw_output: str | None = None
+
     try:
         model_output = model_runner(prompt)
         if hasattr(model_output, "__await__"):
@@ -317,6 +324,8 @@ async def orchestrate_generation(
 
     if not isinstance(model_output, str):
         model_output = str(model_output)
+
+    raw_output = model_output
 
     try:
         graph_json = extract_graph_json(model_output)
@@ -340,6 +349,7 @@ async def orchestrate_generation(
             partialGraph=None,
             errors=parse_errors,
             uiMessage=_summarize_ui_message(False, parse_errors),
+            raw_output=raw_output,
         )
 
     schema = graph_schema or _load_graph_schema()
@@ -351,6 +361,7 @@ async def orchestrate_generation(
             partialGraph=graph_json,
             errors=schema_errors,
             uiMessage=_summarize_ui_message(False, schema_errors),
+            raw_output=raw_output,
         )
 
     graph_errors = _graph_errors(graph_json)
@@ -361,6 +372,7 @@ async def orchestrate_generation(
             partialGraph=graph_json,
             errors=graph_errors,
             uiMessage=_summarize_ui_message(False, graph_errors),
+            raw_output=raw_output,
         )
 
     result = GenerationResult(
@@ -369,5 +381,6 @@ async def orchestrate_generation(
         partialGraph=None,
         errors=[],
         uiMessage=_summarize_ui_message(True, []),
+        raw_output=raw_output,
     )
     return result
