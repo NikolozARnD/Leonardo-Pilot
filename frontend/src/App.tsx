@@ -3173,7 +3173,7 @@ export default function App() {
         })()}
       />
 
-      <Chat />
+      <Chat currentUser={user} />
     </div>
   );
 }

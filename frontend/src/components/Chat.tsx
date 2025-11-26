@@ -1,5 +1,6 @@
-import React, { useState } from "react";
+import React, { useMemo, useState } from "react";
 import { generate } from "../lib/api";
+import type { AuthUser } from "./lib/auth";
 
 function friendlyErrorMessage(msg: string): string {
   if (msg.includes("504") || msg.toLowerCase().includes("gateway time-out")) {
@@ -15,12 +16,23 @@ function friendlyErrorMessage(msg: string): string {
   return firstLine.length > 200 ? `${firstLine.slice(0, 200).trim()}…` : firstLine;
 }
 
-export default function Chat() {
+type ChatProps = {
+  currentUser?: AuthUser | null;
+};
+
+export default function Chat({ currentUser }: ChatProps) {
   const [input, setInput] = useState("");
   const [lastPrompt, setLastPrompt] = useState<string | null>(null);
   const [status, setStatus] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [isWorking, setIsWorking] = useState(false);
+  const [rawOutput, setRawOutput] = useState<string | null>(null);
+  const [showRawOutput, setShowRawOutput] = useState(false);
+
+  const isAdmin = useMemo(
+    () => Boolean(currentUser?.is_admin || currentUser?.role === "admin"),
+    [currentUser]
+  );
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -31,25 +43,41 @@ export default function Chat() {
     setLastPrompt(trimmed);
     setStatus("Working…");
     setIsWorking(true);
+    setShowRawOutput(false);
 
     try {
       const data = await generate(trimmed);
       console.log("AI response", data);
+      setRawOutput(data.rawModelOutput ?? null);
       setStatus("Done");
     } catch (err) {
       console.error("AI generate failed", err);
       const msg = err instanceof Error ? err.message : String(err);
       setError(friendlyErrorMessage(msg));
       setStatus("Error");
+      setRawOutput(null);
     } finally {
       setIsWorking(false);
     }
   }
 
   const buttonDisabled = isWorking || !input.trim();
+  const canToggleRawOutput = Boolean(rawOutput && (!currentUser || isAdmin));
 
   return (
     <div className="border-t border-slate-800 bg-slate-950 px-4 py-3 text-slate-100">
+      <div className="mb-2 flex items-center justify-between">
+        <div className="text-sm font-semibold text-slate-100">AI Assistant</div>
+        {canToggleRawOutput && (
+          <button
+            type="button"
+            onClick={() => setShowRawOutput((prev) => !prev)}
+            className="rounded-md border border-slate-700 px-3 py-1 text-xs font-semibold text-slate-100 transition hover:border-slate-500 hover:text-white"
+          >
+            {showRawOutput ? "Hide model output" : "Show model output"}
+          </button>
+        )}
+      </div>
       <form onSubmit={handleSubmit} className="flex items-center gap-2">
         <input
           value={input}
@@ -76,6 +104,12 @@ export default function Chat() {
         <div className="mt-1 text-xs text-red-400">
           {error}
         </div>
+      )}
+
+      {showRawOutput && rawOutput && (
+        <pre className="mt-3 max-h-64 overflow-auto whitespace-pre-wrap rounded-md border border-slate-800 bg-slate-950 p-3 font-mono text-xs text-slate-100">
+          {rawOutput}
+        </pre>
       )}
     </div>
   );

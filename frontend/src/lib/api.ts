@@ -3,6 +3,16 @@ import { API_ROOT, authHeaders } from "../components/lib/auth";
 
 type Json = Record<string, any>;
 
+export type GenerationError = { code: string; message: string; path?: string | null };
+export type GenerateResponse = {
+  ok: boolean;
+  graph?: Json | null;
+  partialGraph?: Json | null;
+  errors: GenerationError[];
+  uiMessage?: string | null;
+  rawModelOutput?: string | null;
+};
+
 /* =========================
    Low-level fetch helper
 ========================= */
@@ -43,7 +53,7 @@ export async function getCatalog() {
   return http("/catalog");
 }
 
-export async function generate(instruction: string) {
+export async function generate(instruction: string): Promise<GenerateResponse> {
   return http("/generate", {
     method: "POST",
     body: JSON.stringify({ prompt: instruction, instruction }),
