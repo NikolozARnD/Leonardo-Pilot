@@ -330,8 +330,10 @@ async def orchestrate_generation(
     try:
         graph_json = extract_graph_json(model_output)
     except json.JSONDecodeError:
+        snippet = model_output[:512]
         logger.warning(
-            "Model output could not be parsed as JSON", extra={"snippet": model_output[:512]}
+            "Model output could not be parsed as JSON",
+            extra={"snippet": snippet, "raw_length": len(model_output)},
         )
         logger.debug(
             "Model raw output (truncated)", extra={"raw": model_output[:2048]}
