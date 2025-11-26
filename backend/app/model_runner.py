@@ -101,7 +101,9 @@ def _cached_generate(prompt: str) -> str:
             pad_token_id=tokenizer.eos_token_id,
         )
 
-    text = tokenizer.decode(output_ids[0], skip_special_tokens=True)
+    input_len = inputs["input_ids"].shape[1]
+    generated = output_ids[:, input_len:]
+    text = tokenizer.decode(generated[0], skip_special_tokens=True)
     return text
 
 
