@@ -8,6 +8,18 @@
     ]
   },
   {
+    "code": "camera_multisdi",
+    "name": "Studio Camera 5x SDI",
+    "role": "camera",
+    "ports": [
+      {"id": "SDI Out 1", "family": "SDI", "direction": "Output", "index": 1},
+      {"id": "SDI Out 2", "family": "SDI", "direction": "Output", "index": 2},
+      {"id": "SDI Out 3", "family": "SDI", "direction": "Output", "index": 3},
+      {"id": "SDI Out 4", "family": "SDI", "direction": "Output", "index": 4},
+      {"id": "SDI Out 5", "family": "SDI", "direction": "Output", "index": 5}
+    ]
+  },
+  {
     "code": "switcher_4k",
     "name": "4K Production Switcher",
     "role": "switcher",
@@ -15,6 +27,86 @@
       {"id": "SDI Input 1", "family": "SDI", "direction": "Input", "index": 1},
       {"id": "SDI Input 2", "family": "SDI", "direction": "Input", "index": 2},
       {"id": "SDI Output 1", "family": "SDI", "direction": "Output", "index": 1}
+    ]
+  },
+  {
+    "code": "udx_frame",
+    "name": "4-Channel UDX Frame",
+    "role": "udx",
+    "ports": [
+      {"id": "SDI In 1", "family": "SDI", "direction": "Input", "index": 1},
+      {"id": "SDI In 2", "family": "SDI", "direction": "Input", "index": 2},
+      {"id": "SDI In 3", "family": "SDI", "direction": "Input", "index": 3},
+      {"id": "SDI In 4", "family": "SDI", "direction": "Input", "index": 4},
+      {"id": "SDI Out 1", "family": "SDI", "direction": "Output", "index": 1},
+      {"id": "SDI Out 2", "family": "SDI", "direction": "Output", "index": 2},
+      {"id": "SDI Out 3", "family": "SDI", "direction": "Output", "index": 3},
+      {"id": "SDI Out 4", "family": "SDI", "direction": "Output", "index": 4}
+    ]
+  },
+  {
+    "code": "router_sdi16",
+    "name": "16x16 SDI Router",
+    "role": "router",
+    "ports": [
+      {"id": "SDI In 1", "family": "SDI", "direction": "Input", "index": 1},
+      {"id": "SDI In 2", "family": "SDI", "direction": "Input", "index": 2},
+      {"id": "SDI In 3", "family": "SDI", "direction": "Input", "index": 3},
+      {"id": "SDI In 4", "family": "SDI", "direction": "Input", "index": 4},
+      {"id": "SDI In 5", "family": "SDI", "direction": "Input", "index": 5},
+      {"id": "SDI In 6", "family": "SDI", "direction": "Input", "index": 6},
+      {"id": "SDI In 7", "family": "SDI", "direction": "Input", "index": 7},
+      {"id": "SDI In 8", "family": "SDI", "direction": "Input", "index": 8},
+      {"id": "SDI In 9", "family": "SDI", "direction": "Input", "index": 9},
+      {"id": "SDI In 10", "family": "SDI", "direction": "Input", "index": 10},
+      {"id": "SDI In 11", "family": "SDI", "direction": "Input", "index": 11},
+      {"id": "SDI In 12", "family": "SDI", "direction": "Input", "index": 12},
+      {"id": "SDI In 13", "family": "SDI", "direction": "Input", "index": 13},
+      {"id": "SDI In 14", "family": "SDI", "direction": "Input", "index": 14},
+      {"id": "SDI In 15", "family": "SDI", "direction": "Input", "index": 15},
+      {"id": "SDI In 16", "family": "SDI", "direction": "Input", "index": 16},
+      {"id": "SDI Out 1", "family": "SDI", "direction": "Output", "index": 1},
+      {"id": "SDI Out 2", "family": "SDI", "direction": "Output", "index": 2},
+      {"id": "SDI Out 3", "family": "SDI", "direction": "Output", "index": 3},
+      {"id": "SDI Out 4", "family": "SDI", "direction": "Output", "index": 4},
+      {"id": "SDI Out 5", "family": "SDI", "direction": "Output", "index": 5},
+      {"id": "SDI Out 6", "family": "SDI", "direction": "Output", "index": 6},
+      {"id": "SDI Out 7", "family": "SDI", "direction": "Output", "index": 7},
+      {"id": "SDI Out 8", "family": "SDI", "direction": "Output", "index": 8},
+      {"id": "SDI Out 9", "family": "SDI", "direction": "Output", "index": 9},
+      {"id": "SDI Out 10", "family": "SDI", "direction": "Output", "index": 10},
+      {"id": "SDI Out 11", "family": "SDI", "direction": "Output", "index": 11},
+      {"id": "SDI Out 12", "family": "SDI", "direction": "Output", "index": 12},
+      {"id": "SDI Out 13", "family": "SDI", "direction": "Output", "index": 13},
+      {"id": "SDI Out 14", "family": "SDI", "direction": "Output", "index": 14},
+      {"id": "SDI Out 15", "family": "SDI", "direction": "Output", "index": 15},
+      {"id": "SDI Out 16", "family": "SDI", "direction": "Output", "index": 16}
+    ]
+  },
+  {
+    "code": "vmix_ingest",
+    "name": "vMix NDI Inputs",
+    "role": "vmix",
+    "ports": [
+      {"id": "IP In 1", "family": "IP", "direction": "Input", "index": 1},
+      {"id": "IP In 2", "family": "IP", "direction": "Input", "index": 2},
+      {"id": "IP In 3", "family": "IP", "direction": "Input", "index": 3},
+      {"id": "IP In 4", "family": "IP", "direction": "Input", "index": 4}
+    ]
+  },
+  {
+    "code": "ip_switch",
+    "name": "Core IP Switch",
+    "role": "switch",
+    "ports": [
+      {"id": "IP Port 1", "family": "IP", "direction": "Input", "index": 1},
+      {"id": "IP Port 2", "family": "IP", "direction": "Input", "index": 2},
+      {"id": "IP Port 3", "family": "IP", "direction": "Input", "index": 3},
+      {"id": "IP Port 4", "family": "IP", "direction": "Input", "index": 4},
+      {"id": "IP Port 5", "family": "IP", "direction": "Input", "index": 5},
+      {"id": "IP Port 6", "family": "IP", "direction": "Input", "index": 6},
+      {"id": "IP Port 7", "family": "IP", "direction": "Input", "index": 7},
+      {"id": "IP Port 8", "family": "IP", "direction": "Input", "index": 8}
     ]
   }
 ]

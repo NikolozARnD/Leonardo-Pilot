@@ -12,6 +12,7 @@ from jsonschema import Draft7Validator
 from pydantic import BaseModel, Field
 
 from .graph_engine import validate_graph as engine_validate_graph
+from .rule_based_generator import apply_rule_based_generation
 
 logger = logging.getLogger("leonardo.generation_orchestrator")
 
@@ -307,52 +308,61 @@ async def orchestrate_generation(
 
     raw_output: str | None = None
 
-    try:
-        model_output = model_runner(prompt)
-        if hasattr(model_output, "__await__"):
-            model_output = await model_output  # type: ignore[assignment]
-    except Exception as exc:  # pragma: no cover - defensive
-        logger.exception("Model runner raised an exception.")
-        errors = [GenerationError(code="MODEL_ERROR", message=str(exc), path=None)]
-        return GenerationResult(
-            ok=False,
-            graph=None,
-            partialGraph=None,
-            errors=errors,
-            uiMessage=_summarize_ui_message(False, errors),
-        )
-
-    if not isinstance(model_output, str):
-        model_output = str(model_output)
-
-    raw_output = model_output
+    graph_json: dict[str, Any] | None = None
 
     try:
-        graph_json = extract_graph_json(model_output)
-    except json.JSONDecodeError:
-        snippet = model_output[:512]
-        logger.warning(
-            "Model output could not be parsed as JSON",
-            extra={"snippet": snippet, "raw_length": len(model_output)},
-        )
-        logger.debug(
-            "Model raw output (truncated)", extra={"raw": model_output[:2048]}
-        )
-        parse_errors = [
-            GenerationError(
-                code="PARSING_ERROR",
-                message="Model output could not be parsed as valid JSON graph.",
-                path=None,
+        graph_json = apply_rule_based_generation(req)
+    except Exception:  # pragma: no cover - defensive
+        logger.exception("Rule-based generation failed unexpectedly")
+        graph_json = None
+
+    if graph_json is None:
+        try:
+            model_output = model_runner(prompt)
+            if hasattr(model_output, "__await__"):
+                model_output = await model_output  # type: ignore[assignment]
+        except Exception as exc:  # pragma: no cover - defensive
+            logger.exception("Model runner raised an exception.")
+            errors = [GenerationError(code="MODEL_ERROR", message=str(exc), path=None)]
+            return GenerationResult(
+                ok=False,
+                graph=None,
+                partialGraph=None,
+                errors=errors,
+                uiMessage=_summarize_ui_message(False, errors),
             )
-        ]
-        return GenerationResult(
-            ok=False,
-            graph=None,
-            partialGraph=None,
-            errors=parse_errors,
-            uiMessage=_summarize_ui_message(False, parse_errors),
-            raw_output=raw_output,
-        )
+
+        if not isinstance(model_output, str):
+            model_output = str(model_output)
+
+        raw_output = model_output
+
+        try:
+            graph_json = extract_graph_json(model_output)
+        except json.JSONDecodeError:
+            snippet = model_output[:512]
+            logger.warning(
+                "Model output could not be parsed as JSON",
+                extra={"snippet": snippet, "raw_length": len(model_output)},
+            )
+            logger.debug(
+                "Model raw output (truncated)", extra={"raw": model_output[:2048]}
+            )
+            parse_errors = [
+                GenerationError(
+                    code="PARSING_ERROR",
+                    message="Model output could not be parsed as valid JSON graph.",
+                    path=None,
+                )
+            ]
+            return GenerationResult(
+                ok=False,
+                graph=None,
+                partialGraph=None,
+                errors=parse_errors,
+                uiMessage=_summarize_ui_message(False, parse_errors),
+                raw_output=raw_output,
+            )
 
     schema = graph_schema or _load_graph_schema()
     schema_errors = _schema_errors(graph_json, schema)

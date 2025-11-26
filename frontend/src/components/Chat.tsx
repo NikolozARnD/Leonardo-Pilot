@@ -1,6 +1,8 @@
-import React, { useMemo, useState } from "react";
-import { generate } from "../lib/api";
+import React, { useEffect, useMemo, useRef, useState } from "react";
+import { generate, type GenerationContext } from "../lib/api";
 import type { AuthUser } from "./lib/auth";
+import { useStore, type ChatMessage } from "../store/useStore";
+import type { GraphState } from "../lib/editor";
 
 function friendlyErrorMessage(msg: string): string {
   if (msg.includes("504") || msg.toLowerCase().includes("gateway time-out")) {
@@ -18,9 +20,50 @@ function friendlyErrorMessage(msg: string): string {
 
 type ChatProps = {
   currentUser?: AuthUser | null;
+  currentProjectId?: string | null;
+  graph?: GraphState;
 };
 
-export default function Chat({ currentUser }: ChatProps) {
+function toModelGraph(graph?: GraphState | null) {
+  if (!graph) return null;
+  const devices = (graph.devices || []).map((d) => ({
+    id: d.id || d.type || "device",
+    role: (d as any).role || d.type || d.customName || "device",
+    ports: (d.ports || []).map((p, idx) => ({
+      id: p.id || p.name || `Port ${idx + 1}`,
+      family: typeof p.type === "string" ? p.type.toUpperCase() : "SDI",
+      direction: p.direction === "OUT" || p.direction === "Output" ? "Output" : "Input",
+      index: (p as any).index ?? idx + 1,
+    })),
+  }));
+
+  const connections = (graph.connections || [])
+    .map((c) => {
+      const from = (c as any).from || (c as any).a || {};
+      const to = (c as any).to || (c as any).b || {};
+      const fromDevice = (c as any).fromDevice || from.deviceId || from.device;
+      const toDevice = (c as any).toDevice || to.deviceId || to.device;
+      const fromPort = (c as any).fromPort || from.portName || from.port;
+      const toPort = (c as any).toPort || to.portName || to.port;
+      if (!fromDevice || !toDevice || !fromPort || !toPort) return null;
+      return {
+        fromDevice,
+        fromPort,
+        toDevice,
+        toPort,
+        family: (c as any).family,
+      };
+    })
+    .filter(Boolean) as any[];
+
+  return {
+    devices,
+    connections,
+    policy: graph.policy || "mixed-allowed",
+  };
+}
+
+export default function Chat({ currentUser, currentProjectId, graph }: ChatProps) {
   const [input, setInput] = useState("");
   const [lastPrompt, setLastPrompt] = useState<string | null>(null);
   const [status, setStatus] = useState<string | null>(null);
@@ -28,11 +71,44 @@ export default function Chat({ currentUser }: ChatProps) {
   const [isWorking, setIsWorking] = useState(false);
   const [rawOutput, setRawOutput] = useState<string | null>(null);
   const [showRawOutput, setShowRawOutput] = useState(false);
+  const [isExpanded, setIsExpanded] = useState(false);
+  const messageEndRef = useRef<HTMLDivElement | null>(null);
+
+  const messages = useStore((s) => s.messages);
+  const addMessage = useStore((s) => s.addMessage);
+  const clearMessages = useStore((s) => s.clearMessages);
 
   const isAdmin = useMemo(
     () => Boolean(currentUser?.is_admin || currentUser?.role === "admin"),
     [currentUser]
   );
+
+  function pushMessage(role: ChatMessage["role"], text: string) {
+    const hasCrypto = typeof crypto !== "undefined";
+    const id = hasCrypto && (crypto as any).randomUUID
+      ? (crypto as any).randomUUID()
+      : `${Date.now()}-${Math.random()}`;
+    addMessage({
+      id,
+      role,
+      text,
+      timestamp: Date.now(),
+    });
+  }
+
+  useEffect(() => {
+    messageEndRef.current?.scrollIntoView({ behavior: "smooth" });
+  }, [messages.length]);
+
+  function contextPayload(): GenerationContext | undefined {
+    const currentGraph = toModelGraph(graph);
+    if (!currentGraph && !currentProjectId) return undefined;
+    return {
+      projectId: currentProjectId,
+      currentGraph: currentGraph || undefined,
+      mode: currentGraph ? "incremental" : undefined,
+    };
+  }
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -44,20 +120,29 @@ export default function Chat({ currentUser }: ChatProps) {
     setStatus("Working…");
     setIsWorking(true);
     setShowRawOutput(false);
+    pushMessage("user", trimmed);
 
     try {
-      const data = await generate(trimmed);
+      const data = await generate(trimmed, contextPayload());
       console.log("AI response", data);
       setRawOutput(data.rawModelOutput ?? null);
       setStatus("Done");
+      const reply =
+        data.uiMessage ||
+        (data.ok
+          ? "Generation completed successfully."
+          : data.errors?.[0]?.message || "Generation request failed.");
+      pushMessage("assistant", reply);
     } catch (err) {
       console.error("AI generate failed", err);
       const msg = err instanceof Error ? err.message : String(err);
       setError(friendlyErrorMessage(msg));
       setStatus("Error");
       setRawOutput(null);
+      pushMessage("assistant", friendlyErrorMessage(msg));
     } finally {
       setIsWorking(false);
+      messageEndRef.current?.scrollIntoView({ behavior: "smooth" });
     }
   }
 
@@ -66,19 +151,68 @@ export default function Chat({ currentUser }: ChatProps) {
 
   return (
     <div className="border-t border-slate-800 bg-slate-950 px-4 py-3 text-slate-100">
-      <div className="mb-2 flex items-center justify-between">
+      <div className="mb-2 flex items-center justify-between gap-2">
         <div className="text-sm font-semibold text-slate-100">AI Assistant</div>
-        {canToggleRawOutput && (
+        <div className="flex items-center gap-2">
           <button
             type="button"
-            onClick={() => setShowRawOutput((prev) => !prev)}
+            onClick={() => setIsExpanded((prev) => !prev)}
             className="rounded-md border border-slate-700 px-3 py-1 text-xs font-semibold text-slate-100 transition hover:border-slate-500 hover:text-white"
           >
-            {showRawOutput ? "Hide model output" : "Show model output"}
+            {isExpanded ? "Collapse" : "Expand"}
           </button>
-        )}
+          {canToggleRawOutput && (
+            <button
+              type="button"
+              onClick={() => setShowRawOutput((prev) => !prev)}
+              className="rounded-md border border-slate-700 px-3 py-1 text-xs font-semibold text-slate-100 transition hover:border-slate-500 hover:text-white"
+            >
+              {showRawOutput ? "Hide model output" : "Show model output"}
+            </button>
+          )}
+          {messages.length > 0 && (
+            <button
+              type="button"
+              onClick={() => clearMessages()}
+              className="rounded-md border border-slate-700 px-3 py-1 text-xs font-semibold text-slate-100 transition hover:border-slate-500 hover:text-white"
+            >
+              Clear
+            </button>
+          )}
+        </div>
       </div>
-      <form onSubmit={handleSubmit} className="flex items-center gap-2">
+
+      <div
+        className={`flex flex-col gap-2 rounded-md border border-slate-800 bg-slate-900/70 p-3 text-sm ${
+          isExpanded ? "max-h-80" : "max-h-40"
+        } overflow-y-auto`}
+      >
+        {messages.length === 0 && (
+          <div className="text-xs text-slate-500">No messages yet. Try asking to add a camera.</div>
+        )}
+        {messages.map((msg) => (
+          <div
+            key={msg.id}
+            className={`flex w-full ${msg.role === "user" ? "justify-end" : "justify-start"}`}
+          >
+            <div
+              className={`max-w-[75%] rounded-md px-3 py-2 shadow-sm ${
+                msg.role === "user"
+                  ? "bg-sky-700/80 text-white"
+                  : "bg-slate-800 text-slate-100"
+              }`}
+            >
+              <div className="text-[11px] uppercase tracking-wide text-slate-300">
+                {msg.role === "user" ? "You" : "Assistant"}
+              </div>
+              <div className="whitespace-pre-wrap text-sm leading-snug">{msg.text}</div>
+            </div>
+          </div>
+        ))}
+        <div ref={messageEndRef} />
+      </div>
+
+      <form onSubmit={handleSubmit} className="mt-3 flex items-center gap-2">
         <input
           value={input}
           onChange={(e) => setInput(e.target.value)}
