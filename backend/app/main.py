@@ -181,8 +181,8 @@ def get_catalog(limit: int = 100, offset: int = 0, role: str | None = None, incl
 async def generate(body: GenerationRequest, request: Request) -> GenerationResult:
     result = await orchestrate_generation(body, _GRAPH_MODEL_RUNNER, GRAPH_SCHEMA)
 
-    include_raw_output = False
-    if DEBUG_LLM_OUTPUT:
+    include_raw_output = not result.ok
+    if not include_raw_output and DEBUG_LLM_OUTPUT:
         user = _get_request_user(request)
         include_raw_output = bool(user and user.is_admin)
 
