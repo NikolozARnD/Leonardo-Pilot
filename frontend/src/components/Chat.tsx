@@ -1,5 +1,15 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { generate, layoutGraph, type GenerationContext } from "../lib/api";
+import {
+  fetchNetboxDeviceTypes,
+  fetchNetboxManufacturers,
+  fetchNetboxRoles,
+  generate,
+  layoutGraph,
+  type GenerationContext,
+  type NetboxContextInput,
+  type NetboxManufacturer,
+  type NetboxRole,
+} from "../lib/api";
 import type { AuthUser } from "./lib/auth";
 import { useStore, type ChatMessage } from "../store/useStore";
 import type { GraphState } from "../lib/editor";
@@ -78,8 +88,11 @@ function mergeGraphs(oldGraph: GraphState, generated: GraphState): GraphState {
   for (const dev of generated.devices || []) {
     if (!existingIds.has(dev.id)) {
       merged.devices.push(dev as any);
+      existingIds.add(dev.id);
     }
   }
+
+  const mergedDeviceIds = new Set((merged.devices || []).map((d) => d.id));
 
   const existingConnKeys = new Set(
     baseConnections.map(
@@ -89,7 +102,9 @@ function mergeGraphs(oldGraph: GraphState, generated: GraphState): GraphState {
 
   for (const conn of generated.connections || []) {
     const key = `${(conn as any).fromDevice || (conn as any).from?.deviceId}::${(conn as any).fromPort || (conn as any).from?.portName}::${(conn as any).toDevice || (conn as any).to?.deviceId}::${(conn as any).toPort || (conn as any).to?.portName}`;
-    if (!existingConnKeys.has(key)) {
+    const fromId = (conn as any).fromDevice || (conn as any).from?.deviceId;
+    const toId = (conn as any).toDevice || (conn as any).to?.deviceId;
+    if (fromId && toId && mergedDeviceIds.has(fromId) && mergedDeviceIds.has(toId) && !existingConnKeys.has(key)) {
       merged.connections.push(conn as any);
     }
   }
@@ -106,6 +121,17 @@ export default function Chat({ currentUser, currentProjectId, graph, setGraph }:
   const [rawOutput, setRawOutput] = useState<string | null>(null);
   const [showRawOutput, setShowRawOutput] = useState(false);
   const [isExpanded, setIsExpanded] = useState(false);
+  const [useNetbox, setUseNetbox] = useState(false);
+  const [netboxRoles, setNetboxRoles] = useState<NetboxRole[]>([]);
+  const [netboxManufacturers, setNetboxManufacturers] = useState<NetboxManufacturer[]>([]);
+  const [netboxDeviceTypes, setNetboxDeviceTypes] = useState<any[]>([]);
+  const [nbRoleChoice, setNbRoleChoice] = useState<string>("");
+  const [nbRoleCustom, setNbRoleCustom] = useState<string>("");
+  const [nbMfgChoice, setNbMfgChoice] = useState<string>("");
+  const [nbMfgCustom, setNbMfgCustom] = useState<string>("");
+  const [nbDeviceTypeChoice, setNbDeviceTypeChoice] = useState<string>("");
+  const [nbDeviceTypeCustom, setNbDeviceTypeCustom] = useState<string>("");
+  const [nbDeviceName, setNbDeviceName] = useState<string>("");
   const messageEndRef = useRef<HTMLDivElement | null>(null);
 
   const messages = useStore((s) => s.messages);
@@ -134,6 +160,59 @@ export default function Chat({ currentUser, currentProjectId, graph, setGraph }:
     messageEndRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [messages.length]);
 
+  useEffect(() => {
+    if (!useNetbox) return;
+    fetchNetboxRoles(200)
+      .then(setNetboxRoles)
+      .catch((err) => console.warn("Failed to load NetBox roles", err));
+    fetchNetboxManufacturers(200)
+      .then(setNetboxManufacturers)
+      .catch((err) => console.warn("Failed to load NetBox manufacturers", err));
+  }, [useNetbox]);
+
+  const manufacturerId = useMemo(() => {
+    if (!useNetbox) return undefined;
+    if (!nbMfgChoice || nbMfgChoice === "__custom") return undefined;
+    const parsed = Number(nbMfgChoice);
+    return Number.isFinite(parsed) ? parsed : undefined;
+  }, [useNetbox, nbMfgChoice]);
+
+  useEffect(() => {
+    if (!useNetbox) {
+      setNetboxDeviceTypes([]);
+      return;
+    }
+    fetchNetboxDeviceTypes(
+      manufacturerId ? { manufacturer_id: manufacturerId } : { limit: 200 }
+    )
+      .then(setNetboxDeviceTypes)
+      .catch((err) => console.warn("Failed to load NetBox device types", err));
+  }, [useNetbox, manufacturerId]);
+
+  function netboxContextPayload(): NetboxContextInput | undefined {
+    if (!useNetbox) return undefined;
+
+    const role =
+      nbRoleChoice === "__custom" ? nbRoleCustom.trim() : nbRoleChoice.trim() || undefined;
+    const manufacturer =
+      nbMfgChoice === "__custom"
+        ? nbMfgCustom.trim() || undefined
+        : netboxManufacturers.find((m) => String(m.id) === nbMfgChoice)?.name;
+    const deviceType =
+      nbDeviceTypeChoice === "__custom"
+        ? nbDeviceTypeCustom.trim() || undefined
+        : (netboxDeviceTypes.find((dt: any) => String(dt.id) === nbDeviceTypeChoice)?.model ||
+            netboxDeviceTypes.find((dt: any) => String(dt.id) === nbDeviceTypeChoice)?.slug);
+    const deviceName = nbDeviceName.trim() || undefined;
+
+    const payload: NetboxContextInput = { useNetbox: true };
+    if (role) payload.role = role;
+    if (manufacturer) payload.manufacturer = manufacturer;
+    if (deviceType) payload.deviceType = deviceType;
+    if (deviceName) payload.deviceName = deviceName;
+    return payload;
+  }
+
   function contextPayload(): GenerationContext | undefined {
     const currentGraph = toModelGraph(graph);
     if (!currentGraph && !currentProjectId) return undefined;
@@ -141,6 +220,7 @@ export default function Chat({ currentUser, currentProjectId, graph, setGraph }:
       projectId: currentProjectId,
       currentGraph: currentGraph || undefined,
       mode: currentGraph ? "incremental" : undefined,
+      netboxContext: netboxContextPayload(),
     };
   }
 
@@ -284,6 +364,106 @@ export default function Chat({ currentUser, currentProjectId, graph, setGraph }:
           </div>
         ))}
         <div ref={messageEndRef} />
+      </div>
+
+      <div className="mt-3 rounded-md border border-slate-800 bg-slate-900/80 p-3 text-xs text-slate-200">
+        <label className="flex items-center gap-2 text-[11px] font-semibold uppercase tracking-wide text-slate-400">
+          <input
+            type="checkbox"
+            checked={useNetbox}
+            onChange={(e) => setUseNetbox(e.target.checked)}
+            className="h-4 w-4 rounded border-slate-700 bg-slate-800"
+          />
+          Use NetBox context
+        </label>
+        {useNetbox && (
+          <div className="mt-3 grid gap-3 sm:grid-cols-2">
+            <div className="flex flex-col gap-1">
+              <div className="text-[11px] uppercase tracking-wide text-slate-400">Role</div>
+              <select
+                value={nbRoleChoice}
+                onChange={(e) => setNbRoleChoice(e.target.value)}
+                className="rounded border border-slate-700 bg-slate-900 px-2 py-1 text-sm text-slate-100"
+              >
+                <option value="">— choose —</option>
+                {netboxRoles.map((r) => (
+                  <option key={r.id} value={r.name}>
+                    {r.name}
+                  </option>
+                ))}
+                <option value="__custom">Custom…</option>
+              </select>
+              {nbRoleChoice === "__custom" && (
+                <input
+                  value={nbRoleCustom}
+                  onChange={(e) => setNbRoleCustom(e.target.value)}
+                  placeholder="router"
+                  className="rounded border border-slate-700 bg-slate-900 px-2 py-1 text-sm text-slate-100"
+                />
+              )}
+            </div>
+
+            <div className="flex flex-col gap-1">
+              <div className="text-[11px] uppercase tracking-wide text-slate-400">Manufacturer</div>
+              <select
+                value={nbMfgChoice}
+                onChange={(e) => setNbMfgChoice(e.target.value)}
+                className="rounded border border-slate-700 bg-slate-900 px-2 py-1 text-sm text-slate-100"
+              >
+                <option value="">— choose —</option>
+                {netboxManufacturers.map((m) => (
+                  <option key={m.id} value={m.id}>
+                    {m.name}
+                  </option>
+                ))}
+                <option value="__custom">Custom…</option>
+              </select>
+              {nbMfgChoice === "__custom" && (
+                <input
+                  value={nbMfgCustom}
+                  onChange={(e) => setNbMfgCustom(e.target.value)}
+                  placeholder="Ross"
+                  className="rounded border border-slate-700 bg-slate-900 px-2 py-1 text-sm text-slate-100"
+                />
+              )}
+            </div>
+
+            <div className="flex flex-col gap-1">
+              <div className="text-[11px] uppercase tracking-wide text-slate-400">Device Type</div>
+              <select
+                value={nbDeviceTypeChoice}
+                onChange={(e) => setNbDeviceTypeChoice(e.target.value)}
+                className="rounded border border-slate-700 bg-slate-900 px-2 py-1 text-sm text-slate-100"
+              >
+                <option value="">— choose —</option>
+                {netboxDeviceTypes.map((dt: any) => (
+                  <option key={dt.id} value={dt.id}>
+                    {dt.model || dt.slug || dt.name}
+                  </option>
+                ))}
+                <option value="__custom">Custom…</option>
+              </select>
+              {nbDeviceTypeChoice === "__custom" && (
+                <input
+                  value={nbDeviceTypeCustom}
+                  onChange={(e) => setNbDeviceTypeCustom(e.target.value)}
+                  placeholder="Ultrix"
+                  className="rounded border border-slate-700 bg-slate-900 px-2 py-1 text-sm text-slate-100"
+                />
+              )}
+            </div>
+
+            <div className="flex flex-col gap-1">
+              <div className="text-[11px] uppercase tracking-wide text-slate-400">Device Name</div>
+              <input
+                value={nbDeviceName}
+                onChange={(e) => setNbDeviceName(e.target.value)}
+                placeholder="NetBox device name (optional)"
+                className="rounded border border-slate-700 bg-slate-900 px-2 py-1 text-sm text-slate-100"
+              />
+            </div>
+          </div>
+        )}
       </div>
 
       <form onSubmit={handleSubmit} className="mt-3 flex items-center gap-2">

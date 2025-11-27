@@ -109,57 +109,99 @@ def _catalog_summary() -> str:
     return "Known device templates you can clone:\n" + "\n".join(snippets)
 
 
-def _build_system_message(graph_summary: str | None) -> str:
+def _summarize_netbox_context(netbox_context: dict[str, Any] | None) -> str:
+    if not isinstance(netbox_context, dict):
+        return ""
+    parts: list[str] = []
+    if netbox_context.get("role"):
+        parts.append(f"role={netbox_context.get('role')}")
+    if netbox_context.get("manufacturer"):
+        parts.append(f"manufacturer={netbox_context.get('manufacturer')}")
+    if netbox_context.get("deviceType") or netbox_context.get("device_type"):
+        parts.append(
+            f"device_type={netbox_context.get('deviceType') or netbox_context.get('device_type')}"
+        )
+    if netbox_context.get("deviceName") or netbox_context.get("device_name"):
+        parts.append(
+            f"device={netbox_context.get('deviceName') or netbox_context.get('device_name')}"
+        )
+    ports = netbox_context.get("ports") or netbox_context.get("portHints")
+    if ports:
+        parts.append(f"ports={', '.join([str(p) for p in ports[:10]])}")
+    return ", ".join(parts)
+
+
+def _build_system_message(graph_summary: str | None, netbox_context: dict[str, Any] | None) -> str:
     schema_description = (
+        "You are a broadcast video engineer generating Leonardo graph JSON. Return strictly valid JSON, no explanations, no markdown.\n"
         "You must output a Leonardo graph JSON object with the keys 'devices', 'connections', and 'policy'.\n"
         "- devices: array of device objects. Each device has id (string, unique), role (string), and ports (array).\n"
         "  - ports: each port has id (string), family ('SDI' | 'IP' | 'AUDIO' | 'CONTROL'), direction ('Input' | 'Output'), and optional index (integer).\n"
         "- connections: array. Each connection has fromDevice, fromPort, toDevice, toPort, and optional family (match the port family).\n"
-        "- policy: one of 'mixed-allowed', 'video-only', or 'audio-only'.\n"
-        "Return strictly valid JSON with double quotes, no trailing commas, and no explanatory text."
+        "- policy: one of 'mixed-allowed', 'video-only', or 'audio-only'."
     )
 
-    grammar = (
-        "Interpret free-form requests as structured graph edits. Examples of intent:\n"
-        "- 'add 3 cameras' -> clone camera templates, assign unique ids, keep existing devices untouched.\n"
-        "- 'add router with 32 SDI inputs and 32 outputs' -> pick the closest router template.\n"
-        "- 'connect camera 1 SDI 3 to router input 5' -> map the third SDI output of the first camera to router input 5.\n"
-        "- 'connect all camera SDI outputs to router inputs' -> connect each camera output port to router inputs in order.\n"
-        "Selecting devices: 'camera 1' refers to the first camera-like device, 'router 2' to the second router, 'all cameras' applies to every camera role.\n"
-        "Ports: 'SDI 3' refers to the SDI port with index 3, commonly named 'SDI Out 3' or 'SDI In 3'. Inputs/outputs are determined by the direction field.\n"
-        "Connections: create fromDevice/fromPort -> toDevice/toPort with matching family (SDI/IP/AUDIO/CONTROL).\n"
-        "Do not delete existing items unless explicitly told. When ambiguous, prefer fewer additions and keep the graph valid."
+    persona_rules = (
+        "Broadcast defaults and device behaviour:\n"
+        "- Treat any 'router' as an SDI video router. Default sizes: add router => 16x16; '32x' => 32x32; '64x' => 64x64; templates also exist for 8x8, 16x16, 32x32, 64x64.\n"
+        "- SDI router ports use short labels 'SDI 1..N' for inputs and outputs, family=SDI with proper direction.\n"
+        "- Camera defaults: 6 SDI outputs Out 1..6, 2 SDI inputs In 1..2, and ETH 1/ETH 2 IP/control ports.\n"
+        "- Device ids: cam-001, rtr-001, mv-001, mon-001, udx-001, etc. Display names: Camera 1, Router 1, Multiviewer 1, Monitor 1, etc. Keep existing ids stable.\n"
+        "- Never delete or move existing devices/connections unless explicitly instructed. Add new devices to the right of existing layout.\n"
+        "- Prefer device templates from the catalog (routers, cameras, mixers, CCUs, switches, servers, monitors, embedders)."
+    )
+
+    routing_rules = (
+        "Routing grammar and safety:\n"
+        "- Map numeric ranges inclusively: '1-4' maps 1→1, 2→2, 3→3, 4→4.\n"
+        "- 'all cameras SDI outputs to router inputs' => iterate cameras in order, map each SDI output sequentially to router inputs.\n"
+        "- 'connect router outputs 5 to 11 to MV' => create/select multiviewer with 6 inputs and map outputs 5..11 to inputs 1..6.\n"
+        "- 'create 6 monitors and connect router 5-11 outs to them' => build 6 monitors (one SDI input each) and map router outputs 5..11 to monitors 1..6.\n"
+        "- Skip out-of-range ports silently; never create extra ports. Respect port families/directions (Outputs -> Inputs).\n"
+        "- Cap additions to a safe size (e.g., max 20 new devices, 200 new connections).\n"
+    )
+
+    netbox_rules = (
+        "NetBox awareness: When netboxContext is provided, use its manufacturer, model/device_type, role, and port naming hints. "
+        "Router SDI inputs/outputs should correspond to NetBox rear BNC ports named the same as the port id."
     )
 
     catalog_hint = _catalog_summary()
-
-    rules = (
-        "Always return a COMPLETE graph (not a diff). Preserve existing devices and connections unless the instruction clearly requests removals.\n"
-        "Use correct port directions (Output to Input) and matching families.\n"
-        "Prefer cloning known device templates from the catalog for requested equipment.\n"
-        "Assign stable, unique ids to new devices without renaming existing ones."
-    )
+    netbox_summary = _summarize_netbox_context(netbox_context)
 
     sections = [
-        "You are Leonardo's graph generation assistant.",
         schema_description,
-        rules,
-        grammar,
+        persona_rules,
+        routing_rules,
+        "Always return a COMPLETE graph (not a diff). Preserve existing devices and connections unless explicitly told otherwise.",
+        "Return strictly valid JSON with double quotes, no trailing commas, and no explanatory text.",
+        "Assign stable, unique ids to new devices without renaming existing ones.",
+        netbox_rules,
     ]
     if catalog_hint:
         sections.append(catalog_hint)
     if graph_summary:
         sections.append(f"Current graph summary:\n{graph_summary}")
+    if netbox_summary:
+        sections.append(f"NetBox context:\n{netbox_summary}")
 
-    return "\n\n".join(sections)
+    return "\n\n".join([s for s in sections if s])
 
 
-def _build_user_message(instruction: str, context_summary: str | None, project_id: str | None) -> str:
+def _build_user_message(
+    instruction: str,
+    context_summary: str | None,
+    project_id: str | None,
+    netbox_context: dict[str, Any] | None,
+) -> str:
     lines = [instruction.strip()]
     if project_id:
         lines.append(f"Project ID: {project_id}")
     if context_summary:
         lines.append("Context:\n" + context_summary)
+    nb_summary = _summarize_netbox_context(netbox_context)
+    if nb_summary:
+        lines.append("NetBox context:\n" + nb_summary)
     return "\n\n".join(lines)
 
 
@@ -188,17 +230,23 @@ def main() -> None:
     context_data = _load_context(args.context) or {}
     graph_summary = None
     project_id = None
+    netbox_context: dict[str, Any] | None = None
 
     meta = context_data.get("_meta") if isinstance(context_data, dict) else None
     if meta:
         graph_summary = meta.get("graphSummary") or meta.get("summary")
         project_id = meta.get("projectId")
+        netbox_context = meta.get("netboxContext")
 
     if not graph_summary and isinstance(context_data, dict):
         graph_summary = _summarize_graph(context_data)
+    if isinstance(context_data, dict) and not netbox_context:
+        netbox_context = context_data.get("netboxContext")
 
-    system_message = _build_system_message(graph_summary)
-    user_message = _build_user_message(args.instruction or "", graph_summary, project_id)
+    system_message = _build_system_message(graph_summary, netbox_context)
+    user_message = _build_user_message(
+        args.instruction or "", graph_summary, project_id, netbox_context
+    )
 
     try:
         response = client.chat.completions.create(
