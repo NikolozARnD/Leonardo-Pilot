@@ -3173,7 +3173,12 @@ export default function App() {
         })()}
       />
 
-      <Chat currentUser={user} currentProjectId={currentProjectId} graph={graph} />
+      <Chat
+        currentUser={user}
+        currentProjectId={currentProjectId}
+        graph={graph}
+        setGraph={setGraph}
+      />
     </div>
   );
 }
