@@ -77,6 +77,18 @@ export async function generate(
   });
 }
 
+export type LayoutResponse = {
+  ok: boolean;
+  layout?: { nodes?: { id: string; x: number; y: number }[] };
+};
+
+export async function layoutGraph(graph: Json, options?: Json): Promise<LayoutResponse> {
+  return http("/layout", {
+    method: "POST",
+    body: JSON.stringify({ graph, options }),
+  });
+}
+
 /* =========================
    NetBox Types
 ========================= */

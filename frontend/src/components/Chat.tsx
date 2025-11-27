@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { generate, type GenerationContext } from "../lib/api";
+import { generate, layoutGraph, type GenerationContext } from "../lib/api";
 import type { AuthUser } from "./lib/auth";
 import { useStore, type ChatMessage } from "../store/useStore";
 import type { GraphState } from "../lib/editor";
@@ -62,6 +62,39 @@ function toModelGraph(graph?: GraphState | null) {
     connections,
     policy: graph.policy || "mixed-allowed",
   };
+}
+
+function mergeGraphs(oldGraph: GraphState, generated: GraphState): GraphState {
+  const baseDevices = oldGraph.devices || [];
+  const baseConnections = oldGraph.connections || [];
+  const merged: GraphState = {
+    ...oldGraph,
+    devices: [...baseDevices],
+    connections: [...baseConnections],
+    policy: generated.policy || oldGraph.policy,
+  };
+
+  const existingIds = new Set(baseDevices.map((d) => d.id));
+  for (const dev of generated.devices || []) {
+    if (!existingIds.has(dev.id)) {
+      merged.devices.push(dev as any);
+    }
+  }
+
+  const existingConnKeys = new Set(
+    baseConnections.map(
+      (c) => `${(c as any).fromDevice || (c as any).from?.deviceId}::${(c as any).fromPort || (c as any).from?.portName}::${(c as any).toDevice || (c as any).to?.deviceId}::${(c as any).toPort || (c as any).to?.portName}`
+    )
+  );
+
+  for (const conn of generated.connections || []) {
+    const key = `${(conn as any).fromDevice || (conn as any).from?.deviceId}::${(conn as any).fromPort || (conn as any).from?.portName}::${(conn as any).toDevice || (conn as any).to?.deviceId}::${(conn as any).toPort || (conn as any).to?.portName}`;
+    if (!existingConnKeys.has(key)) {
+      merged.connections.push(conn as any);
+    }
+  }
+
+  return merged;
 }
 
 export default function Chat({ currentUser, currentProjectId, graph, setGraph }: ChatProps) {
@@ -134,7 +167,36 @@ export default function Chat({ currentUser, currentProjectId, graph, setGraph }:
         if (!newGraph) {
           finalStatus = "Done (no graph returned)";
         } else {
-          setGraph(newGraph);
+          const merged = mergeGraphs(graph, newGraph);
+          const currentIds = new Set((graph.devices || []).map((d) => d.id));
+          const newDeviceIds = new Set(
+            (newGraph.devices || [])
+              .map((d) => d.id)
+              .filter((id) => id && !currentIds.has(id))
+          );
+
+          let nextGraph = merged;
+          if (newDeviceIds.size > 0) {
+            try {
+              const layoutResult = await layoutGraph(merged as any);
+              const nodes = layoutResult?.layout?.nodes || [];
+              if (layoutResult?.ok && nodes.length > 0) {
+                const coords = new Map(nodes.map((n) => [n.id, n]));
+                nextGraph = {
+                  ...merged,
+                  devices: merged.devices.map((d) =>
+                    newDeviceIds.has(d.id) && coords.has(d.id)
+                      ? { ...d, x: coords.get(d.id)?.x ?? d.x, y: coords.get(d.id)?.y ?? d.y }
+                      : d
+                  ),
+                };
+              }
+            } catch (layoutErr) {
+              console.warn("Layout service failed", layoutErr);
+            }
+          }
+
+          setGraph(nextGraph);
         }
       }
 
