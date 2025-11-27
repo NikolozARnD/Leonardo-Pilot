@@ -21,7 +21,8 @@ function friendlyErrorMessage(msg: string): string {
 type ChatProps = {
   currentUser?: AuthUser | null;
   currentProjectId?: string | null;
-  graph?: GraphState;
+  graph: GraphState;
+  setGraph: (g: GraphState) => void;
 };
 
 function toModelGraph(graph?: GraphState | null) {
@@ -63,7 +64,7 @@ function toModelGraph(graph?: GraphState | null) {
   };
 }
 
-export default function Chat({ currentUser, currentProjectId, graph }: ChatProps) {
+export default function Chat({ currentUser, currentProjectId, graph, setGraph }: ChatProps) {
   const [input, setInput] = useState("");
   const [lastPrompt, setLastPrompt] = useState<string | null>(null);
   const [status, setStatus] = useState<string | null>(null);
@@ -126,7 +127,18 @@ export default function Chat({ currentUser, currentProjectId, graph }: ChatProps
       const data = await generate(trimmed, contextPayload());
       console.log("AI response", data);
       setRawOutput(data.rawModelOutput ?? null);
-      setStatus("Done");
+      let finalStatus = "Done";
+
+      if (data.ok) {
+        const newGraph = (data.graph ?? data.partialGraph) as GraphState | null;
+        if (!newGraph) {
+          finalStatus = "Done (no graph returned)";
+        } else {
+          setGraph(newGraph);
+        }
+      }
+
+      setStatus(finalStatus);
       const reply =
         data.uiMessage ||
         (data.ok
