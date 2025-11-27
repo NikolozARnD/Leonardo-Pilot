@@ -4,7 +4,10 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import re
+import subprocess
+import tempfile
 from pathlib import Path
 from typing import Any, Awaitable, Callable, Dict, Iterable, Optional
 
@@ -15,6 +18,16 @@ from .graph_engine import validate_graph as engine_validate_graph
 from .rule_based_generator import apply_rule_based_generation
 
 logger = logging.getLogger("leonardo.generation_orchestrator")
+
+USE_OPENAI_RUNNER = os.getenv("LEONARDO_USE_OPENAI_RUNNER", "true").lower() in (
+    "1",
+    "true",
+    "yes",
+    "on",
+)
+ROOT_PATH = Path(__file__).resolve().parents[1]
+_OPENAI_RUNNER_PATH = ROOT_PATH / "openai_runner.py"
+_LEGACY_RUNNER_PATH = ROOT_PATH / "Test.py"
 
 
 class GenerationContext(BaseModel):
@@ -104,19 +117,26 @@ def _summarize_current_graph(graph: dict[str, Any]) -> str:
     lines: list[str] = []
     lines.append(f"Existing graph has {len(devices)} devices and {len(connections)} connections.")
     if devices:
-        lines.append("Devices and ports summary (id: role -> ports):")
-        for device in devices[:10]:
+        lines.append("Devices and ports summary (id/name: role -> ports):")
+        for device in devices[:15]:
             device_id = device.get("id", "unknown")
+            name = device.get("name") or device.get("customName") or device_id
             role = device.get("role", "unknown")
             ports = device.get("ports") or []
-            port_summary = ", ".join(
-                f"{port.get('id', '?')}:{port.get('family', '?')}/{port.get('direction', '?')}"
-                for port in ports[:6]
-            )
-            if len(ports) > 6:
+            port_summary_parts: list[str] = []
+            for port in ports[:8]:
+                port_summary_parts.append(
+                    f"{port.get('id', '?')}:{port.get('family', '?')}/{port.get('direction', '?')}#{port.get('index', '?')}"
+                )
+            port_summary = ", ".join(port_summary_parts)
+            if len(ports) > 8:
                 port_summary += ", ..."
-            lines.append(f"- {device_id} ({role}) -> [{port_summary}]" if port_summary else f"- {device_id} ({role})")
-        if len(devices) > 10:
+            lines.append(
+                f"- {device_id} / {name} ({role}) -> [{port_summary}]"
+                if port_summary
+                else f"- {device_id} / {name} ({role})"
+            )
+        if len(devices) > 15:
             lines.append("- ... (additional devices omitted for brevity)")
     if connections:
         sample = connections[:5]
@@ -130,22 +150,47 @@ def _summarize_current_graph(graph: dict[str, Any]) -> str:
     return "\n".join(lines)
 
 
-def build_system_prompt(req: GenerationRequest) -> str:
+def _command_grammar_text() -> str:
+    return (
+        "Interpret free-form broadcast design requests into concrete graph changes.\n"
+        "Example intents and how to apply them:\n"
+        "- 'add 3 cameras' => clone camera templates, give them unique ids, and keep existing devices untouched.\n"
+        "- 'add router with 32 SDI inputs and 32 outputs' => pick the closest router template (e.g., sdi_router_32x32).\n"
+        "- 'connect camera 1 SDI 3 to router input 5' => map the third SDI OUTPUT of the first camera-like device to router input 5.\n"
+        "- 'connect all camera SDI outputs to router inputs' => connect each camera output in order to router inputs.\n"
+        "Selecting devices: 'camera 1' means the first camera device in the graph (or one whose id/name matches). 'all cameras' applies to every device whose role is 'camera'.\n"
+        "Selecting ports: 'SDI 3' refers to the SDI port with index 3 (e.g., 'SDI Out 3' or 'SDI In 3'). Use Input/Output directions correctly.\n"
+        "Connections: create fromDevice/fromPort -> toDevice/toPort with family matching the ports (SDI, AUDIO, IP, CONTROL).\n"
+        "Never delete existing devices or connections unless explicitly told to remove or clear them. When ambiguous, prefer fewer additions and keep the graph valid.\n"
+    )
+
+
+def build_system_prompt(req: GenerationRequest, graph_summary: str | None = None) -> str:
     """Construct the system prompt delivered to the model."""
 
     schema_description = (
         "You must output a JSON object with the keys 'devices', 'connections', and 'policy'.\n"
-        "- devices: array of device objects. Each device has id (string), role (string), and ports (array).\n"
+        "- devices: array of device objects. Each device has id (string, unique), role (string), and ports (array).\n"
         "  - ports: each port has id (string), family ('SDI' | 'IP' | 'AUDIO' | 'CONTROL'), direction ('Input' | 'Output'), and optional index (integer).\n"
         "- connections: array. Each connection has fromDevice, fromPort, toDevice, toPort, and optional family.\n"
         "- policy: one of 'mixed-allowed', 'video-only', or 'audio-only'.\n"
         "Return strictly valid JSON with double quotes, no trailing commas, and no explanatory text."
     )
 
+    rules = (
+        "Return the FULL updated graph, not a diff.\n"
+        "Preserve existing devices and connections unless the instruction explicitly calls for removal.\n"
+        "Use device templates from the device catalog when adding new gear (cameras, routers, switchers, UDX, gateways, etc.).\n"
+        "Respect port families and directions: connect Outputs to Inputs with matching families (SDI/IP/AUDIO/CONTROL).\n"
+        "Assign unique ids to newly created devices and leave existing ids/names unchanged."
+    )
+
     lines = [
         "You are Leonardo's graph generation assistant.",
         "Follow the schema requirements below and respond with valid JSON only.",
         schema_description,
+        rules,
+        _command_grammar_text(),
     ]
 
     context = req.context
@@ -153,13 +198,16 @@ def build_system_prompt(req: GenerationRequest) -> str:
         lines.append(
             "You are modifying an existing graph. Apply the user instruction to the current graph and return the FULL updated graph."
         )
-        lines.append(_summarize_current_graph(context.currentGraph))
+        lines.append(graph_summary or _summarize_current_graph(context.currentGraph))
         if context.projectId:
             lines.append(f"Project ID: {context.projectId}")
     else:
         lines.append("Create a new graph that satisfies the instruction. Return the full graph JSON.")
         if context and context.projectId:
             lines.append(f"Project ID: {context.projectId}")
+
+    if graph_summary and (not context or not context.currentGraph):
+        lines.append(graph_summary)
 
     return "\n".join(lines)
 
@@ -295,6 +343,73 @@ def _summarize_ui_message(result_ok: bool, errors: list[GenerationError]) -> str
     return "Generation failed due to unexpected issues. Please review the errors and try again."
 
 
+def _write_runner_context(context_payload: dict[str, Any] | None) -> str | None:
+    if not context_payload:
+        return None
+    tmp = tempfile.NamedTemporaryFile(delete=False, suffix=".json")
+    try:
+        tmp.write(json.dumps(context_payload).encode("utf-8"))
+        tmp.flush()
+        return tmp.name
+    finally:
+        tmp.close()
+
+
+def _build_context_payload(
+    req: GenerationRequest, system_prompt: str, graph_summary: str | None
+) -> dict[str, Any] | None:
+    context = req.context
+    if not context:
+        return None
+
+    if not (
+        context.currentGraph
+        or context.projectId
+        or context.mode
+        or graph_summary
+    ):
+        return None
+
+    graph = context.currentGraph or {}
+    payload: dict[str, Any] = {}
+    if isinstance(graph, dict):
+        payload.update(graph)
+
+    meta = {
+        "projectId": context.projectId,
+        "mode": context.mode,
+        "graphSummary": graph_summary,
+        "systemPrompt": system_prompt,
+        "instruction": req.instruction,
+    }
+    payload["_meta"] = {k: v for k, v in meta.items() if v is not None}
+    return payload
+
+
+def _run_subprocess_model(
+    instruction: str, context_path: str | None, use_openai_runner: bool
+) -> str:
+    runner_path = _OPENAI_RUNNER_PATH if use_openai_runner else _LEGACY_RUNNER_PATH
+    if not runner_path.exists():
+        raise RuntimeError(f"Runner not found at {runner_path}")
+
+    cmd = [
+        "python3",
+        str(runner_path),
+        "--instruction",
+        instruction,
+    ]
+    if context_path:
+        cmd.extend(["--context" if use_openai_runner else "--adapter-path", context_path])
+
+    completed = subprocess.run(cmd, capture_output=True, text=True)
+    if completed.returncode != 0 and not completed.stdout:
+        raise RuntimeError(completed.stderr.strip() or "Runner failed")
+
+    stdout = completed.stdout or completed.stderr
+    return stdout
+
+
 async def orchestrate_generation(
     req: GenerationRequest,
     model_runner: GraphRunner,
@@ -302,9 +417,17 @@ async def orchestrate_generation(
 ) -> GenerationResult:
     """Run the full generation pipeline and return a structured response."""
 
-    system_prompt = build_system_prompt(req)
+    graph_summary: str | None = None
+    context_graph = req.context.currentGraph if req.context else None
+    if context_graph:
+        graph_summary = _summarize_current_graph(context_graph)
+
+    system_prompt = build_system_prompt(req, graph_summary)
     user_instruction = req.instruction.strip()
     prompt = f"{system_prompt}\n\nUser instruction:\n{user_instruction}"
+
+    context_payload = _build_context_payload(req, system_prompt, graph_summary)
+    context_path = _write_runner_context(context_payload)
 
     raw_output: str | None = None
 
@@ -316,11 +439,22 @@ async def orchestrate_generation(
         logger.exception("Rule-based generation failed unexpectedly")
         graph_json = None
 
+    if graph_json is not None and context_path:
+        try:
+            Path(context_path).unlink(missing_ok=True)
+        except Exception:
+            logger.debug("Failed to clean up context file", exc_info=True)
+
     if graph_json is None:
         try:
-            model_output = model_runner(prompt)
-            if hasattr(model_output, "__await__"):
-                model_output = await model_output  # type: ignore[assignment]
+            if USE_OPENAI_RUNNER or context_payload:
+                model_output = _run_subprocess_model(
+                    user_instruction, context_path, USE_OPENAI_RUNNER
+                )
+            else:
+                model_output = model_runner(prompt)
+                if hasattr(model_output, "__await__"):
+                    model_output = await model_output  # type: ignore[assignment]
         except Exception as exc:  # pragma: no cover - defensive
             logger.exception("Model runner raised an exception.")
             errors = [GenerationError(code="MODEL_ERROR", message=str(exc), path=None)]
@@ -331,6 +465,12 @@ async def orchestrate_generation(
                 errors=errors,
                 uiMessage=_summarize_ui_message(False, errors),
             )
+        finally:
+            if context_path:
+                try:
+                    Path(context_path).unlink(missing_ok=True)
+                except Exception:
+                    logger.debug("Failed to clean up context file", exc_info=True)
 
         if not isinstance(model_output, str):
             model_output = str(model_output)
