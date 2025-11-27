@@ -14,6 +14,7 @@ RUN pip install --no-cache-dir -r backend/requirements.txt
 
 # App code
 COPY backend/app ./backend/app
+COPY backend/openai_runner.py ./backend/openai_runner.py
 COPY backend/Leonardo ./backend/Leonardo
 
 # Test runner script at repo root (used by tooling)
