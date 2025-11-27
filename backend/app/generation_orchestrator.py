@@ -17,6 +17,11 @@ from pydantic import BaseModel, Field
 from .graph_engine import validate_graph as engine_validate_graph
 from .rule_based_generator import apply_rule_based_generation
 
+try:  # Optional dependency during tests where NetBox is not configured
+    from . import netbox
+except Exception:  # pragma: no cover - defensive
+    netbox = None  # type: ignore
+
 logger = logging.getLogger("leonardo.generation_orchestrator")
 
 USE_OPENAI_RUNNER = os.getenv("LEONARDO_USE_OPENAI_RUNNER", "true").lower() in (
@@ -30,12 +35,27 @@ _OPENAI_RUNNER_PATH = ROOT_PATH / "openai_runner.py"
 _LEGACY_RUNNER_PATH = ROOT_PATH / "Test.py"
 
 
+class NetboxContext(BaseModel):
+    """Optional NetBox metadata forwarded to the model."""
+
+    useNetbox: bool = Field(default=False, alias="useNetbox")
+    role: Optional[str] = None
+    manufacturer: Optional[str] = None
+    deviceType: Optional[str] = Field(default=None, alias="deviceType")
+    deviceName: Optional[str] = Field(default=None, alias="deviceName")
+    deviceId: Optional[int] = Field(default=None, alias="deviceId")
+    ports: Optional[list[str]] = None
+
+    model_config = {"populate_by_name": True}
+
+
 class GenerationContext(BaseModel):
     """Optional context passed alongside a generation request."""
 
     projectId: Optional[str] = None
     currentGraph: Optional[dict] = None
     mode: Optional[str] = Field(default=None, description="initial | incremental")
+    netboxContext: Optional[NetboxContext] = Field(default=None, alias="netboxContext")
 
 
 class GenerationRequest(BaseModel):
@@ -150,6 +170,64 @@ def _summarize_current_graph(graph: dict[str, Any]) -> str:
     return "\n".join(lines)
 
 
+def _summarize_netbox_context(context: dict[str, Any] | None) -> str | None:
+    if not context:
+        return None
+    parts: list[str] = []
+    for key in ("role", "manufacturer", "deviceType", "device_type", "deviceName", "device_name"):
+        value = context.get(key)
+        if value:
+            parts.append(f"{key}={value}")
+    ports = context.get("ports") or context.get("portHints")
+    if ports:
+        parts.append(f"ports={', '.join([str(p) for p in ports[:8]])}")
+    return ", ".join(parts) if parts else None
+
+
+async def _build_netbox_context(raw: NetboxContext | None) -> dict[str, Any] | None:
+    if not raw or not raw.useNetbox:
+        return None
+
+    context: dict[str, Any] = {"useNetbox": True}
+    for attr in ("role", "manufacturer", "deviceType", "deviceName", "deviceId"):
+        value = getattr(raw, attr, None)
+        if value:
+            context[attr] = value
+
+    if netbox is None:
+        return context
+
+    # Try to enrich from NetBox when a device or device type is specified
+    try:
+        device_key = raw.deviceName or (raw.deviceId and str(raw.deviceId))
+        if device_key:
+            detail = await netbox.device_with_ports(str(device_key))
+            if isinstance(detail, dict):
+                device_summary = detail.get("device") or {}
+                context.setdefault("role", device_summary.get("role"))
+                context.setdefault("deviceType", device_summary.get("device_type"))
+                ports: list[str] = []
+                for collection_key in ("rear_ports", "front_ports", "interfaces"):
+                    for port in detail.get(collection_key) or []:
+                        name = port.get("name") or port.get("label")
+                        if name:
+                            ports.append(name)
+                if ports:
+                    context.setdefault("ports", ports)
+        elif raw.deviceType:
+            device_types = await netbox.fetch_device_types(limit=20, model_ic=raw.deviceType)
+            if device_types:
+                dt = device_types[0]
+                context.setdefault("deviceType", dt.get("model") or dt.get("slug"))
+                manufacturer = (dt.get("manufacturer") or {}).get("name") if isinstance(dt, dict) else None
+                if manufacturer:
+                    context.setdefault("manufacturer", manufacturer)
+    except Exception:  # pragma: no cover - defensive
+        logger.debug("Failed to enrich NetBox context", exc_info=True)
+
+    return context
+
+
 def _command_grammar_text() -> str:
     return (
         "Interpret free-form broadcast design requests into concrete graph changes.\n"
@@ -165,7 +243,9 @@ def _command_grammar_text() -> str:
     )
 
 
-def build_system_prompt(req: GenerationRequest, graph_summary: str | None = None) -> str:
+def build_system_prompt(
+    req: GenerationRequest, graph_summary: str | None = None, netbox_summary: str | None = None
+) -> str:
     """Construct the system prompt delivered to the model."""
 
     schema_description = (
@@ -182,11 +262,15 @@ def build_system_prompt(req: GenerationRequest, graph_summary: str | None = None
         "Preserve existing devices and connections unless the instruction explicitly calls for removal.\n"
         "Use device templates from the device catalog when adding new gear (cameras, routers, switchers, UDX, gateways, etc.).\n"
         "Respect port families and directions: connect Outputs to Inputs with matching families (SDI/IP/AUDIO/CONTROL).\n"
-        "Assign unique ids to newly created devices and leave existing ids/names unchanged."
+        "Assign unique ids to newly created devices and leave existing ids/names unchanged.\n"
+        "Broadcast defaults: routers are SDI (templates 8x8/16x16/32x32/64x64, default add router=16x16). Camera defaults: 6 SDI outputs (Out 1..6), 2 SDI inputs (In 1..2), ETH 1/ETH 2 IP ports.\n"
+        "Device ids and labels: cam-001, rtr-001, mv-001, mon-001, etc.; display names Camera 1, Router 1, Multiviewer 1, Monitor 1. Keep existing ids stable.\n"
+        "Routing grammar: map numeric ranges inclusively (1-4), handle 'all cameras' by iterating camera devices in order, skip out-of-range requests silently.\n"
+        "Router SDI ports use short labels 'SDI 1..N' for inputs and outputs; do not delete or move existing devices; place new devices to the right of the layout."
     )
 
     lines = [
-        "You are Leonardo's graph generation assistant.",
+        "You are Leonardo's graph generation assistant with a broadcast engineering focus.",
         "Follow the schema requirements below and respond with valid JSON only.",
         schema_description,
         rules,
@@ -208,6 +292,12 @@ def build_system_prompt(req: GenerationRequest, graph_summary: str | None = None
 
     if graph_summary and (not context or not context.currentGraph):
         lines.append(graph_summary)
+
+    if netbox_summary:
+        lines.append(
+            "NetBox context is available. Use provided role/manufacturer/model/device/ports when generating devices and port naming: "
+            + netbox_summary
+        )
 
     return "\n".join(lines)
 
@@ -356,7 +446,10 @@ def _write_runner_context(context_payload: dict[str, Any] | None) -> str | None:
 
 
 def _build_context_payload(
-    req: GenerationRequest, system_prompt: str, graph_summary: str | None
+    req: GenerationRequest,
+    system_prompt: str,
+    graph_summary: str | None,
+    netbox_context: dict[str, Any] | None,
 ) -> dict[str, Any] | None:
     context = req.context
     if not context:
@@ -381,8 +474,11 @@ def _build_context_payload(
         "graphSummary": graph_summary,
         "systemPrompt": system_prompt,
         "instruction": req.instruction,
+        "netboxContext": netbox_context,
     }
     payload["_meta"] = {k: v for k, v in meta.items() if v is not None}
+    if netbox_context:
+        payload["netboxContext"] = netbox_context
     return payload
 
 
@@ -422,11 +518,18 @@ async def orchestrate_generation(
     if context_graph:
         graph_summary = _summarize_current_graph(context_graph)
 
-    system_prompt = build_system_prompt(req, graph_summary)
+    netbox_context: dict[str, Any] | None = None
+    if req.context and req.context.netboxContext:
+        netbox_context = await _build_netbox_context(req.context.netboxContext)
+    netbox_summary = _summarize_netbox_context(netbox_context)
+
+    system_prompt = build_system_prompt(req, graph_summary, netbox_summary)
     user_instruction = req.instruction.strip()
     prompt = f"{system_prompt}\n\nUser instruction:\n{user_instruction}"
 
-    context_payload = _build_context_payload(req, system_prompt, graph_summary)
+    context_payload = _build_context_payload(
+        req, system_prompt, graph_summary, netbox_context
+    )
     context_path = _write_runner_context(context_payload)
 
     raw_output: str | None = None

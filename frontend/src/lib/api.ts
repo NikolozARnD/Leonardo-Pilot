@@ -4,10 +4,19 @@ import { API_ROOT, authHeaders } from "../components/lib/auth";
 type Json = Record<string, any>;
 
 export type GenerationError = { code: string; message: string; path?: string | null };
+export type NetboxContextInput = {
+  useNetbox?: boolean;
+  role?: string;
+  manufacturer?: string;
+  deviceType?: string;
+  deviceName?: string;
+  ports?: string[];
+};
 export type GenerationContext = {
   projectId?: string | null;
   currentGraph?: Json | null;
   mode?: string | null;
+  netboxContext?: NetboxContextInput | null;
 };
 
 export type GenerateResponse = {
@@ -69,6 +78,7 @@ export async function generate(
       projectId: context.projectId ?? undefined,
       currentGraph: context.currentGraph ?? undefined,
       mode: context.mode ?? undefined,
+      netboxContext: context.netboxContext ?? undefined,
     };
   }
   return http("/generate", {
