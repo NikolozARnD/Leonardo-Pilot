@@ -377,6 +377,87 @@ def extract_graph_json(raw: str) -> Dict[str, Any]:
     raise json.JSONDecodeError("No JSON object could be decoded", text, 0)
 
 
+def _infer_router_size_from_instruction(instruction: str) -> int | None:
+    """Extract a router size (NxN) hint from the instruction text."""
+
+    size_match = re.search(r"(\d+)\s*[x×]\s*(\d+)", instruction)
+    if size_match:
+        try:
+            return int(size_match.group(1))
+        except Exception:
+            return None
+
+    simple_match = re.search(r"router\s*(\d+)x", instruction)
+    if simple_match:
+        try:
+            return int(simple_match.group(1))
+        except Exception:
+            return None
+
+    return None
+
+
+def _router_ports(size: int) -> list[dict[str, Any]]:
+    ports: list[dict[str, Any]] = []
+    for idx in range(1, size + 1):
+        ports.append({"id": f"SDI {idx}", "family": "SDI", "direction": "Input", "index": idx})
+    for idx in range(1, size + 1):
+        ports.append({"id": f"SDI {idx}", "family": "SDI", "direction": "Output", "index": idx})
+    return ports
+
+
+def _camera_ports() -> list[dict[str, Any]]:
+    ports: list[dict[str, Any]] = []
+    for idx in range(1, 7):
+        ports.append({"id": f"Out {idx}", "family": "SDI", "direction": "Output", "index": idx})
+    for idx in range(1, 3):
+        ports.append({"id": f"In {idx}", "family": "SDI", "direction": "Input", "index": idx})
+    for idx in range(1, 3):
+        ports.append({"id": f"ETH {idx}", "family": "IP", "direction": "Input", "index": idx})
+    return ports
+
+
+def ensure_broadcast_ports(
+    graph: dict[str, Any] | None, instruction: str, netbox_context: dict[str, Any] | None
+) -> None:
+    """Guarantee baseline broadcast ports for routers/cameras when missing."""
+
+    if not graph or not isinstance(graph, dict):
+        return
+
+    devices = graph.get("devices")
+    if not isinstance(devices, list):
+        return
+
+    instruction_text = instruction.lower()
+    router_size_hint = _infer_router_size_from_instruction(instruction_text)
+
+    if router_size_hint is None and netbox_context:
+        nb_ports = netbox_context.get("ports") if isinstance(netbox_context, dict) else None
+        if isinstance(nb_ports, list) and nb_ports:
+            router_size_hint = len(nb_ports) or None
+
+    if router_size_hint is None:
+        router_size_hint = 16
+
+    for device in devices:
+        if not isinstance(device, dict):
+            continue
+
+        role = str(device.get("role") or "").lower()
+        ports = device.get("ports") or []
+
+        if "router" in role:
+            has_sdi = any(str(p.get("family", "")).upper() == "SDI" for p in ports)
+            if not ports or not has_sdi:
+                device.setdefault("ports", [])
+                device["ports"].extend(_router_ports(router_size_hint))
+
+        if "camera" in role:
+            if not ports:
+                device["ports"] = _camera_ports()
+
+
 def _schema_errors(graph_json: dict[str, Any], schema: dict[str, Any]) -> list[GenerationError]:
     validator = _get_schema_validator(schema)
     errors: list[GenerationError] = []
@@ -606,6 +687,8 @@ async def orchestrate_generation(
                 uiMessage=_summarize_ui_message(False, parse_errors),
                 raw_output=raw_output,
             )
+
+    ensure_broadcast_ports(graph_json, user_instruction, netbox_context)
 
     schema = graph_schema or _load_graph_schema()
     schema_errors = _schema_errors(graph_json, schema)
