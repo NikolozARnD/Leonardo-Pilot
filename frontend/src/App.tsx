@@ -5,7 +5,9 @@ import AddEquipmentModal from "./components/AddEquipmentModal";
 import LoginScreen from "./components/LoginScreen";
 import McpHealth from "./components/McpHealth";
 import Chat from "./components/Chat";
+import CollapsiblePanel from "./components/layout/CollapsiblePanel";
 import { LuMousePointer, LuBoxSelect, LuCable, LuGitBranch, LuPlug } from "react-icons/lu";
+import { useStore } from "./store/useStore";
 
 // 🔧 NEW: Project toolbar + tab-scoped session helpers
 import ProjectToolbar from "./components/ProjectToolbar";
@@ -181,6 +183,22 @@ export default function App() {
 
   // Route drawing style (applies to saved + draft for now)
   const [routeStyle, setRouteStyle] = useState<RouteStyle>(DEFAULT_ROUTE_STYLE);
+
+  const {
+    isLeftPanelCollapsed,
+    isRightPanelCollapsed,
+    isAIPanelCollapsed,
+    setLeftPanelCollapsed,
+    setRightPanelCollapsed,
+    setAIPanelCollapsed,
+  } = useStore((state) => ({
+    isLeftPanelCollapsed: state.isLeftPanelCollapsed,
+    isRightPanelCollapsed: state.isRightPanelCollapsed,
+    isAIPanelCollapsed: state.isAIPanelCollapsed,
+    setLeftPanelCollapsed: state.setLeftPanelCollapsed,
+    setRightPanelCollapsed: state.setRightPanelCollapsed,
+    setAIPanelCollapsed: state.setAIPanelCollapsed,
+  }));
 
   type CanvasState = GraphState & { routes: RouteShape[]; routeStyle: RouteStyle };
 
@@ -1595,9 +1613,17 @@ export default function App() {
       </div>
 
       {/* Body */}
-      <div className="flex-1 min-h-0 grid grid-cols-[18rem,1fr,22rem]">
-        {/* Left tools */}
-        <aside className="relative pl-12 border-r border-slate-700/60 p-4 overflow-y-auto">
+      <div className="flex-1 min-h-0 flex flex-col">
+        <div className="flex-1 min-h-0 flex">
+          {/* Left tools */}
+          <CollapsiblePanel
+            side="left"
+            title="Equipment / NetBox"
+            isCollapsed={isLeftPanelCollapsed}
+            onToggle={() => setLeftPanelCollapsed(!isLeftPanelCollapsed)}
+            width="18rem"
+          >
+            <aside className="relative pl-12 p-4 overflow-y-auto h-full">
           <h3 className="text-sm font-semibold text-slate-200 mb-3">Equipment</h3>
 
           {/* Thin vertical rail inside the left sidebar */}
@@ -1857,10 +1883,11 @@ export default function App() {
               </button>
             </div>
           </div>
-        </aside>
+            </aside>
+          </CollapsiblePanel>
 
-        {/* Canvas + device ID overlay */}
-        <main className="p-4 overflow-hidden flex flex-col">
+          {/* Canvas + device ID overlay */}
+          <main className="p-4 overflow-hidden flex flex-col flex-1 min-w-0">
           <div style={{ position: "relative", width: "100%", height: "100%", overflow: "hidden" }}>
             <Canvas
               graph={graph}
@@ -2007,8 +2034,15 @@ export default function App() {
           </div>
         </main>
 
-        {/* Properties */}
-        <aside className="border-l border-slate-700/60 p-4 overflow-y-auto">
+          {/* Properties */}
+          <CollapsiblePanel
+            side="right"
+            title="Properties / NetBox"
+            isCollapsed={isRightPanelCollapsed}
+            onToggle={() => setRightPanelCollapsed(!isRightPanelCollapsed)}
+            width="22rem"
+          >
+            <aside className="p-4 overflow-y-auto h-full">
           <div className="flex items-center justify-between mb-2">
             <div className="flex items-center gap-2">
               <button
@@ -3040,7 +3074,24 @@ export default function App() {
               </div>
             </>
           )}
-        </aside>
+            </aside>
+          </CollapsiblePanel>
+        </div>
+
+        <CollapsiblePanel
+          side="bottom"
+          title="AI Assistant"
+          isCollapsed={isAIPanelCollapsed}
+          onToggle={() => setAIPanelCollapsed(!isAIPanelCollapsed)}
+          height="22rem"
+        >
+          <Chat
+            currentUser={user}
+            currentProjectId={currentProjectId}
+            graph={graph}
+            setGraph={setGraph}
+          />
+        </CollapsiblePanel>
       </div>
 
       {/* Modals */}
@@ -3171,13 +3222,6 @@ export default function App() {
             positions: r.positions || 1,
           }));
         })()}
-      />
-
-      <Chat
-        currentUser={user}
-        currentProjectId={currentProjectId}
-        graph={graph}
-        setGraph={setGraph}
       />
     </div>
   );
