@@ -109,11 +109,16 @@ def _catalog_summary() -> str:
     return "Known device templates you can clone:\n" + "\n".join(snippets)
 
 
-def _build_system_message(graph_summary: str | None) -> str:
+def _build_system_message(
+    graph_summary: str | None, netbox_context: dict[str, Any] | None
+) -> str:
     schema_description = (
         "You must output a Leonardo graph JSON object with the keys 'devices', 'connections', and 'policy'.\n"
         "- devices: array of device objects. Each device has id (string, unique), role (string), and ports (array).\n"
         "  - ports: each port has id (string), family ('SDI' | 'IP' | 'AUDIO' | 'CONTROL'), direction ('Input' | 'Output'), and optional index (integer).\n"
+        "  - Routers: default to SDI routers (16x16 if size not specified). If the instruction requests 32x32/64x64/etc., create that many SDI inputs and outputs with ids 'SDI 1..N', direction Input for inputs and Output for outputs, and index starting at 1.\n"
+        "    Each router SDI port should map to a NetBox rear port of type BNC named the same as the port id.\n"
+        "  - Cameras: default ports are SDI outputs Out 1..6 (family SDI, Output, index 1..6), SDI inputs In 1..2 (family SDI, Input, index 1..2), and ETH 1/ETH 2 ports (family IP, direction based on catalog/control).\n"
         "- connections: array. Each connection has fromDevice, fromPort, toDevice, toPort, and optional family (match the port family).\n"
         "- policy: one of 'mixed-allowed', 'video-only', or 'audio-only'.\n"
         "Return strictly valid JSON with double quotes, no trailing commas, and no explanatory text."
@@ -134,10 +139,15 @@ def _build_system_message(graph_summary: str | None) -> str:
     catalog_hint = _catalog_summary()
 
     rules = (
+        "Persona: You are a broadcast video engineer generating Leonardo graphs.\n"
         "Always return a COMPLETE graph (not a diff). Preserve existing devices and connections unless the instruction clearly requests removals.\n"
         "Use correct port directions (Output to Input) and matching families.\n"
         "Prefer cloning known device templates from the catalog for requested equipment.\n"
-        "Assign stable, unique ids to new devices without renaming existing ones."
+        "Assign stable, unique ids to new devices without renaming existing ones.\n"
+        "Device ids: rtr-001/002..., cam-001/002..., mon-001..., etc. Display/custom names should use provided device names (e.g., RTR.01, CAM 01) or default to 'Router 1', 'Camera 1', etc.\n"
+        "When you create a router device, you MUST create SDI input and output ports according to the requested size (default 16x16 when unspecified). Port ids are 'SDI 1', 'SDI 2', ... with matching NetBox rear ports named identically.\n"
+        "When you create a camera, you MUST create SDI outputs 'Out 1..N' and SDI inputs 'In 1..M' plus ETH ports following the rules above (default 6 outs, 2 ins, ETH 1/2).\n"
+        "If NetBox context provides manufacturer, deviceType, or deviceName, you MUST copy those into the device metadata and set the display/custom name to the deviceName.\n"
     )
 
     sections = [
@@ -146,6 +156,23 @@ def _build_system_message(graph_summary: str | None) -> str:
         rules,
         grammar,
     ]
+
+    if netbox_context:
+        nb_lines = ["NetBox context (if provided):"]
+        for key, label in (
+            ("role", "role"),
+            ("manufacturer", "manufacturer"),
+            ("deviceType", "device_type"),
+            ("deviceName", "device_name"),
+        ):
+            value = netbox_context.get(key)
+            if value:
+                nb_lines.append(f"- {label}: {value}")
+        nb_lines.append(
+            "When NetBox context is present, set device manufacturer/model from these values and set the display/custom name to device_name."
+        )
+        sections.append("\n".join(nb_lines))
+
     if catalog_hint:
         sections.append(catalog_hint)
     if graph_summary:
@@ -154,12 +181,24 @@ def _build_system_message(graph_summary: str | None) -> str:
     return "\n\n".join(sections)
 
 
-def _build_user_message(instruction: str, context_summary: str | None, project_id: str | None) -> str:
+def _build_user_message(
+    instruction: str,
+    context_summary: str | None,
+    project_id: str | None,
+    netbox_context: dict[str, Any] | None,
+) -> str:
     lines = [instruction.strip()]
     if project_id:
         lines.append(f"Project ID: {project_id}")
     if context_summary:
         lines.append("Context:\n" + context_summary)
+    if netbox_context:
+        netbox_lines = ["NetBox context:"]
+        for key in ("role", "manufacturer", "deviceType", "deviceName"):
+            value = netbox_context.get(key)
+            if value:
+                netbox_lines.append(f"- {key}: {value}")
+        lines.append("\n".join(netbox_lines))
     return "\n\n".join(lines)
 
 
@@ -190,6 +229,9 @@ def main() -> None:
     project_id = None
 
     meta = context_data.get("_meta") if isinstance(context_data, dict) else None
+    netbox_context = (
+        context_data.get("netboxContext") if isinstance(context_data, dict) else None
+    )
     if meta:
         graph_summary = meta.get("graphSummary") or meta.get("summary")
         project_id = meta.get("projectId")
@@ -197,8 +239,10 @@ def main() -> None:
     if not graph_summary and isinstance(context_data, dict):
         graph_summary = _summarize_graph(context_data)
 
-    system_message = _build_system_message(graph_summary)
-    user_message = _build_user_message(args.instruction or "", graph_summary, project_id)
+    system_message = _build_system_message(graph_summary, netbox_context)
+    user_message = _build_user_message(
+        args.instruction or "", graph_summary, project_id, netbox_context
+    )
 
     try:
         response = client.chat.completions.create(
@@ -215,7 +259,7 @@ def main() -> None:
         sys.exit(1)
 
     choice = response.choices[0] if response.choices else None
-    if not choice or not choice.message or choice.finish_reason == "length":
+    if not choice or not getattr(choice, "message", None) or not choice.message.content:
         sys.stderr.write("OpenAI returned no usable completion.\n")
         sys.exit(1)
 
