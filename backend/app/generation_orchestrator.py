@@ -377,6 +377,43 @@ def extract_graph_json(raw: str) -> Dict[str, Any]:
     raise json.JSONDecodeError("No JSON object could be decoded", text, 0)
 
 
+def _normalize_model_graph(raw: Any) -> Dict[str, Any]:
+    """
+    Take the raw JSON object returned by the model and coerce it into
+    a Leonardo graph-like dict, filling in missing top-level keys
+    when possible.
+
+    This is deliberately conservative: it never deletes or mutates
+    nested structures, only fills defaults for missing keys.
+    """
+
+    # If the model wrapped the graph in a top-level "graph" key, unwrap it.
+    if isinstance(raw, dict) and "graph" in raw and not any(
+        k in raw for k in ("devices", "connections", "policy")
+    ):
+        raw = raw["graph"]
+
+    # If it's not a dict at this point, give up and let the caller handle the error.
+    if not isinstance(raw, dict):
+        return raw  # type: ignore[return-value]
+
+    graph = dict(raw)  # shallow copy
+
+    # Ensure required keys exist with safe defaults.
+    graph.setdefault("devices", [])
+    graph.setdefault("connections", [])
+    graph.setdefault("policy", "mixed-allowed")
+
+    # If the model accidentally used other names, try to map them.
+    # For example, "nodes" -> "devices", "edges" -> "connections".
+    if not graph.get("devices") and isinstance(raw.get("nodes"), list):
+        graph["devices"] = raw["nodes"]
+    if not graph.get("connections") and isinstance(raw.get("edges"), list):
+        graph["connections"] = raw["edges"]
+
+    return graph
+
+
 def _infer_router_size_from_instruction(instruction: str) -> int | None:
     """Extract a router size (NxN) hint from the instruction text."""
 
@@ -662,7 +699,7 @@ async def orchestrate_generation(
         raw_output = model_output
 
         try:
-            graph_json = extract_graph_json(model_output)
+            model_json = extract_graph_json(model_output)
         except json.JSONDecodeError:
             snippet = model_output[:512]
             logger.warning(
@@ -688,11 +725,40 @@ async def orchestrate_generation(
                 raw_output=raw_output,
             )
 
+        graph_json = _normalize_model_graph(model_json)
+        if not isinstance(graph_json, dict):
+            logger.error(
+                "Model output JSON is not a graph object",
+                extra={
+                    "model_output": model_output[:2048],
+                    "model_json": graph_json,
+                },
+            )
+            parse_errors = [
+                GenerationError(
+                    code="PARSING_ERROR",
+                    message="Model output could not be parsed as valid JSON graph.",
+                    path=None,
+                )
+            ]
+            return GenerationResult(
+                ok=False,
+                graph=None,
+                partialGraph=None,
+                errors=parse_errors,
+                uiMessage=_summarize_ui_message(False, parse_errors),
+                raw_output=raw_output,
+            )
+
     ensure_broadcast_ports(graph_json, user_instruction, netbox_context)
 
     schema = graph_schema or _load_graph_schema()
     schema_errors = _schema_errors(graph_json, schema)
     if schema_errors:
+        logger.error(
+            "Model output failed schema validation",
+            extra={"model_json": graph_json},
+        )
         return GenerationResult(
             ok=False,
             graph=None,
@@ -704,6 +770,10 @@ async def orchestrate_generation(
 
     graph_errors = _graph_errors(graph_json)
     if graph_errors:
+        logger.error(
+            "Model output failed graph validation",
+            extra={"model_json": graph_json},
+        )
         return GenerationResult(
             ok=False,
             graph=None,
