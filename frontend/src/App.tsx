@@ -184,21 +184,12 @@ export default function App() {
   // Route drawing style (applies to saved + draft for now)
   const [routeStyle, setRouteStyle] = useState<RouteStyle>(DEFAULT_ROUTE_STYLE);
 
-  const {
-    isLeftPanelCollapsed,
-    isRightPanelCollapsed,
-    isAIPanelCollapsed,
-    setLeftPanelCollapsed,
-    setRightPanelCollapsed,
-    setAIPanelCollapsed,
-  } = useStore((state) => ({
-    isLeftPanelCollapsed: state.isLeftPanelCollapsed,
-    isRightPanelCollapsed: state.isRightPanelCollapsed,
-    isAIPanelCollapsed: state.isAIPanelCollapsed,
-    setLeftPanelCollapsed: state.setLeftPanelCollapsed,
-    setRightPanelCollapsed: state.setRightPanelCollapsed,
-    setAIPanelCollapsed: state.setAIPanelCollapsed,
-  }));
+  const isLeftPanelCollapsed = useStore((state) => state.isLeftPanelCollapsed);
+  const isRightPanelCollapsed = useStore((state) => state.isRightPanelCollapsed);
+  const isAIPanelCollapsed = useStore((state) => state.isAIPanelCollapsed);
+  const setLeftPanelCollapsed = useStore((state) => state.setLeftPanelCollapsed);
+  const setRightPanelCollapsed = useStore((state) => state.setRightPanelCollapsed);
+  const setAIPanelCollapsed = useStore((state) => state.setAIPanelCollapsed);
 
   type CanvasState = GraphState & { routes: RouteShape[]; routeStyle: RouteStyle };
 
