@@ -29,7 +29,7 @@ export function CollapsiblePanel({
   const collapsedThickness = 24;
 
   if (side === "bottom") {
-    const expandedHeight = toSize(height) || "22rem";
+    const expandedHeight = toSize(height) || "32rem";
     if (isCollapsed) {
       return (
         <div

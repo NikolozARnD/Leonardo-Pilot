@@ -434,12 +434,31 @@ def _infer_router_size_from_instruction(instruction: str) -> int | None:
     return None
 
 
-def _router_ports(size: int) -> list[dict[str, Any]]:
+def _router_ports(size: int = 16) -> list[dict[str, Any]]:
+    """Generate a symmetric SDI router with unique input/output port IDs.
+
+    We must not reuse the same id for an input and an output, otherwise
+    the graph validator will fail on the "no duplicated port IDs per device" rule.
+    """
     ports: list[dict[str, Any]] = []
     for idx in range(1, size + 1):
-        ports.append({"id": f"SDI {idx}", "family": "SDI", "direction": "Input", "index": idx})
+        ports.append(
+            {
+                "id": f"SDI In {idx}",
+                "family": "SDI",
+                "direction": "Input",
+                "index": idx,
+            }
+        )
     for idx in range(1, size + 1):
-        ports.append({"id": f"SDI {idx}", "family": "SDI", "direction": "Output", "index": idx})
+        ports.append(
+            {
+                "id": f"SDI Out {idx}",
+                "family": "SDI",
+                "direction": "Output",
+                "index": size + idx,
+            }
+        )
     return ports
 
 
@@ -485,10 +504,20 @@ def ensure_broadcast_ports(
         ports = device.get("ports") or []
 
         if "router" in role:
-            has_sdi = any(str(p.get("family", "")).upper() == "SDI" for p in ports)
-            if not ports or not has_sdi:
-                device.setdefault("ports", [])
-                device["ports"].extend(_router_ports(router_size_hint))
+            # Always normalize router ports to a valid symmetric SDI matrix for now.
+            # This guarantees unique port IDs and passes graph validation.
+            size = 16
+            if isinstance(device.get("ports"), list) and device["ports"]:
+                # Try to infer size from existing ports if model already gave us something.
+                sdi_inputs = [
+                    p for p in device["ports"] if p.get("family") == "SDI" and p.get("direction") == "Input"
+                ]
+                sdi_outputs = [
+                    p for p in device["ports"] if p.get("family") == "SDI" and p.get("direction") == "Output"
+                ]
+                size = max(len(sdi_inputs), len(sdi_outputs), size)
+            device["ports"] = _router_ports(size)
+            continue
 
         if "camera" in role:
             if not ports:
