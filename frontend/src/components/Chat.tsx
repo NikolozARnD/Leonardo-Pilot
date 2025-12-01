@@ -119,7 +119,7 @@ export default function Chat({ currentUser, currentProjectId, graph, setGraph }:
   const [error, setError] = useState<string | null>(null);
   const [isWorking, setIsWorking] = useState(false);
   const [rawOutput, setRawOutput] = useState<string | null>(null);
-  const [showRawOutput, setShowRawOutput] = useState(false);
+  const [showModelOutput, setShowModelOutput] = useState(false);
   const [isExpanded, setIsExpanded] = useState(false);
   const [useNetbox, setUseNetbox] = useState(false);
   const [netboxRoles, setNetboxRoles] = useState<NetboxRole[]>([]);
@@ -137,11 +137,6 @@ export default function Chat({ currentUser, currentProjectId, graph, setGraph }:
   const messages = useStore((s) => s.messages);
   const addMessage = useStore((s) => s.addMessage);
   const clearMessages = useStore((s) => s.clearMessages);
-
-  const isAdmin = useMemo(
-    () => Boolean(currentUser?.is_admin || currentUser?.role === "admin"),
-    [currentUser]
-  );
 
   function pushMessage(role: ChatMessage["role"], text: string) {
     const hasCrypto = typeof crypto !== "undefined";
@@ -233,7 +228,7 @@ export default function Chat({ currentUser, currentProjectId, graph, setGraph }:
     setLastPrompt(trimmed);
     setStatus("Working…");
     setIsWorking(true);
-    setShowRawOutput(false);
+    setShowModelOutput(false);
     pushMessage("user", trimmed);
 
     try {
@@ -293,6 +288,7 @@ export default function Chat({ currentUser, currentProjectId, graph, setGraph }:
       setError(friendlyErrorMessage(msg));
       setStatus("Error");
       setRawOutput(null);
+      setShowModelOutput(false);
       pushMessage("assistant", friendlyErrorMessage(msg));
     } finally {
       setIsWorking(false);
@@ -301,10 +297,10 @@ export default function Chat({ currentUser, currentProjectId, graph, setGraph }:
   }
 
   const buttonDisabled = isWorking || !input.trim();
-  const canToggleRawOutput = Boolean(rawOutput && (!currentUser || isAdmin));
+  const canToggleRawOutput = Boolean(rawOutput);
 
   return (
-    <div className="border-t border-slate-800 bg-slate-950 px-4 py-3 text-slate-100">
+    <div className="flex h-full flex-col overflow-y-auto bg-slate-950 px-4 py-3 text-slate-100">
       <div className="mb-2 flex items-center justify-between gap-2">
         <div className="text-sm font-semibold text-slate-100">AI Assistant</div>
         <div className="flex items-center gap-2">
@@ -315,15 +311,14 @@ export default function Chat({ currentUser, currentProjectId, graph, setGraph }:
           >
             {isExpanded ? "Collapse" : "Expand"}
           </button>
-          {canToggleRawOutput && (
-            <button
-              type="button"
-              onClick={() => setShowRawOutput((prev) => !prev)}
-              className="rounded-md border border-slate-700 px-3 py-1 text-xs font-semibold text-slate-100 transition hover:border-slate-500 hover:text-white"
-            >
-              {showRawOutput ? "Hide model output" : "Show model output"}
-            </button>
-          )}
+          <button
+            type="button"
+            onClick={() => setShowModelOutput((prev) => !prev)}
+            disabled={!canToggleRawOutput}
+            className="rounded-md border border-slate-700 px-3 py-1 text-xs font-semibold text-slate-100 transition hover:border-slate-500 hover:text-white disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            {showModelOutput ? "Hide model output" : "Show model output"}
+          </button>
           {messages.length > 0 && (
             <button
               type="button"
@@ -365,6 +360,12 @@ export default function Chat({ currentUser, currentProjectId, graph, setGraph }:
         ))}
         <div ref={messageEndRef} />
       </div>
+
+      {showModelOutput && rawOutput && (
+        <div className="mt-2 max-h-64 overflow-auto rounded border border-slate-700 bg-slate-950 p-2 text-xs font-mono whitespace-pre">
+          {rawOutput}
+        </div>
+      )}
 
       <div className="mt-3 rounded-md border border-slate-800 bg-slate-900/80 p-3 text-xs text-slate-200">
         <label className="flex items-center gap-2 text-[11px] font-semibold uppercase tracking-wide text-slate-400">
@@ -494,11 +495,6 @@ export default function Chat({ currentUser, currentProjectId, graph, setGraph }:
         </div>
       )}
 
-      {showRawOutput && rawOutput && (
-        <pre className="mt-3 max-h-64 overflow-auto whitespace-pre-wrap rounded-md border border-slate-800 bg-slate-950 p-3 font-mono text-xs text-slate-100">
-          {rawOutput}
-        </pre>
-      )}
     </div>
   );
 }

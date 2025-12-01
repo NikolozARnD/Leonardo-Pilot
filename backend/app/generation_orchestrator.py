@@ -757,7 +757,7 @@ async def orchestrate_generation(
     if schema_errors:
         logger.error(
             "Model output failed schema validation",
-            extra={"model_json": graph_json},
+            extra={"model_json": graph_json, "raw_output": (raw_output or "")[:1024]},
         )
         return GenerationResult(
             ok=False,
@@ -772,7 +772,7 @@ async def orchestrate_generation(
     if graph_errors:
         logger.error(
             "Model output failed graph validation",
-            extra={"model_json": graph_json},
+            extra={"model_json": graph_json, "raw_output": (raw_output or "")[:1024]},
         )
         return GenerationResult(
             ok=False,
@@ -789,6 +789,6 @@ async def orchestrate_generation(
         partialGraph=None,
         errors=[],
         uiMessage=_summarize_ui_message(True, []),
-        raw_output=None,
+        raw_output=raw_output,
     )
     return result
