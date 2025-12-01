@@ -237,42 +237,44 @@ export default function Chat({ currentUser, currentProjectId, graph, setGraph }:
       setRawOutput(data.rawModelOutput ?? null);
       let finalStatus = "Done";
 
-      if (data.ok) {
-        const newGraph = (data.graph ?? data.partialGraph) as GraphState | null;
-        if (!newGraph) {
-          finalStatus = "Done (no graph returned)";
-        } else {
-          const merged = mergeGraphs(graph, newGraph);
-          const currentIds = new Set((graph.devices || []).map((d) => d.id));
-          const newDeviceIds = new Set(
-            (newGraph.devices || [])
-              .map((d) => d.id)
-              .filter((id) => id && !currentIds.has(id))
-          );
+      const newGraph = (data.graph ?? data.partialGraph) as GraphState | null;
 
-          let nextGraph = merged;
-          if (newDeviceIds.size > 0) {
-            try {
-              const layoutResult = await layoutGraph(merged as any);
-              const nodes = layoutResult?.layout?.nodes || [];
-              if (layoutResult?.ok && nodes.length > 0) {
-                const coords = new Map(nodes.map((n) => [n.id, n]));
-                nextGraph = {
-                  ...merged,
-                  devices: merged.devices.map((d) =>
-                    newDeviceIds.has(d.id) && coords.has(d.id)
-                      ? { ...d, x: coords.get(d.id)?.x ?? d.x, y: coords.get(d.id)?.y ?? d.y }
-                      : d
-                  ),
-                };
-              }
-            } catch (layoutErr) {
-              console.warn("Layout service failed", layoutErr);
+      if (newGraph) {
+        const merged = mergeGraphs(graph, newGraph);
+        const currentIds = new Set((graph.devices || []).map((d) => d.id));
+        const newDeviceIds = new Set(
+          (newGraph.devices || [])
+            .map((d) => d.id)
+            .filter((id) => id && !currentIds.has(id))
+        );
+
+        let nextGraph = merged;
+        if (newDeviceIds.size > 0) {
+          try {
+            const layoutResult = await layoutGraph(merged as any);
+            const nodes = layoutResult?.layout?.nodes || [];
+            if (layoutResult?.ok && nodes.length > 0) {
+              const coords = new Map(nodes.map((n) => [n.id, n]));
+              nextGraph = {
+                ...merged,
+                devices: merged.devices.map((d) =>
+                  newDeviceIds.has(d.id) && coords.has(d.id)
+                    ? { ...d, x: coords.get(d.id)?.x ?? d.x, y: coords.get(d.id)?.y ?? d.y }
+                    : d
+                ),
+              };
             }
+          } catch (layoutErr) {
+            console.warn("Layout service failed", layoutErr);
           }
-
-          setGraph(nextGraph);
         }
+
+        setGraph(nextGraph);
+        if (!data.ok) {
+          finalStatus = "Done (with validation warnings)";
+        }
+      } else {
+        finalStatus = data.ok ? "Done (no graph returned)" : "Failed (no usable graph)";
       }
 
       setStatus(finalStatus);
@@ -363,8 +365,8 @@ export default function Chat({ currentUser, currentProjectId, graph, setGraph }:
 
       {showModelOutput && rawOutput && (
         <div
-          className="fixed bottom-0 left-0 right-0 z-50 overflow-auto bg-neutral-900 p-4 text-xs font-mono text-slate-100 shadow-lg ring-1 ring-slate-700/70 backdrop-blur-md resize-y"
-          style={{ minHeight: "30vh", maxHeight: "90vh" }}
+          className="fixed bottom-0 left-0 right-0 z-50 max-h-[60vh] overflow-auto bg-neutral-900 p-3 text-xs font-mono text-slate-100 shadow-lg ring-1 ring-slate-700/70 backdrop-blur-md resize-y"
+          style={{ minHeight: "30vh" }}
         >
           <div className="mb-3 flex items-center justify-between gap-3">
             <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-300">
