@@ -74,6 +74,57 @@ function toModelGraph(graph?: GraphState | null) {
   };
 }
 
+function fromModelGraph(model: any): GraphState {
+  const devices = (model?.devices || []).map((d: any) => {
+    const ports = (d.ports || []).map((p: any, idx: number) => {
+      const dir = (p.direction || "").toLowerCase();
+      const direction = dir === "output" ? "OUT" : "IN";
+
+      return {
+        id: p.id || `port-${idx + 1}`,
+        name: p.id || `Port ${idx + 1}`,
+        type: (p.family || "SDI") as any,
+        direction,
+        index: p.index ?? idx + 1,
+      };
+    });
+
+    return {
+      id: d.id,
+      type: d.role || "device",
+      x: d.x ?? 0,
+      y: d.y ?? 0,
+      w: d.w ?? 220,
+      h: d.h ?? 120,
+      color: (d as any).color,
+      customName: (d as any).display_name || (d as any).name || undefined,
+      manufacturer: (d as any).manufacturer,
+      model: (d as any).device_type || (d as any).model,
+      ports,
+    } as any;
+  });
+
+  const connections = (model?.connections || []).map((c: any, idx: number) => {
+    const fromDevice = c.fromDevice || c.from?.deviceId || c.from?.device;
+    const toDevice = c.toDevice || c.to?.deviceId || c.to?.device;
+    const fromPort = c.fromPort || c.from?.portName || c.from?.port;
+    const toPort = c.toPort || c.to?.portName || c.to?.port;
+
+    return {
+      id: (c as any).id || `${fromDevice}:${fromPort}->${toDevice}:${toPort}:${idx}`,
+      from: { deviceId: fromDevice, portName: fromPort },
+      to: { deviceId: toDevice, portName: toPort },
+      family: c.family || "SDI",
+    } as any;
+  });
+
+  return {
+    devices,
+    connections,
+    policy: model?.policy || "mixed-allowed",
+  };
+}
+
 function mergeGraphs(oldGraph: GraphState, generated: GraphState): GraphState {
   const baseDevices = oldGraph.devices || [];
   const baseConnections = oldGraph.connections || [];
@@ -237,15 +288,54 @@ export default function Chat({ currentUser, currentProjectId, graph, setGraph }:
       setRawOutput(data.rawModelOutput ?? null);
       let finalStatus = "Done";
 
-      const newGraph = (data.graph ?? data.partialGraph) as GraphState | null;
+      const rawGraph = (data.graph ?? data.partialGraph) as any;
+      let newGraph: GraphState | null = null;
 
-      if (newGraph) {
-        const merged = mergeGraphs(graph, newGraph);
+      if (!rawGraph) {
+        finalStatus = "Done (no graph returned)";
+      } else {
+        // Heuristic: if devices have `role` + ports with `family`, it is a model graph,
+        // otherwise we assume it is already a GraphState.
+        const firstDev = rawGraph.devices?.[0];
+        const looksLikeModelGraph =
+          firstDev && "role" in firstDev && firstDev.ports && firstDev.ports[0] && "family" in firstDev.ports[0];
+
+        newGraph = looksLikeModelGraph ? fromModelGraph(rawGraph) : (rawGraph as GraphState);
+
+        // Apply NetBox context to newly created devices (only those that
+        // weren't present in the current graph).
         const currentIds = new Set((graph.devices || []).map((d) => d.id));
+        const nbRole = nbRoleCustom || nbRoleChoice || "";
+        const nbMfg = nbMfgCustom || nbMfgChoice || "";
+        const nbType = nbDeviceTypeCustom || nbDeviceTypeChoice || "";
+        const nbName = nbDeviceName.trim();
+
+        if (useNetbox && nbName && newGraph.devices?.length) {
+          newGraph = {
+            ...newGraph,
+            devices: newGraph.devices.map((d) => {
+              if (currentIds.has(d.id)) return d;
+
+              // Treat this as the NetBox-backed device.
+              const patchedId = nbName;
+              return {
+                ...d,
+                id: patchedId,
+                customName: patchedId,
+                manufacturer: nbMfg || d.manufacturer,
+                model: nbType || d.model,
+                type: nbRole || d.type,
+              };
+            }),
+          };
+        }
+
+        const merged = mergeGraphs(graph, newGraph);
+        const currentIdsAfterMerge = new Set((graph.devices || []).map((d) => d.id));
         const newDeviceIds = new Set(
           (newGraph.devices || [])
             .map((d) => d.id)
-            .filter((id) => id && !currentIds.has(id))
+            .filter((id) => id && !currentIdsAfterMerge.has(id))
         );
 
         let nextGraph = merged;
@@ -273,8 +363,6 @@ export default function Chat({ currentUser, currentProjectId, graph, setGraph }:
         if (!data.ok) {
           finalStatus = "Done (with validation warnings)";
         }
-      } else {
-        finalStatus = data.ok ? "Done (no graph returned)" : "Failed (no usable graph)";
       }
 
       setStatus(finalStatus);
@@ -335,7 +423,7 @@ export default function Chat({ currentUser, currentProjectId, graph, setGraph }:
 
       <div
         className={`flex flex-col gap-2 rounded-md border border-slate-800 bg-slate-900/70 p-3 text-sm ${
-          isExpanded ? "max-h-80" : "max-h-40"
+          isExpanded ? "max-h-[60vh]" : "max-h-60"
         } overflow-y-auto`}
       >
         {messages.length === 0 && (
@@ -364,25 +452,8 @@ export default function Chat({ currentUser, currentProjectId, graph, setGraph }:
       </div>
 
       {showModelOutput && rawOutput && (
-        <div
-          className="fixed bottom-0 left-0 right-0 z-50 max-h-[60vh] overflow-auto bg-neutral-900 p-3 text-xs font-mono text-slate-100 shadow-lg ring-1 ring-slate-700/70 backdrop-blur-md resize-y"
-          style={{ minHeight: "30vh" }}
-        >
-          <div className="mb-3 flex items-center justify-between gap-3">
-            <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-300">
-              Model Output
-            </div>
-            <button
-              type="button"
-              onClick={() => setShowModelOutput(false)}
-              className="rounded border border-slate-700 px-2 py-1 text-[11px] font-semibold uppercase tracking-wide text-slate-200 transition hover:border-slate-500 hover:text-white"
-            >
-              Close
-            </button>
-          </div>
-          <div className="whitespace-pre-wrap">
-            {rawOutput}
-          </div>
+        <div className="mt-2 max-h-[60vh] overflow-auto rounded border border-slate-700 bg-slate-950 p-3 text-xs font-mono whitespace-pre-wrap">
+          {rawOutput}
         </div>
       )}
 

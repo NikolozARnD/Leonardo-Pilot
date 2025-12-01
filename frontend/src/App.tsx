@@ -1504,7 +1504,7 @@ export default function App() {
 
   return (
     <div
-      className="min-h-screen flex flex-col text-white zoom-scope"
+      className="flex h-screen flex-col overflow-hidden bg-slate-950 text-slate-100 zoom-scope"
       style={
         {
           "--z": Number.isFinite(zoom) ? zoom : 1,
@@ -1604,8 +1604,8 @@ export default function App() {
       </div>
 
       {/* Body */}
-      <div className="flex-1 min-h-0 flex flex-col">
-        <div className="flex-1 min-h-0 flex">
+      <div className="flex flex-1 min-h-0 flex-col overflow-hidden">
+        <div className="flex flex-1 min-h-0 overflow-hidden">
           {/* Left tools */}
           <CollapsiblePanel
             side="left"
@@ -1878,7 +1878,7 @@ export default function App() {
           </CollapsiblePanel>
 
           {/* Canvas + device ID overlay */}
-          <main className="p-4 overflow-hidden flex flex-col flex-1 min-w-0">
+          <main className="p-4 flex flex-col flex-1 min-w-0 overflow-hidden bg-slate-900">
           <div style={{ position: "relative", width: "100%", height: "100%", overflow: "hidden" }}>
             <Canvas
               graph={graph}
@@ -2033,7 +2033,8 @@ export default function App() {
             onToggle={() => setRightPanelCollapsed(!isRightPanelCollapsed)}
             width="22rem"
           >
-            <aside className="p-4 overflow-y-auto h-full">
+            <div className="h-full overflow-y-auto">
+            <aside className="p-4 h-full">
           <div className="flex items-center justify-between mb-2">
             <div className="flex items-center gap-2">
               <button
@@ -3066,6 +3067,7 @@ export default function App() {
             </>
           )}
             </aside>
+            </div>
           </CollapsiblePanel>
         </div>
 
@@ -3074,7 +3076,7 @@ export default function App() {
           title="AI Assistant"
           isCollapsed={isAIPanelCollapsed}
           onToggle={() => setAIPanelCollapsed(!isAIPanelCollapsed)}
-          height="22rem"
+          height="32rem"
         >
           <Chat
             currentUser={user}
