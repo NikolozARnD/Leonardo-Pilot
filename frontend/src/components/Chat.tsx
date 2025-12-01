@@ -362,8 +362,25 @@ export default function Chat({ currentUser, currentProjectId, graph, setGraph }:
       </div>
 
       {showModelOutput && rawOutput && (
-        <div className="mt-2 max-h-64 overflow-auto rounded border border-slate-700 bg-slate-950 p-2 text-xs font-mono whitespace-pre">
-          {rawOutput}
+        <div
+          className="fixed bottom-0 left-0 right-0 z-50 overflow-auto bg-neutral-900 p-4 text-xs font-mono text-slate-100 shadow-lg ring-1 ring-slate-700/70 backdrop-blur-md resize-y"
+          style={{ minHeight: "30vh", maxHeight: "90vh" }}
+        >
+          <div className="mb-3 flex items-center justify-between gap-3">
+            <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-300">
+              Model Output
+            </div>
+            <button
+              type="button"
+              onClick={() => setShowModelOutput(false)}
+              className="rounded border border-slate-700 px-2 py-1 text-[11px] font-semibold uppercase tracking-wide text-slate-200 transition hover:border-slate-500 hover:text-white"
+            >
+              Close
+            </button>
+          </div>
+          <div className="whitespace-pre-wrap">
+            {rawOutput}
+          </div>
         </div>
       )}
 
