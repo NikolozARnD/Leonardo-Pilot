@@ -171,7 +171,6 @@ export default function Chat({ currentUser, currentProjectId, graph, setGraph }:
   const [error, setError] = useState<string | null>(null);
   const [isWorking, setIsWorking] = useState(false);
   const [rawOutput, setRawOutput] = useState<string | null>(null);
-  const [showModelOutput, setShowModelOutput] = useState(false);
   const [isExpanded, setIsExpanded] = useState(false);
   const [useNetbox, setUseNetbox] = useState(false);
   const [netboxRoles, setNetboxRoles] = useState<NetboxRole[]>([]);
@@ -189,6 +188,8 @@ export default function Chat({ currentUser, currentProjectId, graph, setGraph }:
   const messages = useStore((s) => s.messages);
   const addMessage = useStore((s) => s.addMessage);
   const clearMessages = useStore((s) => s.clearMessages);
+  const showModelOutput = useStore((s) => s.ui.showModelOutput);
+  const setShowModelOutput = useStore((s) => s.setShowModelOutput);
 
   function pushMessage(role: ChatMessage["role"], text: string) {
     const hasCrypto = typeof crypto !== "undefined";
@@ -434,7 +435,7 @@ export default function Chat({ currentUser, currentProjectId, graph, setGraph }:
           </button>
           <button
             type="button"
-            onClick={() => setShowModelOutput((prev) => !prev)}
+            onClick={() => setShowModelOutput(!showModelOutput)}
             disabled={!canToggleRawOutput}
             className="rounded-md border border-slate-700 px-3 py-1 text-xs font-semibold text-slate-100 transition hover:border-slate-500 hover:text-white disabled:cursor-not-allowed disabled:opacity-50"
           >

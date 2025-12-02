@@ -184,10 +184,10 @@ export default function App() {
 
   const isLeftPanelCollapsed = useStore((state) => state.isLeftPanelCollapsed);
   const isRightPanelCollapsed = useStore((state) => state.isRightPanelCollapsed);
-  const isAIPanelCollapsed = useStore((state) => state.isAIPanelCollapsed);
+  const aiExpanded = useStore((state) => state.ui.aiExpanded);
   const setLeftPanelCollapsed = useStore((state) => state.setLeftPanelCollapsed);
   const setRightPanelCollapsed = useStore((state) => state.setRightPanelCollapsed);
-  const setAIPanelCollapsed = useStore((state) => state.setAIPanelCollapsed);
+  const setAiExpanded = useStore((state) => state.setAiExpanded);
 
   type CanvasState = GraphState & { routes: RouteShape[]; routeStyle: RouteStyle };
 
@@ -222,7 +222,8 @@ export default function App() {
   const [mode, setMode] = useState<Mode>("select");
   // …other state…
   const [projectName, setProjectName] = useState<string | null>(null);
-  const [rightTab, setRightTab] = useState<"properties" | "control" | "river">("properties");
+  const rightTab = useStore((state) => state.ui.rightSidebarTab);
+  const setRightTab = useStore((state) => state.setRightSidebarTab);
 
   const [zoom, setZoom] = useState(1);
   const [pan, setPan] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
@@ -2977,8 +2978,8 @@ export default function App() {
         <CollapsiblePanel
           side="bottom"
           title="AI Assistant"
-          isCollapsed={isAIPanelCollapsed}
-          onToggle={() => setAIPanelCollapsed(!isAIPanelCollapsed)}
+          isCollapsed={!aiExpanded}
+          onToggle={() => setAiExpanded(!aiExpanded)}
           height="32rem"
         >
           <Chat
