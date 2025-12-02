@@ -616,8 +616,89 @@ export function Canvas({
   }, [resizing, graph, onChange, zoom]);
 
   // Pan / zoom
-  const [panning, setPanning] = useState<null | { sx: number; sy: number; px: number; py: number }>(null);
+  const [panning, setPanning] = useState<
+    | null
+    | {
+        sx: number;
+        sy: number;
+        px: number;
+        py: number;
+        lastX: number;
+        lastY: number;
+        vx: number;
+        vy: number;
+      }
+  >(null);
+
+  const panningRef = useRef<typeof panning>(null);
+  useEffect(() => {
+    panningRef.current = panning;
+  }, [panning]);
+
+  const panRef = useRef(pan);
+  useEffect(() => {
+    panRef.current = pan;
+  }, [pan]);
+
+  const inertiaRef = useRef<{ vx: number; vy: number; raf?: number } | null>(null);
+  const stopInertia = () => {
+    if (inertiaRef.current?.raf) cancelAnimationFrame(inertiaRef.current.raf);
+    inertiaRef.current = null;
+  };
+
+  useEffect(() => () => stopInertia(), []);
+
+  const startInertia = (vx: number, vy: number) => {
+    stopInertia();
+    inertiaRef.current = { vx, vy };
+
+    const step = () => {
+      if (!inertiaRef.current) return;
+      const friction = 0.9;
+      const { vx: curVx, vy: curVy } = inertiaRef.current;
+      const speed = Math.hypot(curVx, curVy);
+      if (speed < 0.1) {
+        stopInertia();
+        return;
+      }
+
+      const nextPan = { x: panRef.current.x + curVx, y: panRef.current.y + curVy };
+      onViewChange({ pan: nextPan });
+
+      inertiaRef.current.vx *= friction;
+      inertiaRef.current.vy *= friction;
+      inertiaRef.current.raf = requestAnimationFrame(step);
+    };
+
+    inertiaRef.current.raf = requestAnimationFrame(step);
+  };
+
+  const finishPan = () => {
+    const p = panningRef.current;
+    setPanning(null);
+    if (p) {
+      const speed = Math.hypot(p.vx, p.vy);
+      if (speed >= 0.1) startInertia(p.vx, p.vy);
+    }
+  };
+
+  const startPan = (clientX: number, clientY: number) => {
+    stopInertia();
+    const currentPan = panRef.current;
+    setPanning({
+      sx: clientX,
+      sy: clientY,
+      px: currentPan.x,
+      py: currentPan.y,
+      lastX: clientX,
+      lastY: clientY,
+      vx: 0,
+      vy: 0,
+    });
+  };
+
   const onWheel: React.WheelEventHandler = (e) => {
+    stopInertia();
     const factor = e.deltaY > 0 ? 0.9 : 1.1;
     const next = clampZoom(zoom * factor);
     if (next !== zoom) onViewChange({ zoom: next });
@@ -989,8 +1070,8 @@ export function Canvas({
         className="absolute inset-0"
         onMouseDown={(e) => {
           // Right button or explicit Pan tool
-          if (e.button === 2 || mode === "pan") {
-            setPanning({ sx: e.clientX, sy: e.clientY, px: pan.x, py: pan.y });
+          if (e.button === 2 || e.button === 1 || mode === "pan") {
+            startPan(e.clientX, e.clientY);
             return;
           }
 
@@ -1107,9 +1188,15 @@ export function Canvas({
 
           // 5) Panning
           if (panning) {
-            const pdx = (e.clientX - panning.sx) / zoom;
-            const pdy = (e.clientY - panning.sy) / zoom;
-            onViewChange({ pan: { x: panning.px + pdx, y: panning.py + pdy } });
+            setPanning((p) => {
+              if (!p) return p;
+              const pdx = (e.clientX - p.sx) / zoom;
+              const pdy = (e.clientY - p.sy) / zoom;
+              const vx = (e.clientX - p.lastX) / zoom;
+              const vy = (e.clientY - p.lastY) / zoom;
+              onViewChange({ pan: { x: p.px + pdx, y: p.py + pdy } });
+              return { ...p, lastX: e.clientX, lastY: e.clientY, vx, vy };
+            });
           }
         }}
         onMouseUp={() => {
@@ -1119,7 +1206,7 @@ export function Canvas({
           if (vertResize) {
             setVertResize(null);
           }
-          setPanning(null);
+          finishPan();
           if (!marquee) return;
 
           const R = normRect(marquee.start.x, marquee.start.y, marquee.end.x, marquee.end.y);
@@ -1163,6 +1250,9 @@ export function Canvas({
           }
 
           setMarquee(null);
+        }}
+        onMouseLeave={() => {
+          if (panning) finishPan();
         }}
         onContextMenu={(e) => e.preventDefault()}
         style={{

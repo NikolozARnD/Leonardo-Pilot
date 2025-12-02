@@ -6,7 +6,7 @@ import LoginScreen from "./components/LoginScreen";
 import McpHealth from "./components/McpHealth";
 import Chat from "./components/Chat";
 import CollapsiblePanel from "./components/layout/CollapsiblePanel";
-import { LuMousePointer, LuBoxSelect, LuCable, LuGitBranch, LuPlug } from "react-icons/lu";
+import { LuMousePointer, LuBoxSelect, LuCable, LuGitBranch, LuPlug, LuHand } from "react-icons/lu";
 import { useStore } from "./store/useStore";
 
 // 🔧 NEW: Project toolbar + tab-scoped session helpers
@@ -228,6 +228,10 @@ export default function App() {
 
   const [zoom, setZoom] = useState(1);
   const [pan, setPan] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
+
+  const lastNonPanTool = useRef<Mode>("cursor");
+  const previousToolBeforePan = useRef<Mode | null>(null);
+  const spacePanActive = useRef(false);
 
   const [selectedRouteId, setSelectedRouteId] = useState<string | null>(null);
   /** NEW: currently selected route anchor (for the right panel) */
@@ -642,22 +646,79 @@ export default function App() {
   }, [graph, routes, routeStyle, selectedIds, clipboard]);
 
   useEffect(() => {
-    function onKeyDown(e: KeyboardEvent) {
-      const t = e.target as HTMLElement | null;
-      if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.isContentEditable)) return;
+    if (mode !== "pan") {
+      lastNonPanTool.current = mode;
+      if (!spacePanActive.current) {
+        previousToolBeforePan.current = null;
+      }
+    }
+  }, [mode]);
 
-      if (e.key === "v" || e.key === "V") setMode("cursor");
-      if (e.key === "d" || e.key === "D") setMode("selectDevices");
-      if (e.key === "c" || e.key === "C") setMode("selectCables");
-      if (e.key === "r" || e.key === "R") {
+  useEffect(() => {
+    function onKeyDown(e: KeyboardEvent) {
+      if (isTypingTarget(e.target)) return;
+
+      const key = e.key.toLowerCase();
+
+      if (e.key === " " && !e.repeat) {
+        if (mode !== "pan") {
+          spacePanActive.current = true;
+          previousToolBeforePan.current = mode;
+          setMode("pan");
+          e.preventDefault();
+        }
+        return;
+      }
+
+      if (key === "z") {
+        e.preventDefault();
+        if (spacePanActive.current) return;
+        if (mode === "pan") {
+          const fallback =
+            lastNonPanTool.current === "pan" ? "cursor" : lastNonPanTool.current || "cursor";
+          setMode(fallback);
+        } else {
+          setMode("pan");
+        }
+        return;
+      }
+
+      if (key === "v") setMode("cursor");
+      if (key === "d") setMode("selectDevices");
+      if (key === "c") setMode("selectCables");
+      if (key === "r") {
         e.preventDefault();
         setMode("routeDraw");
       }
-      if (e.key === "e" || e.key === "E") setMode("routePick");
+      if (key === "e") setMode("routePick");
+    }
+    function onKeyUp(e: KeyboardEvent) {
+      if (isTypingTarget(e.target)) return;
+
+      if (e.key === " ") {
+        if (spacePanActive.current) {
+          spacePanActive.current = false;
+          const prev = previousToolBeforePan.current;
+          if (mode === "pan") {
+            const fallback =
+              prev && prev !== "pan"
+                ? prev
+                : lastNonPanTool.current === "pan"
+                  ? "cursor"
+                  : lastNonPanTool.current || "cursor";
+            setMode(fallback);
+          }
+          previousToolBeforePan.current = null;
+        }
+      }
     }
     window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, []);
+    window.addEventListener("keyup", onKeyUp);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("keyup", onKeyUp);
+    };
+  }, [mode]);
 
   const handleSaveFile = () => saveProject(graph, "project.json");
 
@@ -1625,6 +1686,13 @@ export default function App() {
               title="Just mouse (V)"
             >
               <LuMousePointer />
+            </button>
+            <button
+              className={`w-8 h-8 grid place-items-center rounded-md border ${mode === "pan" ? "bg-slate-800 border-sky-500" : "bg-slate-900 border-slate-700"} text-slate-200`}
+              onClick={() => setMode("pan")}
+              title="Move canvas (Z)"
+            >
+              <LuHand />
             </button>
             <button
               className={`w-8 h-8 grid place-items-center rounded-md border ${mode === "selectDevices" ? "bg-slate-800 border-sky-500" : "bg-slate-900 border-slate-700"} text-slate-200`}
