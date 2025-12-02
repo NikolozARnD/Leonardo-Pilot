@@ -72,6 +72,7 @@ function toModelGraph(graph?: GraphState | null) {
     devices,
     connections,
     policy: graph.policy || "mixed-allowed",
+    deviceVertices: graph.deviceVertices ?? [],
   };
 }
 
@@ -123,6 +124,7 @@ function fromModelGraph(model: any): GraphState {
     devices,
     connections,
     policy: model?.policy || "mixed-allowed",
+    deviceVertices: model?.deviceVertices || [],
   };
 }
 
@@ -134,7 +136,16 @@ function mergeGraphs(oldGraph: GraphState, generated: GraphState): GraphState {
     devices: [...baseDevices],
     connections: [...baseConnections],
     policy: generated.policy || oldGraph.policy,
+    deviceVertices: [...(oldGraph.deviceVertices || [])],
   };
+
+  const existingVertexIds = new Set(merged.deviceVertices?.map((v) => v.id));
+  for (const v of generated.deviceVertices || []) {
+    if (!existingVertexIds.has(v.id)) {
+      merged.deviceVertices?.push(v as any);
+      existingVertexIds.add(v.id);
+    }
+  }
 
   const existingIds = new Set(baseDevices.map((d) => d.id));
   for (const dev of generated.devices || []) {

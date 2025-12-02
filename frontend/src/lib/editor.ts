@@ -5,6 +5,17 @@ import type { LayerId } from "../state/editorSlice";
 export type PortDirection = "IN" | "OUT";
 export type PortType = string;
 
+export type VertexSide = "left" | "right";
+
+export interface DeviceVertex {
+  id: string;
+  deviceId: string;
+  side: VertexSide;
+  x: number;
+  yTop: number;
+  yBottom: number;
+}
+
 export interface Port {
   id: string;
   name: string;
@@ -52,6 +63,7 @@ export interface Connection {
 export interface GraphState {
   devices: Device[];
   connections: Connection[];
+  deviceVertices?: DeviceVertex[];
   routes?: RouteShape[];
   routeStyle?: RouteStyle;
   policy?: string;
@@ -199,6 +211,7 @@ export function withPortIds(state: GraphState): GraphState {
       ...d,
       ports: normalizePorts(d.ports),
     })),
+    deviceVertices: state.deviceVertices ?? [],
   };
 }
 
@@ -308,10 +321,12 @@ export function deleteSelectedDevices(
     state.devices.filter((d) => !selectedIds.has(d.id)).map((d) => d.id)
   );
   return {
+    ...state,
     devices: state.devices.filter((d) => keep.has(d.id)),
     connections: state.connections.filter(
       (c) => keep.has(c.from.deviceId) && keep.has(c.to.deviceId)
     ),
+    deviceVertices: (state.deviceVertices ?? []).filter((v) => keep.has(v.deviceId)),
   };
 }
 
@@ -380,7 +395,8 @@ export function addConnection(
   state: GraphState,
   from: ConnectionEnd,
   to: ConnectionEnd,
-  color?: string | null
+  color?: string | null,
+  meta?: { label?: string | null; family?: string | null; type?: string | null }
 ): GraphState {
   const fromDev = state.devices.find((d) => d.id === from.deviceId);
   const toDev = state.devices.find((d) => d.id === to.deviceId);
@@ -445,9 +461,70 @@ export function addConnection(
     ...state,
     connections: [
       ...state.connections,
-      { id, from: fromNorm, to: toNorm, color: color ?? null },
+      {
+        id,
+        from: fromNorm,
+        to: toNorm,
+        color: color ?? null,
+        label: meta?.label ?? null,
+        family: meta?.family ?? null,
+        type: meta?.type ?? null,
+      },
     ],
   };
+}
+
+export interface CreateConnectionsFromVertexMappingPayload {
+  sourceDeviceId: string;
+  targetDeviceId: string;
+  mapping: { sourcePortId: string; targetPortId: string | null }[];
+  labelPrefix: string;
+  startNumber: number;
+  family?: string | null;
+}
+
+export function createConnectionsFromVertexMapping(
+  state: GraphState,
+  payload: CreateConnectionsFromVertexMappingPayload
+) {
+  const { sourceDeviceId, targetDeviceId, mapping, labelPrefix, startNumber, family } =
+    payload;
+
+  const source = state.devices.find((d) => d.id === sourceDeviceId);
+  const target = state.devices.find((d) => d.id === targetDeviceId);
+  if (!source || !target) return state;
+
+  let n = startNumber;
+  let nextState = { ...state, deviceVertices: state.deviceVertices ?? [] } as GraphState;
+
+  for (const row of mapping) {
+    if (!row.targetPortId) continue;
+    const fromPort = source.ports.find((p) => p.id === row.sourcePortId);
+    const toPort = target.ports.find((p) => p.id === row.targetPortId);
+    if (!fromPort || !toPort) continue;
+    if (!(fromPort.direction === "OUT" && toPort.direction === "IN")) continue;
+
+    const label = `${labelPrefix}${String(n).padStart(2, "0")}`;
+    n += 1;
+
+    nextState = addConnection(
+      nextState,
+      {
+        deviceId: sourceDeviceId,
+        portName: fromPort.name,
+        portId: fromPort.id,
+      },
+      {
+        deviceId: targetDeviceId,
+        portName: toPort.name,
+        portId: toPort.id,
+      },
+      null,
+      { label, family: family ?? fromPort.family ?? toPort.family ?? null }
+    );
+  }
+
+  return nextState;
 }
 
 // ---------- Save ----------

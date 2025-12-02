@@ -1,0 +1,229 @@
+import React, { useEffect, useMemo, useState } from "react";
+import type {
+  CreateConnectionsFromVertexMappingPayload,
+  Device,
+  GraphState,
+  Port,
+} from "../../lib/editor";
+
+interface Props {
+  open: boolean;
+  graph: GraphState;
+  onClose: () => void;
+  onCreate: (payload: CreateConnectionsFromVertexMappingPayload) => void;
+}
+
+interface MappingRow {
+  sourcePortId: string;
+  targetPortId: string | null;
+}
+
+function getDeviceLabel(devices: Device[], id: string) {
+  const dev = devices.find((d) => d.id === id);
+  return dev?.customName || dev?.id || id;
+}
+
+export default function VertexConnectModal({ open, graph, onClose, onCreate }: Props) {
+  const devices = graph.devices ?? [];
+  const vertices = graph.deviceVertices ?? [];
+
+  const vertexEndpoints = useMemo(
+    () =>
+      vertices.map((v) => ({
+        id: v.id,
+        deviceId: v.deviceId,
+        deviceLabel: getDeviceLabel(devices, v.deviceId),
+        side: v.side,
+      })),
+    [devices, vertices]
+  );
+
+  const [sourceVertexId, setSourceVertexId] = useState<string | null>(
+    vertexEndpoints[0]?.id ?? null
+  );
+  const [targetVertexId, setTargetVertexId] = useState<string | null>(
+    vertexEndpoints[1]?.id ?? null
+  );
+  const [labelPrefix, setLabelPrefix] = useState("DV06");
+  const [startNumber, setStartNumber] = useState(1);
+  const [mapping, setMapping] = useState<MappingRow[]>([]);
+
+  useEffect(() => {
+    if (!open) return;
+    setSourceVertexId((prev) => prev ?? vertexEndpoints[0]?.id ?? null);
+    setTargetVertexId((prev) => prev ?? vertexEndpoints[1]?.id ?? null);
+  }, [open, vertexEndpoints]);
+
+  const getPorts = (vertexId: string | null): Port[] => {
+    if (!vertexId) return [];
+    const v = vertices.find((vv) => vv.id === vertexId);
+    if (!v) return [];
+    const dev = devices.find((d) => d.id === v.deviceId);
+    if (!dev) return [];
+    return dev.ports ?? [];
+  };
+
+  const sourcePorts = useMemo(() => getPorts(sourceVertexId), [sourceVertexId, vertices, devices]);
+  const targetPorts = useMemo(() => getPorts(targetVertexId), [targetVertexId, vertices, devices]);
+
+  useEffect(() => {
+    const initial: MappingRow[] = sourcePorts.map((sp, idx) => ({
+      sourcePortId: sp.id,
+      targetPortId: targetPorts[idx]?.id ?? null,
+    }));
+    setMapping(initial);
+  }, [sourcePorts, targetPorts]);
+
+  if (!open) return null;
+
+  const handleSubmit = () => {
+    const sourceVertex = vertices.find((v) => v.id === sourceVertexId);
+    const targetVertex = vertices.find((v) => v.id === targetVertexId);
+    if (!sourceVertex || !targetVertex) return;
+
+    onCreate({
+      sourceDeviceId: sourceVertex.deviceId,
+      targetDeviceId: targetVertex.deviceId,
+      mapping,
+      labelPrefix,
+      startNumber,
+    });
+    onClose();
+  };
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/60"
+      onClick={onClose}
+    >
+      <div
+        className="w-[720px] max-w-[95vw] rounded-xl border border-slate-700 bg-slate-900 shadow-xl"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="flex items-center justify-between border-b border-slate-800 px-4 py-3">
+          <div className="text-sm font-semibold text-slate-100">Vertex Connect</div>
+          <button
+            type="button"
+            onClick={onClose}
+            className="rounded px-2 py-1 text-sm text-slate-300 hover:bg-slate-800"
+          >
+            Close
+          </button>
+        </div>
+
+        <div className="space-y-4 px-4 py-4 text-sm text-slate-100">
+          <div className="grid grid-cols-2 gap-4">
+            <label className="block text-xs text-slate-400">
+              Source vertex
+              <select
+                className="mt-1 w-full rounded border border-slate-700 bg-slate-800 px-2 py-1 text-sm"
+                value={sourceVertexId ?? ""}
+                onChange={(e) => setSourceVertexId(e.target.value || null)}
+              >
+                <option value="">— none —</option>
+                {vertexEndpoints.map((v) => (
+                  <option key={v.id} value={v.id}>
+                    {v.deviceLabel} ({v.side})
+                  </option>
+                ))}
+              </select>
+            </label>
+
+            <label className="block text-xs text-slate-400">
+              Target vertex
+              <select
+                className="mt-1 w-full rounded border border-slate-700 bg-slate-800 px-2 py-1 text-sm"
+                value={targetVertexId ?? ""}
+                onChange={(e) => setTargetVertexId(e.target.value || null)}
+              >
+                <option value="">— none —</option>
+                {vertexEndpoints.map((v) => (
+                  <option key={v.id} value={v.id}>
+                    {v.deviceLabel} ({v.side})
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
+
+          <div className="flex items-center gap-3 text-xs text-slate-300">
+            <label className="flex items-center gap-2">
+              Prefix
+              <input
+                className="w-24 rounded border border-slate-700 bg-slate-800 px-2 py-1 text-xs"
+                value={labelPrefix}
+                onChange={(e) => setLabelPrefix(e.target.value)}
+              />
+            </label>
+            <label className="flex items-center gap-2">
+              Start from
+              <input
+                type="number"
+                className="w-20 rounded border border-slate-700 bg-slate-800 px-2 py-1 text-xs"
+                value={startNumber}
+                onChange={(e) => setStartNumber(parseInt(e.target.value || "1", 10) || 1)}
+              />
+            </label>
+          </div>
+
+          <div className="overflow-auto rounded border border-slate-700">
+            <table className="w-full text-xs">
+              <thead className="bg-slate-800/60 text-slate-300">
+                <tr>
+                  <th className="px-3 py-2 text-left">Source port</th>
+                  <th className="px-3 py-2 text-left">Target port</th>
+                </tr>
+              </thead>
+              <tbody>
+                {mapping.map((row, idx) => {
+                  const sp = sourcePorts.find((p) => p.id === row.sourcePortId);
+                  return (
+                    <tr key={row.sourcePortId} className={idx % 2 === 0 ? "bg-slate-900" : "bg-slate-900/70"}>
+                      <td className="px-3 py-1 text-slate-100">{sp?.name || row.sourcePortId}</td>
+                      <td className="px-3 py-1">
+                        <select
+                          className="w-full rounded border border-slate-700 bg-slate-800 px-2 py-1 text-xs"
+                          value={row.targetPortId ?? ""}
+                          onChange={(e) => {
+                            const next = [...mapping];
+                            next[idx] = { ...row, targetPortId: e.target.value || null };
+                            setMapping(next);
+                          }}
+                        >
+                          <option value="">— none —</option>
+                          {targetPorts.map((tp) => (
+                            <option key={tp.id} value={tp.id}>
+                              {tp.name}
+                            </option>
+                          ))}
+                        </select>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+
+          <div className="flex justify-end gap-2">
+            <button
+              type="button"
+              className="rounded px-3 py-2 text-sm text-slate-200 hover:bg-slate-800"
+              onClick={onClose}
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              className="rounded bg-emerald-600 px-3 py-2 text-sm font-semibold text-white hover:bg-emerald-500"
+              onClick={handleSubmit}
+              disabled={!sourceVertexId || !targetVertexId}
+            >
+              Create connections
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}

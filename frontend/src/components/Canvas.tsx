@@ -1,6 +1,6 @@
 // frontend/src/components/Canvas.tsx
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { ConnectionEnd, GraphState, Device, Port } from "../lib/editor";
+import type { ConnectionEnd, GraphState, Device, Port, DeviceVertex } from "../lib/editor";
 import { clampZoom, addConnection, moveDevice, isFamilyInLayer } from "../lib/editor";
 import {
   eventToCanvasPoint,
@@ -31,6 +31,7 @@ type Props = {
   graph: GraphState;
   selectedIds: Set<string>;
   selectedConnIds: Set<string>;
+  selectedVertexId?: string | null;
   onSelectedConnectionsChange: (ids: Set<string>) => void;
 
   /** visual routes */
@@ -48,6 +49,7 @@ type Props = {
   mode: Mode;
   onToggleSelect: (id: string, additive: boolean) => void;
   onClearSelection: () => void;
+  onSelectVertex?: (id: string | null) => void;
   onChange: (next: GraphState) => void;
 
   showGrid: boolean;
@@ -181,10 +183,20 @@ function approxLabelSize(text: string) {
   return { w, h };
 }
 
+function pathFromPoints(points: { x: number; y: number }[]) {
+  if (!points.length) return "";
+  let d = `M ${points[0].x},${points[0].y}`;
+  for (let i = 1; i < points.length; i++) {
+    d += ` L ${points[i].x},${points[i].y}`;
+  }
+  return d;
+}
+
 export function Canvas({
   graph,
   selectedIds,
   selectedConnIds,
+  selectedVertexId,
   onSelectedConnectionsChange,
   routes,
   onRoutesChange,
@@ -194,6 +206,7 @@ export function Canvas({
   mode,
   onToggleSelect,
   onClearSelection,
+  onSelectVertex,
   onChange,
   showGrid,
   zoom,
@@ -206,6 +219,7 @@ export function Canvas({
   const connIdsSafe: Set<string> = selectedConnIds ?? new Set<string>();
   const setConnIdsSafe = onSelectedConnectionsChange ?? (() => {});
   const devices = graph.devices;
+  const deviceVertices = graph.deviceVertices ?? [];
   const deviceMap = useMemo(
     () => new Map(devices.map((d) => [d.id, d] as const)),
     [devices]
@@ -272,6 +286,59 @@ export function Canvas({
       }),
     [graph.connections, visiblePortIds]
   );
+
+  type LabelAnchor = { point: { x: number; y: number }; side: DeviceVertex["side"] };
+
+  function buildConnectionGeometry(c: typeof visibleConnections[number]) {
+    const Adev = deviceMap.get(c.from.deviceId);
+    const Bdev = deviceMap.get(c.to.deviceId);
+    const Aports = visiblePortsByDevice.get(Adev?.id ?? "") ?? Adev?.ports ?? [];
+    const Bports = visiblePortsByDevice.get(Bdev?.id ?? "") ?? Bdev?.ports ?? [];
+    const Aport = resolvePortForDevice(Adev, c.from, Aports);
+    const Bport = resolvePortForDevice(Bdev, c.to, Bports);
+
+    const A = Adev && Aport
+      ? getPortWorldPosition(Adev, Aport, Aports)
+      : deviceCenter(Adev);
+    const B = Bdev && Bport
+      ? getPortWorldPosition(Bdev, Bport, Bports)
+      : deviceCenter(Bdev);
+
+    const fromVertex = getDeviceVertexForConnection(Adev, Bdev);
+    const toVertex = getDeviceVertexForConnection(Bdev, Adev);
+
+    let fromLabel: LabelAnchor | null = null;
+    let toLabel: LabelAnchor | null = null;
+
+    if (fromVertex || toVertex) {
+      const points: { x: number; y: number }[] = [{ ...A }];
+
+      if (fromVertex && toVertex) {
+        const midY = (A.y + B.y) / 2;
+        points.push({ x: fromVertex.x, y: A.y });
+        points.push({ x: fromVertex.x, y: midY });
+        points.push({ x: toVertex.x, y: midY });
+        points.push({ x: toVertex.x, y: B.y });
+        fromLabel = { point: { x: fromVertex.x, y: A.y }, side: fromVertex.side };
+        toLabel = { point: { x: toVertex.x, y: B.y }, side: toVertex.side };
+      } else if (fromVertex) {
+        points.push({ x: fromVertex.x, y: A.y });
+        points.push({ x: fromVertex.x, y: B.y });
+        fromLabel = { point: { x: fromVertex.x, y: A.y }, side: fromVertex.side };
+      } else if (toVertex) {
+        points.push({ x: toVertex.x, y: A.y });
+        points.push({ x: toVertex.x, y: B.y });
+        toLabel = { point: { x: toVertex.x, y: B.y }, side: toVertex.side };
+      }
+
+      points.push({ ...B });
+
+      return { d: pathFromPoints(points), A, B, fromLabel, toLabel };
+    }
+
+    const midX = (A.x + B.x) / 2;
+    return { d: `M ${A.x},${A.y} C ${midX},${A.y} ${midX},${B.y} ${B.x},${B.y}`, A, B, fromLabel, toLabel };
+  }
 
   const canvasRef = useRef<HTMLDivElement | null>(null);
   const worldRef = useRef<HTMLDivElement | null>(null);
@@ -366,6 +433,22 @@ export function Canvas({
       if (byName) return byName;
     }
     return undefined;
+  }
+
+  function getDeviceVertexForConnection(
+    device?: Device,
+    other?: Device
+  ): DeviceVertex | null {
+    if (!device) return null;
+    const candidates = deviceVertices.filter((v) => v.deviceId === device.id);
+    if (!candidates.length) return null;
+    if (!other) return candidates[0];
+
+    const centerX = (device.x ?? 0) + (device.w ?? BOX_W) / 2;
+    const otherX = (other?.x ?? 0) + (other?.w ?? BOX_W) / 2;
+    const preferredSide = otherX >= centerX ? "right" : "left";
+
+    return candidates.find((v) => v.side === preferredSide) ?? candidates[0];
   }
 
   // convert client coords -> world coords
@@ -702,6 +785,13 @@ export function Canvas({
     raf?: number;
   } | null>(null);
 
+  const [vertexDrag, setVertexDrag] = useState<{
+    vertexId: string;
+    mode: "move" | "resize-top" | "resize-bottom";
+    start: { x: number; y: number };
+    orig: DeviceVertex;
+  } | null>(null);
+
   useEffect(() => {
     function onMove(e: MouseEvent) {
       if (!drag) return;
@@ -737,6 +827,41 @@ export function Canvas({
       window.removeEventListener("mouseup", onUp);
     };
   }, [drag, graph, onChange, zoom, snapEnabled, gridSize]);
+
+  useEffect(() => {
+    function onMove(e: MouseEvent) {
+      if (!vertexDrag) return;
+      const p = clientToWorld(e, viewport);
+      const dx = p.x - vertexDrag.start.x;
+      const dy = p.y - vertexDrag.start.y;
+
+      const updated = (graph.deviceVertices ?? []).map((v) => {
+        if (v.id !== vertexDrag.vertexId) return v;
+        if (vertexDrag.mode === "move") return { ...v, x: vertexDrag.orig.x + dx };
+        if (vertexDrag.mode === "resize-top") {
+          const nextTop = Math.min(vertexDrag.orig.yBottom - 8, vertexDrag.orig.yTop + dy);
+          return { ...v, yTop: nextTop };
+        }
+        const nextBottom = Math.max(vertexDrag.orig.yTop + 8, vertexDrag.orig.yBottom + dy);
+        return { ...v, yBottom: nextBottom };
+      });
+
+      onChange({ ...graph, deviceVertices: updated });
+    }
+
+    function onUp() {
+      setVertexDrag(null);
+    }
+
+    if (vertexDrag) {
+      window.addEventListener("mousemove", onMove);
+      window.addEventListener("mouseup", onUp);
+    }
+    return () => {
+      window.removeEventListener("mousemove", onMove);
+      window.removeEventListener("mouseup", onUp);
+    };
+  }, [clientToWorld, graph, onChange, vertexDrag, viewport]);
 
   // Resize BODY
   const [resizing, setResizing] = useState<null | {
@@ -1708,27 +1833,77 @@ export function Canvas({
         >
         {/* === Everything below is now inside the transformed world === */}
 
+        {/* Device vertices (layout helpers) */}
+        {deviceVertices.map((v) => {
+          const lineH = Math.max(4, v.yBottom - v.yTop);
+          const handleSize = 10;
+          const isSelected = selectedVertexId === v.id;
+
+          const startDrag = (
+            e: React.MouseEvent<HTMLDivElement, MouseEvent>,
+            mode: "move" | "resize-top" | "resize-bottom"
+          ) => {
+            e.stopPropagation();
+            e.preventDefault();
+            const start = clientToWorld(e, viewport);
+            onSelectVertex?.(v.id);
+            setVertexDrag({ vertexId: v.id, mode, start, orig: v });
+          };
+
+          return (
+            <React.Fragment key={v.id}>
+              <div
+                className="absolute"
+                style={{
+                  left: v.x,
+                  top: v.yTop,
+                  width: 2,
+                  height: lineH,
+                  backgroundColor: "#22c55e",
+                  opacity: isSelected ? 1 : 0.7,
+                  cursor: "ew-resize",
+                  zIndex: 10,
+                }}
+                onMouseDown={(e) => startDrag(e, "move")}
+              />
+
+              <div
+                className="absolute bg-emerald-400 border border-emerald-900"
+                style={{
+                  width: handleSize,
+                  height: handleSize,
+                  left: v.x - handleSize / 2,
+                  top: v.yTop - handleSize / 2,
+                  cursor: "ns-resize",
+                  zIndex: 11,
+                }}
+                onMouseDown={(e) => startDrag(e, "resize-top")}
+              />
+
+              <div
+                className="absolute bg-emerald-400 border border-emerald-900"
+                style={{
+                  width: handleSize,
+                  height: handleSize,
+                  left: v.x - handleSize / 2,
+                  top: v.yTop + lineH - handleSize / 2,
+                  cursor: "ns-resize",
+                  zIndex: 11,
+                }}
+                onMouseDown={(e) => startDrag(e, "resize-bottom")}
+              />
+            </React.Fragment>
+          );
+        })}
+
         {/* Device-to-device connections (existing graph.connections) */}
         {visibleConnections.map((c) => {
-          const Adev = deviceMap.get(c.from.deviceId);
-          const Bdev = deviceMap.get(c.to.deviceId);
-          const Aports = visiblePortsByDevice.get(Adev?.id ?? "") ?? Adev?.ports ?? [];
-          const Bports = visiblePortsByDevice.get(Bdev?.id ?? "") ?? Bdev?.ports ?? [];
-          const Aport = resolvePortForDevice(Adev, c.from, Aports);
-          const Bport = resolvePortForDevice(Bdev, c.to, Bports);
-
-          const A = Adev && Aport
-            ? getPortWorldPosition(Adev, Aport, Aports)
-            : deviceCenter(Adev);
-          const B = Bdev && Bport
-            ? getPortWorldPosition(Bdev, Bport, Bports)
-            : deviceCenter(Bdev);
-          const midX = (A.x + B.x) / 2;
+          const geom = buildConnectionGeometry(c);
 
           return (
             <path
               key={c.id}
-              d={`M ${A.x},${A.y} C ${midX},${A.y} ${midX},${B.y} ${B.x},${B.y}`}
+              d={geom.d}
               fill="none"
               stroke={c.color ?? "rgba(148,163,184,0.9)"}
               strokeWidth={2}
@@ -1748,29 +1923,8 @@ export function Canvas({
           {/* Device-to-device connections (interactive + selectable) */}
           <g pointerEvents="visibleStroke">
             {visibleConnections.map((c) => {
-              const Adev = deviceMap.get(c.from.deviceId);
-              const Bdev = deviceMap.get(c.to.deviceId);
-              const Aports = visiblePortsByDevice.get(Adev?.id ?? "") ?? Adev?.ports ?? [];
-              const Bports = visiblePortsByDevice.get(Bdev?.id ?? "") ?? Bdev?.ports ?? [];
-              const Aport = resolvePortForDevice(Adev, c.from, Aports);
-              const Bport = resolvePortForDevice(Bdev, c.to, Bports);
-
-              const A = Adev && Aport
-                ? getPortWorldPosition(
-                  Adev,
-                  Aport,
-                  Aports
-                )
-                : deviceCenter(Adev);
-              const B = Bdev && Bport
-                ? getPortWorldPosition(
-                  Bdev,
-                  Bport,
-                  Bports
-                )
-                : deviceCenter(Bdev);
-              const midX = (A.x + B.x) / 2;
-              const d = `M ${A.x},${A.y} C ${midX},${A.y} ${midX},${B.y} ${B.x},${B.y}`;
+              const geom = buildConnectionGeometry(c);
+              const d = geom.d;
               const isSelected = selectedConnIds.has(c.id);
 
               const handleClick: React.MouseEventHandler<SVGPathElement> = (e) => {
@@ -1809,6 +1963,31 @@ export function Canvas({
                     strokeWidth={isSelected ? 3 : 2}
                     pointerEvents="none"
                   />
+
+                  {c.label && geom.fromLabel ? (
+                    <text
+                      x={geom.fromLabel.point.x + (geom.fromLabel.side === "right" ? 6 : -6)}
+                      y={geom.fromLabel.point.y - 4}
+                      fontSize={10}
+                      fill="#bbf7d0"
+                      textAnchor={geom.fromLabel.side === "right" ? "start" : "end"}
+                      pointerEvents="none"
+                    >
+                      {c.label}
+                    </text>
+                  ) : null}
+                  {c.label && geom.toLabel ? (
+                    <text
+                      x={geom.toLabel.point.x + (geom.toLabel.side === "right" ? 6 : -6)}
+                      y={geom.toLabel.point.y - 4}
+                      fontSize={10}
+                      fill="#bbf7d0"
+                      textAnchor={geom.toLabel.side === "right" ? "start" : "end"}
+                      pointerEvents="none"
+                    >
+                      {c.label}
+                    </text>
+                  ) : null}
                 </g>
               );
             })}
