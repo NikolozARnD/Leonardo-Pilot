@@ -23,3 +23,17 @@ export function screenToWorld(
 export function viewportCssTransform(vp: Viewport) {
   return `translate(${vp.pan.x}px, ${vp.pan.y}px) scale(${vp.zoom})`;
 }
+
+export function eventToCanvasPoint(
+  e: MouseEvent | PointerEvent,
+  vp: Viewport,
+  canvasRect: DOMRect
+) {
+  const localX = e.clientX - canvasRect.left;
+  const localY = e.clientY - canvasRect.top;
+
+  return {
+    x: (localX - vp.pan.x) / vp.zoom,
+    y: (localY - vp.pan.y) / vp.zoom,
+  };
+}

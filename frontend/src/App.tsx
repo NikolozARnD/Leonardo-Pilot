@@ -661,6 +661,20 @@ export default function App() {
 
       const key = e.key.toLowerCase();
 
+      if (key === "escape") {
+        if (spacePanActive.current) {
+          spacePanActive.current = false;
+          const prev = previousToolBeforePan.current;
+          if (mode === "pan" && prev && prev !== "pan") {
+            setMode(prev);
+          }
+          previousToolBeforePan.current = null;
+        }
+        setSelectedIds(new Set());
+        setSelectedCableIds(new Set());
+        return;
+      }
+
       if (e.key === " " && !e.repeat) {
         if (mode !== "pan") {
           spacePanActive.current = true;
