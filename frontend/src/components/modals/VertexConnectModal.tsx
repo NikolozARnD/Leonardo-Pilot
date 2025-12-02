@@ -46,7 +46,8 @@ export default function VertexConnectModal({ open, graph, onClose, onCreate }: P
   );
   const [labelPrefix, setLabelPrefix] = useState("DV06");
   const [startNumber, setStartNumber] = useState(1);
-  const [mapping, setMapping] = useState<MappingRow[]>([]);
+  const [selectedSourcePortId, setSelectedSourcePortId] =
+    useState<string | null>(null);
 
   useEffect(() => {
     if (!open) return;
@@ -66,12 +67,20 @@ export default function VertexConnectModal({ open, graph, onClose, onCreate }: P
   const sourcePorts = useMemo(() => getPorts(sourceVertexId), [sourceVertexId, vertices, devices]);
   const targetPorts = useMemo(() => getPorts(targetVertexId), [targetVertexId, vertices, devices]);
 
-  useEffect(() => {
-    const initial: MappingRow[] = sourcePorts.map((sp, idx) => ({
+  const [mapping, setMapping] = useState<MappingRow[]>(() =>
+    sourcePorts.map((sp) => ({
       sourcePortId: sp.id,
-      targetPortId: targetPorts[idx]?.id ?? null,
+      targetPortId: null as string | null,
+    }))
+  );
+
+  useEffect(() => {
+    const initial: MappingRow[] = sourcePorts.map((sp) => ({
+      sourcePortId: sp.id,
+      targetPortId: null,
     }));
     setMapping(initial);
+    setSelectedSourcePortId(null);
   }, [sourcePorts, targetPorts]);
 
   if (!open) return null;
@@ -166,43 +175,101 @@ export default function VertexConnectModal({ open, graph, onClose, onCreate }: P
             </label>
           </div>
 
-          <div className="overflow-auto rounded border border-slate-700">
-            <table className="w-full text-xs">
-              <thead className="bg-slate-800/60 text-slate-300">
-                <tr>
-                  <th className="px-3 py-2 text-left">Source port</th>
-                  <th className="px-3 py-2 text-left">Target port</th>
-                </tr>
-              </thead>
-              <tbody>
-                {mapping.map((row, idx) => {
-                  const sp = sourcePorts.find((p) => p.id === row.sourcePortId);
+          <div className="flex gap-6">
+            {/* Left: Source ports */}
+            <div className="flex-1">
+              <div className="text-xs font-semibold mb-1">Source ports</div>
+              <table className="w-full text-xs">
+                <thead>
+                  <tr>
+                    <th className="text-left">Port</th>
+                    <th className="text-left w-20">Mapped to</th>
+                    <th className="w-16"></th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {mapping.map((row) => {
+                    const sp = sourcePorts.find((p) => p.id === row.sourcePortId);
+                    const tp = targetPorts.find((p) => p.id === row.targetPortId);
+                    const isActive = selectedSourcePortId === row.sourcePortId;
+                    return (
+                      <tr key={row.sourcePortId}>
+                        <td className="py-0.5">{sp?.name}</td>
+                        <td className="py-0.5 text-slate-300">
+                          {tp ? tp.name : <span className="text-slate-500">— none —</span>}
+                        </td>
+                        <td className="py-0.5">
+                          <button
+                            type="button"
+                            className={`px-2 py-0.5 rounded text-[11px] ${
+                              isActive
+                                ? "bg-emerald-500 text-slate-900"
+                                : "bg-emerald-700 text-white hover:bg-emerald-500"
+                            }`}
+                            onClick={() =>
+                              setSelectedSourcePortId(
+                                isActive ? null : row.sourcePortId
+                              )
+                            }
+                          >
+                            {isActive ? "Armed" : "Source"}
+                          </button>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+
+            {/* Right: Target ports */}
+            <div className="flex-1">
+              <div className="text-xs font-semibold mb-1">Target ports</div>
+              <div className="border border-slate-700 rounded max-h-64 overflow-y-auto">
+                {targetPorts.map((tp) => {
+                  const mappedRow = mapping.find((row) => row.targetPortId === tp.id);
+                  const isMapped = Boolean(mappedRow);
                   return (
-                    <tr key={row.sourcePortId} className={idx % 2 === 0 ? "bg-slate-900" : "bg-slate-900/70"}>
-                      <td className="px-3 py-1 text-slate-100">{sp?.name || row.sourcePortId}</td>
-                      <td className="px-3 py-1">
-                        <select
-                          className="w-full rounded border border-slate-700 bg-slate-800 px-2 py-1 text-xs"
-                          value={row.targetPortId ?? ""}
-                          onChange={(e) => {
-                            const next = [...mapping];
-                            next[idx] = { ...row, targetPortId: e.target.value || null };
-                            setMapping(next);
+                    <div
+                      key={tp.id}
+                      className="flex items-center justify-between px-2 py-1 border-b border-slate-800 last:border-b-0 text-xs"
+                    >
+                      <span className="truncate">{tp.name}</span>
+                      <div className="flex items-center gap-2">
+                        {isMapped && (
+                          <span className="text-[10px] text-slate-400">
+                            ← {sourcePorts.find((sp) => sp.id === mappedRow?.sourcePortId)?.name}
+                          </span>
+                        )}
+                        <button
+                          type="button"
+                          className="px-2 py-0.5 rounded text-[11px] bg-emerald-700 text-white hover:bg-emerald-500 disabled:opacity-40 disabled:cursor-default"
+                          disabled={!selectedSourcePortId}
+                          onClick={() => {
+                            if (!selectedSourcePortId) return;
+                            setMapping((prev) => {
+                              const next = prev.map((row) => {
+                                if (row.targetPortId === tp.id) {
+                                  return { ...row, targetPortId: null };
+                                }
+                                if (row.sourcePortId === selectedSourcePortId) {
+                                  return { ...row, targetPortId: tp.id };
+                                }
+                                return row;
+                              });
+                              return next;
+                            });
+                            setSelectedSourcePortId(null);
                           }}
                         >
-                          <option value="">— none —</option>
-                          {targetPorts.map((tp) => (
-                            <option key={tp.id} value={tp.id}>
-                              {tp.name}
-                            </option>
-                          ))}
-                        </select>
-                      </td>
-                    </tr>
+                          Dest
+                        </button>
+                      </div>
+                    </div>
                   );
                 })}
-              </tbody>
-            </table>
+              </div>
+            </div>
           </div>
 
           <div className="flex justify-end gap-2">
