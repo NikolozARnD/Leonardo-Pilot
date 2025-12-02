@@ -6,7 +6,7 @@ import LoginScreen from "./components/LoginScreen";
 import Chat from "./components/Chat";
 import CollapsiblePanel from "./components/layout/CollapsiblePanel";
 import PropertiesTab from "./components/PropertiesTab";
-import { LuMousePointer, LuBoxSelect, LuCable, LuGitBranch, LuPlug, LuHand } from "react-icons/lu";
+import { LuMousePointer, LuBoxSelect, LuCable, LuGitBranch, LuPlug, LuHand, LuLink2 } from "react-icons/lu";
 import { useStore } from "./store/useStore";
 import { SearchableSelect } from "./components/common/SearchableSelect";
 
@@ -26,6 +26,7 @@ import NBPortModal from "./components/modals/NBPortModal";
 import BulkAssignSiteLocationModal from "./components/modals/BulkAssignSiteLocationModal";
 
 import NetboxExportDeviceModal from "./components/NetboxExportDeviceModal";
+import VertexConnectModal from "./components/modals/VertexConnectModal";
 
 import {
   addDevice,
@@ -37,6 +38,9 @@ import {
   type GraphState,
   type Device,
   type Port,
+  type DeviceVertex,
+  type VertexSide,
+  createConnectionsFromVertexMapping,
 } from "./lib/editor";
 import { DEFAULT_ROUTE_STYLE, RouteAnchor, RoutePoint, RouteShape, RouteStyle } from "./lib/routes";
 
@@ -81,7 +85,8 @@ type Mode =
   | "selectDevices"
   | "selectCables"
   | "routeDraw"
-  | "routePick";
+  | "routePick"
+  | "vertexConnect";
 
 /** Local project storage key (legacy autosave for canvas content) */
 const LS_KEY = "leonardo.graph.v1";
@@ -144,6 +149,15 @@ function mkUid() {
     ? crypto.randomUUID()
     : Math.random().toString(36).slice(2);
 }
+
+function normalizeGraphState(g: GraphState): GraphState {
+  return {
+    ...g,
+    devices: g.devices || [],
+    connections: g.connections || [],
+    deviceVertices: g.deviceVertices ?? [],
+  };
+}
 /** pick a nice t value so a new anchor doesn't stack on others of the same segment */
 function nextEvenT(existing: RouteAnchor[], segIndex: number) {
   const arr = (existing || [])
@@ -172,8 +186,11 @@ export default function App() {
   const [currentProjectVersion, setCurrentProjectVersion] = useState<number | null>(null);
   const [isDirty, setIsDirty] = useState(false);
   const [presentUsers, setPresentUsers] = useState<string[]>([]);
-  const [graph, setGraph] = useState<GraphState>({ devices: [], connections: [], policy: "mixed-allowed" });
+  const [graph, setGraph] = useState<GraphState>(
+    normalizeGraphState({ devices: [], connections: [], deviceVertices: [], policy: "mixed-allowed" })
+  );
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+  const [selectedVertexId, setSelectedVertexId] = useState<string | null>(null);
   const [mcpOnline, setMcpOnline] = useState(false);
 
   // --- ROUTES ---
@@ -194,6 +211,7 @@ export default function App() {
   const getCanvasState = (overrides?: Partial<CanvasState>): CanvasState => ({
     devices: graph.devices,
     connections: graph.connections,
+    deviceVertices: graph.deviceVertices ?? [],
     routes,
     routeStyle,
     policy: graph.policy || "mixed-allowed",
@@ -315,6 +333,7 @@ export default function App() {
   const [exportCanvasOpen, setExportCanvasOpen] = useState(false);
   const [exportDeviceOpen, setExportDeviceOpen] = useState(false);
   const [exportPortsOpen, setExportPortsOpen] = useState(false);
+  const [vertexConnectOpen, setVertexConnectOpen] = useState(false);
 
   // bulk assign modal
   const [bulkAssignOpen, setBulkAssignOpen] = useState(false);
@@ -515,6 +534,7 @@ export default function App() {
       applyCanvasState({
         devices: state?.devices ?? [],
         connections: state?.connections ?? [],
+        deviceVertices: state?.deviceVertices ?? [],
         routes: routesFromState,
         routeStyle: styleFromState,
         policy: state?.policy ?? "mixed-allowed",
@@ -562,13 +582,16 @@ export default function App() {
   }, [currentProjectId]);
 
   function applyCanvasState(state: CanvasState) {
-    const nextGraph = withPortIds({
-      devices: state.devices ?? [],
-      connections: state.connections ?? [],
-      routes: state.routes,
-      routeStyle: state.routeStyle,
-      policy: state.policy ?? "mixed-allowed",
-    } as GraphState);
+    const nextGraph = withPortIds(
+      normalizeGraphState({
+        devices: state.devices ?? [],
+        connections: state.connections ?? [],
+        deviceVertices: state.deviceVertices ?? [],
+        routes: state.routes,
+        routeStyle: state.routeStyle,
+        policy: state.policy ?? "mixed-allowed",
+      } as GraphState)
+    );
 
     setGraph(nextGraph);
     setRoutes(state.routes ?? []);
@@ -618,12 +641,29 @@ export default function App() {
     }
     setGraph((prev) => {
       if (!opts?.skipHistory) {
-        pushHistory(getCanvasState({ devices: prev.devices, connections: prev.connections }));
+        pushHistory(
+          getCanvasState({
+            devices: prev.devices,
+            connections: prev.connections,
+            deviceVertices: prev.deviceVertices ?? [],
+          })
+        );
       }
-      return typeof next === "function" ? (next as any)(prev) : next;
+      const resolved =
+        typeof next === "function" ? (next as any)(normalizeGraphState(prev)) : next;
+      return normalizeGraphState(resolved);
     });
   }
   const onCanvasChange = (next: GraphState) => updateGraph(next);
+
+  useEffect(() => {
+    if (
+      selectedVertexId &&
+      !(graph.deviceVertices ?? []).some((v) => v.id === selectedVertexId)
+    ) {
+      setSelectedVertexId(null);
+    }
+  }, [graph.deviceVertices, selectedVertexId]);
 
   function updateRoutes(
     next: RouteShape[] | ((prev: RouteShape[]) => RouteShape[]),
@@ -654,6 +694,50 @@ export default function App() {
       return typeof next === "function" ? (next as any)(prev) : next;
     });
   }
+
+  const emitDeviceVertex = useCallback(
+    (deviceId: string, side: VertexSide) => {
+      setGraph((prev) => {
+        const base = normalizeGraphState(prev);
+        const device = base.devices.find((d) => d.id === deviceId);
+        if (!device) return base;
+
+        const vertices = base.deviceVertices ?? [];
+        const existing = vertices.find((v) => v.deviceId === deviceId && v.side === side);
+        if (existing) {
+          setSelectedVertexId(existing.id);
+          return base;
+        }
+
+        const offset = 40;
+        const width = device.w ?? 160;
+        const height = device.h ?? 80;
+        const yTop = device.y ?? 0;
+        const yBottom = yTop + height;
+        const x = side === "right" ? (device.x ?? 0) + width + offset : (device.x ?? 0) - offset;
+
+        const vertex: DeviceVertex = {
+          id: mkUid(),
+          deviceId,
+          side,
+          x,
+          yTop,
+          yBottom,
+        };
+
+        setSelectedVertexId(vertex.id);
+        return { ...base, deviceVertices: [...vertices, vertex] };
+      });
+    },
+    [setGraph]
+  );
+
+  const handleCreateVertexConnections = useCallback(
+    (payload: Parameters<typeof createConnectionsFromVertexMapping>[1]) => {
+      updateGraph((g) => createConnectionsFromVertexMapping(normalizeGraphState(g), payload));
+    },
+    [updateGraph]
+  );
 
   function renameConnectionLabel(connId: string, label: string) {
     const trimmed = (label ?? "").trim();
@@ -1752,6 +1836,18 @@ export default function App() {
             >
               <LuPlug />  {/* lucide-react */}
             </button>
+
+            <button
+              type="button"
+              className={`w-8 h-8 grid place-items-center rounded-md border ${mode === "vertexConnect" || vertexConnectOpen ? "bg-slate-800 border-emerald-500" : "bg-slate-900 border-slate-700"} text-slate-200`}
+              onClick={() => {
+                setMode("vertexConnect");
+                setVertexConnectOpen(true);
+              }}
+              title="Vertex Connect"
+            >
+              <LuLink2 />
+            </button>
           </div>
 
           {/* Add Equipment */}
@@ -1978,6 +2074,7 @@ export default function App() {
               graph={graph}
               selectedIds={selectedIds}
               selectedConnIds={selectedCableIds}
+              selectedVertexId={selectedVertexId}
               onSelectedConnectionsChange={(ids) => setSelectedCableIds(new Set(ids))}
 
               /* Routes (visual “river”) */
@@ -2003,10 +2100,12 @@ export default function App() {
               onClearSelection={() => {
                 setSelectedIds(new Set());
                 setSelectedCableIds(new Set());
+                setSelectedVertexId(null);
               }}
 
               /* Graph changes from canvas (move devices, add connections, etc.) */
               onChange={(next) => onCanvasChange(next)}
+              onSelectVertex={setSelectedVertexId}
 
               /* ✅ view */
               showGrid={showGrid}
@@ -2727,6 +2826,38 @@ export default function App() {
                 <div className="rounded-xl border border-slate-700 bg-slate-800/40 p-3">
                   <div className="text-xs font-semibold text-slate-300 mb-2">River</div>
 
+                  {(() => {
+                    const selectedDeviceId = selectedIds.size ? Array.from(selectedIds)[0] : null;
+                    const vertices = graph.deviceVertices ?? [];
+                    const existingLeft = vertices.find(
+                      (v) => v.deviceId === selectedDeviceId && v.side === "left"
+                    );
+                    const existingRight = vertices.find(
+                      (v) => v.deviceId === selectedDeviceId && v.side === "right"
+                    );
+
+                    if (!selectedDeviceId) return null;
+
+                    return (
+                      <div className="grid grid-cols-2 gap-2 mb-3">
+                        <button
+                          type="button"
+                          className="px-2 py-1 text-xs rounded bg-emerald-700 hover:bg-emerald-600 text-white"
+                          onClick={() => emitDeviceVertex(selectedDeviceId, "left")}
+                        >
+                          {existingLeft ? "Select Left Vertex" : "Emit vertex (Left)"}
+                        </button>
+                        <button
+                          type="button"
+                          className="px-2 py-1 text-xs rounded bg-emerald-700 hover:bg-emerald-600 text-white"
+                          onClick={() => emitDeviceVertex(selectedDeviceId, "right")}
+                        >
+                          {existingRight ? "Select Right Vertex" : "Emit vertex (Right)"}
+                        </button>
+                      </div>
+                    );
+                  })()}
+
                   {/* Route chooser if multiple routes */}
                   <label className="block mb-2 text-xs text-slate-400">Select Route</label>
                   <select
@@ -3201,6 +3332,20 @@ export default function App() {
           const id = Array.from(selectedIds)[0];
           return graph.devices.find((d) => d.id === id) || null;
         })()}
+      />
+
+      <VertexConnectModal
+        open={vertexConnectOpen}
+        graph={graph}
+        onClose={() => {
+          setVertexConnectOpen(false);
+          if (mode === "vertexConnect") setMode("cursor");
+        }}
+        onCreate={(payload) => {
+          handleCreateVertexConnections(payload);
+          setVertexConnectOpen(false);
+          if (mode === "vertexConnect") setMode("cursor");
+        }}
       />
 
       <RegistrySiteModal
