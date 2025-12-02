@@ -2128,6 +2128,13 @@ export function Canvas({
           const selected = selectedIds.has(d.id);
           const bodyColor = d.color || "#334155";
 
+          const manufacturerLabel = (d as any).manufacturer ?? "";
+          const modelLabel = (d as any).model ?? "";
+          let subtitle = "";
+          if (manufacturerLabel && modelLabel) subtitle = `${manufacturerLabel} - ${modelLabel}`;
+          else if (manufacturerLabel) subtitle = manufacturerLabel;
+          else if (modelLabel) subtitle = modelLabel;
+
           const x = d.x ?? 0; // BODY top-left X
           const y = d.y ?? 0; // BODY top-left Y
 
@@ -2151,11 +2158,9 @@ export function Canvas({
                     <div className="font-medium truncate">{d.customName ?? d.id}</div>
                     <div className="opacity-70 ml-2 truncate">{d.type}</div>
                   </div>
-                  <div className="text-[10px] opacity-85 mt-1 truncate leading-none">
-                    {(d as any).manufacturer || ""}
-                    {((d as any).manufacturer && (d as any).model) ? " • " : ""}
-                    {(d as any).model || ""}
-                  </div>
+                  {subtitle && (
+                    <div className="text-[10px] opacity-85 mt-1 truncate leading-none">{subtitle}</div>
+                  )}
                 </div>
               </div>
 
