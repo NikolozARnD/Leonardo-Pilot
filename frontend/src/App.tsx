@@ -1961,8 +1961,8 @@ export default function App() {
           </CollapsiblePanel>
 
           {/* Canvas + device ID overlay */}
-          <main className="p-4 flex flex-col flex-1 min-w-0 overflow-hidden bg-slate-900">
-          <div style={{ position: "relative", width: "100%", height: "100%", overflow: "hidden" }}>
+          <main className="flex flex-col flex-1 min-w-0 min-h-0 p-4 overflow-hidden bg-slate-900">
+          <div className="relative flex-1 min-w-0 min-h-0 overflow-hidden">
             <Canvas
               graph={graph}
               selectedIds={selectedIds}
