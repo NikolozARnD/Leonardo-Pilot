@@ -1256,8 +1256,9 @@ export function Canvas({
         }}
         onContextMenu={(e) => e.preventDefault()}
         style={{
-          // Apply world transform ONCE to everything inside:
-          transform: `translate(${pan.x * zoom}px, ${pan.y * zoom}px) scale(${zoom})`,
+          // Apply world transform ONCE to everything inside: the canvas and label overlays
+          // must share this single viewport transform so they stay aligned.
+          transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom})`,
           transformOrigin: "0 0",
         }}
       >

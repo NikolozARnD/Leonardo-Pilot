@@ -2053,6 +2053,8 @@ export default function App() {
                 <div
                   style={{
                     position: "absolute",
+                    // Use the same viewport transform as the canvas content so IDs never drift
+                    // when panning/zooming.
                     transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom})`,
                     transformOrigin: "top left",
                     opacity: idOpacity,
