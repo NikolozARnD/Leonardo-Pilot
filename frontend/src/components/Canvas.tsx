@@ -218,14 +218,6 @@ export function Canvas({
     { id: "monitoring", label: "Monitoring" },
   ];
 
-  const visibleConnections = useMemo(
-    () =>
-      (graph.connections ?? []).filter((c) =>
-        isFamilyInLayer(c.family || c.type || "", activeLayer)
-      ),
-    [graph.connections, activeLayer]
-  );
-
   const visiblePortsByDevice = useMemo(() => {
     const map = new Map<string, Port[]>();
     for (const d of devices) {
@@ -236,6 +228,42 @@ export function Canvas({
     }
     return map;
   }, [devices, activeLayer]);
+
+  const visiblePortIds = useMemo(() => {
+    const set = new Set<string>();
+
+    visiblePortsByDevice.forEach((ports, deviceId) => {
+      ports.forEach((p) => {
+        if (p.id) {
+          set.add(`${deviceId}::${p.id}`);
+        } else if (p.name) {
+          set.add(`${deviceId}::${p.name}`);
+        }
+      });
+    });
+
+    return set;
+  }, [visiblePortsByDevice]);
+
+  function makeEndpointKey(ep: ConnectionEnd): string | null {
+    if (!ep.deviceId) return null;
+    if (ep.portId) return `${ep.deviceId}::${ep.portId}`;
+    if (ep.portName) return `${ep.deviceId}::${ep.portName}`;
+    return null;
+  }
+
+  const visibleConnections = useMemo(
+    () =>
+      (graph.connections ?? []).filter((c) => {
+        const fromKey = makeEndpointKey(c.from);
+        const toKey = makeEndpointKey(c.to);
+
+        if (!fromKey || !toKey) return false;
+
+        return visiblePortIds.has(fromKey) && visiblePortIds.has(toKey);
+      }),
+    [graph.connections, visiblePortIds]
+  );
 
   const canvasRef = useRef<HTMLDivElement | null>(null);
   const worldRef = useRef<HTMLDivElement | null>(null);
