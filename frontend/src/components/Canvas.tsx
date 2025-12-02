@@ -1350,13 +1350,19 @@ export function Canvas({
       labelWidth: Math.max(0, (p.name?.length ?? 0) * PORT_FONT * 0.6),
     }));
 
-    const outPortPositions = OUTs.map((p, idx) => ({
-      port: p,
-      cx: w - PIN_INSET,
-      cy: pinYLocalBody(h, OUTs.length, idx),
-      comment: (p.commentOut ?? "").trim(),
-      labelWidth: Math.max(0, (p.name?.length ?? 0) * PORT_FONT * 0.6),
-    }));
+    const outPortPositions = OUTs.map((p, idx) => {
+      const commentOut = (p.commentOut ?? "").trim();
+      const commentIn = (p.commentIn ?? "").trim();
+      return {
+        port: p,
+        cx: w - PIN_INSET,
+        cy: pinYLocalBody(h, OUTs.length, idx),
+        commentOut,
+        commentIn,
+        labelWidth: Math.max(0, (p.name?.length ?? 0) * PORT_FONT * 0.6),
+        commentInWidth: Math.max(0, commentIn.length * PORT_FONT * 0.6),
+      };
+    });
 
     return (
       <svg
@@ -1392,8 +1398,32 @@ export function Canvas({
             </g>
           );
         })}
-        {outPortPositions.map(({ port, cx, cy }) => {
+        {outPortPositions.map(
+          ({
+            port,
+            cx,
+            cy,
+            commentOut,
+            commentIn,
+            labelWidth,
+            commentInWidth,
+          }) => {
           const selected = armed === port.name;
+          const GAP = 8;
+          let cursorX = cx - 9;
+
+          const hasCommentIn = !!commentIn;
+          const hasCommentOut = !!commentOut;
+
+          const commentInX = hasCommentIn ? cursorX : null;
+          if (hasCommentIn) {
+            cursorX -= commentInWidth + GAP;
+          }
+
+          const labelX = cursorX;
+          cursorX -= labelWidth + (hasCommentOut ? GAP : 0);
+
+          const commentOutX = hasCommentOut ? cursorX : null;
           return (
             <g
               key={port.id}
@@ -1412,8 +1442,21 @@ export function Canvas({
                 stroke={selected ? "#60a5fa" : "white"}
                 strokeWidth={selected ? 3 : 2}
               />
+              {hasCommentOut ? (
+                <text
+                  x={commentOutX!}
+                  y={cy + 0.5}
+                  fontSize={10}
+                  fill="#f87171"
+                  dominantBaseline="middle"
+                  textAnchor="end"
+                  pointerEvents="none"
+                >
+                  {commentOut}
+                </text>
+              ) : null}
               <text
-                x={cx - 9}
+                x={labelX}
                 y={cy + 0.5}
                 fontSize={PORT_FONT}
                 fill="#e2e8f0"
@@ -1422,6 +1465,19 @@ export function Canvas({
               >
                 {port.name}
               </text>
+              {hasCommentIn ? (
+                <text
+                  x={commentInX!}
+                  y={cy + 0.5}
+                  fontSize={10}
+                  fill="#f87171"
+                  dominantBaseline="middle"
+                  textAnchor="end"
+                  pointerEvents="none"
+                >
+                  {commentIn}
+                </text>
+              ) : null}
             </g>
           );
         })}
@@ -1443,22 +1499,6 @@ export function Canvas({
           ) : null
         )}
 
-        {outPortPositions.map(({ port, cx, cy, comment }) =>
-          comment ? (
-            <text
-              key={`${port.id}-comment-out`}
-              x={cx + 10}
-              y={cy + 0.5}
-              fontSize={10}
-              fill="#f87171"
-              dominantBaseline="middle"
-              textAnchor="start"
-              pointerEvents="none"
-            >
-              {comment}
-            </text>
-          ) : null
-        )}
       </svg>
     );
   }
