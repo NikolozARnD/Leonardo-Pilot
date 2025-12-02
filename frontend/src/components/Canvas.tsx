@@ -1,8 +1,12 @@
 // frontend/src/components/Canvas.tsx
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ConnectionEnd, GraphState, Device, Port } from "../lib/editor";
 import { clampZoom, addConnection, moveDevice } from "../lib/editor";
-import { screenToWorld, viewportCssTransform, type Viewport } from "../lib/viewport";
+import {
+  eventToCanvasPoint,
+  viewportCssTransform,
+  type Viewport,
+} from "../lib/viewport";
 import type {
   RouteAnchor,
   RouteCross,
@@ -176,7 +180,8 @@ export function Canvas({
     [devices]
   );
 
-  const wrapRef = useRef<HTMLDivElement | null>(null);
+  const canvasRef = useRef<HTMLDivElement | null>(null);
+  const worldRef = useRef<HTMLDivElement | null>(null);
 
   const viewport = useMemo<Viewport>(() => ({ pan, zoom }), [pan, zoom]);
 
@@ -223,10 +228,14 @@ export function Canvas({
   }>(null);
 
   // convert client coords -> world coords
-  function clientToWorld(e: MouseEvent | React.MouseEvent, vp: Viewport) {
-    if (!wrapRef.current) return { x: 0, y: 0 };
-    const rect = wrapRef.current.getBoundingClientRect();
-    return screenToWorld({ x: e.clientX - rect.left, y: e.clientY - rect.top }, vp);
+  function clientToWorld(
+    e: MouseEvent | PointerEvent | React.MouseEvent | React.PointerEvent,
+    vp: Viewport
+  ) {
+    const rect = canvasRef.current?.getBoundingClientRect();
+    if (!rect) return { x: 0, y: 0 };
+    const native = "nativeEvent" in e ? (e as React.MouseEvent).nativeEvent : e;
+    return eventToCanvasPoint(native as MouseEvent, vp, rect);
   }
 
   function orthogonalFrom(a: { x: number; y: number }, b: { x: number; y: number }) {
@@ -673,7 +682,7 @@ export function Canvas({
   const finishPan = () => {
     const p = panningRef.current;
     setPanning(null);
-    if (p) {
+    if (p && mode === "pan") {
       const speed = Math.hypot(p.vx, p.vy);
       if (speed >= 0.1) startInertia(p.vx, p.vy);
     }
@@ -700,6 +709,261 @@ export function Canvas({
     const next = clampZoom(zoom * factor);
     if (next !== zoom) onViewChange({ zoom: next });
   };
+
+  const handlePointerDown = useCallback(
+    (e: React.PointerEvent<HTMLDivElement>) => {
+      const target = e.target as Element | null;
+
+      if (e.button === 2 || e.button === 1 || mode === "pan") {
+        startPan(e.clientX, e.clientY);
+        return;
+      }
+
+      const isSvgBackground =
+        target instanceof SVGElement &&
+        target.tagName.toLowerCase() === "svg" &&
+        target.hasAttribute("data-world-overlay");
+
+      if (e.button === 0) {
+        if (
+          mode === "routeDraw" &&
+          (target === canvasRef.current ||
+            target === worldRef.current ||
+            (target instanceof Element && target.closest("[data-world-overlay]")))
+        ) {
+          const p = clientToWorld(e, viewport);
+          if (!routeDraft) {
+            setRouteDraft({ points: [p] });
+            setCursorRoute(p);
+          } else {
+            const last = routeDraft.points[routeDraft.points.length - 1];
+            const snapped = orthogonalFrom(last, p);
+            setRouteDraft({ points: [...routeDraft.points, snapped] });
+            setCursorRoute(snapped);
+          }
+          return;
+        }
+
+        if (mode === "selectCables" || mode === "selectDevices") {
+          const p0 = clientToWorld(e, viewport);
+          setMarquee({ start: p0, end: p0 });
+          return;
+        }
+
+        if (target === canvasRef.current || target === worldRef.current || isSvgBackground) {
+          onClearSelection();
+          onSelectedConnectionsChange(new Set());
+          setSelectedRouteSeg(null);
+          setSelectedRouteId(null);
+          setSelectedAnchor(null);
+          if (pending) {
+            setPending(null);
+            setCursorWorld(null);
+          }
+        }
+      }
+    },
+    [
+      clientToWorld,
+      mode,
+      onClearSelection,
+      onSelectedConnectionsChange,
+      orthogonalFrom,
+      pending,
+      startPan,
+      routeDraft,
+      viewport,
+    ]
+  );
+
+  const handlePointerMove = useCallback(
+    (evt: PointerEvent | React.PointerEvent<HTMLDivElement>) => {
+      const e = "nativeEvent" in evt ? (evt as React.PointerEvent).nativeEvent : (evt as PointerEvent);
+
+      if (vertResize) {
+        const { routeId, pointIndex, startClientY, origY } = vertResize;
+        const dy = (e.clientY - startClientY) / zoom;
+
+        let newY = origY + dy;
+        if (snapEnabled) {
+          const g = gridSize ?? 16;
+          newY = Math.round(newY / g) * g;
+        }
+
+        const idx = routes.findIndex(r => r.id === routeId);
+        if (idx >= 0) {
+          const r0 = routes[idx];
+          const pts = r0.points.slice();
+          pts[pointIndex] = { x: pts[pointIndex].x, y: newY };
+
+          const next = routes.slice();
+          next[idx] = { ...r0, points: pts };
+          onRoutesChange(next);
+        }
+        return;
+      }
+
+      if (routeMove) {
+        const p0 = clientToWorld(e, viewport);
+        const rdx = p0.x - routeMove.start.x;
+        const rdy = p0.y - routeMove.start.y;
+        const idx = routes.findIndex((rr) => rr.id === routeMove.routeId);
+        if (idx >= 0) {
+          const r0 = routes[idx];
+          const moved = routeMove.origPoints.map((pt) => ({ x: pt.x + rdx, y: pt.y + rdy }));
+          const nextRoutes = routes.slice();
+          nextRoutes[idx] = { ...r0, points: moved };
+          onRoutesChange(nextRoutes);
+        }
+      }
+
+      if (mode === "routeDraw" && routeDraft) {
+        const p = clientToWorld(e, viewport);
+        setCursorRoute(p);
+      }
+
+      if (marquee) {
+        const p1 = clientToWorld(e, viewport);
+        setMarquee((m) => (m ? { ...m, end: p1 } : m));
+      }
+
+      if (pending) {
+        const { x: worldX, y: worldY } = clientToWorld(e, viewport);
+        setCursorWorld({ x: worldX, y: worldY });
+      }
+
+      if (panning) {
+        setPanning((p) => {
+          if (!p) return p;
+          const pdx = (e.clientX - p.sx) / zoom;
+          const pdy = (e.clientY - p.sy) / zoom;
+          const vx = (e.clientX - p.lastX) / zoom;
+          const vy = (e.clientY - p.lastY) / zoom;
+          onViewChange({ pan: { x: p.px + pdx, y: p.py + pdy } });
+          return { ...p, lastX: e.clientX, lastY: e.clientY, vx, vy };
+        });
+      }
+    },
+    [
+      clientToWorld,
+      gridSize,
+      marquee,
+      mode,
+      onRoutesChange,
+      onViewChange,
+      pending,
+      panning,
+      routeDraft,
+      routeMove,
+      routes,
+      snapEnabled,
+      vertResize,
+      viewport,
+      zoom,
+    ]
+  );
+
+  const handlePointerUp = useCallback(
+    (_evt: PointerEvent | React.PointerEvent<HTMLDivElement>) => {
+      if (routeMove) {
+        setRouteMove(null);
+      }
+      if (vertResize) {
+        setVertResize(null);
+      }
+      finishPan();
+      if (!marquee) return;
+
+      const R = normRect(marquee.start.x, marquee.start.y, marquee.end.x, marquee.end.y);
+
+      if (mode === "selectDevices") {
+        const picked = graph.devices
+          .filter((d) => {
+            const w = d.w ?? BOX_W,
+              h = d.h ?? BOX_H;
+            const dx1 = d.x ?? 0,
+              dy1 = d.y ?? 0;
+            const dx2 = dx1 + w,
+              dy2 = dy1 + h;
+            const noOverlap = dx2 < R.left || dx1 > R.right || dy2 < R.top || dy1 > R.bottom;
+            return !noOverlap;
+          })
+          .map((d) => d.id);
+
+        onClearSelection();
+        picked.forEach((id) => onToggleSelect(id, true));
+        onSelectedConnectionsChange(new Set());
+      }
+
+      if (mode === "selectCables") {
+        const next = new Set<string>();
+        for (const c of graph.connections) {
+          const Adev = deviceMap.get(c.from.deviceId);
+          const Bdev = deviceMap.get(c.to.deviceId);
+          if (!Adev || !Bdev) continue;
+
+          const Aport = (Adev.ports ?? []).find(p => p.name === c.from.portName);
+          const Bport = (Bdev.ports ?? []).find(p => p.name === c.to.portName);
+          if (!Aport || !Bport) continue;
+
+          const A = portWorldPos(Adev, c.from.portName, (Aport.direction === "IN" ? "IN" : "OUT"));
+          const B = portWorldPos(Bdev, c.to.portName, (Bport.direction === "IN" ? "IN" : "OUT"));
+
+          if (cableHitsRect(A, B, R)) next.add(c.id);
+        }
+        onSelectedConnectionsChange(next);
+      }
+
+      setMarquee(null);
+    },
+    [
+      deviceMap,
+      finishPan,
+      graph.connections,
+      graph.devices,
+      marquee,
+      mode,
+      onClearSelection,
+      onSelectedConnectionsChange,
+      onToggleSelect,
+      routeMove,
+      vertResize,
+    ]
+  );
+
+  const handlePointerLeave = useCallback(() => {
+    if (panning) finishPan();
+  }, [finishPan, panning]);
+
+  useEffect(() => {
+    if (!(panning || marquee || routeMove || vertResize)) return;
+    const onMove = (e: PointerEvent) => {
+      if (canvasRef.current?.contains(e.target as Node)) return;
+      handlePointerMove(e);
+    };
+    const onUp = (e: PointerEvent) => {
+      if (canvasRef.current?.contains(e.target as Node)) return;
+      handlePointerUp(e);
+    };
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+    window.addEventListener("pointercancel", onUp);
+    return () => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("pointercancel", onUp);
+    };
+  }, [handlePointerMove, handlePointerUp, marquee, panning, routeMove, vertResize]);
+
+  useEffect(() => {
+    if (!pending) return;
+    const onMove = (e: PointerEvent) => {
+      if (canvasRef.current?.contains(e.target as Node)) return;
+      setCursorWorld(clientToWorld(e, viewport));
+    };
+    window.addEventListener("pointermove", onMove);
+    return () => window.removeEventListener("pointermove", onMove);
+  }, [clientToWorld, pending, viewport]);
 
   // Connect (OUT → IN)
   const [pending, setPending] =
@@ -824,6 +1088,11 @@ export function Canvas({
         setPending(null);
         setCursorWorld(null);
         setSelectedAnchor(null);
+        setMarquee(null);
+        setRouteMove(null);
+        setVertResize(null);
+        finishPan();
+        stopInertia();
         return;
       }
 
@@ -1049,7 +1318,7 @@ export function Canvas({
   }
 
   return (
-    <div className="relative w-full h-full select-none" onWheel={onWheel}>
+    <div ref={canvasRef} className="relative w-full h-full select-none" onWheel={onWheel}>
       {showGrid && (
         <div
           className="absolute inset-0 pointer-events-none"
@@ -1062,200 +1331,24 @@ export function Canvas({
         />
       )}
 
-      {/* World wrapper */}
-      <div
-        ref={wrapRef}
-        className="absolute inset-0"
-        onMouseDown={(e) => {
-          // Right button or explicit Pan tool
-          if (e.button === 2 || e.button === 1 || mode === "pan") {
-            startPan(e.clientX, e.clientY);
-            return;
-          }
-
-          // Treat the overlay SVG background like empty canvas
-          const isSvgBackground =
-            e.target instanceof SVGElement &&
-            (e.target as SVGElement).tagName.toLowerCase() === "svg" &&
-            (e.target as SVGElement).hasAttribute("data-world-overlay");
-
-          if (e.button === 0) {
-            // --- Route drawing (also allow clicks on the world overlay SVG) ---
-            if (
-              mode === "routeDraw" &&
-              (e.target === wrapRef.current ||
-                (e.target instanceof Element && e.target.closest("[data-world-overlay]")))
-            ) {
-              const p = clientToWorld(e, viewport);
-              if (!routeDraft) {
-                setRouteDraft({ points: [p] });
-                setCursorRoute(p);
-              } else {
-                const last = routeDraft.points[routeDraft.points.length - 1];
-                const snapped = orthogonalFrom(last, p);
-                setRouteDraft({ points: [...routeDraft.points, snapped] });
-                setCursorRoute(snapped);
-              }
-              return;
-            }
-
-            // Start marquee selection in selector tools
-            if (e.button === 0 && (mode === "selectCables" || mode === "selectDevices")) {
-              // In selector modes we always allow marquee, even if down started over a path
-              const p0 = clientToWorld(e, viewport);
-              setMarquee({ start: p0, end: p0 });
-              return;
-            }
-
-            // Clicked empty canvas in other modes => clear selections & pending
-            if (e.target === wrapRef.current || isSvgBackground) {
-              onClearSelection();
-              onSelectedConnectionsChange(new Set());
-              setSelectedRouteSeg(null);
-              setSelectedRouteId(null);
-              setSelectedAnchor(null);
-              if (pending) {
-                setPending(null);
-                setCursorWorld(null);
-              }
-            }
-          }
-        }}
-        onMouseMove={(e) => {
-          // 0) Resizing free vertical end
-          if (vertResize) {
-            const { routeId, pointIndex, startClientY, origY } = vertResize;
-            const dy = (e.clientY - startClientY) / zoom;
-
-            let newY = origY + dy;
-            if (snapEnabled) {
-              const g = gridSize ?? 16;
-              newY = Math.round(newY / g) * g;
-            }
-
-            const idx = routes.findIndex(r => r.id === routeId);
-            if (idx >= 0) {
-              const r0 = routes[idx];
-              const pts = r0.points.slice();
-              // constrain to Y only; keep X fixed
-              pts[pointIndex] = { x: pts[pointIndex].x, y: newY };
-
-              const next = routes.slice();
-              next[idx] = { ...r0, points: pts };
-              onRoutesChange(next);
-            }
-            return;
-          }
-
-          // 1) Drag-move the whole route (if active)
-          if (routeMove) {
-            const p0 = clientToWorld(e, viewport);
-            const rdx = p0.x - routeMove.start.x;
-            const rdy = p0.y - routeMove.start.y;
-            const idx = routes.findIndex((rr) => rr.id === routeMove.routeId);
-            if (idx >= 0) {
-              const r0 = routes[idx];
-              const moved = routeMove.origPoints.map((pt) => ({ x: pt.x + rdx, y: pt.y + rdy }));
-              const nextRoutes = routes.slice();
-              nextRoutes[idx] = { ...r0, points: moved };
-              onRoutesChange(nextRoutes);
-            }
-          }
-
-          // 2) Live preview while drawing a route
-          if (mode === "routeDraw" && routeDraft) {
-            const p = clientToWorld(e, viewport);
-            setCursorRoute(p);
-          }
-
-          // 3) Marquee update
-          if (marquee) {
-            const p1 = clientToWorld(e, viewport);
-            setMarquee((m) => (m ? { ...m, end: p1 } : m));
-          }
-
-          // 4) Pending cable ghost line
-          if (pending && wrapRef.current) {
-            const { x: worldX, y: worldY } = clientToWorld(e, viewport);
-            setCursorWorld({ x: worldX, y: worldY });
-          }
-
-          // 5) Panning
-          if (panning) {
-            setPanning((p) => {
-              if (!p) return p;
-              const pdx = (e.clientX - p.sx) / zoom;
-              const pdy = (e.clientY - p.sy) / zoom;
-              const vx = (e.clientX - p.lastX) / zoom;
-              const vy = (e.clientY - p.lastY) / zoom;
-              onViewChange({ pan: { x: p.px + pdx, y: p.py + pdy } });
-              return { ...p, lastX: e.clientX, lastY: e.clientY, vx, vy };
-            });
-          }
-        }}
-        onMouseUp={() => {
-          if (routeMove) {
-            setRouteMove(null);
-          }
-          if (vertResize) {
-            setVertResize(null);
-          }
-          finishPan();
-          if (!marquee) return;
-
-          const R = normRect(marquee.start.x, marquee.start.y, marquee.end.x, marquee.end.y);
-
-          if (mode === "selectDevices") {
-            const picked = graph.devices
-              .filter((d) => {
-                const w = d.w ?? BOX_W,
-                  h = d.h ?? BOX_H;
-                const dx1 = d.x ?? 0,
-                  dy1 = d.y ?? 0;
-                const dx2 = dx1 + w,
-                  dy2 = dy1 + h;
-                const noOverlap = dx2 < R.left || dx1 > R.right || dy2 < R.top || dy1 > R.bottom;
-                return !noOverlap;
-              })
-              .map((d) => d.id);
-
-            onClearSelection();
-            picked.forEach((id) => onToggleSelect(id, true));
-            onSelectedConnectionsChange(new Set()); // clear cable selection when device-selecting
-          }
-
-          if (mode === "selectCables") {
-            const next = new Set<string>();
-            for (const c of graph.connections) {
-              const Adev = deviceMap.get(c.from.deviceId);
-              const Bdev = deviceMap.get(c.to.deviceId);
-              if (!Adev || !Bdev) continue;
-
-              const Aport = (Adev.ports ?? []).find(p => p.name === c.from.portName);
-              const Bport = (Bdev.ports ?? []).find(p => p.name === c.to.portName);
-              if (!Aport || !Bport) continue;
-
-              const A = portWorldPos(Adev, c.from.portName, (Aport.direction === "IN" ? "IN" : "OUT"));
-              const B = portWorldPos(Bdev, c.to.portName, (Bport.direction === "IN" ? "IN" : "OUT"));
-
-              if (cableHitsRect(A, B, R)) next.add(c.id);
-            }
-            onSelectedConnectionsChange(next);
-          }
-
-          setMarquee(null);
-        }}
-        onMouseLeave={() => {
-          if (panning) finishPan();
-        }}
-        onContextMenu={(e) => e.preventDefault()}
-        style={{
-          // Apply world transform ONCE to everything inside: the canvas and label overlays
-          // must share this single viewport transform so they stay aligned.
-          transform: viewportCssTransform(viewport),
-          transformOrigin: "0 0",
-        }}
-      >
+      <div className="absolute inset-0">
+        {/* World wrapper */}
+        <div
+          ref={worldRef}
+          className="absolute inset-0"
+          onPointerDown={handlePointerDown}
+          onPointerMove={handlePointerMove}
+          onPointerUp={handlePointerUp}
+          onPointerLeave={handlePointerLeave}
+          onContextMenu={(e) => e.preventDefault()}
+          style={{
+            // Apply world transform ONCE to everything inside: the canvas and label overlays
+            // must share this single viewport transform so they stay aligned.
+            transform: viewportCssTransform(viewport),
+            transformOrigin: "0 0",
+            overflow: "visible",
+          }}
+        >
         {/* === Everything below is now inside the transformed world === */}
 
         {/* Device-to-device connections (existing graph.connections) */}
@@ -2071,6 +2164,7 @@ export function Canvas({
       <div className="absolute bottom-2 left-3 text-[11px] text-slate-400 bg-black/30 px-2 py-1 rounded">
         Select/Move: Drag • Pan: Right-drag / Pan tool • Wheel: Zoom • Connect: OUT → IN
       </div>
+    </div>
     </div>
   );
 }
