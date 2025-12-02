@@ -1,5 +1,5 @@
 // frontend/src/App.tsx
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Canvas } from "./components/Canvas";
 import AddEquipmentModal from "./components/AddEquipmentModal";
 import LoginScreen from "./components/LoginScreen";
@@ -8,6 +8,7 @@ import CollapsiblePanel from "./components/layout/CollapsiblePanel";
 import PropertiesTab from "./components/PropertiesTab";
 import { LuMousePointer, LuBoxSelect, LuCable, LuGitBranch, LuPlug, LuHand } from "react-icons/lu";
 import { useStore } from "./store/useStore";
+import { SearchableSelect } from "./components/common/SearchableSelect";
 
 // 🔧 NEW: Project toolbar + tab-scoped session helpers
 import ProjectToolbar from "./components/ProjectToolbar";
@@ -802,6 +803,32 @@ export default function App() {
       }
     })();
   }, [rightTab, selectedIds]);
+
+  const nbRoleOptions = useMemo(
+    () => [
+      { value: "", label: "— select —" },
+      ...nbRolesList.map((r) => ({ value: r.slug || r.name || "", label: r.name || r.slug || "" })),
+    ],
+    [nbRolesList]
+  );
+
+  const nbManufacturerOptions = useMemo(
+    () => [
+      { value: "", label: "— select —" },
+      ...nbMfgsList.map((m) => ({ value: m.name, label: m.name })),
+      { value: "__custom__", label: "Custom …" },
+    ],
+    [nbMfgsList]
+  );
+
+  const nbDeviceTypeOptions = useMemo(
+    () => [
+      { value: "", label: "— select —" },
+      ...nbTypesList.map((t) => ({ value: t.slug || t.model || "", label: t.model || t.slug || "" })),
+      { value: "__custom__", label: "Custom …" },
+    ],
+    [nbTypesList]
+  );
 
   function patchSelectedDevice(patch: Record<string, any>) {
     updateGraph((g) => {
@@ -2222,34 +2249,28 @@ export default function App() {
                         </div>
 
                         {/* Role */}
-                        <label className="block mt-2">
-                          <div className="text-xs text-slate-400">Role</div>
-                          <select
+                        <div className="block mt-2">
+                          <SearchableSelect
+                            label="Role"
                             value={(dev as any).role || ""}
-                            onChange={(e) => patchSelectedDevice({ role: e.target.value })}
-                            className="w-full mt-1 bg-slate-800 border border-slate-700 rounded px-2 py-1"
-                          >
-                            <option value="">— select —</option>
-                            {nbRolesList.map((r) => (
-                              <option key={r.id} value={r.slug || r.name}>
-                                {r.name || r.slug}
-                              </option>
-                            ))}
-                          </select>
-                        </label>
+                            onChange={(v) => patchSelectedDevice({ role: v || "" })}
+                            options={nbRoleOptions}
+                            placeholder="Search roles…"
+                          />
+                        </div>
 
                         {/* Manufacturer + Device Type */}
                         <div className="grid grid-cols-2 gap-2 mt-2">
                           {/* Manufacturer */}
-                          <label className="block">
-                            <div className="text-xs text-slate-400">Manufacturer</div>
-                            <select
+                          <div className="block">
+                            <SearchableSelect
+                              label="Manufacturer"
                               value={(dev as any).devTypeMode === "custom"
                                 ? "__custom__"
                                 : ((dev as any).manufacturer || "")}
-                              onChange={(e) => {
-                                const v = e.target.value;
-                                if (v === "__custom__") {
+                              onChange={(v) => {
+                                const selected = v ?? "";
+                                if (selected === "__custom__") {
                                   patchSelectedDevice({
                                     devTypeMode: "custom",
                                     manufacturer: "",
@@ -2259,55 +2280,44 @@ export default function App() {
                                     customDeviceModel: (dev as any).customDeviceModel || "",
                                   });
                                 } else {
-                                  // selecting real manufacturer; reset devTypeMode to select
                                   patchSelectedDevice({
                                     devTypeMode: "select",
-                                    manufacturer: v,
-                                    // also clear custom fields
+                                    manufacturer: selected,
                                     customManufacturerName: "",
                                     customDeviceModel: "",
                                   });
                                 }
                               }}
-                              className="w-full mt-1 bg-slate-800 border border-slate-700 rounded px-2 py-1"
-                            >
-                              <option value="">— select —</option>
-                              {nbMfgsList.map((m) => (
-                                <option key={m.id} value={m.name}>
-                                  {m.name}
-                                </option>
-                              ))}
-                              <option value="__custom__">Custom …</option>
-                            </select>
-                          </label>
+                              options={nbManufacturerOptions}
+                              placeholder="Search manufacturers…"
+                            />
+                          </div>
 
                           {/* Device Type */}
-                          <label className="block">
-                            <div className="text-xs text-slate-400">Device Type</div>
-                            <select
+                          <div className="block">
+                            <SearchableSelect
+                              label="Device Type"
                               value={(dev as any).devTypeMode === "custom"
                                 ? "__custom__"
                                 : ((dev as any).deviceTypeSlug || "")}
-                              onChange={(e) => {
-                                const v = e.target.value;
-                                if (v === "__custom__") {
+                              onChange={(v) => {
+                                const selected = v ?? "";
+                                if (selected === "__custom__") {
                                   patchSelectedDevice({
                                     devTypeMode: "custom",
                                     deviceTypeSlug: "",
                                     model: "",
-                                    // force custom manufacturer if not already
                                     customManufacturerName: (dev as any).customManufacturerName || (dev as any).manufacturer || "",
                                     customDeviceModel: (dev as any).customDeviceModel || (dev as any).model || "",
                                     customDeviceTypeSlug: (dev as any).customDeviceTypeSlug || "",
                                   });
                                 } else {
-                                  // select a real device type => fill model/manufacturer automatically
-                                  const t = nbTypesList.find((x) => (x.slug || x.model) === v);
+                                  const t = nbTypesList.find((x) => (x.slug || x.model) === selected);
                                   const mName = t?.manufacturer?.name || (dev as any).manufacturer || "";
                                   patchSelectedDevice({
                                     devTypeMode: "select",
-                                    deviceTypeSlug: v,
-                                    model: t?.model || v,
+                                    deviceTypeSlug: selected,
+                                    model: t?.model || selected,
                                     manufacturer: mName,
                                     customManufacturerName: "",
                                     customDeviceModel: "",
@@ -2315,17 +2325,10 @@ export default function App() {
                                   });
                                 }
                               }}
-                              className="w-full mt-1 bg-slate-800 border border-slate-700 rounded px-2 py-1"
-                            >
-                              <option value="">— select —</option>
-                              {nbTypesList.map((t) => (
-                                <option key={t.id} value={t.slug || t.model}>
-                                  {t.model || t.slug}
-                                </option>
-                              ))}
-                              <option value="__custom__">Custom …</option>
-                            </select>
-                          </label>
+                              options={nbDeviceTypeOptions}
+                              placeholder="Search device types…"
+                            />
+                          </div>
 
                           {/* Custom Manufacturer / Model inputs */}
                           {(dev as any).devTypeMode === "custom" && (
