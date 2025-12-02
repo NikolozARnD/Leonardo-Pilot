@@ -13,6 +13,7 @@ import {
 import type { AuthUser } from "./lib/auth";
 import { useStore, type ChatMessage } from "../store/useStore";
 import type { GraphState } from "../lib/editor";
+import { SearchableSelect } from "./common/SearchableSelect";
 
 function friendlyErrorMessage(msg: string): string {
   if (msg.includes("504") || msg.toLowerCase().includes("gateway time-out")) {
@@ -234,6 +235,36 @@ export default function Chat({ currentUser, currentProjectId, graph, setGraph }:
       .then(setNetboxDeviceTypes)
       .catch((err) => console.warn("Failed to load NetBox device types", err));
   }, [useNetbox, manufacturerId]);
+
+  const nbRoleOptions = useMemo(
+    () => [
+      { value: "", label: "— choose —" },
+      ...netboxRoles.map((r) => ({ value: r.name || r.slug || "", label: r.name || r.slug || "" })),
+      { value: "__custom", label: "Custom…" },
+    ],
+    [netboxRoles]
+  );
+
+  const nbManufacturerOptions = useMemo(
+    () => [
+      { value: "", label: "— choose —" },
+      ...netboxManufacturers.map((m) => ({ value: String(m.id), label: m.name })),
+      { value: "__custom", label: "Custom…" },
+    ],
+    [netboxManufacturers]
+  );
+
+  const nbDeviceTypeOptions = useMemo(
+    () => [
+      { value: "", label: "— choose —" },
+      ...netboxDeviceTypes.map((dt: any) => ({
+        value: String(dt.id),
+        label: dt.model || dt.slug || dt.name || String(dt.id),
+      })),
+      { value: "__custom", label: "Custom…" },
+    ],
+    [netboxDeviceTypes]
+  );
 
   function netboxContextPayload(): NetboxContextInput | undefined {
     if (!useNetbox) return undefined;
@@ -470,20 +501,13 @@ export default function Chat({ currentUser, currentProjectId, graph, setGraph }:
         {useNetbox && (
           <div className="mt-3 grid gap-3 sm:grid-cols-2">
             <div className="flex flex-col gap-1">
-              <div className="text-[11px] uppercase tracking-wide text-slate-400">Role</div>
-              <select
-                value={nbRoleChoice}
-                onChange={(e) => setNbRoleChoice(e.target.value)}
-                className="rounded border border-slate-700 bg-slate-900 px-2 py-1 text-sm text-slate-100"
-              >
-                <option value="">— choose —</option>
-                {netboxRoles.map((r) => (
-                  <option key={r.id} value={r.name}>
-                    {r.name}
-                  </option>
-                ))}
-                <option value="__custom">Custom…</option>
-              </select>
+              <SearchableSelect
+                label="Role"
+                value={nbRoleChoice || ""}
+                onChange={(v) => setNbRoleChoice(v ?? "")}
+                options={nbRoleOptions}
+                placeholder="Search roles…"
+              />
               {nbRoleChoice === "__custom" && (
                 <input
                   value={nbRoleCustom}
@@ -495,20 +519,13 @@ export default function Chat({ currentUser, currentProjectId, graph, setGraph }:
             </div>
 
             <div className="flex flex-col gap-1">
-              <div className="text-[11px] uppercase tracking-wide text-slate-400">Manufacturer</div>
-              <select
-                value={nbMfgChoice}
-                onChange={(e) => setNbMfgChoice(e.target.value)}
-                className="rounded border border-slate-700 bg-slate-900 px-2 py-1 text-sm text-slate-100"
-              >
-                <option value="">— choose —</option>
-                {netboxManufacturers.map((m) => (
-                  <option key={m.id} value={m.id}>
-                    {m.name}
-                  </option>
-                ))}
-                <option value="__custom">Custom…</option>
-              </select>
+              <SearchableSelect
+                label="Manufacturer"
+                value={nbMfgChoice || ""}
+                onChange={(v) => setNbMfgChoice(v ?? "")}
+                options={nbManufacturerOptions}
+                placeholder="Search manufacturers…"
+              />
               {nbMfgChoice === "__custom" && (
                 <input
                   value={nbMfgCustom}
@@ -520,20 +537,13 @@ export default function Chat({ currentUser, currentProjectId, graph, setGraph }:
             </div>
 
             <div className="flex flex-col gap-1">
-              <div className="text-[11px] uppercase tracking-wide text-slate-400">Device Type</div>
-              <select
-                value={nbDeviceTypeChoice}
-                onChange={(e) => setNbDeviceTypeChoice(e.target.value)}
-                className="rounded border border-slate-700 bg-slate-900 px-2 py-1 text-sm text-slate-100"
-              >
-                <option value="">— choose —</option>
-                {netboxDeviceTypes.map((dt: any) => (
-                  <option key={dt.id} value={dt.id}>
-                    {dt.model || dt.slug || dt.name}
-                  </option>
-                ))}
-                <option value="__custom">Custom…</option>
-              </select>
+              <SearchableSelect
+                label="Device Type"
+                value={nbDeviceTypeChoice || ""}
+                onChange={(v) => setNbDeviceTypeChoice(v ?? "")}
+                options={nbDeviceTypeOptions}
+                placeholder="Search device types…"
+              />
               {nbDeviceTypeChoice === "__custom" && (
                 <input
                   value={nbDeviceTypeCustom}
