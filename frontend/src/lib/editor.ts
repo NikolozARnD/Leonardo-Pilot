@@ -28,6 +28,8 @@ export interface Device {
 export interface ConnectionEnd {
   deviceId: string;
   portName: string;
+  /** Stable internal port id for robust matching; optional for backwards compat */
+  portId?: string | null;
 }
 
 export interface Connection {
@@ -260,6 +262,31 @@ export function pasteDevices(
   return draft;
 }
 
+function resolvePort(
+  dev: Device,
+  end: ConnectionEnd,
+  expectedDir: PortDirection
+): Port | undefined {
+  // Prefer stable id
+  if (end.portId) {
+    const byId = dev.ports.find((p) => p.id === end.portId);
+    if (byId && byId.direction === expectedDir) return byId;
+  }
+
+  // Fallback: match by name + direction (for legacy graphs)
+  const byName = dev.ports.find(
+    (p) => p.name === end.portName && p.direction === expectedDir
+  );
+  if (byName) return byName;
+
+  // As an extra fallback for malformed data, ignore direction here
+  if (end.portId) {
+    const loose = dev.ports.find((p) => p.id === end.portId);
+    if (loose) return loose;
+  }
+  return undefined;
+}
+
 // Connections: OUT→IN only, no fan-out, no multi-in duplicates.
 export function addConnection(
   state: GraphState,
@@ -271,35 +298,68 @@ export function addConnection(
   const toDev = state.devices.find((d) => d.id === to.deviceId);
   if (!fromDev || !toDev) return state;
 
-  const fromPort = fromDev.ports.find((p) => p.name === from.portName);
-  const toPort = toDev.ports.find((p) => p.name === to.portName);
+  const fromPort = resolvePort(fromDev, from, "OUT");
+  const toPort = resolvePort(toDev, to, "IN");
   if (!fromPort || !toPort) return state;
   if (!(fromPort.direction === "OUT" && toPort.direction === "IN")) return state;
 
+  // Normalize endpoints so we always have portId where possible
+  const fromKeyId = from.portId || fromPort.id;
+  const toKeyId = to.portId || toPort.id;
+
+  const fromNorm: ConnectionEnd = {
+    deviceId: from.deviceId,
+    portName: from.portName || fromPort.name,
+    portId: fromKeyId,
+  };
+
+  const toNorm: ConnectionEnd = {
+    deviceId: to.deviceId,
+    portName: to.portName || toPort.name,
+    portId: toKeyId,
+  };
+
   // prevent duplicates
-  const dupe = state.connections.some(
-    (c) =>
-      c.from.deviceId === from.deviceId &&
-      c.from.portName === from.portName &&
-      c.to.deviceId === to.deviceId &&
-      c.to.portName === to.portName
-  );
+  const dupe = state.connections.some((c) => {
+    const cFromId = c.from.portId || c.from.portName;
+    const cToId = c.to.portId || c.to.portName;
+    return (
+      c.from.deviceId === fromNorm.deviceId &&
+      c.to.deviceId === toNorm.deviceId &&
+      cFromId === (fromNorm.portId || fromNorm.portName) &&
+      cToId === (toNorm.portId || toNorm.portName)
+    );
+  });
   if (dupe) return state;
 
   // forbid fan-out on OUT
-  const outUsed = state.connections.some(
-    (c) => c.from.deviceId === from.deviceId && c.from.portName === from.portName
-  );
+  const outUsed = state.connections.some((c) => {
+    const cFromId = c.from.portId || c.from.portName;
+    return (
+      c.from.deviceId === fromNorm.deviceId &&
+      cFromId === (fromNorm.portId || fromNorm.portName)
+    );
+  });
   if (outUsed) return state;
 
   // forbid multiple connections into one IN
-  const inUsed = state.connections.some(
-    (c) => c.to.deviceId === to.deviceId && c.to.portName === to.portName
-  );
+  const inUsed = state.connections.some((c) => {
+    const cToId = c.to.portId || c.to.portName;
+    return (
+      c.to.deviceId === toNorm.deviceId &&
+      cToId === (toNorm.portId || toNorm.portName)
+    );
+  });
   if (inUsed) return state;
 
   const id = nextConnectionIdFor(state);
-  return { ...state, connections: [...state.connections, { id, from, to, color: color ?? null }] };
+  return {
+    ...state,
+    connections: [
+      ...state.connections,
+      { id, from: fromNorm, to: toNorm, color: color ?? null },
+    ],
+  };
 }
 
 // ---------- Save ----------
