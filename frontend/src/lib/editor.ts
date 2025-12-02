@@ -135,6 +135,34 @@ export function nextDeviceIdForType(state: GraphState, type: string) {
   return `${prefix}.${String(n + 1).padStart(2, "0")}`;
 }
 
+export function nextDeviceId(baseId: string, existingIds: string[]): string {
+  const used = new Set(existingIds);
+
+  const match = baseId.match(/^(.*?)(\d+)$/);
+  let prefix: string;
+  let numStr: string;
+
+  if (match && match[2]) {
+    prefix = match[1];
+    numStr = match[2];
+  } else {
+    prefix = baseId.endsWith(".") ? baseId : `${baseId}.`;
+    numStr = "0";
+  }
+
+  let num = parseInt(numStr, 10);
+  const width = match ? numStr.length : Math.max(2, numStr.length);
+
+  let candidate: string;
+  do {
+    num += 1;
+    const padded = num.toString().padStart(width, "0");
+    candidate = `${prefix}${padded}`;
+  } while (used.has(candidate));
+
+  return candidate;
+}
+
 export function nextConnectionIdFor(state: GraphState) {
   const rx = /^CONN-(\d+)$/i;
   let n = 0;
@@ -289,8 +317,11 @@ export function pasteDevices(
   offset = { x: 40, y: 40 }
 ): GraphState {
   let draft = withPortIds({ ...state });
+  const usedIds = new Set(draft.devices.map((d) => d.id));
   clipboard.forEach((d, i) => {
-    const newId = nextDeviceIdForType(draft, d.type);
+    const newId = nextDeviceId(d.id, Array.from(usedIds));
+    usedIds.add(newId);
+    const customName = d.customName === d.id ? newId : d.customName;
     draft = {
       ...draft,
       devices: [
@@ -300,6 +331,7 @@ export function pasteDevices(
           id: newId,
           x: (d.x ?? 0) + offset.x * (i + 1),
           y: (d.y ?? 0) + offset.y * (i + 1),
+          customName,
           ports: normalizePorts(d.ports),
         },
       ],
