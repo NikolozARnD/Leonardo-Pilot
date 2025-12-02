@@ -1,5 +1,6 @@
 // frontend/src/lib/editor.ts
 import type { RouteShape, RouteStyle } from "./routes";
+import type { LayerId } from "../state/editorSlice";
 
 export type PortDirection = "IN" | "OUT";
 export type PortType = string;
@@ -9,6 +10,7 @@ export interface Port {
   name: string;
   type: PortType;
   direction: PortDirection;
+  family?: string | null;
 }
 
 export interface Device {
@@ -41,6 +43,8 @@ export interface Connection {
   connectionType?: string | null;
   /** cable stroke color (saved to JSON) */
   color?: string | null;
+  family?: string | null;
+  type?: string | null;
 }
 
 export interface GraphState {
@@ -49,6 +53,24 @@ export interface GraphState {
   routes?: RouteShape[];
   routeStyle?: RouteStyle;
   policy?: string;
+}
+
+const LAYER_FAMILIES: Record<LayerId, string[]> = {
+  video: ["SDI", "SDI-VIDEO", "HDMI", "VIDEO"],
+  audio: ["AES", "MADI", "ANALOG_AUDIO", "AUDIO"],
+  fiber: ["FIBER", "FIBRE"],
+  power: ["POWER", "AC", "DC"],
+  sync: ["SYNC", "REF", "GENLOCK"],
+  network: ["ETH", "ETHERNET", "LAN", "NETWORK"],
+  ip: ["IP", "IP_VIDEO", "IP_AUDIO"],
+  control: ["CTRL", "CONTROL", "GPI", "TALLY", "RS422", "SERIAL"],
+  monitoring: ["MONITOR", "MON", "MULTIVIEW"],
+};
+
+export function isFamilyInLayer(family: string | null | undefined, layer: LayerId): boolean {
+  if (!family) return false;
+  const list = LAYER_FAMILIES[layer];
+  return list.includes(family.toUpperCase());
 }
 
 // ---------- Utils ----------

@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from 'react';
+import type { LayerId } from "../state/editorSlice";
 
 type Listener = () => void;
 
@@ -62,6 +63,8 @@ interface State {
   setLeftPanelCollapsed: (collapsed: boolean) => void;
   setRightPanelCollapsed: (collapsed: boolean) => void;
   setAIPanelCollapsed: (collapsed: boolean) => void;
+  activeLayer: LayerId;
+  setActiveLayer: (layer: LayerId) => void;
 }
 
 export const useStore = create<State>((set) => ({
@@ -76,4 +79,6 @@ export const useStore = create<State>((set) => ({
   setLeftPanelCollapsed: (collapsed) => set(() => ({ isLeftPanelCollapsed: collapsed })),
   setRightPanelCollapsed: (collapsed) => set(() => ({ isRightPanelCollapsed: collapsed })),
   setAIPanelCollapsed: (collapsed) => set(() => ({ isAIPanelCollapsed: collapsed })),
+  activeLayer: "video",
+  setActiveLayer: (layer) => set(() => ({ activeLayer: layer })),
 }));

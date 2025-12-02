@@ -1,7 +1,7 @@
 // frontend/src/components/Canvas.tsx
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ConnectionEnd, GraphState, Device, Port } from "../lib/editor";
-import { clampZoom, addConnection, moveDevice } from "../lib/editor";
+import { clampZoom, addConnection, moveDevice, isFamilyInLayer } from "../lib/editor";
 import {
   eventToCanvasPoint,
   viewportCssTransform,
@@ -14,6 +14,8 @@ import type {
   RouteShape,
   RouteStyle,
 } from "../lib/routes";
+import type { LayerId } from "../state/editorSlice";
+import { useStore } from "../store/useStore";
 
 type Mode =
   | "select"
@@ -80,11 +82,17 @@ function pinYLocalBody(bodyH: number, count: number, idx: number): number {
 }
 
 /** World position for a given port (BODY coordinates only) */
-function portWorldPos(device: Device, portName: string, dir: "IN" | "OUT") {
+function portWorldPos(
+  device: Device,
+  portName: string,
+  dir: "IN" | "OUT",
+  portsOverride?: Port[]
+) {
+  const ports = portsOverride ?? device.ports ?? [];
   const w = device.w ?? BOX_W; // BODY width
   const h = device.h ?? BOX_H; // BODY height
-  const INs = (device.ports ?? []).filter((p) => p.direction === "IN");
-  const OUTs = (device.ports ?? []).filter((p) => p.direction === "OUT");
+  const INs = ports.filter((p) => p.direction === "IN");
+  const OUTs = ports.filter((p) => p.direction === "OUT");
 
   if (dir === "IN") {
     const idx = INs.findIndex((p) => p.name === portName);
@@ -122,9 +130,10 @@ function projectPointOnSegment(
 }
 
 /** Minimum BODY size for pins/labels (no header here) */
-function minBodySizeForDevice(d: Device) {
-  const INs = (d.ports ?? []).filter((p) => p.direction === "IN");
-  const OUTs = (d.ports ?? []).filter((p) => p.direction === "OUT");
+function minBodySizeForDevice(d: Device, portsOverride?: Port[]) {
+  const ports = portsOverride ?? d.ports ?? [];
+  const INs = ports.filter((p) => p.direction === "IN");
+  const OUTs = ports.filter((p) => p.direction === "OUT");
   const maxPorts = Math.max(INs.length, OUTs.length);
 
   const minPortSpacing = 24;
@@ -179,6 +188,43 @@ export function Canvas({
     () => new Map(devices.map((d) => [d.id, d] as const)),
     [devices]
   );
+
+  const activeLayer = useStore((state) => state.activeLayer);
+  const setActiveLayer = useStore((state) => state.setActiveLayer);
+
+  const layers: { id: LayerId; label: string }[] = [
+    { id: "video", label: "Video" },
+    { id: "audio", label: "Audio" },
+    { id: "fiber", label: "Fiber" },
+    { id: "power", label: "Power" },
+    { id: "sync", label: "Sync" },
+    { id: "network", label: "Network" },
+    { id: "ip", label: "IP" },
+    { id: "control", label: "Control" },
+    { id: "monitoring", label: "Monitoring" },
+  ];
+
+  const visibleConnections = useMemo(
+    () =>
+      (graph.connections ?? []).filter((c) =>
+        isFamilyInLayer(
+          (c as any).family || (c as any).type || (c as any).connectionType || "SDI",
+          activeLayer
+        )
+      ),
+    [graph.connections, activeLayer]
+  );
+
+  const visiblePortsByDevice = useMemo(() => {
+    const map = new Map<string, Port[]>();
+    for (const d of devices) {
+      const ports = (d.ports ?? []).filter((p) =>
+        isFamilyInLayer((p as any).family || p.type || "SDI", activeLayer)
+      );
+      map.set(d.id, ports);
+    }
+    return map;
+  }, [devices, activeLayer]);
 
   const canvasRef = useRef<HTMLDivElement | null>(null);
   const worldRef = useRef<HTMLDivElement | null>(null);
@@ -602,7 +648,8 @@ export function Canvas({
           ...graph,
           devices: graph.devices.map((d) => {
             if (d.id !== resizing.id) return d;
-            const { minW, minH } = minBodySizeForDevice(d);
+            const visiblePorts = visiblePortsByDevice.get(d.id) ?? d.ports ?? [];
+            const { minW, minH } = minBodySizeForDevice(d, visiblePorts);
             return {
               ...d,
               w: Math.max(minW, Math.round(resizing.w + dx)),
@@ -626,7 +673,7 @@ export function Canvas({
       window.removeEventListener("mousemove", onMove);
       window.removeEventListener("mouseup", onUp);
     };
-  }, [resizing, graph, onChange, zoom]);
+  }, [resizing, graph, onChange, zoom, visiblePortsByDevice]);
 
   // Pan / zoom
   const [panning, setPanning] = useState<
@@ -904,17 +951,29 @@ export function Canvas({
 
       if (mode === "selectCables") {
         const next = new Set<string>();
-        for (const c of graph.connections) {
+        for (const c of visibleConnections) {
           const Adev = deviceMap.get(c.from.deviceId);
           const Bdev = deviceMap.get(c.to.deviceId);
           if (!Adev || !Bdev) continue;
 
-          const Aport = (Adev.ports ?? []).find(p => p.name === c.from.portName);
-          const Bport = (Bdev.ports ?? []).find(p => p.name === c.to.portName);
+          const Aports = visiblePortsByDevice.get(Adev.id) ?? Adev.ports ?? [];
+          const Bports = visiblePortsByDevice.get(Bdev.id) ?? Bdev.ports ?? [];
+          const Aport = Aports.find((p) => p.name === c.from.portName);
+          const Bport = Bports.find((p) => p.name === c.to.portName);
           if (!Aport || !Bport) continue;
 
-          const A = portWorldPos(Adev, c.from.portName, (Aport.direction === "IN" ? "IN" : "OUT"));
-          const B = portWorldPos(Bdev, c.to.portName, (Bport.direction === "IN" ? "IN" : "OUT"));
+          const A = portWorldPos(
+            Adev,
+            c.from.portName,
+            Aport.direction === "IN" ? "IN" : "OUT",
+            Aports
+          );
+          const B = portWorldPos(
+            Bdev,
+            c.to.portName,
+            Bport.direction === "IN" ? "IN" : "OUT",
+            Bports
+          );
 
           if (cableHitsRect(A, B, R)) next.add(c.id);
         }
@@ -926,7 +985,7 @@ export function Canvas({
     [
       deviceMap,
       finishPan,
-      graph.connections,
+      visibleConnections,
       graph.devices,
       marquee,
       mode,
@@ -935,6 +994,7 @@ export function Canvas({
       onToggleSelect,
       routeMove,
       vertResize,
+      visiblePortsByDevice,
     ]
   );
 
@@ -1244,10 +1304,11 @@ export function Canvas({
 
   // BODY ports SVG (header is a separate element and irrelevant here)
   function DevicePortsSVG({ d }: { d: Device }) {
+    const ports = visiblePortsByDevice.get(d.id) ?? [];
     const w = d.w ?? BOX_W; // BODY width
     const h = d.h ?? BOX_H; // BODY height
-    const INs = (d.ports ?? []).filter((p) => p.direction === "IN");
-    const OUTs = (d.ports ?? []).filter((p) => p.direction === "OUT");
+    const INs = ports.filter((p) => p.direction === "IN");
+    const OUTs = ports.filter((p) => p.direction === "OUT");
     const armed = pending?.from?.deviceId === d.id ? pending.from.portName : null;
 
     return (
@@ -1330,6 +1391,28 @@ export function Canvas({
       onPointerLeave={handlePointerLeave}
       onContextMenu={(e) => e.preventDefault()}
     >
+      <div className="pointer-events-none absolute left-1/2 top-2 z-20 -translate-x-1/2">
+        <div className="inline-flex rounded-full bg-slate-900/90 border border-slate-700 shadow">
+          {layers.map((layer) => (
+            <button
+              key={layer.id}
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                setActiveLayer(layer.id);
+              }}
+              className={`pointer-events-auto px-3 py-1 text-xs font-medium first:rounded-l-full last:rounded-r-full ${
+                activeLayer === layer.id
+                  ? "bg-sky-500 text-white"
+                  : "text-slate-300 hover:bg-slate-800"
+              }`}
+            >
+              {layer.label}
+            </button>
+          ))}
+        </div>
+      </div>
+
       {showGrid && (
         <div
           className="absolute inset-0 pointer-events-none"
@@ -1358,17 +1441,19 @@ export function Canvas({
         {/* === Everything below is now inside the transformed world === */}
 
         {/* Device-to-device connections (existing graph.connections) */}
-        {graph.connections.map((c) => {
+        {visibleConnections.map((c) => {
           const Adev = deviceMap.get(c.from.deviceId);
           const Bdev = deviceMap.get(c.to.deviceId);
           if (!Adev || !Bdev) return null;
 
-          const Aport = (Adev.ports ?? []).find(p => p.name === c.from.portName);
-          const Bport = (Bdev.ports ?? []).find(p => p.name === c.to.portName);
+          const Aports = visiblePortsByDevice.get(Adev.id) ?? Adev.ports ?? [];
+          const Bports = visiblePortsByDevice.get(Bdev.id) ?? Bdev.ports ?? [];
+          const Aport = Aports.find(p => p.name === c.from.portName);
+          const Bport = Bports.find(p => p.name === c.to.portName);
           if (!Aport || !Bport) return null;
 
-          const A = portWorldPos(Adev, c.from.portName, "OUT");
-          const B = portWorldPos(Bdev, c.to.portName, "IN");
+          const A = portWorldPos(Adev, c.from.portName, "OUT", Aports);
+          const B = portWorldPos(Bdev, c.to.portName, "IN", Bports);
           const midX = (A.x + B.x) / 2;
 
           return (
@@ -1393,17 +1478,29 @@ export function Canvas({
         >
           {/* Device-to-device connections (interactive + selectable) */}
           <g pointerEvents="visibleStroke">
-            {graph.connections.map((c) => {
+            {visibleConnections.map((c) => {
               const Adev = deviceMap.get(c.from.deviceId);
               const Bdev = deviceMap.get(c.to.deviceId);
               if (!Adev || !Bdev) return null;
 
-              const Aport = (Adev.ports ?? []).find((p) => p.name === c.from.portName);
-              const Bport = (Bdev.ports ?? []).find((p) => p.name === c.to.portName);
+              const Aports = visiblePortsByDevice.get(Adev.id) ?? Adev.ports ?? [];
+              const Bports = visiblePortsByDevice.get(Bdev.id) ?? Bdev.ports ?? [];
+              const Aport = Aports.find((p) => p.name === c.from.portName);
+              const Bport = Bports.find((p) => p.name === c.to.portName);
               if (!Aport || !Bport) return null;
 
-              const A = portWorldPos(Adev, c.from.portName, (Aport.direction === "IN" ? "IN" : "OUT"));
-              const B = portWorldPos(Bdev, c.to.portName, (Bport.direction === "IN" ? "IN" : "OUT"));
+              const A = portWorldPos(
+                Adev,
+                c.from.portName,
+                Aport.direction === "IN" ? "IN" : "OUT",
+                Aports
+              );
+              const B = portWorldPos(
+                Bdev,
+                c.to.portName,
+                Bport.direction === "IN" ? "IN" : "OUT",
+                Bports
+              );
               const midX = (A.x + B.x) / 2;
               const d = `M ${A.x},${A.y} C ${midX},${A.y} ${midX},${B.y} ${B.x},${B.y}`;
               const isSelected = selectedConnIds.has(c.id);
@@ -1503,11 +1600,12 @@ export function Canvas({
                                 const A = deviceMap.get(deviceId);
                                 if (A) {
                                   // get actual port direction by name
-                                  const portObj = (A.ports ?? []).find((pp) => pp.name === portName);
+                                  const ports = visiblePortsByDevice.get(deviceId) ?? A.ports ?? [];
+                                  const portObj = ports.find((pp) => pp.name === portName);
                                   const portDir = (portObj?.direction === "IN" ? "IN" : "OUT") as
                                     | "IN"
                                     | "OUT";
-                                  const portW = portWorldPos(A, portName, portDir);
+                                  const portW = portWorldPos(A, portName, portDir, ports);
 
                                   // nearest anchor on this segment
                                   const SEG_ANCH = anchors.filter((a) => a.segIndex === idx);
@@ -1954,10 +2052,11 @@ export function Canvas({
               return (a.links ?? []).map((lnk, i) => {
                 const dev = deviceMap.get(lnk.deviceId);
                 if (!dev) return null;
-                const port = (dev.ports ?? []).find((pp) => pp.name === lnk.portName);
+                const ports = visiblePortsByDevice.get(dev.id) ?? dev.ports ?? [];
+                const port = ports.find((pp) => pp.name === lnk.portName);
                 if (!port) return null;
 
-                const P = portWorldPos(dev, lnk.portName, port.direction as "IN" | "OUT");
+                const P = portWorldPos(dev, lnk.portName, port.direction as "IN" | "OUT", ports);
                 const midX = (P.x + ax) / 2;
                 return (
                   <path
@@ -1979,9 +2078,15 @@ export function Canvas({
             (() => {
               const dev = deviceMap.get(pending.from.deviceId);
               if (!dev) return null;
-              const firstPort = dev.ports.find((pp) => pp.name === pending.from.portName);
+              const ports = visiblePortsByDevice.get(dev.id) ?? dev.ports ?? [];
+              const firstPort = ports.find((pp) => pp.name === pending.from.portName);
               if (!firstPort) return null;
-              const A = portWorldPos(dev, pending.from.portName, firstPort.direction as "IN" | "OUT");
+              const A = portWorldPos(
+                dev,
+                pending.from.portName,
+                firstPort.direction as "IN" | "OUT",
+                ports
+              );
               const B = cursorWorld;
               const midX = (A.x + B.x) / 2;
               return (
