@@ -1,6 +1,6 @@
 // frontend/src/components/Canvas.tsx
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import type { GraphState, Device, Port } from "../lib/editor";
+import type { ConnectionEnd, GraphState, Device, Port } from "../lib/editor";
 import { clampZoom, addConnection, moveDevice } from "../lib/editor";
 import type {
   RouteAnchor,
@@ -705,7 +705,8 @@ export function Canvas({
   };
 
   // Connect (OUT → IN)
-  const [pending, setPending] = useState<null | { from: { deviceId: string; portName: string } }>(null);
+  const [pending, setPending] =
+    useState<null | { from: { deviceId: string; portName: string } }>(null);
   const [cursorWorld, setCursorWorld] = useState<null | { x: number; y: number }>(null);
 
   // --- Connection color picking ---
@@ -762,15 +763,15 @@ export function Canvas({
     const bDev = d;
     const bPort = p;
 
-    let fromEnd: { deviceId: string; portName: string };
-    let toEnd: { deviceId: string; portName: string };
+    let fromEnd: ConnectionEnd;
+    let toEnd: ConnectionEnd;
 
     if (aPort.direction === "OUT" && bPort.direction === "IN") {
-      fromEnd = { deviceId: aDev.id, portName: aPort.name };
-      toEnd = { deviceId: bDev.id, portName: bPort.name };
+      fromEnd = { deviceId: aDev.id, portName: aPort.name, portId: aPort.id };
+      toEnd = { deviceId: bDev.id, portName: bPort.name, portId: bPort.id };
     } else if (aPort.direction === "IN" && bPort.direction === "OUT") {
-      fromEnd = { deviceId: bDev.id, portName: bPort.name };
-      toEnd = { deviceId: aDev.id, portName: aPort.name };
+      fromEnd = { deviceId: bDev.id, portName: bPort.name, portId: bPort.id };
+      toEnd = { deviceId: aDev.id, portName: aPort.name, portId: aPort.id };
     } else {
       setPending({ from: { deviceId: d.id, portName: p.name } });
       return;
