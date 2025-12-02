@@ -227,6 +227,13 @@ export function Canvas({
     end: { x: number; y: number };
   }>(null);
 
+  // Connect (OUT → IN)
+  const [pending, setPending] =
+    useState<null | { from: { deviceId: string; portName: string } }>(null);
+  const [cursorWorld, setCursorWorld] = useState<null | { x: number; y: number }>(
+    null
+  );
+
   // convert client coords -> world coords
   function clientToWorld(
     e: MouseEvent | PointerEvent | React.MouseEvent | React.PointerEvent,
@@ -965,12 +972,7 @@ export function Canvas({
     return () => window.removeEventListener("pointermove", onMove);
   }, [clientToWorld, pending, viewport]);
 
-  // Connect (OUT → IN)
-  const [pending, setPending] =
-    useState<null | { from: { deviceId: string; portName: string } }>(null);
-  const [cursorWorld, setCursorWorld] = useState<null | { x: number; y: number }>(null);
-
-  // --- Connection color picking ---
+    // --- Connection color picking ---
   const DEFAULT_CONN_COLORS = [
     { name: "Red",    hex: "#ef4444" },
     { name: "Green",  hex: "#22c55e" },
