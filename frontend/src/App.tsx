@@ -356,6 +356,8 @@ export default function App() {
   const [selectedCableIds, setSelectedCableIds] = useState<Set<string>>(new Set());
   const [cablePrefix, setCablePrefix] = useState<string>("DV, IP, SYS, MGMT, USB, PWR, CON, AUX, SER, AA, HDMI, DP, VGA, DVI, LC, SC, ST, FC, MPO, RJ45");
   const [cableSeed, setCableSeed] = useState<string>("");
+  const [showInComments, setShowInComments] = useState(false);
+  const [showOutComments, setShowOutComments] = useState(false);
 
 
 
@@ -2180,6 +2182,7 @@ export default function App() {
                   const devIdx = graph.devices.findIndex((d) => d.id === id);
                   if (devIdx < 0) return <div className="text-slate-500 text-sm">No device selected.</div>;
                   const dev = graph.devices[devIdx];
+                  const ports = dev.ports || [];
 
                   const applyIdentityPatch = (nextPatch: Record<string, any>) => {
                     const merged = { ...(dev as any), ...nextPatch };
@@ -2418,10 +2421,54 @@ export default function App() {
                         ) : (
                           <div className="space-y-1">
                             {dev.ports.map((p) => (
-                              <div key={p.id} className="flex items-center justify-between text-sm">
-                                <div className="truncate">
-                                  {p.name} <span className="text-slate-500">({p.type})</span>
-                                </div>
+                              <div key={p.id} className="flex items-center gap-2 text-sm">
+                                <input
+                                  value={p.name}
+                                  onChange={(e) => {
+                                    const name = e.target.value;
+                                    const prevName = p.name;
+                                    updateGraph((g) => ({
+                                      ...g,
+                                      devices: g.devices.map((d) => {
+                                        if (d.id !== dev.id) return d;
+                                        const next: any = {
+                                          ...d,
+                                          ports: d.ports.map((port) =>
+                                            port.id === p.id ? { ...port, name } : port
+                                          ),
+                                        };
+
+                                        if ((next as any).__nb_interfaces) {
+                                          next.__nb_interfaces = (next as any).__nb_interfaces.map((nb: any) =>
+                                            nb.name === prevName ? { ...nb, name } : nb
+                                          );
+                                        }
+                                        if ((next as any).__nb_rear_ports) {
+                                          next.__nb_rear_ports = (next as any).__nb_rear_ports.map((nb: any) =>
+                                            nb.name === prevName ? { ...nb, name } : nb
+                                          );
+                                        }
+                                        if ((next as any).__nb_front_ports) {
+                                          next.__nb_front_ports = (next as any).__nb_front_ports.map((nb: any) =>
+                                            nb.name === prevName ? { ...nb, name } : nb
+                                          );
+                                        }
+
+                                        return next;
+                                      }),
+                                      connections: g.connections.map((c) => {
+                                        const updateEnd = (end: any) =>
+                                          end.deviceId === dev.id &&
+                                          ((end.portId && end.portId === (p as any).id) || end.portName === prevName)
+                                            ? { ...end, portName: name }
+                                            : end;
+                                        return { ...c, from: updateEnd(c.from), to: updateEnd(c.to) };
+                                      }),
+                                    }));
+                                  }}
+                                  className="w-full bg-slate-900 border border-slate-700 rounded px-2 py-1 text-xs text-slate-100"
+                                />
+                                <span className="text-slate-500 text-xs whitespace-nowrap">({p.type})</span>
                                 <button
                                   className="px-2 py-1 rounded bg-slate-700 hover:bg-slate-600 text-xs"
                                   onClick={() => {
@@ -2569,10 +2616,106 @@ export default function App() {
                                     })}
                                   </div>
                                 </div>
+                            ))}
+                          </div>
+                        );
+                      })()}
+                      </div>
+
+                      {/* Port comments */}
+                      <div className="mt-3 px-3 pb-2">
+                        <div className="flex gap-2 mb-2">
+                          <button
+                            type="button"
+                            className="rounded bg-slate-800 px-2 py-1 text-[11px] text-slate-100 hover:bg-slate-700"
+                            onClick={() => setShowInComments((v) => !v)}
+                          >
+                            IN Comments
+                          </button>
+                          <button
+                            type="button"
+                            className="rounded bg-slate-800 px-2 py-1 text-[11px] text-slate-100 hover:bg-slate-700"
+                            onClick={() => setShowOutComments((v) => !v)}
+                          >
+                            OUT Comments
+                          </button>
+                        </div>
+
+                        {showInComments && (
+                          <div className="mb-2">
+                            <div className="text-[10px] uppercase tracking-wide text-slate-400 mb-1">
+                              IN comments (left side)
+                            </div>
+                            <div className="max-h-40 overflow-y-auto space-y-1">
+                              {ports.map((p) => (
+                                <div key={p.id} className="flex items-center gap-2">
+                                  <span className="w-24 truncate text-[11px] text-slate-300">{p.name}</span>
+                                  <input
+                                    value={p.commentIn ?? ""}
+                                    onChange={(e) => {
+                                      const comment = e.target.value;
+                                      updateGraph((g) => ({
+                                        ...g,
+                                        devices: g.devices.map((d) =>
+                                          d.id === dev.id
+                                            ? {
+                                                ...d,
+                                                ports: d.ports.map((port) =>
+                                                  port.id === p.id
+                                                    ? { ...port, commentIn: comment.trim() ? comment : null }
+                                                    : port
+                                                ),
+                                              }
+                                            : d
+                                        ),
+                                      }));
+                                    }}
+                                    className="flex-1 bg-slate-900 border border-slate-700 rounded px-2 py-1 text-[11px] text-slate-100"
+                                    placeholder="e.g. CCU.01"
+                                  />
+                                </div>
                               ))}
                             </div>
-                          );
-                        })()}
+                          </div>
+                        )}
+
+                        {showOutComments && (
+                          <div>
+                            <div className="text-[10px] uppercase tracking-wide text-slate-400 mb-1">
+                              OUT comments (right side)
+                            </div>
+                            <div className="max-h-40 overflow-y-auto space-y-1">
+                              {ports.map((p) => (
+                                <div key={p.id} className="flex items-center gap-2">
+                                  <span className="w-24 truncate text-[11px] text-slate-300">{p.name}</span>
+                                  <input
+                                    value={p.commentOut ?? ""}
+                                    onChange={(e) => {
+                                      const comment = e.target.value;
+                                      updateGraph((g) => ({
+                                        ...g,
+                                        devices: g.devices.map((d) =>
+                                          d.id === dev.id
+                                            ? {
+                                                ...d,
+                                                ports: d.ports.map((port) =>
+                                                  port.id === p.id
+                                                    ? { ...port, commentOut: comment.trim() ? comment : null }
+                                                    : port
+                                                ),
+                                              }
+                                            : d
+                                        ),
+                                      }));
+                                    }}
+                                    className="flex-1 bg-slate-900 border border-slate-700 rounded px-2 py-1 text-[11px] text-slate-100"
+                                    placeholder="e.g. HB0001"
+                                  />
+                                </div>
+                              ))}
+                            </div>
+                          </div>
+                        )}
                       </div>
                     </div>
                   );

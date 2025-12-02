@@ -29,6 +29,37 @@ function extractId(v: any): number | null {
   return null;
 }
 
+function directionFromText(name?: string, desc?: string): "IN" | "OUT" {
+  const s = `${name || ""} ${desc || ""}`.toLowerCase();
+  const m = s.match(/\bdir\s*[:=]\s*(in|out)\b/);
+  if (m) return m[1].toUpperCase() as "IN" | "OUT";
+  const hasIn = /\b(in|input)\b/.test(s);
+  const hasOut = /\b(out|output)\b/.test(s);
+  if (hasIn && !hasOut) return "IN";
+  if (hasOut && !hasIn) return "OUT";
+  return "IN";
+}
+
+function portCommentFor(dev: Device | null, portName: string, dir?: "IN" | "OUT") {
+  if (!dev?.ports) return null;
+  const matchDir = dir ? dev.ports.find((p) => p.direction === dir && p.name === portName) : undefined;
+  const match = matchDir ?? dev.ports.find((p) => p.name === portName);
+  if (!match) return null;
+  const raw = dir === "OUT" ? match.commentOut ?? match.commentIn : match.commentIn ?? match.commentOut;
+  const trimmed = (raw ?? "").trim();
+  return trimmed || null;
+}
+
+function mergeDescription(comment: string | null, existing?: string, dirTag?: string) {
+  const parts: string[] = [];
+  const existingTrim = (existing ?? "").trim();
+  if (comment && comment.trim()) parts.push(comment.trim());
+  if (dirTag && !parts.some((p) => p.toLowerCase().includes("dir="))) parts.push(dirTag);
+  if (existingTrim && !parts.includes(existingTrim)) parts.push(existingTrim);
+  const joined = parts.join(" | ").trim();
+  return joined || undefined;
+}
+
 /* =========================================================
    Netbox Export Device Modal
 ========================================================= */
@@ -158,8 +189,30 @@ export default function NetboxExportDeviceModal({
 
       // rear ports
       const rearsAll: RearPortInput[] = (d.__nb_rear_ports || []) as RearPortInput[];
+      const rearsWithComments = rearsAll.map((rear: any) => {
+        const rawDir = (rear?.__direction as string | undefined)?.toLowerCase();
+        const dir: "IN" | "OUT" = rawDir
+          ? rawDir.startsWith("out")
+            ? "OUT"
+            : "IN"
+          : directionFromText(rear?.name, rear?.description);
+        const comment = portCommentFor(sourceDevice, rear?.name, dir);
+        const dirTag = dir ? `dir=${dir.toLowerCase()}` : undefined;
+        return { ...rear, description: mergeDescription(comment, rear?.description, dirTag) } as RearPortInput;
+      });
       // fronts carry rear_port_name in local plan
       const frontsAll = ((d.__nb_front_ports || []) as (FrontPortInput & { rear_port_name?: string })[]);
+      const frontsWithComments = frontsAll.map((fp: any) => {
+        const rawDir = (fp?.__direction as string | undefined)?.toLowerCase();
+        const dir: "IN" | "OUT" = rawDir
+          ? rawDir.startsWith("out")
+            ? "OUT"
+            : "IN"
+          : directionFromText(fp?.name, fp?.description);
+        const comment = portCommentFor(sourceDevice, fp?.name, dir);
+        const dirTag = dir ? `dir=${dir.toLowerCase()}` : undefined;
+        return { ...fp, description: mergeDescription(comment, fp?.description, dirTag) } as FrontPortInput;
+      });
       // interfaces (sanitize types like "1000base-t (1ge)" -> "1000base-t")
       const ifacesAll: InterfaceInput[] = ((d.__nb_interfaces || []) as any[]).map((port: any) => {
         const toNbSlug = (raw: string) => {
@@ -169,26 +222,29 @@ export default function NetboxExportDeviceModal({
           const left = s.includes("(") ? s.slice(0, s.indexOf("(")).trim() : s;
           return left.toLowerCase().replace(/\s+/g, "-");
         };
-        const dir = port.__direction as "in" | "out" | undefined;
-        const descText = String(port.description || "");
-        const description =
-          dir && !descText.includes("dir=")
-            ? (descText ? `${descText} | dir=${dir}` : `dir=${dir}`)
-            : (port.description as string | undefined);
+        const dirRaw = port.__direction as "in" | "out" | undefined;
+        const dir: "IN" | "OUT" = dirRaw
+          ? dirRaw.toLowerCase().startsWith("out")
+            ? "OUT"
+            : "IN"
+          : directionFromText(port.name, port.description);
+        const comment = portCommentFor(sourceDevice, port.name, dir);
+        const dirTag = dir ? `dir=${dir.toLowerCase()}` : undefined;
+        const description = mergeDescription(comment, port.description as string | undefined, dirTag);
         return { name: port.name, type: toNbSlug(port.type), description } as InterfaceInput;
       });
 
       // Create rears first, then map front's rear name -> id
       const rearMap = new Map<string, number>();
-      if (rearsAll.length) {
-        await createRearPorts(deviceId, rearsAll);
+      if (rearsWithComments.length) {
+        await createRearPorts(deviceId, rearsWithComments);
         const refreshed = await fetchNetboxDeviceWithPorts(String(deviceId));
         (refreshed.rear_ports || []).forEach((rp: any) => {
           if (rp?.name && rp?.id != null) rearMap.set(String(rp.name), Number(rp.id));
         });
       }
 
-      const frontsMapped = frontsAll.map((fp) => ({
+      const frontsMapped = frontsWithComments.map((fp) => ({
         name: fp.name,
         type: fp.type,
         rear_port_id: rearMap.get(String(fp.rear_port_name || ""))!,

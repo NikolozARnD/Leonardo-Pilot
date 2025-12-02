@@ -1348,6 +1348,7 @@ export function Canvas({
           const cy = pinYLocalBody(h, INs.length, idx);
           const cx = PIN_INSET;
           const selected = armed === p.name;
+          const comment = (p.commentIn ?? "").trim();
           return (
             <g
               key={p.id}
@@ -1369,6 +1370,18 @@ export function Canvas({
               <text x={cx + 9} y={cy + 0.5} fontSize={PORT_FONT} fill="#e2e8f0" dominantBaseline="middle">
                 {p.name}
               </text>
+              {comment ? (
+                <text
+                  x={cx - 8}
+                  y={cy + 0.5}
+                  fontSize={10}
+                  fill="#f87171"
+                  dominantBaseline="middle"
+                  textAnchor="end"
+                >
+                  {comment}
+                </text>
+              ) : null}
             </g>
           );
         })}
@@ -1376,6 +1389,7 @@ export function Canvas({
           const cy = pinYLocalBody(h, OUTs.length, idx);
           const cx = w - PIN_INSET;
           const selected = armed === p.name;
+          const comment = (p.commentOut ?? "").trim();
           return (
             <g
               key={p.id}
@@ -1404,6 +1418,18 @@ export function Canvas({
               >
                 {p.name}
               </text>
+              {comment ? (
+                <text
+                  x={cx + 8}
+                  y={cy + 0.5}
+                  fontSize={10}
+                  fill="#f87171"
+                  dominantBaseline="middle"
+                  textAnchor="start"
+                >
+                  {comment}
+                </text>
+              ) : null}
             </g>
           );
         })}

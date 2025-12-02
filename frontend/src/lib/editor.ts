@@ -11,6 +11,8 @@ export interface Port {
   type: PortType;
   direction: PortDirection;
   family?: string | null;
+  commentIn?: string | null;
+  commentOut?: string | null;
 }
 
 export interface Device {
@@ -184,6 +186,9 @@ export function normalizePorts(ports: Partial<Port>[]): Port[] {
     name: p.name || "PORT",
     type: (p.type || "GEN").toUpperCase(),
     direction: ((p.direction as PortDirection) || "IN"),
+    family: p.family ?? null,
+    commentIn: p.commentIn ?? null,
+    commentOut: p.commentOut ?? null,
   }));
 }
 

@@ -38,6 +38,38 @@ function initialsForLocation(name: string) {
   return words.map((w) => w[0]).join("").toUpperCase();
 }
 
+function directionFromText(name?: string, desc?: string): "IN" | "OUT" {
+  const s = `${name || ""} ${desc || ""}`.toLowerCase();
+  const m = s.match(/\bdir\s*[:=]\s*(in|out)\b/);
+  if (m) return m[1].toUpperCase() as "IN" | "OUT";
+  const hasIn = /\b(in|input)\b/.test(s);
+  const hasOut = /\b(out|output)\b/.test(s);
+  if (hasIn && !hasOut) return "IN";
+  if (hasOut && !hasIn) return "OUT";
+  return "IN";
+}
+
+function portCommentFor(graph: GraphState, deviceId: string, portName: string, dir?: "IN" | "OUT") {
+  const dev = graph.devices.find((p) => p.id === deviceId);
+  if (!dev?.ports) return null;
+  const matchDir = dir ? dev.ports.find((p) => p.direction === dir && p.name === portName) : undefined;
+  const match = matchDir ?? dev.ports.find((p) => p.name === portName);
+  if (!match) return null;
+  const raw = dir === "OUT" ? match.commentOut ?? match.commentIn : match.commentIn ?? match.commentOut;
+  const trimmed = (raw ?? "").trim();
+  return trimmed || null;
+}
+
+function mergeDescription(comment: string | null, existing?: string, dirTag?: string) {
+  const parts: string[] = [];
+  const existingTrim = (existing ?? "").trim();
+  if (comment && comment.trim()) parts.push(comment.trim());
+  if (dirTag && !parts.some((p) => p.toLowerCase().includes("dir="))) parts.push(dirTag);
+  if (existingTrim && !parts.includes(existingTrim)) parts.push(existingTrim);
+  const joined = parts.join(" | ").trim();
+  return joined || undefined;
+}
+
 export default function NetboxExportCanvasModal({
   open,
   onClose,
@@ -302,17 +334,53 @@ export default function NetboxExportCanvasModal({
           return left.toLowerCase().replace(/\s+/g, "-");
         };
 
-        const ifacesSan = ifaces.map((it) => ({ ...it, type: toNbSlug(it.type) }));
+        const rearsWithComments = rears.map((rear: any) => {
+          const rawDir = (rear?.__direction as string | undefined)?.toLowerCase();
+          const dir: "IN" | "OUT" = rawDir
+            ? rawDir.startsWith("out")
+              ? "OUT"
+              : "IN"
+            : directionFromText(rear?.name, rear?.description);
+          const comment = portCommentFor(graph, d.id, rear?.name, dir);
+          const dirTag = dir ? `dir=${dir.toLowerCase()}` : undefined;
+          return { ...rear, description: mergeDescription(comment, rear?.description, dirTag) } as RearPortInput;
+        });
+
+        const frontsWithComments = frontsRaw.map((fp: any) => {
+          const rawDir = (fp?.__direction as string | undefined)?.toLowerCase();
+          const dir: "IN" | "OUT" = rawDir
+            ? rawDir.startsWith("out")
+              ? "OUT"
+              : "IN"
+            : directionFromText(fp?.name, fp?.description);
+          const comment = portCommentFor(graph, d.id, fp?.name, dir);
+          const dirTag = dir ? `dir=${dir.toLowerCase()}` : undefined;
+          return { ...fp, description: mergeDescription(comment, fp?.description, dirTag) } as FrontPortInput;
+        });
+
+        const ifacesWithComments = ifaces.map((it: any) => {
+          const rawDir = (it?.__direction as string | undefined)?.toLowerCase();
+          const dir: "IN" | "OUT" = rawDir
+            ? rawDir.startsWith("out")
+              ? "OUT"
+              : "IN"
+            : directionFromText(it?.name, it?.description);
+          const comment = portCommentFor(graph, d.id, it?.name, dir);
+          const dirTag = dir ? `dir=${dir.toLowerCase()}` : undefined;
+          return { ...it, description: mergeDescription(comment, it?.description as string | undefined, dirTag) } as InterfaceInput;
+        });
+
+        const ifacesSan = ifacesWithComments.map((it) => ({ ...it, type: toNbSlug(it.type) }));
 
         // Create rear ports first (fronts may reference them)
         const rearMap = new Map<string, number>();
-        if (rears.length) {
-          await createRearPorts(deviceId, rears);
+        if (rearsWithComments.length) {
+          await createRearPorts(deviceId, rearsWithComments);
           const full = await fetchNetboxDeviceWithPorts(String(deviceId));
           (full.rear_ports || []).forEach((rp: any) => rearMap.set(rp.name, rp.id));
         }
 
-        const fronts = frontsRaw.map((fp) => ({
+        const fronts = frontsWithComments.map((fp) => ({
           ...fp,
           rear_port_id: rearMap.get(String(fp.rear_port_name || ""))!,
         }));
