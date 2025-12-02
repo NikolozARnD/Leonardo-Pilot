@@ -2152,6 +2152,21 @@ export default function App() {
                   if (devIdx < 0) return <div className="text-slate-500 text-sm">No device selected.</div>;
                   const dev = graph.devices[devIdx];
 
+                  const applyIdentityPatch = (nextPatch: Record<string, any>) => {
+                    const merged = { ...(dev as any), ...nextPatch };
+                    const useCustom = merged.devTypeMode === "custom";
+                    const manufacturerText = useCustom
+                      ? merged.customManufacturerName || ""
+                      : merged.manufacturer || "";
+                    const modelText = useCustom ? merged.customDeviceModel || "" : merged.model || "";
+
+                    patchSelectedDevice({
+                      ...nextPatch,
+                      manufacturer: manufacturerText,
+                      model: modelText,
+                    });
+                  };
+
                   return (
                     <div className="space-y-3">
                       {/* Device ID (NetBox name) — keep capitalization */}
@@ -2271,16 +2286,16 @@ export default function App() {
                               onChange={(v) => {
                                 const selected = v ?? "";
                                 if (selected === "__custom__") {
-                                  patchSelectedDevice({
+                                  applyIdentityPatch({
                                     devTypeMode: "custom",
-                                    manufacturer: "",
+                                    manufacturer: (dev as any).customManufacturerName || "",
                                     deviceTypeSlug: "",
-                                    model: "",
+                                    model: (dev as any).customDeviceModel || "",
                                     customManufacturerName: (dev as any).customManufacturerName || "",
                                     customDeviceModel: (dev as any).customDeviceModel || "",
                                   });
                                 } else {
-                                  patchSelectedDevice({
+                                  applyIdentityPatch({
                                     devTypeMode: "select",
                                     manufacturer: selected,
                                     customManufacturerName: "",
@@ -2303,10 +2318,11 @@ export default function App() {
                               onChange={(v) => {
                                 const selected = v ?? "";
                                 if (selected === "__custom__") {
-                                  patchSelectedDevice({
+                                  applyIdentityPatch({
                                     devTypeMode: "custom",
                                     deviceTypeSlug: "",
-                                    model: "",
+                                    model: (dev as any).customDeviceModel || (dev as any).model || "",
+                                    manufacturer: (dev as any).customManufacturerName || (dev as any).manufacturer || "",
                                     customManufacturerName: (dev as any).customManufacturerName || (dev as any).manufacturer || "",
                                     customDeviceModel: (dev as any).customDeviceModel || (dev as any).model || "",
                                     customDeviceTypeSlug: (dev as any).customDeviceTypeSlug || "",
@@ -2314,7 +2330,7 @@ export default function App() {
                                 } else {
                                   const t = nbTypesList.find((x) => (x.slug || x.model) === selected);
                                   const mName = t?.manufacturer?.name || (dev as any).manufacturer || "";
-                                  patchSelectedDevice({
+                                  applyIdentityPatch({
                                     devTypeMode: "select",
                                     deviceTypeSlug: selected,
                                     model: t?.model || selected,
@@ -2337,7 +2353,7 @@ export default function App() {
                                 <div className="text-xs text-slate-400">Custom Manufacturer</div>
                                 <input
                                   value={(dev as any).customManufacturerName || ""}
-                                  onChange={(e) => patchSelectedDevice({ customManufacturerName: e.target.value })}
+                                  onChange={(e) => applyIdentityPatch({ customManufacturerName: e.target.value })}
                                   placeholder="e.g. SONY"
                                   className="w-full mt-1 bg-slate-800 border border-slate-700 rounded px-2 py-1"
                                 />
@@ -2346,7 +2362,7 @@ export default function App() {
                                 <div className="text-xs text-slate-400">Custom Device Type (model)</div> {/* 🔁 renamed */}
                                 <input
                                   value={(dev as any).customDeviceModel || ""}
-                                  onChange={(e) => patchSelectedDevice({ customDeviceModel: e.target.value })}
+                                  onChange={(e) => applyIdentityPatch({ customDeviceModel: e.target.value })}
                                   placeholder="e.g. HDC3500"
                                   className="w-full mt-1 bg-slate-800 border border-slate-700 rounded px-2 py-1"
                                 />

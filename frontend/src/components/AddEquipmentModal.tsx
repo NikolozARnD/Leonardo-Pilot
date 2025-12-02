@@ -387,71 +387,72 @@ export default function AddEquipmentModal({ open, onClose, onSubmit }: Props) {
         {/* Ports */}
         <div className="rounded-xl border border-slate-700 p-3 bg-slate-900/40">
           <div className="text-xs text-slate-300 font-semibold mb-2">Port plan (local only)</div>
-          <div className="grid grid-cols-3 gap-3">
-            <label className="flex flex-col">
-              <span className="text-xs text-slate-400">Interface type</span>
-              {ifaceChoices.length > 0 ? (
-                <select value={ifaceType} onChange={(e) => setIfaceType(e.target.value)} className="mt-1 bg-slate-800 border border-slate-700 rounded px-2 py-1">
-                  {ifaceChoices.map((opt: any) => (
-                    <option key={opt.value} value={opt.value}>{opt.label}</option>
-                  ))}
+          <div className="mt-3 space-y-2">
+            <div className="grid grid-cols-4 gap-2">
+              <label className="flex flex-col">
+                <span className="text-xs text-slate-400">Interface type</span>
+                {ifaceChoices.length > 0 ? (
+                  <select value={ifaceType} onChange={(e) => setIfaceType(e.target.value)} className="mt-1 bg-slate-800 border border-slate-700 rounded px-2 py-1">
+                    {ifaceChoices.map((opt: any) => (
+                      <option key={opt.value} value={opt.value}>{opt.label}</option>
+                    ))}
+                  </select>
+                ) : (
+                  // Fallback text input still allowed when choices aren’t available
+                  <input value={ifaceType} onChange={(e) => setIfaceType(e.target.value)} placeholder="1000base-t / sfp+" className="mt-1 bg-slate-800 border border-slate-700 rounded px-2 py-1" />
+                )}
+              </label>
+              <label className="flex flex-col">
+                <span className="text-xs text-slate-400">Interface name base</span>
+                <input value={ifaceNameBase} onChange={(e) => setIfaceNameBase(e.target.value)} placeholder="ETH" className="mt-1 bg-slate-800 border border-slate-700 rounded px-2 py-1" />
+              </label>
+              <label className="flex flex-col">
+                <span className="text-xs text-slate-400">Interfaces qty</span>
+                <input type="number" min={0} value={ifaceQty} onChange={(e) => setIfaceQty(Math.max(0, Number(e.target.value || 0)))} className="mt-1 bg-slate-800 border border-slate-700 rounded px-2 py-1" />
+              </label>
+              <label className="flex flex-col">
+                <span className="text-xs text-slate-400">Interface direction</span>
+                <select
+                  value={ifaceDir}
+                  onChange={(e) => setIfaceDir(e.target.value as any)}
+                  className="mt-1 bg-slate-800 border border-slate-700 rounded px-2 py-1"
+                >
+                  <option value="BIDI">BIDI (IN+OUT)</option>
+                  <option value="IN">IN only</option>
+                  <option value="OUT">OUT only</option>
                 </select>
-              ) : (
-                // Fallback text input still allowed when choices aren’t available
-                <input value={ifaceType} onChange={(e) => setIfaceType(e.target.value)} placeholder="1000base-t / sfp+" className="mt-1 bg-slate-800 border border-slate-700 rounded px-2 py-1" />
-              )}
-            </label>
-            <label className="flex flex-col">
-              <span className="text-xs text-slate-400">Interfaces qty</span>
-              <input type="number" min={0} value={ifaceQty} onChange={(e) => setIfaceQty(Math.max(0, Number(e.target.value || 0)))} className="mt-1 bg-slate-800 border border-slate-700 rounded px-2 py-1" />
-            </label>
+              </label>
+            </div>
 
-            <label className="flex flex-col">
-              <span className="text-xs text-slate-400">Interface name base</span>
-              <input value={ifaceNameBase} onChange={(e) => setIfaceNameBase(e.target.value)} placeholder="ETH" className="mt-1 bg-slate-800 border border-slate-700 rounded px-2 py-1" />
-            </label>
-
-            <label className="flex flex-col">
-              <span className="text-xs text-slate-400">Interface direction</span>
-              <select
-                value={ifaceDir}
-                onChange={(e) => setIfaceDir(e.target.value as any)}
-                className="mt-1 bg-slate-800 border border-slate-700 rounded px-2 py-1"
-              >
-                <option value="BIDI">BIDI (IN+OUT)</option>
-                <option value="IN">IN only</option>
-                <option value="OUT">OUT only</option>
-              </select>
-            </label>
-
-            <label className="flex flex-col">
-              <span className="text-xs text-slate-400">Rear port type</span>
-              {rearChoices.length > 0 ? (
-                <select value={rearType} onChange={(e) => setRearType(e.target.value)} className="mt-1 bg-slate-800 border border-slate-700 rounded px-2 py-1">
-                  {rearChoices.map((opt: any) => (
-                    <option key={opt.value} value={opt.value}>{opt.label}</option>
-                  ))}
+            <div className="grid grid-cols-4 gap-2">
+              <label className="flex flex-col">
+                <span className="text-xs text-slate-400">Rear port type</span>
+                {rearChoices.length > 0 ? (
+                  <select value={rearType} onChange={(e) => setRearType(e.target.value)} className="mt-1 bg-slate-800 border border-slate-700 rounded px-2 py-1">
+                    {rearChoices.map((opt: any) => (
+                      <option key={opt.value} value={opt.value}>{opt.label}</option>
+                    ))}
+                  </select>
+                ) : (
+                  <input value={rearType} onChange={(e) => setRearType(e.target.value)} placeholder="bnc / lc / fc / hdmi" className="mt-1 bg-slate-800 border border-slate-700 rounded px-2 py-1" />
+                )}
+              </label>
+              <label className="flex flex-col">
+                <span className="text-xs text-slate-400">Rear port name base</span>
+                <input value={rearNameBase} onChange={(e) => setRearNameBase(e.target.value)} placeholder="BNC" className="mt-1 bg-slate-800 border border-slate-700 rounded px-2 py-1" />
+              </label>
+              <label className="flex flex-col">
+                <span className="text-xs text-slate-400">Rear ports qty</span>
+                <input type="number" min={0} value={rearQty} onChange={(e) => setRearQty(Math.max(0, Number(e.target.value || 0)))} className="mt-1 bg-slate-800 border border-slate-700 rounded px-2 py-1" />
+              </label>
+              <label className="flex flex-col">
+                <span className="text-xs text-slate-400">Rear direction</span>
+                <select value={rearDir} onChange={(e) => setRearDir(e.target.value as any)} className="mt-1 bg-slate-800 border border-slate-700 rounded px-2 py-1">
+                  <option value="IN">IN</option>
+                  <option value="OUT">OUT</option>
                 </select>
-              ) : (
-                <input value={rearType} onChange={(e) => setRearType(e.target.value)} placeholder="bnc / lc / fc / hdmi" className="mt-1 bg-slate-800 border border-slate-700 rounded px-2 py-1" />
-              )}
-            </label>
-            <label className="flex flex-col">
-              <span className="text-xs text-slate-400">Rear ports qty</span>
-              <input type="number" min={0} value={rearQty} onChange={(e) => setRearQty(Math.max(0, Number(e.target.value || 0)))} className="mt-1 bg-slate-800 border border-slate-700 rounded px-2 py-1" />
-            </label>
-            <label className="flex flex-col">
-              <span className="text-xs text-slate-400">Rear direction</span>
-              <select value={rearDir} onChange={(e) => setRearDir(e.target.value as any)} className="mt-1 bg-slate-800 border border-slate-700 rounded px-2 py-1">
-                <option value="IN">IN</option>
-                <option value="OUT">OUT</option>
-              </select>
-            </label>
-
-            <label className="flex flex-col">
-              <span className="text-xs text-slate-400">Rear port name base</span>
-              <input value={rearNameBase} onChange={(e) => setRearNameBase(e.target.value)} placeholder="BNC" className="mt-1 bg-slate-800 border border-slate-700 rounded px-2 py-1" />
-            </label>
+              </label>
+            </div>
           </div>
         </div>
 
