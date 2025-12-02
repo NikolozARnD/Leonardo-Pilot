@@ -203,7 +203,7 @@ export function Canvas({
     [devices]
   );
 
-  const activeLayer = useStore((state) => state.activeLayer);
+  const activeLayer = useStore((state) => state.ui.activeLayer);
   const setActiveLayer = useStore((state) => state.setActiveLayer);
 
   const layers: { id: LayerId; label: string }[] = [

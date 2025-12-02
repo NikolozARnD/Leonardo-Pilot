@@ -8,3 +8,17 @@ export type LayerId =
   | "ip"
   | "control"
   | "monitoring";
+
+export interface UiState {
+  activeLayer: LayerId;
+  rightSidebarTab: "properties" | "control" | "hide" | "river";
+  aiExpanded: boolean;
+  showModelOutput: boolean;
+}
+
+export const defaultUiState: UiState = {
+  activeLayer: "video",
+  rightSidebarTab: "properties",
+  aiExpanded: true,
+  showModelOutput: false,
+};

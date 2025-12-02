@@ -1,5 +1,7 @@
 import { useSyncExternalStore } from 'react';
-import type { LayerId } from "../state/editorSlice";
+import type { LayerId, UiState } from "../state/editorSlice";
+import { defaultUiState } from "../state/editorSlice";
+import { loadUiState, saveUiState } from "../state/uiPersistence";
 
 type Listener = () => void;
 
@@ -36,11 +38,13 @@ function create<T>(
 
   (useStore as any).getState = getState;
   (useStore as any).setState = setState;
+  (useStore as any).subscribe = subscribe;
 
   return useStore as unknown as {
     <U>(selector: (state: T) => U): U;
     getState: () => T;
     setState: typeof setState;
+    subscribe: typeof subscribe;
   };
 }
 
@@ -59,13 +63,17 @@ interface State {
   clearMessages: () => void;
   isLeftPanelCollapsed: boolean;
   isRightPanelCollapsed: boolean;
-  isAIPanelCollapsed: boolean;
   setLeftPanelCollapsed: (collapsed: boolean) => void;
   setRightPanelCollapsed: (collapsed: boolean) => void;
-  setAIPanelCollapsed: (collapsed: boolean) => void;
-  activeLayer: LayerId;
+  ui: UiState;
   setActiveLayer: (layer: LayerId) => void;
+  setRightSidebarTab: (tab: UiState["rightSidebarTab"]) => void;
+  setAiExpanded: (expanded: boolean) => void;
+  setShowModelOutput: (show: boolean) => void;
 }
+
+const persistedUi = typeof window !== "undefined" ? loadUiState() : null;
+const initialUiState: UiState = { ...defaultUiState, ...(persistedUi ?? {}) };
 
 export const useStore = create<State>((set) => ({
   devices: [],
@@ -75,10 +83,22 @@ export const useStore = create<State>((set) => ({
   clearMessages: () => set(() => ({ messages: [] })),
   isLeftPanelCollapsed: false,
   isRightPanelCollapsed: false,
-  isAIPanelCollapsed: false,
   setLeftPanelCollapsed: (collapsed) => set(() => ({ isLeftPanelCollapsed: collapsed })),
   setRightPanelCollapsed: (collapsed) => set(() => ({ isRightPanelCollapsed: collapsed })),
-  setAIPanelCollapsed: (collapsed) => set(() => ({ isAIPanelCollapsed: collapsed })),
-  activeLayer: "video",
-  setActiveLayer: (layer) => set(() => ({ activeLayer: layer })),
+  ui: initialUiState,
+  setActiveLayer: (layer) =>
+    set((state) => ({ ui: { ...state.ui, activeLayer: layer } })),
+  setRightSidebarTab: (tab) =>
+    set((state) => ({ ui: { ...state.ui, rightSidebarTab: tab } })),
+  setAiExpanded: (expanded) =>
+    set((state) => ({ ui: { ...state.ui, aiExpanded: expanded } })),
+  setShowModelOutput: (show) =>
+    set((state) => ({ ui: { ...state.ui, showModelOutput: show } })),
 }));
+
+if (typeof window !== "undefined") {
+  useStore.subscribe(() => {
+    const state = useStore.getState();
+    saveUiState(state.ui);
+  });
+}

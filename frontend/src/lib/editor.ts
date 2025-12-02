@@ -76,6 +76,11 @@ export function isFamilyInLayer(
 
   const f = family.toUpperCase().trim();
 
+  if (f.includes("ROUTE") || f.includes("RIVER")) {
+    // Always show routes/rivers on every layer.
+    return true;
+  }
+
   // Try to find which layers this family "belongs" to by substring, not exact match.
   let matchedLayers: LayerId[] = [];
 
