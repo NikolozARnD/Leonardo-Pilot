@@ -3,9 +3,9 @@ import React, { useEffect, useRef, useState } from "react";
 import { Canvas } from "./components/Canvas";
 import AddEquipmentModal from "./components/AddEquipmentModal";
 import LoginScreen from "./components/LoginScreen";
-import McpHealth from "./components/McpHealth";
 import Chat from "./components/Chat";
 import CollapsiblePanel from "./components/layout/CollapsiblePanel";
+import PropertiesTab from "./components/PropertiesTab";
 import { LuMousePointer, LuBoxSelect, LuCable, LuGitBranch, LuPlug, LuHand } from "react-icons/lu";
 import { useStore } from "./store/useStore";
 
@@ -59,6 +59,7 @@ import {
   ensureNetboxDeviceType,
   ensureNetboxRole,
   fetchNetboxLocations,
+  fetchMcpHealth,
   type NetboxDevice,
   type NetboxSite,
   type NetboxRole,
@@ -108,12 +109,6 @@ function loadTweaks(): TextTweaks | null {
     return null;
   }
 } // ← this closing brace was missing
-
-function saveTweaks(t: TextTweaks) {
-  try {
-    localStorage.setItem(TWEAKS_LS_KEY, JSON.stringify(t));
-  } catch { }
-}
 
 /* ===== small helpers ===== */
 function isTypingTarget(target: EventTarget | null) {
@@ -178,6 +173,7 @@ export default function App() {
   const [presentUsers, setPresentUsers] = useState<string[]>([]);
   const [graph, setGraph] = useState<GraphState>({ devices: [], connections: [], policy: "mixed-allowed" });
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+  const [mcpOnline, setMcpOnline] = useState(false);
 
   // --- ROUTES ---
   const [routes, setRoutes] = useState<RouteShape[]>([]);
@@ -293,7 +289,6 @@ export default function App() {
   const [portSelector, setPortSelector] = useState<string>(
     '.port-label, .port-name, [data-role="port-label"], [data-port-label="true"], svg text.port-label, svg [data-port-label="true"]'
   );
-  const [portMatchCount, setPortMatchCount] = useState<number>(0);
 
   // Device ID overlay
   const [idBasePx, setIdBasePx] = useState<number>(12);
@@ -340,6 +335,23 @@ export default function App() {
     setIdOverlayThreshold(t.idOverlayThreshold);
     setIdOpacityFactor(t.idOpacityFactor);
     // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Check MCP health once to drive the status indicator
+  useEffect(() => {
+    let alive = true;
+    (async () => {
+      try {
+        const health = await fetchMcpHealth();
+        if (!alive) return;
+        setMcpOnline(Boolean(health?.ok));
+      } catch {
+        if (alive) setMcpOnline(false);
+      }
+    })();
+    return () => {
+      alive = false;
+    };
   }, []);
 
   useEffect(() => {
@@ -1515,65 +1527,6 @@ export default function App() {
   const showIdOverlay = zoom < idOverlayThreshold;
   const idOpacity = Math.min(1, Math.max(0, (1 - zoom) * idOpacityFactor));
 
-  /* === Apply / Reset for text tweaks === */
-  const applyTweaks = () => {
-    saveTweaks({
-      portBasePx,
-      portMinScale,
-      portSensitivity,
-      portMaxScale,
-      portSelector,
-      idBasePx,
-      idMinScale,
-      idSensitivity,
-      idMaxScale,
-      idOverlayThreshold,
-      idOpacityFactor,
-    });
-    console.log("[Text Tweaks] Saved.");
-  };
-  const resetTweaks = () => {
-    const defaults: TextTweaks = {
-      portBasePx: 12,
-      portMinScale: 1,
-      portSensitivity: 0.9,
-      portMaxScale: 2.25,
-      portSelector:
-        '.port-label, .port-name, [data-role="port-label"], [data-port-label="true"], svg text.port-label, svg [data-port-label="true"]',
-      idBasePx: 12,
-      idMinScale: 1,
-      idSensitivity: 0.9,
-      idMaxScale: 2.25,
-      idOverlayThreshold: 0.95,
-      idOpacityFactor: 2,
-    };
-    setPortBasePx(defaults.portBasePx);
-    setPortMinScale(defaults.portMinScale);
-    setPortSensitivity(defaults.portSensitivity);
-    setPortMaxScale(defaults.portMaxScale);
-    setPortSelector(defaults.portSelector);
-    setIdBasePx(defaults.idBasePx);
-    setIdMinScale(defaults.idMinScale);
-    setIdSensitivity(defaults.idSensitivity);
-    setIdMaxScale(defaults.idMaxScale);
-    setIdOverlayThreshold(defaults.idOverlayThreshold);
-    setIdOpacityFactor(defaults.idOpacityFactor);
-    saveTweaks(defaults);
-  };
-
-  /* === Live match counter (for DOM labels only) === */
-  useEffect(() => {
-    const id = window.setTimeout(() => {
-      try {
-        const n = document.querySelectorAll(portSelector).length;
-        setPortMatchCount(n);
-      } catch {
-        setPortMatchCount(0);
-      }
-    }, 50);
-    return () => clearTimeout(id);
-  }, [portSelector, zoom, graph]);
-
   if (!user) {
     return <LoginScreen onLoggedIn={setUser} />;
   }
@@ -2154,166 +2107,12 @@ export default function App() {
 
           {showRightPanel && (
             <>
-              <div className={rightTab === "properties" ? "space-y-3" : "hidden"}>
-                {/* Text Size Tweaks */}
-                <div className="rounded-xl border border-slate-700 bg-slate-800/40 p-3">
-                  <div className="text-xs font-semibold text-slate-300 mb-2">Text Size Tweaks</div>
-
-                  <div className="grid grid-cols-2 gap-2 text-xs">
-                    {/* Ports */}
-                    <div className="col-span-2 text-slate-400 font-medium mt-1">Ports</div>
-                    <label className="flex flex-col">
-                      <span className="text-slate-400">Base (px)</span>
-                      <input
-                        type="number"
-                        min={8}
-                        step={1}
-                        value={portBasePx}
-                        onChange={(e) => setPortBasePx(Number(e.target.value || 0))}
-                        className="mt-1 bg-slate-800 border border-slate-700 rounded px-2 py-1"
-                      />
-                    </label>
-                    <label className="flex flex-col">
-                      <span className="text-slate-400">Min scale</span>
-                      <input
-                        type="number"
-                        min={0.5}
-                        step={0.05}
-                        value={portMinScale}
-                        onChange={(e) => setPortMinScale(Number(e.target.value || 0))}
-                        className="mt-1 bg-slate-800 border border-slate-700 rounded px-2 py-1"
-                      />
-                    </label>
-                    <label className="flex flex-col">
-                      <span className="text-slate-400">Sensitivity</span>
-                      <input
-                        type="number"
-                        min={0.1}
-                        step={0.05}
-                        value={portSensitivity}
-                        onChange={(e) => setPortSensitivity(Number(e.target.value || 0))}
-                        className="mt-1 bg-slate-800 border border-slate-700 rounded px-2 py-1"
-                      />
-                    </label>
-                    <label className="flex flex-col">
-                      <span className="text-slate-400">Max scale</span>
-                      <input
-                        type="number"
-                        min={1}
-                        step={0.25}
-                        value={portMaxScale}
-                        onChange={(e) => setPortMaxScale(Number(e.target.value || 0))}
-                        className="mt-1 bg-slate-800 border border-slate-700 rounded px-2 py-1"
-                      />
-                    </label>
-
-                    {/* Port selector hints (DOM) */}
-                    <label className="flex flex-col col-span-2">
-                      <span className="text-slate-400">Port label selector (CSS)</span>
-                      <input
-                        value={portSelector}
-                        onChange={(e) => setPortSelector(e.target.value)}
-                        placeholder=".port-label, svg text.port-label, [data-port-label='true']"
-                        className="mt-1 bg-slate-800 border border-slate-700 rounded px-2 py-1"
-                      />
-                      <span className="mt-1 text-[11px] text-slate-400">
-                        Matches now: <strong>{portMatchCount}</strong>
-                      </span>
-                    </label>
-
-                    {/* Device IDs */}
-                    <div className="col-span-2 text-slate-400 font-medium mt-3">Device IDs</div>
-                    <label className="flex flex-col">
-                      <span className="text-slate-400">Base (px)</span>
-                      <input
-                        type="number"
-                        min={8}
-                        step={1}
-                        value={idBasePx}
-                        onChange={(e) => setIdBasePx(Number(e.target.value || 0))}
-                        className="mt-1 bg-slate-800 border border-slate-700 rounded px-2 py-1"
-                      />
-                    </label>
-                    <label className="flex flex-col">
-                      <span className="text-slate-400">Min scale</span>
-                      <input
-                        type="number"
-                        min={0.5}
-                        step={0.05}
-                        value={idMinScale}
-                        onChange={(e) => setIdMinScale(Number(e.target.value || 0))}
-                        className="mt-1 bg-slate-800 border border-slate-700 rounded px-2 py-1"
-                      />
-                    </label>
-                    <label className="flex flex-col">
-                      <span className="text-slate-400">Sensitivity</span>
-                      <input
-                        type="number"
-                        min={0.1}
-                        step={0.05}
-                        value={idSensitivity}
-                        onChange={(e) => setIdSensitivity(Number(e.target.value || 0))}
-                        className="mt-1 bg-slate-800 border border-slate-700 rounded px-2 py-1"
-                      />
-                    </label>
-                    <label className="flex flex-col">
-                      <span className="text-slate-400">Max scale</span>
-                      <input
-                        type="number"
-                        min={1}
-                        step={0.25}
-                        value={idMaxScale}
-                        onChange={(e) => setIdMaxScale(Number(e.target.value || 0))}
-                        className="mt-1 bg-slate-800 border border-slate-700 rounded px-2 py-1"
-                      />
-                    </label>
-                    <label className="flex flex-col">
-                      <span className="text-slate-400">Show below zoom</span>
-                      <input
-                        type="number"
-                        min={0.1}
-                        max={3}
-                        step={0.05}
-                        value={idOverlayThreshold}
-                        onChange={(e) => setIdOverlayThreshold(Number(e.target.value || 0))}
-                        className="mt-1 bg-slate-800 border border-slate-700 rounded px-2 py-1"
-                      />
-                    </label>
-                    <label className="flex flex-col">
-                      <span className="text-slate-400">Fade strength</span>
-                      <input
-                        type="number"
-                        min={0.1}
-                        step={0.1}
-                        value={idOpacityFactor}
-                        onChange={(e) => setIdOpacityFactor(Number(e.target.value || 0))}
-                        className="mt-1 bg-slate-800 border border-slate-700 rounded px-2 py-1"
-                      />
-                    </label>
-                  </div>
-
-                  <div className="flex gap-2 mt-3">
-                    <button
-                      onClick={applyTweaks}
-                      className="px-3 py-1.5 rounded bg-blue-600 hover:bg-blue-700 text-xs"
-                    >
-                      Apply (save)
-                    </button>
-                    <button
-                      onClick={resetTweaks}
-                      className="px-3 py-1.5 rounded bg-slate-700 hover:bg-slate-600 text-xs"
-                    >
-                      Reset to defaults
-                    </button>
-                  </div>
-
-                  <div className="App ...">
-                    {/* MCP health panel */}
-                    <div style={{ padding: 12 }}>
-                      <McpHealth />
-                    </div>
-                  </div>
-                </div>
+              <div className={rightTab === "properties" ? "h-full" : "hidden"}>
+                <PropertiesTab
+                  graph={graph}
+                  selectedDeviceId={selectedIds.size ? Array.from(selectedIds)[0] : null}
+                  mcpOnline={mcpOnline}
+                />
               </div>
 
               {/* Control tab body */}
