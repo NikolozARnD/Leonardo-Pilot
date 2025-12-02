@@ -77,7 +77,6 @@ export const SearchableSelect: React.FC<SearchableSelectProps> = ({
           type="button"
           disabled={disabled}
           onClick={() => !disabled && setOpen((v) => !v)}
-          onFocus={() => !disabled && setOpen(true)}
           className="flex w-full items-center justify-between rounded border border-slate-700 bg-slate-900 px-2 py-1 text-left text-[11px] text-slate-100 hover:border-slate-500 disabled:opacity-60"
         >
           <span className="truncate">
@@ -124,7 +123,8 @@ export const SearchableSelect: React.FC<SearchableSelectProps> = ({
                   <button
                     key={opt.value}
                     type="button"
-                    onClick={() => {
+                    onMouseDown={(e) => {
+                      e.preventDefault();
                       onChange(opt.value);
                       setOpen(false);
                     }}

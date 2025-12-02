@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import type { InterfaceInput, RearPortInput, FrontPortInput } from "../../lib/api";
 
 /* ===== Types (same as in App.tsx) ===== */
@@ -40,21 +40,33 @@ export default function NBPortModal({
   const [rearPos, setRearPos] = useState<number>(1);
   const [direction, setDirection] = useState<"in" | "out" | "io">("in");
   const [desc, setDesc] = useState("");
+  const wasOpen = useRef(false);
+  const lastKind = useRef<PortKind | null>(null);
 
   // helper to get max positions for the selected rear port
   const maxRearPositions =
     rearOptions.find((r) => r.id === rearPseudoId)?.positions ?? 1;
 
   useEffect(() => {
-    if (!open) return;
-    setName("");
-    setType("");
-    setPositions(1);
-    setRearPseudoId(rearOptions[0]?.id || 0);
-    setRearPos(1);
-    setDirection("in");
-    setDesc("");
-  }, [open, kind, rearOptions]);
+    if (!open) {
+      wasOpen.current = false;
+      return;
+    }
+
+    const shouldReset = !wasOpen.current || lastKind.current !== kind;
+    if (shouldReset) {
+      setName("");
+      setType("");
+      setPositions(1);
+      setRearPseudoId(rearOptions[0]?.id || 0);
+      setRearPos(1);
+      setDirection("in");
+      setDesc("");
+    }
+
+    wasOpen.current = true;
+    lastKind.current = kind;
+  }, [open, kind]);
 
   const submit = () => {
     const dir = direction === "io" ? "in" : direction;

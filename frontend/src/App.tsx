@@ -1,5 +1,5 @@
 // frontend/src/App.tsx
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Canvas } from "./components/Canvas";
 import AddEquipmentModal from "./components/AddEquipmentModal";
 import LoginScreen from "./components/LoginScreen";
@@ -253,6 +253,58 @@ export default function App() {
   const [nbRolesList, setNbRolesList] = useState<NetboxRole[]>([]);
   const [nbMfgsList, setNbMfgsList] = useState<NetboxManufacturer[]>([]);
   const [nbTypesList, setNbTypesList] = useState<NetboxDeviceType[]>([]);
+
+  const refreshNbSites = useCallback(async () => {
+    try {
+      const sites = await fetchNetboxSites(500);
+      setNbSites(sites || []);
+      setNbSitesList(sites || []);
+      return sites;
+    } catch {
+      setNbSites([]);
+      setNbSitesList([]);
+      return [] as NetboxSite[];
+    }
+  }, []);
+
+  const refreshNbRoles = useCallback(async () => {
+    try {
+      const roles = await fetchNetboxRoles(500);
+      setNbRoles(roles || []);
+      setNbRolesList(roles || []);
+      return roles;
+    } catch {
+      setNbRoles([]);
+      setNbRolesList([]);
+      return [] as NetboxRole[];
+    }
+  }, []);
+
+  const refreshNbManufacturers = useCallback(async () => {
+    try {
+      const mfgs = await fetchNetboxManufacturers(500);
+      setNbManufacturers(mfgs || []);
+      setNbMfgsList(mfgs || []);
+      return mfgs;
+    } catch {
+      setNbManufacturers([]);
+      setNbMfgsList([]);
+      return [] as NetboxManufacturer[];
+    }
+  }, []);
+
+  const refreshNbTypes = useCallback(async () => {
+    try {
+      const types = await fetchNetboxDeviceTypes({});
+      setNbTypes(types || []);
+      setNbTypesList(types || []);
+      return types;
+    } catch {
+      setNbTypes([]);
+      setNbTypesList([]);
+      return [] as NetboxDeviceType[];
+    }
+  }, []);
 
   const [clipboard, setClipboard] = useState<Device[]>([]);
   const undoStack = useRef<CanvasState[]>([]);
@@ -756,54 +808,30 @@ export default function App() {
     if (!(rightTab === "control" && showRightPanel)) return;
     if (nbLoaded) return;
     (async () => {
-      try {
-        const [sites, roles, mfgs] = await Promise.all([
-          fetchNetboxSites(500),
-          fetchNetboxRoles(500),
-          fetchNetboxManufacturers(500),
-        ]);
-        setNbSites(sites || []);
-        setNbRoles(roles || []);
-        setNbManufacturers(mfgs || []);
-        setNbLoaded(true);
-      } catch {
-        setNbSites([]); setNbRoles([]); setNbManufacturers([]);
-      }
+      await Promise.all([refreshNbSites(), refreshNbRoles(), refreshNbManufacturers()]);
+      setNbLoaded(true);
     })();
-  }, [rightTab, showRightPanel, nbLoaded]);
+  }, [rightTab, showRightPanel, nbLoaded, refreshNbSites, refreshNbRoles, refreshNbManufacturers]);
 
   // Load Device Types when Control tab is shown (unfiltered list)
   useEffect(() => {
     if (!(rightTab === "control" && showRightPanel)) return;
     (async () => {
-      try {
-        const types = await fetchNetboxDeviceTypes({});
-        setNbTypes(types || []);
-      } catch {
-        setNbTypes([]);
-      }
+      await refreshNbTypes();
     })();
-  }, [rightTab, showRightPanel]);
+  }, [rightTab, showRightPanel, refreshNbTypes]);
 
   useEffect(() => {
     if (rightTab !== "control") return;
     (async () => {
-      try {
-        const [sites, roles, mfgs, types] = await Promise.all([
-          fetchNetboxSites(500),
-          fetchNetboxRoles(500),
-          fetchNetboxManufacturers(500),
-          fetchNetboxDeviceTypes({}),
-        ]);
-        setNbSitesList(sites || []);
-        setNbRolesList(roles || []);
-        setNbMfgsList(mfgs || []);
-        setNbTypesList(types || []);
-      } catch {
-        setNbSitesList([]); setNbRolesList([]); setNbMfgsList([]); setNbTypesList([]);
-      }
+      await Promise.all([
+        refreshNbSites(),
+        refreshNbRoles(),
+        refreshNbManufacturers(),
+        refreshNbTypes(),
+      ]);
     })();
-  }, [rightTab, selectedIds]);
+  }, [rightTab, selectedIds, refreshNbSites, refreshNbRoles, refreshNbManufacturers, refreshNbTypes]);
 
   const nbRoleOptions = useMemo(
     () => [
@@ -3034,15 +3062,17 @@ export default function App() {
       <RegistrySiteModal
         open={registrySiteOpen}
         onClose={() => setRegistrySiteOpen(false)}
-        onCreated={(site) => {
-          // Optional: refresh local site list in Control tab if it's open
-          // setNbSitesList((prev) => [...prev, site]); // avoid duplicates if you want
+        onCreated={() => {
+          refreshNbSites();
         }}
       />
 
       <RegistryLocationModal
         open={registryLocationOpen}
         onClose={() => setRegistryLocationOpen(false)}
+        onCreated={() => {
+          refreshNbSites();
+        }}
       />
 
       {bulkAssignOpen && (
@@ -3091,16 +3121,26 @@ export default function App() {
       <RegistryManufacturerModal
         open={registryMfgOpen}
         onClose={() => setRegistryMfgOpen(false)}
+        onCreated={() => {
+          refreshNbManufacturers();
+        }}
       />
 
       <RegistryDeviceTypeModal
         open={registryTypeOpen}
         onClose={() => setRegistryTypeOpen(false)}
+        onCreated={() => {
+          refreshNbManufacturers();
+          refreshNbTypes();
+        }}
       />
 
       <RegistryRoleModal
         open={registryRoleOpen}
         onClose={() => setRegistryRoleOpen(false)}
+        onCreated={() => {
+          refreshNbRoles();
+        }}
       />
 
       <NBPortModal

@@ -10,9 +10,10 @@ import { useSafeAsync } from "../../hooks/useSafeAsync";
 type Props = {
   open: boolean;
   onClose: () => void;
+  onCreated?: (loc: { id?: number; name: string; slug?: string }) => void;
 };
 
-export default function RegistryLocationModal({ open, onClose }: Props) {
+export default function RegistryLocationModal({ open, onClose, onCreated }: Props) {
   const isAlive = useSafeAsync();
 
   const [mode, setMode] = useState<"select" | "custom">("select");
@@ -163,6 +164,7 @@ export default function RegistryLocationModal({ open, onClose }: Props) {
                   locName.trim(),
                   locSlug.trim() || undefined
                 );
+                onCreated?.(loc);
                 onClose();
                 if (isAlive()) {
                   alert(
