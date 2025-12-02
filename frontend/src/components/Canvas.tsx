@@ -207,10 +207,7 @@ export function Canvas({
   const visibleConnections = useMemo(
     () =>
       (graph.connections ?? []).filter((c) =>
-        isFamilyInLayer(
-          (c as any).family || (c as any).type || (c as any).connectionType || "SDI",
-          activeLayer
-        )
+        isFamilyInLayer(c.family || c.type || "", activeLayer)
       ),
     [graph.connections, activeLayer]
   );
@@ -219,7 +216,7 @@ export function Canvas({
     const map = new Map<string, Port[]>();
     for (const d of devices) {
       const ports = (d.ports ?? []).filter((p) =>
-        isFamilyInLayer((p as any).family || p.type || "SDI", activeLayer)
+        isFamilyInLayer(p.family || p.type || p.name, activeLayer)
       );
       map.set(d.id, ports);
     }
