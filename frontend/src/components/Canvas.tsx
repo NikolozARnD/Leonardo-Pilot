@@ -1347,6 +1347,7 @@ export function Canvas({
       cx: PIN_INSET,
       cy: pinYLocalBody(h, INs.length, idx),
       comment: (p.commentIn ?? "").trim(),
+      labelWidth: Math.max(0, (p.name?.length ?? 0) * PORT_FONT * 0.6),
     }));
 
     const outPortPositions = OUTs.map((p, idx) => ({
@@ -1354,10 +1355,17 @@ export function Canvas({
       cx: w - PIN_INSET,
       cy: pinYLocalBody(h, OUTs.length, idx),
       comment: (p.commentOut ?? "").trim(),
+      labelWidth: Math.max(0, (p.name?.length ?? 0) * PORT_FONT * 0.6),
     }));
 
     return (
-      <svg width={w} height={h} viewBox={`0 0 ${w} ${h}`} className="absolute inset-0">
+      <svg
+        width={w}
+        height={h}
+        viewBox={`0 0 ${w} ${h}`}
+        className="absolute inset-0"
+        style={{ overflow: "visible" }}
+      >
         {inPortPositions.map(({ port, cx, cy }) => {
           const selected = armed === port.name;
           return (
@@ -1418,16 +1426,16 @@ export function Canvas({
           );
         })}
 
-        {inPortPositions.map(({ port, cx, cy, comment }) =>
+        {inPortPositions.map(({ port, cx, cy, comment, labelWidth }) =>
           comment ? (
             <text
               key={`${port.id}-comment-in`}
-              x={cx - 8}
+              x={cx + 9 + labelWidth + 8}
               y={cy + 0.5}
               fontSize={10}
               fill="#f87171"
               dominantBaseline="middle"
-              textAnchor="end"
+              textAnchor="start"
               pointerEvents="none"
             >
               {comment}
@@ -1439,7 +1447,7 @@ export function Canvas({
           comment ? (
             <text
               key={`${port.id}-comment-out`}
-              x={cx + 8}
+              x={cx + 10}
               y={cy + 0.5}
               fontSize={10}
               fill="#f87171"
