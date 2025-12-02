@@ -1982,8 +1982,9 @@ export default function App() {
 
               /* Routes (visual “river”) */
               routes={routes}
-              onRoutesChange={(next) => updateRoutes(next)}
+              onRoutesChange={(next, opts) => updateRoutes(next, opts)}
               routeStyle={routeStyle}
+              onRoutesHistoryCheckpoint={() => pushHistory()}
 
               /* Modes & selection */
               mode={mode}

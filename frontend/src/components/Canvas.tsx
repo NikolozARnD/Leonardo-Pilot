@@ -35,9 +35,15 @@ type Props = {
 
   /** visual routes */
   routes: RouteShape[];
-  onRoutesChange: (next: RouteShape[]) => void;
+  onRoutesChange: (
+    next: RouteShape[] | ((prev: RouteShape[]) => RouteShape[]),
+    opts?: { skipHistory?: boolean }
+  ) => void;
   /** style coming from Control tab */
   routeStyle: RouteStyle;
+
+  /** allow Canvas to request a history checkpoint before a drag */
+  onRoutesHistoryCheckpoint?: () => void;
 
   mode: Mode;
   onToggleSelect: (id: string, additive: boolean) => void;
@@ -183,6 +189,8 @@ export function Canvas({
   routes,
   onRoutesChange,
   routeStyle,
+
+  onRoutesHistoryCheckpoint,
   mode,
   onToggleSelect,
   onClearSelection,
@@ -300,8 +308,18 @@ export function Canvas({
 
   // drag a single route vertex
   const [routePointDrag, setRoutePointDrag] = useState<
-    null | { routeId: string; pointIndex: number }
+    | null
+    | {
+        routeId: string;
+        pointIndex: number;
+        startWorldX: number;
+        startWorldY: number;
+        originalPointX: number;
+        originalPointY: number;
+      }
   >(null);
+
+  const routeDragHistoryPushed = useRef(false);
 
   // resize FREE end of a vertical segment (V*)
   const [vertResize, setVertResize] = useState<null | {
@@ -325,6 +343,12 @@ export function Canvas({
   const [cursorWorld, setCursorWorld] = useState<null | { x: number; y: number }>(
     null
   );
+
+  const ensureRouteHistoryCheckpoint = useCallback(() => {
+    if (routeDragHistoryPushed.current) return;
+    onRoutesHistoryCheckpoint?.();
+    routeDragHistoryPushed.current = true;
+  }, [onRoutesHistoryCheckpoint]);
 
   function resolvePortForDevice(
     dev: Device | undefined,
@@ -922,8 +946,17 @@ export function Canvas({
       const e = "nativeEvent" in evt ? (evt as React.PointerEvent).nativeEvent : (evt as PointerEvent);
 
       if (routePointDrag) {
-        const { routeId, pointIndex } = routePointDrag;
+        const {
+          routeId,
+          pointIndex,
+          startWorldX,
+          startWorldY,
+          originalPointX,
+          originalPointY,
+        } = routePointDrag;
         const pWorld = clientToWorld(e, viewport);
+        const dx = pWorld.x - startWorldX;
+        const dy = pWorld.y - startWorldY;
         const idx = routes.findIndex((r) => r.id === routeId);
         if (idx >= 0) {
           const r0 = routes[idx];
@@ -931,24 +964,33 @@ export function Canvas({
           const cur = pts[pointIndex];
           if (cur) {
             const kind = pointDragKind(r0, pointIndex);
-            let nextX = cur.x;
-            let nextY = cur.y;
+            let nextX = originalPointX;
+            let nextY = originalPointY;
             if (kind === "H") {
-              nextX = pWorld.x;
+              nextX = originalPointX + dx;
             } else if (kind === "V") {
-              nextY = pWorld.y;
+              nextY = originalPointY + dy;
+            } else {
+              nextX = originalPointX + dx;
+              nextY = originalPointY + dy;
             }
 
             if (snapEnabled) {
               const g = gridSize ?? 16;
-              if (kind === "H") nextX = Math.round(nextX / g) * g;
-              if (kind === "V") nextY = Math.round(nextY / g) * g;
+              if (kind === "H") {
+                nextX = Math.round(nextX / g) * g;
+              } else if (kind === "V") {
+                nextY = Math.round(nextY / g) * g;
+              } else {
+                nextX = Math.round(nextX / g) * g;
+                nextY = Math.round(nextY / g) * g;
+              }
             }
 
             pts[pointIndex] = { ...cur, x: nextX, y: nextY };
             const nextRoutes = routes.slice();
             nextRoutes[idx] = { ...r0, points: pts };
-            onRoutesChange(nextRoutes);
+            onRoutesChange(nextRoutes, { skipHistory: true });
           }
         }
         return;
@@ -972,7 +1014,7 @@ export function Canvas({
 
           const next = routes.slice();
           next[idx] = { ...r0, points: pts };
-          onRoutesChange(next);
+          onRoutesChange(next, { skipHistory: true });
         }
         return;
       }
@@ -987,7 +1029,7 @@ export function Canvas({
           const moved = routeMove.origPoints.map((pt) => ({ x: pt.x + rdx, y: pt.y + rdy }));
           const nextRoutes = routes.slice();
           nextRoutes[idx] = { ...r0, points: moved };
-          onRoutesChange(nextRoutes);
+          onRoutesChange(nextRoutes, { skipHistory: true });
         }
       }
 
@@ -1041,15 +1083,22 @@ export function Canvas({
 
   const handlePointerUp = useCallback(
     (_evt: PointerEvent | React.PointerEvent<HTMLDivElement>) => {
+      let clearedRouteDrag = false;
       if (routeMove) {
         setRouteMove(null);
+        clearedRouteDrag = true;
       }
       if (vertResize) {
         setVertResize(null);
+        clearedRouteDrag = true;
       }
       if (routePointDrag) {
         setRoutePointDrag(null);
+        routeDragHistoryPushed.current = false;
         return;
+      }
+      if (clearedRouteDrag) {
+        routeDragHistoryPushed.current = false;
       }
       finishPan();
       if (!marquee) return;
@@ -1955,8 +2004,11 @@ export function Canvas({
                         }}
                         onMouseDown={(e) => {
                           if (!(selectedRouteId === routeId || selectedRouteSeg?.routeId === routeId)) return;
+                          if (routePointDrag) return;
                           if (e.button !== 0 || e.detail > 1) return; // ignore dblclick second tap
                           e.stopPropagation();
+                          e.preventDefault();
+                          ensureRouteHistoryCheckpoint();
                           const p1 = clientToWorld(e, viewport);
                           setRouteMove({
                             routeId,
@@ -1987,10 +2039,20 @@ export function Canvas({
                           style={{ cursor: kind === "H" ? "ew-resize" : "ns-resize" }}
                           onMouseDown={(e) => {
                             e.stopPropagation();
+                            e.preventDefault();
                             if (e.button !== 0) return;
+                            ensureRouteHistoryCheckpoint();
                             setSelectedRouteId(routeId);
                             setSelectedRouteSeg(null);
-                            setRoutePointDrag({ routeId, pointIndex: idx });
+                            const start = clientToWorld(e, viewport);
+                            setRoutePointDrag({
+                              routeId,
+                              pointIndex: idx,
+                              startWorldX: start.x,
+                              startWorldY: start.y,
+                              originalPointX: pt.x,
+                              originalPointY: pt.y,
+                            });
                           }}
                         />
                       );
@@ -2013,6 +2075,8 @@ export function Canvas({
                             // start vertical resize on FREE end
                             e.stopPropagation();
                             if (e.button !== 0) return;
+                            e.preventDefault();
+                            ensureRouteHistoryCheckpoint();
                             setVertResize({
                               routeId,
                               pointIndex: 0,
@@ -2036,6 +2100,8 @@ export function Canvas({
                           onMouseDown={(e) => {
                             e.stopPropagation();
                             if (e.button !== 0) return;
+                            e.preventDefault();
+                            ensureRouteHistoryCheckpoint();
                             setVertResize({
                               routeId,
                               pointIndex: pts.length - 1,
