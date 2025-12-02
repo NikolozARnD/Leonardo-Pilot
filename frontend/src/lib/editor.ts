@@ -56,7 +56,7 @@ export interface GraphState {
 }
 
 const LAYER_FAMILIES: Record<LayerId, string[]> = {
-  video: ["SDI", "SDI-VIDEO", "HDMI", "VIDEO"],
+  video: ["SDI", "HDMI", "VIDEO", "BNC"],
   audio: ["AES", "MADI", "ANALOG_AUDIO", "AUDIO"],
   fiber: ["FIBER", "FIBRE"],
   power: ["POWER", "AC", "DC"],
@@ -67,10 +67,34 @@ const LAYER_FAMILIES: Record<LayerId, string[]> = {
   monitoring: ["MONITOR", "MON", "MULTIVIEW"],
 };
 
-export function isFamilyInLayer(family: string | null | undefined, layer: LayerId): boolean {
-  if (!family) return false;
-  const list = LAYER_FAMILIES[layer];
-  return list.includes(family.toUpperCase());
+export function isFamilyInLayer(
+  family: string | null | undefined,
+  layer: LayerId
+): boolean {
+  // If there is no family, show the port/connection on all layers.
+  if (!family) return true;
+
+  const f = family.toUpperCase().trim();
+
+  // Try to find which layers this family "belongs" to by substring, not exact match.
+  let matchedLayers: LayerId[] = [];
+
+  (Object.entries(LAYER_FAMILIES) as [LayerId, string[]][]).forEach(
+    ([layerId, tokens]) => {
+      const hit = tokens.some((token) => f.includes(token.toUpperCase()));
+      if (hit) {
+        matchedLayers.push(layerId);
+      }
+    }
+  );
+
+  // If we didn't match any configured layer, treat it as "generic" → show everywhere.
+  if (matchedLayers.length === 0) {
+    return true;
+  }
+
+  // Otherwise, visible only on the layers it matched.
+  return matchedLayers.includes(layer);
 }
 
 // ---------- Utils ----------
