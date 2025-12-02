@@ -1342,21 +1342,32 @@ export function Canvas({
     const OUTs = ports.filter((p) => p.direction === "OUT");
     const armed = pending?.from?.deviceId === d.id ? pending.from.portName : null;
 
+    const inPortPositions = INs.map((p, idx) => ({
+      port: p,
+      cx: PIN_INSET,
+      cy: pinYLocalBody(h, INs.length, idx),
+      comment: (p.commentIn ?? "").trim(),
+    }));
+
+    const outPortPositions = OUTs.map((p, idx) => ({
+      port: p,
+      cx: w - PIN_INSET,
+      cy: pinYLocalBody(h, OUTs.length, idx),
+      comment: (p.commentOut ?? "").trim(),
+    }));
+
     return (
       <svg width={w} height={h} viewBox={`0 0 ${w} ${h}`} className="absolute inset-0">
-        {INs.map((p, idx) => {
-          const cy = pinYLocalBody(h, INs.length, idx);
-          const cx = PIN_INSET;
-          const selected = armed === p.name;
-          const comment = (p.commentIn ?? "").trim();
+        {inPortPositions.map(({ port, cx, cy }) => {
+          const selected = armed === port.name;
           return (
             <g
-              key={p.id}
+              key={port.id}
               className="cursor-crosshair"
               onMouseDown={(e) => e.stopPropagation()}
               onClick={(e) => {
                 e.stopPropagation();
-                handlePortClick(d, p);
+                handlePortClick(d, port);
               }}
             >
               <circle
@@ -1368,36 +1379,21 @@ export function Canvas({
                 strokeWidth={selected ? 3 : 2}
               />
               <text x={cx + 9} y={cy + 0.5} fontSize={PORT_FONT} fill="#e2e8f0" dominantBaseline="middle">
-                {p.name}
+                {port.name}
               </text>
-              {comment ? (
-                <text
-                  x={cx - 8}
-                  y={cy + 0.5}
-                  fontSize={10}
-                  fill="#f87171"
-                  dominantBaseline="middle"
-                  textAnchor="end"
-                >
-                  {comment}
-                </text>
-              ) : null}
             </g>
           );
         })}
-        {OUTs.map((p, idx) => {
-          const cy = pinYLocalBody(h, OUTs.length, idx);
-          const cx = w - PIN_INSET;
-          const selected = armed === p.name;
-          const comment = (p.commentOut ?? "").trim();
+        {outPortPositions.map(({ port, cx, cy }) => {
+          const selected = armed === port.name;
           return (
             <g
-              key={p.id}
+              key={port.id}
               className="cursor-crosshair"
               onMouseDown={(e) => e.stopPropagation()}
               onClick={(e) => {
                 e.stopPropagation();
-                handlePortClick(d, p);
+                handlePortClick(d, port);
               }}
             >
               <circle
@@ -1416,23 +1412,45 @@ export function Canvas({
                 dominantBaseline="middle"
                 textAnchor="end"
               >
-                {p.name}
+                {port.name}
               </text>
-              {comment ? (
-                <text
-                  x={cx + 8}
-                  y={cy + 0.5}
-                  fontSize={10}
-                  fill="#f87171"
-                  dominantBaseline="middle"
-                  textAnchor="start"
-                >
-                  {comment}
-                </text>
-              ) : null}
             </g>
           );
         })}
+
+        {inPortPositions.map(({ port, cx, cy, comment }) =>
+          comment ? (
+            <text
+              key={`${port.id}-comment-in`}
+              x={cx - 8}
+              y={cy + 0.5}
+              fontSize={10}
+              fill="#f87171"
+              dominantBaseline="middle"
+              textAnchor="end"
+              pointerEvents="none"
+            >
+              {comment}
+            </text>
+          ) : null
+        )}
+
+        {outPortPositions.map(({ port, cx, cy, comment }) =>
+          comment ? (
+            <text
+              key={`${port.id}-comment-out`}
+              x={cx + 8}
+              y={cy + 0.5}
+              fontSize={10}
+              fill="#f87171"
+              dominantBaseline="middle"
+              textAnchor="start"
+              pointerEvents="none"
+            >
+              {comment}
+            </text>
+          ) : null
+        )}
       </svg>
     );
   }
