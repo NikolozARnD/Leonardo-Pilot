@@ -298,6 +298,11 @@ export function Canvas({
     origPoints: RoutePoint[];
   }>(null);
 
+  // drag a single route vertex
+  const [routePointDrag, setRoutePointDrag] = useState<
+    null | { routeId: string; pointIndex: number }
+  >(null);
+
   // resize FREE end of a vertical segment (V*)
   const [vertResize, setVertResize] = useState<null | {
     routeId: string;
@@ -488,6 +493,29 @@ export function Canvas({
     const x = s.ax + (s.bx - s.ax) * anc.t;
     const y = s.ay + (s.by - s.ay) * anc.t;
     return { x, y };
+  }
+
+  /** Determine whether a route point should drag horizontally or vertically. */
+  function pointDragKind(route: RouteShape, idx: number): "H" | "V" {
+    const pts = route.points ?? [];
+    const cur = pts[idx];
+    const prev = pts[idx - 1];
+    const next = pts[idx + 1];
+
+    const EPS = 1e-6;
+    const verticalAligned =
+      (prev && Math.abs(prev.x - cur.x) < EPS) || (next && Math.abs(next.x - cur.x) < EPS);
+    const horizontalAligned =
+      (prev && Math.abs(prev.y - cur.y) < EPS) || (next && Math.abs(next.y - cur.y) < EPS);
+
+    if (verticalAligned && !horizontalAligned) return "V";
+    if (horizontalAligned && !verticalAligned) return "H";
+
+    // If both directions exist (corner) or neither is aligned, fallback to the dominant delta.
+    const ref = next || prev || cur;
+    const dx = Math.abs((ref?.x ?? cur.x) - cur.x);
+    const dy = Math.abs((ref?.y ?? cur.y) - cur.y);
+    return dx >= dy ? "H" : "V";
   }
 
   // Remove an anchor by id (and clean cross refs)
@@ -893,6 +921,39 @@ export function Canvas({
     (evt: PointerEvent | React.PointerEvent<HTMLDivElement>) => {
       const e = "nativeEvent" in evt ? (evt as React.PointerEvent).nativeEvent : (evt as PointerEvent);
 
+      if (routePointDrag) {
+        const { routeId, pointIndex } = routePointDrag;
+        const pWorld = clientToWorld(e, viewport);
+        const idx = routes.findIndex((r) => r.id === routeId);
+        if (idx >= 0) {
+          const r0 = routes[idx];
+          const pts = r0.points.slice();
+          const cur = pts[pointIndex];
+          if (cur) {
+            const kind = pointDragKind(r0, pointIndex);
+            let nextX = cur.x;
+            let nextY = cur.y;
+            if (kind === "H") {
+              nextX = pWorld.x;
+            } else if (kind === "V") {
+              nextY = pWorld.y;
+            }
+
+            if (snapEnabled) {
+              const g = gridSize ?? 16;
+              if (kind === "H") nextX = Math.round(nextX / g) * g;
+              if (kind === "V") nextY = Math.round(nextY / g) * g;
+            }
+
+            pts[pointIndex] = { ...cur, x: nextX, y: nextY };
+            const nextRoutes = routes.slice();
+            nextRoutes[idx] = { ...r0, points: pts };
+            onRoutesChange(nextRoutes);
+          }
+        }
+        return;
+      }
+
       if (vertResize) {
         const { routeId, pointIndex, startClientY, origY } = vertResize;
         const dy = (e.clientY - startClientY) / zoom;
@@ -966,8 +1027,10 @@ export function Canvas({
       onViewChange,
       pending,
       panning,
+      pointDragKind,
       routeDraft,
       routeMove,
+      routePointDrag,
       routes,
       snapEnabled,
       vertResize,
@@ -983,6 +1046,10 @@ export function Canvas({
       }
       if (vertResize) {
         setVertResize(null);
+      }
+      if (routePointDrag) {
+        setRoutePointDrag(null);
+        return;
       }
       finishPan();
       if (!marquee) return;
@@ -1042,6 +1109,7 @@ export function Canvas({
       onClearSelection,
       onSelectedConnectionsChange,
       onToggleSelect,
+      routePointDrag,
       routeMove,
       vertResize,
       visiblePortsByDevice,
@@ -1053,7 +1121,7 @@ export function Canvas({
   }, [finishPan, panning]);
 
   useEffect(() => {
-    if (!(panning || marquee || routeMove || vertResize)) return;
+    if (!(panning || marquee || routeMove || vertResize || routePointDrag)) return;
     const onMove = (e: PointerEvent) => {
       if (canvasRef.current?.contains(e.target as Node)) return;
       handlePointerMove(e);
@@ -1070,7 +1138,7 @@ export function Canvas({
       window.removeEventListener("pointerup", onUp);
       window.removeEventListener("pointercancel", onUp);
     };
-  }, [handlePointerMove, handlePointerUp, marquee, panning, routeMove, vertResize]);
+  }, [handlePointerMove, handlePointerUp, marquee, panning, routeMove, routePointDrag, vertResize]);
 
   useEffect(() => {
     if (!pending) return;
@@ -1708,6 +1776,7 @@ export function Canvas({
               for (let i = 1; i < pts.length; i++) segs.push([pts[i - 1], pts[i]]);
 
               const wholeSelected = selectedRouteId === routeId;
+              const showHandles = wholeSelected || selectedRouteSeg?.routeId === routeId;
 
               return (
                 <g key={routeId} pointerEvents="visibleStroke">
@@ -1898,6 +1967,34 @@ export function Canvas({
                       />
                     );
                   })}
+
+                  {/* --- Vertex handles (drag single point) --- */}
+                  {showHandles &&
+                    pts.map((pt, idx) => {
+                      const kind = pointDragKind(route, idx);
+                      return (
+                        <rect
+                          key={`${routeId}-pt-${idx}`}
+                          x={pt.x - 4}
+                          y={pt.y - 4}
+                          width={8}
+                          height={8}
+                          rx={2}
+                          ry={2}
+                          fill="#34d399"
+                          stroke="#065f46"
+                          strokeWidth={1.5}
+                          style={{ cursor: kind === "H" ? "ew-resize" : "ns-resize" }}
+                          onMouseDown={(e) => {
+                            e.stopPropagation();
+                            if (e.button !== 0) return;
+                            setSelectedRouteId(routeId);
+                            setSelectedRouteSeg(null);
+                            setRoutePointDrag({ routeId, pointIndex: idx });
+                          }}
+                        />
+                      );
+                    })}
 
                   {/* --- Free-end resize handles for boundary vertical segments --- */}
                   {wholeSelected && pts.length >= 2 && (
