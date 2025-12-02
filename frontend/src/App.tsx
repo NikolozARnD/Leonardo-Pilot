@@ -71,6 +71,7 @@ import {
 import { fetchPresence, getProject, heartbeatPresence, updateProject } from "./lib/projects";
 import { API_ROOT, AuthUser, authHeaders, loadAuthUser, setCurrentUser } from "./components/lib/auth";
 import { getSessionProjectId, setSessionProjectId } from "./lib/projectSession";
+import { viewportCssTransform } from "./lib/viewport";
 
 type Mode =
   | "select" | "pan" | "connect"
@@ -2055,7 +2056,7 @@ export default function App() {
                     position: "absolute",
                     // Use the same viewport transform as the canvas content so IDs never drift
                     // when panning/zooming.
-                    transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom})`,
+                    transform: viewportCssTransform({ pan, zoom }),
                     transformOrigin: "top left",
                     opacity: idOpacity,
                   }}
