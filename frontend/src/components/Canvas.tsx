@@ -1320,7 +1320,16 @@ export function Canvas({
   }
 
   return (
-    <div ref={canvasRef} className="relative w-full h-full select-none" onWheel={onWheel}>
+    <div
+      ref={canvasRef}
+      className="absolute inset-0 overflow-hidden select-none"
+      onWheel={onWheel}
+      onPointerDown={handlePointerDown}
+      onPointerMove={handlePointerMove}
+      onPointerUp={handlePointerUp}
+      onPointerLeave={handlePointerLeave}
+      onContextMenu={(e) => e.preventDefault()}
+    >
       {showGrid && (
         <div
           className="absolute inset-0 pointer-events-none"
@@ -1338,11 +1347,6 @@ export function Canvas({
         <div
           ref={worldRef}
           className="absolute inset-0"
-          onPointerDown={handlePointerDown}
-          onPointerMove={handlePointerMove}
-          onPointerUp={handlePointerUp}
-          onPointerLeave={handlePointerLeave}
-          onContextMenu={(e) => e.preventDefault()}
           style={{
             // Apply world transform ONCE to everything inside: the canvas and label overlays
             // must share this single viewport transform so they stay aligned.
