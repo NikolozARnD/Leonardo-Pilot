@@ -5,9 +5,10 @@ import { useSafeAsync } from "../../hooks/useSafeAsync";
 type Props = {
   open: boolean;
   onClose: () => void;
+  onCreated?: (role: { id?: number; name: string; slug?: string }) => void;
 };
 
-export default function RegistryRoleModal({ open, onClose }: Props) {
+export default function RegistryRoleModal({ open, onClose, onCreated }: Props) {
   const isAlive = useSafeAsync();
 
   const [name, setName] = useState("");
@@ -75,6 +76,7 @@ export default function RegistryRoleModal({ open, onClose }: Props) {
                   name.trim(),
                   slug.trim() || undefined
                 );
+                onCreated?.(role);
                 onClose();
                 if (isAlive()) {
                   alert(

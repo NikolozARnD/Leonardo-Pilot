@@ -4,15 +4,18 @@ import {
   ensureNetboxManufacturer,
   ensureNetboxDeviceType,
   type NetboxManufacturer,
+  type NetboxDeviceType,
 } from "../../lib/api";
 import { useSafeAsync } from "../../hooks/useSafeAsync";
 
 export default function RegistryDeviceTypeModal({
   open,
   onClose,
+  onCreated,
 }: {
   open: boolean;
   onClose: () => void;
+  onCreated?: (dt: NetboxDeviceType) => void;
 }) {
   const isAlive = useSafeAsync();
 
@@ -147,11 +150,12 @@ export default function RegistryDeviceTypeModal({
                   const ensured = await ensureNetboxManufacturer(mfgName.trim(), undefined);
                   manufacturerKey = ensured.slug || ensured.name;
                 }
-                await ensureNetboxDeviceType(
+                const type = await ensureNetboxDeviceType(
                   manufacturerKey,
                   model.trim(),
                   slug.trim() || undefined
                 );
+                onCreated?.(type as NetboxDeviceType);
                 onClose();
                 if (isAlive()) {
                   alert(`Device type ready: ${model}${slug ? ` (${slug})` : ""}`);
