@@ -81,6 +81,35 @@ function pinYLocalBody(bodyH: number, count: number, idx: number): number {
   return innerTop + gap * (idx + 1);
 }
 
+function deviceCenter(device?: Device) {
+  const w = device?.w ?? BOX_W;
+  const h = device?.h ?? BOX_H;
+  return {
+    x: (device?.x ?? 0) + w / 2,
+    y: (device?.y ?? 0) + h / 2,
+  };
+}
+
+function getPortWorldPosition(
+  device: Device,
+  port: Port,
+  portsOverride?: Port[]
+) {
+  const ports = portsOverride ?? device.ports ?? [];
+  const byDir = ports.filter((p) => p.direction === port.direction);
+  const idx = byDir.findIndex((p) => p.id === port.id || p.name === port.name);
+  if (idx === -1) return deviceCenter(device);
+
+  const w = device.w ?? BOX_W; // BODY width
+  const h = device.h ?? BOX_H; // BODY height
+  const y = (device.y ?? 0) + pinYLocalBody(h, byDir.length, idx);
+  const x = port.direction === "IN"
+    ? (device.x ?? 0) + PIN_INSET
+    : (device.x ?? 0) + w - PIN_INSET;
+
+  return { x, y };
+}
+
 /** World position for a given port (BODY coordinates only) */
 function portWorldPos(
   device: Device,
@@ -89,26 +118,11 @@ function portWorldPos(
   portsOverride?: Port[]
 ) {
   const ports = portsOverride ?? device.ports ?? [];
-  const w = device.w ?? BOX_W; // BODY width
-  const h = device.h ?? BOX_H; // BODY height
-  const INs = ports.filter((p) => p.direction === "IN");
-  const OUTs = ports.filter((p) => p.direction === "OUT");
-
-  if (dir === "IN") {
-    const idx = INs.findIndex((p) => p.name === portName);
-    if (idx === -1) return { x: device.x ?? 0, y: device.y ?? 0 };
-    return {
-      x: (device.x ?? 0) + PIN_INSET,
-      y: (device.y ?? 0) + pinYLocalBody(h, INs.length, idx),
-    };
-  } else {
-    const idx = OUTs.findIndex((p) => p.name === portName);
-    if (idx === -1) return { x: device.x ?? 0, y: device.y ?? 0 };
-    return {
-      x: (device.x ?? 0) + w - PIN_INSET,
-      y: (device.y ?? 0) + pinYLocalBody(h, OUTs.length, idx),
-    };
-  }
+  const port = ports.find(
+    (p) => p.direction === dir && (p.name === portName || p.id === portName)
+  );
+  if (!port) return deviceCenter(device);
+  return getPortWorldPosition(device, port, ports);
 }
 
 function projectPointOnSegment(
@@ -272,10 +286,30 @@ export function Canvas({
 
   // Connect (OUT → IN)
   const [pending, setPending] =
-    useState<null | { from: { deviceId: string; portName: string } }>(null);
+    useState<
+      null | { from: { deviceId: string; portName: string; portId?: string } }
+    >(null);
   const [cursorWorld, setCursorWorld] = useState<null | { x: number; y: number }>(
     null
   );
+
+  function resolvePortForDevice(
+    dev: Device | undefined,
+    end: { portId?: string; portName?: string },
+    portsOverride?: Port[]
+  ) {
+    if (!dev) return undefined;
+    const ports = portsOverride ?? dev.ports ?? [];
+    if (end.portId) {
+      const byId = ports.find((p) => p.id === end.portId);
+      if (byId) return byId;
+    }
+    if (end.portName) {
+      const byName = ports.find((p) => p.name === end.portName);
+      if (byName) return byName;
+    }
+    return undefined;
+  }
 
   // convert client coords -> world coords
   function clientToWorld(
@@ -951,26 +985,17 @@ export function Canvas({
         for (const c of visibleConnections) {
           const Adev = deviceMap.get(c.from.deviceId);
           const Bdev = deviceMap.get(c.to.deviceId);
-          if (!Adev || !Bdev) continue;
+          const Aports = visiblePortsByDevice.get(Adev?.id ?? "") ?? Adev?.ports ?? [];
+          const Bports = visiblePortsByDevice.get(Bdev?.id ?? "") ?? Bdev?.ports ?? [];
+          const Aport = resolvePortForDevice(Adev, c.from, Aports);
+          const Bport = resolvePortForDevice(Bdev, c.to, Bports);
 
-          const Aports = visiblePortsByDevice.get(Adev.id) ?? Adev.ports ?? [];
-          const Bports = visiblePortsByDevice.get(Bdev.id) ?? Bdev.ports ?? [];
-          const Aport = Aports.find((p) => p.name === c.from.portName);
-          const Bport = Bports.find((p) => p.name === c.to.portName);
-          if (!Aport || !Bport) continue;
-
-          const A = portWorldPos(
-            Adev,
-            c.from.portName,
-            Aport.direction === "IN" ? "IN" : "OUT",
-            Aports
-          );
-          const B = portWorldPos(
-            Bdev,
-            c.to.portName,
-            Bport.direction === "IN" ? "IN" : "OUT",
-            Bports
-          );
+          const A = Adev && Aport
+            ? getPortWorldPosition(Adev, Aport, Aports)
+            : deviceCenter(Adev);
+          const B = Bdev && Bport
+            ? getPortWorldPosition(Bdev, Bport, Bports)
+            : deviceCenter(Bdev);
 
           if (cableHitsRect(A, B, R)) next.add(c.id);
         }
@@ -1066,22 +1091,31 @@ export function Canvas({
     }
 
     if (!pending) {
-      setPending({ from: { deviceId: d.id, portName: p.name } });
+      setPending({ from: { deviceId: d.id, portName: p.name, portId: p.id } });
       // keep last used color OR reset to default palette color (your call)
       // setPendingConnColor(DEFAULT_CONN_COLORS[2].hex); // <- uncomment to reset to Blue every time
       setCursorWorld(null);
       return;
     }
-    if (pending.from.deviceId === d.id && pending.from.portName === p.name) {
+    if (
+      pending.from.deviceId === d.id &&
+      (pending.from.portId ? pending.from.portId === p.id : pending.from.portName === p.name)
+    ) {
       setPending(null);
       setCursorWorld(null);
       return;
     }
 
-    const aDev = graph.devices.find((x) => x.id === pending.from.deviceId)!;
-    const aPort = aDev.ports.find((pp) => pp.name === pending.from.portName)!;
+    const aDev = graph.devices.find((x) => x.id === pending.from.deviceId);
+    const aPort = resolvePortForDevice(aDev, pending.from);
     const bDev = d;
     const bPort = p;
+
+    if (!aDev || !aPort) {
+      setPending(null);
+      setCursorWorld(null);
+      return;
+    }
 
     let fromEnd: ConnectionEnd;
     let toEnd: ConnectionEnd;
@@ -1093,7 +1127,7 @@ export function Canvas({
       fromEnd = { deviceId: bDev.id, portName: bPort.name, portId: bPort.id };
       toEnd = { deviceId: aDev.id, portName: aPort.name, portId: aPort.id };
     } else {
-      setPending({ from: { deviceId: d.id, portName: p.name } });
+      setPending({ from: { deviceId: d.id, portName: p.name, portId: p.id } });
       return;
     }
 
@@ -1441,16 +1475,17 @@ export function Canvas({
         {visibleConnections.map((c) => {
           const Adev = deviceMap.get(c.from.deviceId);
           const Bdev = deviceMap.get(c.to.deviceId);
-          if (!Adev || !Bdev) return null;
+          const Aports = visiblePortsByDevice.get(Adev?.id ?? "") ?? Adev?.ports ?? [];
+          const Bports = visiblePortsByDevice.get(Bdev?.id ?? "") ?? Bdev?.ports ?? [];
+          const Aport = resolvePortForDevice(Adev, c.from, Aports);
+          const Bport = resolvePortForDevice(Bdev, c.to, Bports);
 
-          const Aports = visiblePortsByDevice.get(Adev.id) ?? Adev.ports ?? [];
-          const Bports = visiblePortsByDevice.get(Bdev.id) ?? Bdev.ports ?? [];
-          const Aport = Aports.find(p => p.name === c.from.portName);
-          const Bport = Bports.find(p => p.name === c.to.portName);
-          if (!Aport || !Bport) return null;
-
-          const A = portWorldPos(Adev, c.from.portName, "OUT", Aports);
-          const B = portWorldPos(Bdev, c.to.portName, "IN", Bports);
+          const A = Adev && Aport
+            ? getPortWorldPosition(Adev, Aport, Aports)
+            : deviceCenter(Adev);
+          const B = Bdev && Bport
+            ? getPortWorldPosition(Bdev, Bport, Bports)
+            : deviceCenter(Bdev);
           const midX = (A.x + B.x) / 2;
 
           return (
@@ -1478,26 +1513,25 @@ export function Canvas({
             {visibleConnections.map((c) => {
               const Adev = deviceMap.get(c.from.deviceId);
               const Bdev = deviceMap.get(c.to.deviceId);
-              if (!Adev || !Bdev) return null;
+              const Aports = visiblePortsByDevice.get(Adev?.id ?? "") ?? Adev?.ports ?? [];
+              const Bports = visiblePortsByDevice.get(Bdev?.id ?? "") ?? Bdev?.ports ?? [];
+              const Aport = resolvePortForDevice(Adev, c.from, Aports);
+              const Bport = resolvePortForDevice(Bdev, c.to, Bports);
 
-              const Aports = visiblePortsByDevice.get(Adev.id) ?? Adev.ports ?? [];
-              const Bports = visiblePortsByDevice.get(Bdev.id) ?? Bdev.ports ?? [];
-              const Aport = Aports.find((p) => p.name === c.from.portName);
-              const Bport = Bports.find((p) => p.name === c.to.portName);
-              if (!Aport || !Bport) return null;
-
-              const A = portWorldPos(
-                Adev,
-                c.from.portName,
-                Aport.direction === "IN" ? "IN" : "OUT",
-                Aports
-              );
-              const B = portWorldPos(
-                Bdev,
-                c.to.portName,
-                Bport.direction === "IN" ? "IN" : "OUT",
-                Bports
-              );
+              const A = Adev && Aport
+                ? getPortWorldPosition(
+                  Adev,
+                  Aport,
+                  Aports
+                )
+                : deviceCenter(Adev);
+              const B = Bdev && Bport
+                ? getPortWorldPosition(
+                  Bdev,
+                  Bport,
+                  Bports
+                )
+                : deviceCenter(Bdev);
               const midX = (A.x + B.x) / 2;
               const d = `M ${A.x},${A.y} C ${midX},${A.y} ${midX},${B.y} ${B.x},${B.y}`;
               const isSelected = selectedConnIds.has(c.id);
@@ -1598,11 +1632,11 @@ export function Canvas({
                                 if (A) {
                                   // get actual port direction by name
                                   const ports = visiblePortsByDevice.get(deviceId) ?? A.ports ?? [];
-                                  const portObj = ports.find((pp) => pp.name === portName);
-                                  const portDir = (portObj?.direction === "IN" ? "IN" : "OUT") as
-                                    | "IN"
-                                    | "OUT";
-                                  const portW = portWorldPos(A, portName, portDir, ports);
+                                  const portObj = resolvePortForDevice(A, pending.from, ports);
+                                  const portW =
+                                    A && portObj
+                                      ? getPortWorldPosition(A, portObj, ports)
+                                      : deviceCenter(A);
 
                                   // nearest anchor on this segment
                                   const SEG_ANCH = anchors.filter((a) => a.segIndex === idx);
@@ -2050,10 +2084,11 @@ export function Canvas({
                 const dev = deviceMap.get(lnk.deviceId);
                 if (!dev) return null;
                 const ports = visiblePortsByDevice.get(dev.id) ?? dev.ports ?? [];
-                const port = ports.find((pp) => pp.name === lnk.portName);
-                if (!port) return null;
+                const port = resolvePortForDevice(dev, { portName: lnk.portName }, ports);
 
-                const P = portWorldPos(dev, lnk.portName, port.direction as "IN" | "OUT", ports);
+                const P = dev && port
+                  ? getPortWorldPosition(dev, port, ports)
+                  : deviceCenter(dev);
                 const midX = (P.x + ax) / 2;
                 return (
                   <path
@@ -2076,14 +2111,10 @@ export function Canvas({
               const dev = deviceMap.get(pending.from.deviceId);
               if (!dev) return null;
               const ports = visiblePortsByDevice.get(dev.id) ?? dev.ports ?? [];
-              const firstPort = ports.find((pp) => pp.name === pending.from.portName);
-              if (!firstPort) return null;
-              const A = portWorldPos(
-                dev,
-                pending.from.portName,
-                firstPort.direction as "IN" | "OUT",
-                ports
-              );
+              const firstPort = resolvePortForDevice(dev, pending.from, ports);
+              const A = dev && firstPort
+                ? getPortWorldPosition(dev, firstPort, ports)
+                : deviceCenter(dev);
               const B = cursorWorld;
               const midX = (A.x + B.x) / 2;
               return (
