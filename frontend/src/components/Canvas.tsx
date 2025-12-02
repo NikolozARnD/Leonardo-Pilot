@@ -2,6 +2,7 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import type { ConnectionEnd, GraphState, Device, Port } from "../lib/editor";
 import { clampZoom, addConnection, moveDevice } from "../lib/editor";
+import { screenToWorld, viewportCssTransform, type Viewport } from "../lib/viewport";
 import type {
   RouteAnchor,
   RouteCross,
@@ -177,6 +178,8 @@ export function Canvas({
 
   const wrapRef = useRef<HTMLDivElement | null>(null);
 
+  const viewport = useMemo<Viewport>(() => ({ pan, zoom }), [pan, zoom]);
+
   // --- Route drawing (draft) ---
   const [routeDraft, setRouteDraft] = useState<null | { points: RoutePoint[] }>(
     null
@@ -220,16 +223,10 @@ export function Canvas({
   }>(null);
 
   // convert client coords -> world coords
-  function clientToWorld(
-    e: MouseEvent | React.MouseEvent,
-    z: number,
-    p: { x: number; y: number }
-  ) {
+  function clientToWorld(e: MouseEvent | React.MouseEvent, vp: Viewport) {
     if (!wrapRef.current) return { x: 0, y: 0 };
     const rect = wrapRef.current.getBoundingClientRect();
-    const worldX = (e.clientX - rect.left) / z - p.x;
-    const worldY = (e.clientY - rect.top) / z - p.y;
-    return { x: worldX, y: worldY };
+    return screenToWorld({ x: e.clientX - rect.left, y: e.clientY - rect.top }, vp);
   }
 
   function orthogonalFrom(a: { x: number; y: number }, b: { x: number; y: number }) {
@@ -1089,7 +1086,7 @@ export function Canvas({
               (e.target === wrapRef.current ||
                 (e.target instanceof Element && e.target.closest("[data-world-overlay]")))
             ) {
-              const p = clientToWorld(e, zoom, pan);
+              const p = clientToWorld(e, viewport);
               if (!routeDraft) {
                 setRouteDraft({ points: [p] });
                 setCursorRoute(p);
@@ -1105,7 +1102,7 @@ export function Canvas({
             // Start marquee selection in selector tools
             if (e.button === 0 && (mode === "selectCables" || mode === "selectDevices")) {
               // In selector modes we always allow marquee, even if down started over a path
-              const p0 = clientToWorld(e, zoom, pan);
+              const p0 = clientToWorld(e, viewport);
               setMarquee({ start: p0, end: p0 });
               return;
             }
@@ -1152,7 +1149,7 @@ export function Canvas({
 
           // 1) Drag-move the whole route (if active)
           if (routeMove) {
-            const p0 = clientToWorld(e, zoom, pan);
+            const p0 = clientToWorld(e, viewport);
             const rdx = p0.x - routeMove.start.x;
             const rdy = p0.y - routeMove.start.y;
             const idx = routes.findIndex((rr) => rr.id === routeMove.routeId);
@@ -1167,23 +1164,19 @@ export function Canvas({
 
           // 2) Live preview while drawing a route
           if (mode === "routeDraw" && routeDraft) {
-            const p = clientToWorld(e, zoom, pan);
+            const p = clientToWorld(e, viewport);
             setCursorRoute(p);
           }
 
           // 3) Marquee update
           if (marquee) {
-            const p1 = clientToWorld(e, zoom, pan);
+            const p1 = clientToWorld(e, viewport);
             setMarquee((m) => (m ? { ...m, end: p1 } : m));
           }
 
           // 4) Pending cable ghost line
           if (pending && wrapRef.current) {
-            const { x: worldX, y: worldY } = clientToWorld(
-              e,
-              zoom,      // ← pass your current zoom here
-              pan        // ← and your current pan here
-            );
+            const { x: worldX, y: worldY } = clientToWorld(e, viewport);
             setCursorWorld({ x: worldX, y: worldY });
           }
 
@@ -1259,7 +1252,7 @@ export function Canvas({
         style={{
           // Apply world transform ONCE to everything inside: the canvas and label overlays
           // must share this single viewport transform so they stay aligned.
-          transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom})`,
+          transform: viewportCssTransform(viewport),
           transformOrigin: "0 0",
         }}
       >
@@ -1399,7 +1392,7 @@ export function Canvas({
                           e.stopPropagation();
 
                           if (mode === "routePick") {
-                            const p = clientToWorld(e, zoom, pan);
+                            const p = clientToWorld(e, viewport);
                             const idxRoute = routes.findIndex((rr) => rr.id === routeId);
                             if (idxRoute >= 0) {
                               const rr = routes[idxRoute];
@@ -1547,7 +1540,7 @@ export function Canvas({
                           if (!(selectedRouteId === routeId || selectedRouteSeg?.routeId === routeId)) return;
                           if (e.button !== 0 || e.detail > 1) return; // ignore dblclick second tap
                           e.stopPropagation();
-                          const p1 = clientToWorld(e, zoom, pan);
+                          const p1 = clientToWorld(e, viewport);
                           setRouteMove({
                             routeId,
                             start: p1,
