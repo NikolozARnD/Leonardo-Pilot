@@ -340,14 +340,13 @@ export function Canvas({
         const attach = { x: vertex.x, y: portPos.y };
         const screen = worldToScreen(attach, viewport);
 
-        const label = conn.label ?? "";
+        const labelText = conn.label ?? "";
 
         const remoteDev = isSourceSide ? toDev : fromDev;
         const remotePort = isSourceSide ? toPort : fromPort;
-
-        const text = isSourceSide
-          ? `${label}  <  ${remoteDev.id} / ${remotePort.name}`
-          : `${remoteDev.id} / ${remotePort.name}  >  ${label}`;
+        const remoteText = `${remoteDev.id} / ${remotePort.name}`;
+        const arrowLeft = "<";
+        const arrowRight = ">";
 
         const isSelected = conn.id === selectedConnectionId;
         const offsetX = vertex.side === "right" ? 6 : -6;
@@ -357,7 +356,7 @@ export function Canvas({
           <div
             key={conn.id + "-" + vertex.id}
             className={`absolute flex items-center gap-1 text-[10px] ${
-              isSelected ? "text-lime-300" : "text-emerald-300"
+              isSelected ? "text-emerald-300" : "text-emerald-200"
             }`}
             style={{
               left: screen.x + offsetX,
@@ -365,40 +364,61 @@ export function Canvas({
               pointerEvents: "auto",
               ...alignStyle,
             }}
+            onMouseDown={(e) => {
+              // prevent vertex from also handling this click
+              e.stopPropagation();
+            }}
           >
             <button
               type="button"
               className={`w-3 h-3 rounded-[2px] border ${
                 isSelected
                   ? "bg-lime-400 border-lime-500"
-                  : "bg-slate-800 border-emerald-500"
+                  : "bg-slate-800 border-emerald-500 hover:bg-emerald-500"
               }`}
-              onClick={(e) => {
+              onMouseDown={(e) => {
                 e.stopPropagation();
                 e.preventDefault();
                 setConnIdsSafe(new Set([conn.id]));
-                onToggleSelect(vertex.deviceId, false);
-                onSelectVertex?.(vertex.id);
+                onSelectVertex?.(null);
               }}
             />
-            <span className="whitespace-nowrap">{text}</span>
+
+            {isSourceSide ? (
+              <>
+                {/* DV0601 */}
+                <span className="text-cyan-300 whitespace-nowrap">{labelText}</span>
+                {/* "< CCU.07 / UHD-A" */}
+                <span className="text-sky-200 whitespace-nowrap">
+                  {arrowLeft} {remoteText}
+                </span>
+              </>
+            ) : (
+              <>
+                {/* "CCU.08 / UHD-A >" */}
+                <span className="text-sky-200 whitespace-nowrap">
+                  {remoteText} {arrowRight}
+                </span>
+                {/* "DV0601" */}
+                <span className="text-cyan-300 whitespace-nowrap">{labelText}</span>
+              </>
+            )}
           </div>
         );
       });
     });
 
     return elements;
-  }, [
-    deviceVertices,
-    deviceMap,
-    hideVertexLines,
-    onSelectVertex,
-    onToggleSelect,
-    selectedConnectionId,
-    setConnIdsSafe,
-    viewport,
-    visibleConnections,
-  ]);
+    }, [
+      deviceVertices,
+      deviceMap,
+      hideVertexLines,
+      onSelectVertex,
+      selectedConnectionId,
+      setConnIdsSafe,
+      viewport,
+      visibleConnections,
+    ]);
 
   type LabelAnchor = { point: { x: number; y: number }; side: DeviceVertex["side"] };
 
@@ -2078,6 +2098,8 @@ export function Canvas({
               const geom = buildConnectionGeometry(c);
               if (!geom) return null;
               const isSelected = selectedConnIds.has(c.id);
+              const hasVertexRouting = Boolean(c.sourceVertexId || c.targetVertexId);
+              const hideLegacyLabels = hasVertexRouting && hideVertexLines;
 
               const handleClick: React.MouseEventHandler<SVGPathElement> = (e) => {
                 e.stopPropagation();
@@ -2125,7 +2147,7 @@ export function Canvas({
                     </g>
                   ))}
 
-                  {c.label && geom.fromLabel ? (
+                  {c.label && geom.fromLabel && !hideLegacyLabels ? (
                     <text
                       x={geom.fromLabel.point.x + (geom.fromLabel.side === "right" ? 6 : -6)}
                       y={geom.fromLabel.point.y - 4}
@@ -2137,7 +2159,7 @@ export function Canvas({
                       {c.label}
                     </text>
                   ) : null}
-                  {c.label && geom.toLabel ? (
+                  {c.label && geom.toLabel && !hideLegacyLabels ? (
                     <text
                       x={geom.toLabel.point.x + (geom.toLabel.side === "right" ? 6 : -6)}
                       y={geom.toLabel.point.y - 4}
