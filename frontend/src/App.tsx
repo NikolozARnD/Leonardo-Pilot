@@ -202,9 +202,11 @@ export default function App() {
   const isLeftPanelCollapsed = useStore((state) => state.isLeftPanelCollapsed);
   const isRightPanelCollapsed = useStore((state) => state.isRightPanelCollapsed);
   const aiExpanded = useStore((state) => state.ui.aiExpanded);
+  const hideVertexLines = useStore((state) => state.ui.hideVertexLines);
   const setLeftPanelCollapsed = useStore((state) => state.setLeftPanelCollapsed);
   const setRightPanelCollapsed = useStore((state) => state.setRightPanelCollapsed);
   const setAiExpanded = useStore((state) => state.setAiExpanded);
+  const setHideVertexLines = useStore((state) => state.setHideVertexLines);
 
   type CanvasState = GraphState & { routes: RouteShape[]; routeStyle: RouteStyle };
 
@@ -737,6 +739,34 @@ export default function App() {
       updateGraph((g) => createConnectionsFromVertexMapping(normalizeGraphState(g), payload));
     },
     [updateGraph]
+  );
+
+  const handleDeleteVertex = useCallback(
+    (vertexId: string) => {
+      let remainingIds: Set<string> | null = null;
+      updateGraph((g) => {
+        const base = normalizeGraphState(g);
+        const nextVertices = (base.deviceVertices ?? []).filter((v) => v.id !== vertexId);
+        const nextConnections = (base.connections ?? []).filter(
+          (c) => c.sourceVertexId !== vertexId && c.targetVertexId !== vertexId
+        );
+        remainingIds = new Set(nextConnections.map((c) => c.id));
+        return { ...base, deviceVertices: nextVertices, connections: nextConnections };
+      });
+
+      if (remainingIds) {
+        setSelectedCableIds((prev) => {
+          const next = new Set<string>();
+          prev.forEach((id) => {
+            if (remainingIds && remainingIds.has(id)) next.add(id);
+          });
+          return next;
+        });
+      }
+
+      setSelectedVertexId((prev) => (prev === vertexId ? null : prev));
+    },
+    [setSelectedCableIds, updateGraph]
   );
 
   function renameConnectionLabel(connId: string, label: string) {
@@ -2855,6 +2885,47 @@ export default function App() {
                           {existingRight ? "Select Right Vertex" : "Emit vertex (Right)"}
                         </button>
                       </div>
+                    );
+                  })()}
+
+                  <div className="mt-4 flex items-center gap-2">
+                    <label className="flex items-center gap-1 text-xs">
+                      <input
+                        type="checkbox"
+                        checked={hideVertexLines}
+                        onChange={(e) => setHideVertexLines(e.target.checked)}
+                      />
+                      Hide vertex lines
+                    </label>
+                  </div>
+
+                  {(() => {
+                    if (!selectedVertexId) return null;
+                    const vertices = graph.deviceVertices ?? [];
+                    const v = vertices.find((vv) => vv.id === selectedVertexId);
+                    if (!v) return null;
+                    const connCount = (graph.connections ?? []).filter(
+                      (c) => c.sourceVertexId === v.id || c.targetVertexId === v.id
+                    ).length;
+
+                    return (
+                      <button
+                        type="button"
+                        className="mt-2 px-2 py-1 rounded bg-red-700 text-xs hover:bg-red-600"
+                        onClick={() => {
+                          let ok = true;
+                          if (connCount > 0) {
+                            ok = window.confirm(
+                              `Delete vertex and its ${connCount} connection(s)?`
+                            );
+                          }
+                          if (ok) {
+                            handleDeleteVertex(v.id);
+                          }
+                        }}
+                      >
+                        Delete vertex{connCount ? ` (${connCount})` : ""}
+                      </button>
                     );
                   })()}
 

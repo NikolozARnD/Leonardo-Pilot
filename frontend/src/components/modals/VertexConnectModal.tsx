@@ -93,6 +93,8 @@ export default function VertexConnectModal({ open, graph, onClose, onCreate }: P
     onCreate({
       sourceDeviceId: sourceVertex.deviceId,
       targetDeviceId: targetVertex.deviceId,
+      sourceVertexId: sourceVertex.id,
+      targetVertexId: targetVertex.id,
       mapping,
       labelPrefix,
       startNumber,

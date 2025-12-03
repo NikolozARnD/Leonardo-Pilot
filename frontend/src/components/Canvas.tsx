@@ -4,6 +4,7 @@ import type { ConnectionEnd, GraphState, Device, Port, DeviceVertex } from "../l
 import { clampZoom, addConnection, moveDevice, isFamilyInLayer } from "../lib/editor";
 import {
   eventToCanvasPoint,
+  worldToScreen,
   viewportCssTransform,
   type Viewport,
 } from "../lib/viewport";
@@ -226,6 +227,7 @@ export function Canvas({
   );
 
   const activeLayer = useStore((state) => state.ui.activeLayer);
+  const hideVertexLines = useStore((state) => state.ui.hideVertexLines);
   const setActiveLayer = useStore((state) => state.setActiveLayer);
 
   const layers: { id: LayerId; label: string }[] = [
@@ -287,6 +289,108 @@ export function Canvas({
     [graph.connections, visiblePortIds]
   );
 
+  const selectedConnectionId = useMemo(() => {
+    const first = selectedConnIds?.values().next();
+    if (!first || first.done) return null;
+    return first.value ?? null;
+  }, [selectedConnIds]);
+
+  const portsUsedBySelected = useMemo(() => {
+    if (!selectedConnectionId) return new Set<string>();
+    const conn = (graph.connections ?? []).find((c) => c.id === selectedConnectionId);
+    if (!conn) return new Set<string>();
+    const keys = [makeEndpointKey(conn.from), makeEndpointKey(conn.to)].filter(Boolean) as string[];
+    return new Set(keys);
+  }, [selectedConnectionId, graph.connections]);
+
+  const vertexCrosspoints = useMemo(() => {
+    if (!hideVertexLines) return null;
+    const elements: React.ReactNode[] = [];
+    deviceVertices.forEach((vertex) => {
+      const dev = deviceMap.get(vertex.deviceId);
+      if (!dev) return;
+
+      const vertexConnections = visibleConnections.filter(
+        (c) => c.sourceVertexId === vertex.id || c.targetVertexId === vertex.id
+      );
+      if (!vertexConnections.length) return;
+
+      vertexConnections.forEach((conn) => {
+        const fromDev = deviceMap.get(conn.from.deviceId);
+        const toDev = deviceMap.get(conn.to.deviceId);
+        const fromPort = findPort(fromDev, conn.from);
+        const toPort = findPort(toDev, conn.to);
+        if (!fromDev || !toDev || !fromPort || !toPort) return;
+
+        const isSourceSide = conn.sourceVertexId === vertex.id;
+
+        const portPos = isSourceSide
+          ? getPortWorldPosition(fromDev, fromPort)
+          : getPortWorldPosition(toDev, toPort);
+
+        const attach = { x: vertex.x, y: portPos.y };
+        const screen = worldToScreen(attach, viewport);
+
+        const label = conn.label ?? "";
+
+        const remoteDev = isSourceSide ? toDev : fromDev;
+        const remotePort = isSourceSide ? toPort : fromPort;
+
+        const text = isSourceSide
+          ? `${label}  <  ${remoteDev.id} / ${remotePort.name}`
+          : `${remoteDev.id} / ${remotePort.name}  >  ${label}`;
+
+        const isSelected = conn.id === selectedConnectionId;
+        const offsetX = vertex.side === "right" ? 6 : -6;
+        const alignStyle = vertex.side === "right" ? {} : { transform: "translateX(-100%)" };
+
+        elements.push(
+          <div
+            key={conn.id + "-" + vertex.id}
+            className={`absolute flex items-center gap-1 text-[10px] ${
+              isSelected ? "text-lime-300" : "text-emerald-300"
+            }`}
+            style={{
+              left: screen.x + offsetX,
+              top: screen.y - 6,
+              pointerEvents: "auto",
+              ...alignStyle,
+            }}
+          >
+            <button
+              type="button"
+              className={`w-3 h-3 rounded-[2px] border ${
+                isSelected
+                  ? "bg-lime-400 border-lime-500"
+                  : "bg-slate-800 border-emerald-500"
+              }`}
+              onClick={(e) => {
+                e.stopPropagation();
+                e.preventDefault();
+                setConnIdsSafe(new Set([conn.id]));
+                onToggleSelect(vertex.deviceId, false);
+                onSelectVertex?.(vertex.id);
+              }}
+            />
+            <span className="whitespace-nowrap">{text}</span>
+          </div>
+        );
+      });
+    });
+
+    return elements;
+  }, [
+    deviceVertices,
+    deviceMap,
+    hideVertexLines,
+    onSelectVertex,
+    onToggleSelect,
+    selectedConnectionId,
+    setConnIdsSafe,
+    viewport,
+    visibleConnections,
+  ]);
+
   type LabelAnchor = { point: { x: number; y: number }; side: DeviceVertex["side"] };
 
   function buildConnectionGeometry(c: typeof visibleConnections[number]) {
@@ -304,8 +408,8 @@ export function Canvas({
       ? getPortWorldPosition(Bdev, Bport, Bports)
       : deviceCenter(Bdev);
 
-    const fromVertex = getDeviceVertexForConnection(Adev, Bdev);
-    const toVertex = getDeviceVertexForConnection(Bdev, Adev);
+    const fromVertex = getDeviceVertexForConnection(Adev, Bdev, c.sourceVertexId ?? null);
+    const toVertex = getDeviceVertexForConnection(Bdev, Adev, c.targetVertexId ?? null);
 
     let fromLabel: LabelAnchor | null = null;
     let toLabel: LabelAnchor | null = null;
@@ -437,9 +541,14 @@ export function Canvas({
 
   function getDeviceVertexForConnection(
     device?: Device,
-    other?: Device
+    other?: Device,
+    explicitId?: string | null
   ): DeviceVertex | null {
     if (!device) return null;
+    if (explicitId) {
+      const byId = deviceVertices.find((v) => v.id === explicitId);
+      if (byId) return byId;
+    }
     const candidates = deviceVertices.filter((v) => v.deviceId === device.id);
     if (!candidates.length) return null;
     if (!other) return candidates[0];
@@ -449,6 +558,13 @@ export function Canvas({
     const preferredSide = otherX >= centerX ? "right" : "left";
 
     return candidates.find((v) => v.side === preferredSide) ?? candidates[0];
+  }
+
+  function findPort(device: Device | undefined, end: ConnectionEnd) {
+    if (!device) return undefined;
+    return (device.ports ?? []).find(
+      (p) => (end.portId && p.id === end.portId) || p.name === end.portName
+    );
   }
 
   // convert client coords -> world coords
@@ -1644,6 +1760,10 @@ export function Canvas({
       >
         {inPortPositions.map(({ port, cx, cy }) => {
           const selected = armed === port.name;
+          const portKey = `${d.id}::${port.id || port.name}`;
+          const isSelectedPort = portsUsedBySelected.has(portKey);
+          const radius = selected || isSelectedPort ? 6 : 5;
+          const strokeColor = isSelectedPort ? "#bef264" : selected ? "#34d399" : "white";
           return (
             <g
               key={port.id}
@@ -1657,10 +1777,10 @@ export function Canvas({
               <circle
                 cx={cx}
                 cy={cy}
-                r={selected ? 6 : 5}
+                r={radius}
                 fill="#10b981"
-                stroke={selected ? "#34d399" : "white"}
-                strokeWidth={selected ? 3 : 2}
+                stroke={strokeColor}
+                strokeWidth={selected || isSelectedPort ? 3 : 2}
               />
               <text x={cx + 9} y={cy + 0.5} fontSize={PORT_FONT} fill="#e2e8f0" dominantBaseline="middle">
                 {port.name}
@@ -1679,6 +1799,10 @@ export function Canvas({
             commentInWidth,
           }) => {
           const selected = armed === port.name;
+          const portKey = `${d.id}::${port.id || port.name}`;
+          const isSelectedPort = portsUsedBySelected.has(portKey);
+          const radius = selected || isSelectedPort ? 6 : 5;
+          const strokeColor = isSelectedPort ? "#bef264" : selected ? "#60a5fa" : "white";
           const GAP = 8;
           let cursorX = cx - 9;
 
@@ -1707,10 +1831,10 @@ export function Canvas({
               <circle
                 cx={cx}
                 cy={cy}
-                r={selected ? 6 : 5}
+                r={radius}
                 fill="#38bdf8"
-                stroke={selected ? "#60a5fa" : "white"}
-                strokeWidth={selected ? 3 : 2}
+                stroke={strokeColor}
+                strokeWidth={selected || isSelectedPort ? 3 : 2}
               />
               {hasCommentOut ? (
                 <text
@@ -1898,6 +2022,8 @@ export function Canvas({
 
         {/* Device-to-device connections (existing graph.connections) */}
         {visibleConnections.map((c) => {
+          const isVertexRouted = Boolean(c.sourceVertexId || c.targetVertexId);
+          if (hideVertexLines && isVertexRouted) return null;
           const geom = buildConnectionGeometry(c);
 
           return (
@@ -1923,6 +2049,8 @@ export function Canvas({
           {/* Device-to-device connections (interactive + selectable) */}
           <g pointerEvents="visibleStroke">
             {visibleConnections.map((c) => {
+              const isVertexRouted = Boolean(c.sourceVertexId || c.targetVertexId);
+              if (hideVertexLines && isVertexRouted) return null;
               const geom = buildConnectionGeometry(c);
               const d = geom.d;
               const isSelected = selectedConnIds.has(c.id);
@@ -2724,6 +2852,12 @@ export function Canvas({
           );
         })}
       </div>
+
+      {hideVertexLines && Array.isArray(vertexCrosspoints) && vertexCrosspoints.length > 0 ? (
+        <div className="pointer-events-none absolute inset-0 z-20">
+          {vertexCrosspoints}
+        </div>
+      ) : null}
 
       {/* Connection color picker (appears when a connection is pending) */}
       {pending && (
