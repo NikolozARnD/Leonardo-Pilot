@@ -184,6 +184,55 @@ function approxLabelSize(text: string) {
   return { w, h };
 }
 
+type Point = { x: number; y: number };
+
+function buildVertexConnectionPoints(
+  fromPortPos: Point,
+  toPortPos: Point,
+  fromVertex: DeviceVertex | null,
+  toVertex: DeviceVertex | null
+): Point[] {
+  let points: Point[] = [];
+
+  // Both endpoints have vertices: stub to each vertex, horizontal bus between, then down/up to port
+  if (fromVertex && toVertex) {
+    const yLine = fromPortPos.y;
+    points = [
+      fromPortPos,
+      { x: fromVertex.x, y: fromPortPos.y },
+      { x: fromVertex.x, y: yLine },
+      { x: toVertex.x, y: yLine },
+      { x: toVertex.x, y: toPortPos.y },
+      toPortPos,
+    ];
+  } else if (fromVertex && !toVertex) {
+    // Only the source is vertex routed: port -> vertex -> vertical to destination Y -> destination
+    points = [
+      fromPortPos,
+      { x: fromVertex.x, y: fromPortPos.y },
+      { x: fromVertex.x, y: toPortPos.y },
+      toPortPos,
+    ];
+  } else if (!fromVertex && toVertex) {
+    // Only the destination is vertex routed: source -> vertical to dest vertex X -> vertex -> dest
+    points = [
+      fromPortPos,
+      { x: toVertex.x, y: fromPortPos.y },
+      { x: toVertex.x, y: toPortPos.y },
+      toPortPos,
+    ];
+  } else {
+    points = [fromPortPos, toPortPos];
+  }
+
+  // Drop consecutive duplicates to avoid zero-length segments
+  return points.filter((p, idx) => {
+    const prev = points[idx - 1];
+    if (!prev) return true;
+    return prev.x !== p.x || prev.y !== p.y;
+  });
+}
+
 function pathFromPoints(points: { x: number; y: number }[]) {
   if (!points.length) return "";
   let d = `M ${points[0].x},${points[0].y}`;
@@ -303,8 +352,14 @@ export function Canvas({
     if (!selectedConnectionId) return new Set<string>();
     const conn = (graph.connections ?? []).find((c) => c.id === selectedConnectionId);
     if (!conn) return new Set<string>();
-    const keys = [makeEndpointKey(conn.from), makeEndpointKey(conn.to)].filter(Boolean) as string[];
-    return new Set(keys);
+    const fromKey = makeEndpointKey(conn.from);
+    const toKey = makeEndpointKey(conn.to);
+
+    const set = new Set<string>();
+    if (fromKey) set.add(fromKey);
+    if (toKey) set.add(toKey);
+
+    return set;
   }, [selectedConnectionId, graph.connections]);
 
   const canvasRef = useRef<HTMLDivElement | null>(null);
@@ -475,18 +530,7 @@ export function Canvas({
     }
 
     if (hasVertexRouting) {
-      const intermediatePoints: { x: number; y: number }[] = [];
-
-      if (fromVertex) {
-        intermediatePoints.push({ x: fromVertex.x, y: A.y });
-      }
-
-      if (toVertex) {
-        intermediatePoints.push({ x: toVertex.x, y: B.y });
-      }
-
-      const points = [A, ...intermediatePoints, B];
-
+      const points = buildVertexConnectionPoints(A, B, fromVertex, toVertex);
       return { paths: [{ d: pathFromPoints(points) }], fromLabel, toLabel };
     }
 
