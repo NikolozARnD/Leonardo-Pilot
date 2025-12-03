@@ -58,6 +58,8 @@ export interface Connection {
   color?: string | null;
   family?: string | null;
   type?: string | null;
+  sourceVertexId?: string | null;
+  targetVertexId?: string | null;
 }
 
 export interface GraphState {
@@ -396,7 +398,13 @@ export function addConnection(
   from: ConnectionEnd,
   to: ConnectionEnd,
   color?: string | null,
-  meta?: { label?: string | null; family?: string | null; type?: string | null }
+  meta?: {
+    label?: string | null;
+    family?: string | null;
+    type?: string | null;
+    sourceVertexId?: string | null;
+    targetVertexId?: string | null;
+  }
 ): GraphState {
   const fromDev = state.devices.find((d) => d.id === from.deviceId);
   const toDev = state.devices.find((d) => d.id === to.deviceId);
@@ -469,6 +477,8 @@ export function addConnection(
         label: meta?.label ?? null,
         family: meta?.family ?? null,
         type: meta?.type ?? null,
+        sourceVertexId: meta?.sourceVertexId ?? null,
+        targetVertexId: meta?.targetVertexId ?? null,
       },
     ],
   };
@@ -477,6 +487,8 @@ export function addConnection(
 export interface CreateConnectionsFromVertexMappingPayload {
   sourceDeviceId: string;
   targetDeviceId: string;
+  sourceVertexId: string;
+  targetVertexId: string;
   mapping: { sourcePortId: string; targetPortId: string | null }[];
   labelPrefix: string;
   startNumber: number;
@@ -487,8 +499,16 @@ export function createConnectionsFromVertexMapping(
   state: GraphState,
   payload: CreateConnectionsFromVertexMappingPayload
 ) {
-  const { sourceDeviceId, targetDeviceId, mapping, labelPrefix, startNumber, family } =
-    payload;
+  const {
+    sourceDeviceId,
+    targetDeviceId,
+    sourceVertexId,
+    targetVertexId,
+    mapping,
+    labelPrefix,
+    startNumber,
+    family,
+  } = payload;
 
   const source = state.devices.find((d) => d.id === sourceDeviceId);
   const target = state.devices.find((d) => d.id === targetDeviceId);
@@ -520,7 +540,12 @@ export function createConnectionsFromVertexMapping(
         portId: toPort.id,
       },
       null,
-      { label, family: family ?? fromPort.family ?? toPort.family ?? null }
+      {
+        label,
+        family: family ?? fromPort.family ?? toPort.family ?? null,
+        sourceVertexId,
+        targetVertexId,
+      }
     );
   }
 

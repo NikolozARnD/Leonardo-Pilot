@@ -14,6 +14,7 @@ export interface UiState {
   rightSidebarTab: "properties" | "control" | "hide" | "river";
   aiExpanded: boolean;
   showModelOutput: boolean;
+  hideVertexLines: boolean;
 }
 
 export const defaultUiState: UiState = {
@@ -21,4 +22,5 @@ export const defaultUiState: UiState = {
   rightSidebarTab: "properties",
   aiExpanded: true,
   showModelOutput: false,
+  hideVertexLines: false,
 };

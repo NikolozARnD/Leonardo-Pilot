@@ -70,6 +70,7 @@ interface State {
   setRightSidebarTab: (tab: UiState["rightSidebarTab"]) => void;
   setAiExpanded: (expanded: boolean) => void;
   setShowModelOutput: (show: boolean) => void;
+  setHideVertexLines: (hide: boolean) => void;
 }
 
 const persistedUi = typeof window !== "undefined" ? loadUiState() : null;
@@ -94,6 +95,8 @@ export const useStore = create<State>((set) => ({
     set((state) => ({ ui: { ...state.ui, aiExpanded: expanded } })),
   setShowModelOutput: (show) =>
     set((state) => ({ ui: { ...state.ui, showModelOutput: show } })),
+  setHideVertexLines: (hide) =>
+    set((state) => ({ ui: { ...state.ui, hideVertexLines: hide } })),
 }));
 
 if (typeof window !== "undefined") {
