@@ -192,6 +192,7 @@ export default function App() {
   );
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [selectedVertexId, setSelectedVertexId] = useState<string | null>(null);
+  const [focusedPorts, setFocusedPorts] = useState<string[]>([]);
   const [mcpOnline, setMcpOnline] = useState(false);
 
   // --- ROUTES ---
@@ -661,11 +662,17 @@ export default function App() {
     setSelectedIds(new Set());
     setSelectedCableIds(new Set());
     setSelectedVertexId(null);
+    setFocusedPorts([]);
   }, []);
+
+  const clearFocusedPorts = useCallback(() => setFocusedPorts([]), []);
 
   const deselectVertex = useCallback(() => setSelectedVertexId(null), []);
 
-  const deselectConnections = useCallback(() => setSelectedCableIds(new Set()), []);
+  const deselectConnections = useCallback(() => {
+    setSelectedCableIds(new Set());
+    setFocusedPorts([]);
+  }, []);
 
   const onCanvasChange = (next: GraphState) => updateGraph(next);
 
@@ -2154,6 +2161,9 @@ export default function App() {
                 deselectVertex();
                 setSelectedCableIds(new Set(ids));
               }}
+              focusedPorts={focusedPorts}
+              onFocusedPortsChange={setFocusedPorts}
+              onClearFocusedPorts={clearFocusedPorts}
 
               /* Routes (visual “river”) */
               routes={routes}
