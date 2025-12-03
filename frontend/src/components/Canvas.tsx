@@ -1350,6 +1350,9 @@ export function Canvas({
     (e: React.PointerEvent<HTMLDivElement>) => {
       const target = e.target as Element | null;
 
+      const isConnectionPath =
+        target instanceof SVGPathElement && target.hasAttribute("data-connection-id");
+
       if (e.button === 2 || e.button === 1 || mode === "pan") {
         startPan(e.clientX, e.clientY);
         return;
@@ -1391,7 +1394,7 @@ export function Canvas({
           return;
         }
 
-        if (isBackgroundTarget) {
+        if (isBackgroundTarget && !isConnectionPath) {
           onClearSelection();
           onSelectedConnectionsChange(new Set());
           onClearFocusedPorts();
@@ -2341,6 +2344,7 @@ export function Canvas({
                         stroke="transparent"
                         strokeWidth={12}
                         pointerEvents="stroke"
+                        data-connection-id={c.id}
                         style={{ cursor: "pointer" }}
                         onMouseDown={(e) => handleConnectionMouseDown(c, e)}
                       />
@@ -2354,6 +2358,7 @@ export function Canvas({
                             : c.color ?? "rgba(148,163,184,0.9)"
                         }
                         strokeWidth={isSelected ? (path.thin ? 2 : 3) : path.thin ? 1.5 : 2}
+                        data-connection-id={c.id}
                         pointerEvents="none"
                       />
                     </g>
