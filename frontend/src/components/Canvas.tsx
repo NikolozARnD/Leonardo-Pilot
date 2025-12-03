@@ -2987,20 +2987,21 @@ export function Canvas({
                   e.preventDefault();
 
                   const additive = e.ctrlKey || e.metaKey;
-                  const ids = (() => {
-                    if (!additive) return [d.id];
 
-                    const nextSelectedIds = selectedIds.has(d.id)
-                      ? Array.from(selectedIds).filter((id) => id !== d.id)
-                      : [...selectedIds, d.id];
-
+                  // Ctrl/Cmd-click: just toggle selection, no drag
+                  if (additive) {
                     toggleDeviceSelection(d.id);
-                    return nextSelectedIds;
-                  })();
-
-                  if (!additive) {
-                    selectDevicesByIds(ids);
+                    return;
                   }
+
+                  // Normal click:
+                  // If this device is already in the selection, drag all selected devices.
+                  // Otherwise, select just this device and drag it.
+                  const ids = selectedIds.has(d.id)
+                    ? Array.from(selectedIds)
+                    : [d.id];
+
+                  selectDevicesByIds(ids, false);
 
                   setDrag({
                     ids,
