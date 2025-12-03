@@ -1317,7 +1317,6 @@ export function Canvas({
   const selectConnectionsByIds = useCallback(
     (ids: string[], additive = false) => {
       onSelectVertex?.(null);
-      onClearSelection(); // clear device & vertex selection when focusing connections
 
       const next = additive ? new Set(connIdsSafe) : new Set<string>();
       ids.forEach((id) => next.add(id));
@@ -1325,13 +1324,12 @@ export function Canvas({
       setConnIdsSafe(next);
       return next;
     },
-    [connIdsSafe, onClearSelection, onSelectVertex, setConnIdsSafe]
+    [connIdsSafe, onSelectVertex, setConnIdsSafe]
   );
 
   const toggleConnectionSelection = useCallback(
     (id: string) => {
       onSelectVertex?.(null);
-      onClearSelection(); // clear device & vertex selection
 
       const next = new Set(connIdsSafe);
       if (next.has(id)) {
@@ -1343,7 +1341,7 @@ export function Canvas({
       setConnIdsSafe(next);
       return next;
     },
-    [connIdsSafe, onClearSelection, onSelectVertex, setConnIdsSafe]
+    [connIdsSafe, onSelectVertex, setConnIdsSafe]
   );
 
   const handlePointerDown = useCallback(
