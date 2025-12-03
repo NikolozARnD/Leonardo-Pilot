@@ -303,6 +303,11 @@ export function Canvas({
     return new Set(keys);
   }, [selectedConnectionId, graph.connections]);
 
+  const canvasRef = useRef<HTMLDivElement | null>(null);
+  const worldRef = useRef<HTMLDivElement | null>(null);
+
+  const viewport = useMemo<Viewport>(() => ({ pan, zoom }), [pan, zoom]);
+
   const vertexCrosspoints = useMemo(() => {
     if (!hideVertexLines) return null;
     const elements: React.ReactNode[] = [];
@@ -443,11 +448,6 @@ export function Canvas({
     const midX = (A.x + B.x) / 2;
     return { d: `M ${A.x},${A.y} C ${midX},${A.y} ${midX},${B.y} ${B.x},${B.y}`, A, B, fromLabel, toLabel };
   }
-
-  const canvasRef = useRef<HTMLDivElement | null>(null);
-  const worldRef = useRef<HTMLDivElement | null>(null);
-
-  const viewport = useMemo<Viewport>(() => ({ pan, zoom }), [pan, zoom]);
 
   // --- Route drawing (draft) ---
   const [routeDraft, setRouteDraft] = useState<null | { points: RoutePoint[] }>(
