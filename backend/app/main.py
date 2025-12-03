@@ -44,6 +44,13 @@ app.add_middleware(RequestIDMiddleware)
 
 logger = logging.getLogger("leonardo.main")
 
+
+@app.on_event("startup")
+async def seed_users_on_startup():
+    from .user_seed import seed_default_users
+
+    seed_default_users()
+
 GRAPH_SCHEMA_PATH = Path(__file__).parent / "schema" / "graph_schema_v1.json"
 with GRAPH_SCHEMA_PATH.open("r", encoding="utf-8") as fp:
     GRAPH_SCHEMA = json.load(fp)
