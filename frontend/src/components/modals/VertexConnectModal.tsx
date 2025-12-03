@@ -15,7 +15,9 @@ interface Props {
 
 interface MappingRow {
   sourcePortId: string;
-  targetPortId: string | null;
+  targetVertexId?: string | null;
+  targetPortId?: string | null;
+  targetLabel?: string | null;
 }
 
 function getDeviceLabel(devices: Device[], id: string) {
@@ -70,32 +72,39 @@ export default function VertexConnectModal({ open, graph, onClose, onCreate }: P
   const [mapping, setMapping] = useState<MappingRow[]>(() =>
     sourcePorts.map((sp) => ({
       sourcePortId: sp.id,
-      targetPortId: null as string | null,
+      targetVertexId: null,
+      targetPortId: null,
+      targetLabel: null,
     }))
   );
 
   useEffect(() => {
     const initial: MappingRow[] = sourcePorts.map((sp) => ({
       sourcePortId: sp.id,
+      targetVertexId: null,
       targetPortId: null,
+      targetLabel: null,
     }));
     setMapping(initial);
     setSelectedSourcePortId(null);
-  }, [sourcePorts, targetPorts]);
+  }, [sourcePorts]);
 
   if (!open) return null;
 
   const handleSubmit = () => {
     const sourceVertex = vertices.find((v) => v.id === sourceVertexId);
-    const targetVertex = vertices.find((v) => v.id === targetVertexId);
-    if (!sourceVertex || !targetVertex) return;
+    if (!sourceVertex) return;
 
     onCreate({
       sourceDeviceId: sourceVertex.deviceId,
-      targetDeviceId: targetVertex.deviceId,
       sourceVertexId: sourceVertex.id,
-      targetVertexId: targetVertex.id,
-      mapping,
+      targetVertexId,
+      mapping: mapping.map((row) => ({
+        sourcePortId: row.sourcePortId,
+        targetVertexId: row.targetVertexId ?? targetVertexId,
+        targetPortId: row.targetPortId ?? null,
+        targetLabel: row.targetLabel ?? null,
+      })),
       labelPrefix,
       startNumber,
     });
@@ -192,13 +201,16 @@ export default function VertexConnectModal({ open, graph, onClose, onCreate }: P
                 <tbody>
                   {mapping.map((row) => {
                     const sp = sourcePorts.find((p) => p.id === row.sourcePortId);
-                    const tp = targetPorts.find((p) => p.id === row.targetPortId);
                     const isActive = selectedSourcePortId === row.sourcePortId;
                     return (
                       <tr key={row.sourcePortId}>
                         <td className="py-0.5">{sp?.name}</td>
                         <td className="py-0.5 text-slate-300">
-                          {tp ? tp.name : <span className="text-slate-500">— none —</span>}
+                          {row.targetPortId ? (
+                            row.targetLabel ?? <span className="text-slate-500">— mapped —</span>
+                          ) : (
+                            <span className="text-slate-500">— none —</span>
+                          )}
                         </td>
                         <td className="py-0.5">
                           <button
@@ -229,7 +241,9 @@ export default function VertexConnectModal({ open, graph, onClose, onCreate }: P
               <div className="text-xs font-semibold mb-1">Target ports</div>
               <div className="border border-slate-700 rounded max-h-64 overflow-y-auto">
                 {targetPorts.map((tp) => {
-                  const mappedRow = mapping.find((row) => row.targetPortId === tp.id);
+                  const mappedRow = mapping.find(
+                    (row) => row.targetPortId === tp.id && row.targetVertexId === targetVertexId
+                  );
                   const isMapped = Boolean(mappedRow);
                   return (
                     <div
@@ -249,13 +263,37 @@ export default function VertexConnectModal({ open, graph, onClose, onCreate }: P
                           disabled={!selectedSourcePortId}
                           onClick={() => {
                             if (!selectedSourcePortId) return;
+                            if (!targetVertexId) return;
+
+                            const targetVertex = vertices.find((v) => v.id === targetVertexId);
+                            const targetDevice = devices.find(
+                              (d) => d.id === targetVertex?.deviceId
+                            );
+                            const labelParts: string[] = [];
+                            if (targetDevice) labelParts.push(getDeviceLabel(devices, targetDevice.id));
+                            if (tp?.name) labelParts.push(tp.name);
+                            const targetLabel = labelParts.join(" / ");
+
                             setMapping((prev) => {
                               const next = prev.map((row) => {
-                                if (row.targetPortId === tp.id) {
-                                  return { ...row, targetPortId: null };
+                                if (
+                                  row.targetPortId === tp.id &&
+                                  row.targetVertexId === targetVertexId
+                                ) {
+                                  return {
+                                    ...row,
+                                    targetPortId: null,
+                                    targetVertexId: null,
+                                    targetLabel: null,
+                                  };
                                 }
                                 if (row.sourcePortId === selectedSourcePortId) {
-                                  return { ...row, targetPortId: tp.id };
+                                  return {
+                                    ...row,
+                                    targetVertexId,
+                                    targetPortId: tp.id,
+                                    targetLabel,
+                                  };
                                 }
                                 return row;
                               });
@@ -286,7 +324,7 @@ export default function VertexConnectModal({ open, graph, onClose, onCreate }: P
               type="button"
               className="rounded bg-emerald-600 px-3 py-2 text-sm font-semibold text-white hover:bg-emerald-500"
               onClick={handleSubmit}
-              disabled={!sourceVertexId || !targetVertexId}
+              disabled={!sourceVertexId}
             >
               Create connections
             </button>

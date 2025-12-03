@@ -517,10 +517,15 @@ export function addConnection(
 
 export interface CreateConnectionsFromVertexMappingPayload {
   sourceDeviceId: string;
-  targetDeviceId: string;
   sourceVertexId: string;
-  targetVertexId: string;
-  mapping: { sourcePortId: string; targetPortId: string | null }[];
+  targetVertexId?: string | null;
+  targetDeviceId?: string;
+  mapping: {
+    sourcePortId: string;
+    targetVertexId?: string | null;
+    targetPortId?: string | null;
+    targetLabel?: string | null;
+  }[];
   labelPrefix: string;
   startNumber: number;
   family?: string | null;
@@ -532,26 +537,37 @@ export function createConnectionsFromVertexMapping(
 ) {
   const {
     sourceDeviceId,
-    targetDeviceId,
     sourceVertexId,
-    targetVertexId,
     mapping,
     labelPrefix,
     startNumber,
     family,
+    targetDeviceId,
+    targetVertexId,
   } = payload;
 
   const source = state.devices.find((d) => d.id === sourceDeviceId);
-  const target = state.devices.find((d) => d.id === targetDeviceId);
-  if (!source || !target) return state;
+  if (!source) return state;
 
   let n = startNumber;
-  let nextState = { ...state, deviceVertices: state.deviceVertices ?? [] } as GraphState;
+  const deviceVertices = state.deviceVertices ?? [];
+  let nextState = { ...state, deviceVertices } as GraphState;
 
   for (const row of mapping) {
-    if (!row.targetPortId) continue;
+    const rowTargetVertexId = row.targetVertexId ?? targetVertexId ?? null;
+    const rowTargetPortId = row.targetPortId ?? null;
+    if (!rowTargetVertexId || !rowTargetPortId) continue;
+
+    const targetVertex = deviceVertices.find((v) => v.id === rowTargetVertexId);
+    const targetDevice = targetVertex
+      ? state.devices.find((d) => d.id === targetVertex.deviceId)
+      : targetDeviceId
+        ? state.devices.find((d) => d.id === targetDeviceId)
+        : null;
+    if (!targetVertex || !targetDevice) continue;
+
     const fromPort = source.ports.find((p) => p.id === row.sourcePortId);
-    const toPort = target.ports.find((p) => p.id === row.targetPortId);
+    const toPort = targetDevice.ports.find((p) => p.id === rowTargetPortId);
     if (!fromPort || !toPort) continue;
     if (!(fromPort.direction === "OUT" && toPort.direction === "IN")) continue;
 
@@ -566,7 +582,7 @@ export function createConnectionsFromVertexMapping(
         portId: fromPort.id,
       },
       {
-        deviceId: targetDeviceId,
+        deviceId: targetDevice.id,
         portName: toPort.name,
         portId: toPort.id,
       },
@@ -575,7 +591,7 @@ export function createConnectionsFromVertexMapping(
         label,
         family: family ?? fromPort.family ?? toPort.family ?? null,
         sourceVertexId,
-        targetVertexId,
+        targetVertexId: targetVertex.id,
       }
     );
   }
