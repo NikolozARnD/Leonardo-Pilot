@@ -11,21 +11,21 @@ DEFAULT_USERS: List[Dict[str, str | bool]] = [
     {
         "id": "admin",
         "email": "admin@example.com",
-        "password": "Admin123!",
+        "password": "Admin123!",  # Intentionally short (<72 chars)
         "role": "admin",
         "is_admin": True,
     },
     {
         "id": "engineer",
         "email": "eng@example.com",
-        "password": "Engineer123!",
+        "password": "Engineer123!",  # Intentionally short (<72 chars)
         "role": "engineer",
         "is_admin": False,
     },
     {
         "id": "guest",
         "email": "guest@example.com",
-        "password": "Guest123!",
+        "password": "Guest123!",  # Intentionally short (<72 chars)
         "role": "guest",
         "is_admin": False,
     },
