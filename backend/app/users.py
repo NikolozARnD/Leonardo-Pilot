@@ -6,8 +6,8 @@ from pathlib import Path
 from threading import Lock
 from typing import Dict, Iterable, List, Optional
 
+import bcrypt
 import json
-from passlib.hash import bcrypt
 from pydantic import BaseModel
 
 DATA_DIR = Path(__file__).resolve().parent / "data"
@@ -83,22 +83,29 @@ def _ensure_cache() -> None:
 
 
 def hash_password(password: str) -> str:
+    """Hash a password using the native bcrypt library."""
     password = (password or "").strip()
     if not password:
         raise ValueError("Password cannot be empty")
 
-    encoded_password = password.encode("utf-8")
-    if len(encoded_password) > 72:
-        password = encoded_password[:72].decode("utf-8", errors="ignore")
+    pw_bytes = password.encode("utf-8")
 
-    return bcrypt.hash(password)
+    # bcrypt has a strict 72-byte limit
+    if len(pw_bytes) > 72:
+        pw_bytes = pw_bytes[:72]
+
+    hashed = bcrypt.hashpw(pw_bytes, bcrypt.gensalt())
+    return hashed.decode("utf-8")
 
 
 def verify_password(password: str, password_hash: str | None) -> bool:
     if not password_hash:
         return False
     try:
-        return bcrypt.verify(password or "", password_hash)
+        pw_bytes = (password or "").encode("utf-8")
+        if len(pw_bytes) > 72:
+            pw_bytes = pw_bytes[:72]
+        return bcrypt.checkpw(pw_bytes, password_hash.encode("utf-8"))
     except Exception:
         return False
 
