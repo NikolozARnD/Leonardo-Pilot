@@ -7,6 +7,7 @@ from threading import Lock
 from typing import Dict, Iterable, List, Optional
 
 import json
+from passlib.hash import bcrypt
 from pydantic import BaseModel
 
 DATA_DIR = Path(__file__).resolve().parent / "data"
@@ -21,6 +22,7 @@ class User(BaseModel):
     name: str | None = None
     is_admin: bool = False
     role: str | None = None
+    password_hash: str | None = None
 
 
 _LOCK = Lock()
@@ -78,6 +80,22 @@ def _ensure_cache() -> None:
         if _USERS:
             return
         _USERS = _load_users_from_disk()
+
+
+def hash_password(password: str) -> str:
+    password = (password or "").strip()
+    if not password:
+        raise ValueError("Password cannot be empty")
+    return bcrypt.hash(password)
+
+
+def verify_password(password: str, password_hash: str | None) -> bool:
+    if not password_hash:
+        return False
+    try:
+        return bcrypt.verify(password or "", password_hash)
+    except Exception:
+        return False
 
 
 def list_users() -> List[User]:

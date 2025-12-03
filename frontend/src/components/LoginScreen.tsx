@@ -1,9 +1,9 @@
 import React, { useState } from "react";
 import {
   type CurrentUser,
-  fetchCurrentUser,
   registerUser,
   setCurrentUser,
+  loginUser,
 } from "./lib/auth";
 
 type Props = {
@@ -15,6 +15,8 @@ export default function LoginScreen({ onLoggedIn }: Props) {
   const [email, setEmail] = useState("admin@example.com");
   const [name, setName] = useState("Administrator");
   const [role, setRole] = useState<"engineer" | "guest">("engineer");
+  const [password, setPassword] = useState("");
+  const [mode, setMode] = useState<"sign-in" | "sign-up" | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
 
@@ -27,33 +29,34 @@ export default function LoginScreen({ onLoggedIn }: Props) {
       email: (email || "").trim(),
       name: name.trim() || undefined,
       role,
+      password: password,
     };
 
-    if (!payload.id || !payload.email) {
-      setError("User ID and email are required");
+    if (!payload.id || !payload.email || !payload.password) {
+      setError("Username, email, and password are required");
       return;
     }
 
-    const optimistic: CurrentUser = {
-      id: payload.id,
-      email: payload.email,
-      name: payload.name,
-      role,
-      is_admin: false,
-    };
-
     setLoading(true);
-    setCurrentUser(optimistic);
+    setCurrentUser(null);
+    setMode(null);
 
     try {
-      const me = await fetchCurrentUser();
+      const me = await loginUser({
+        idOrEmail: payload.id || payload.email,
+        password: payload.password,
+      });
       setCurrentUser(me);
+      setMode("sign-in");
       onLoggedIn(me);
       return;
     } catch (err: any) {
-      if (err?.status !== 401) {
-        setCurrentUser(null);
-        setError(err?.message || "Sign-in failed");
+      if (err?.status && err.status !== 404) {
+        if (err.status === 401) {
+          setError("Incorrect password");
+        } else {
+          setError(err?.message || "Sign-in failed");
+        }
         setLoading(false);
         return;
       }
@@ -62,6 +65,7 @@ export default function LoginScreen({ onLoggedIn }: Props) {
     try {
       const created = await registerUser(payload);
       setCurrentUser(created);
+      setMode("sign-up");
       onLoggedIn(created);
     } catch (err: any) {
       setCurrentUser(null);
@@ -73,6 +77,12 @@ export default function LoginScreen({ onLoggedIn }: Props) {
 
   return (
     <div className="min-h-screen flex items-center justify-center bg-slate-950 text-white px-4">
+      <div
+        style={{ fontFamily: "Arial, Helvetica, sans-serif" }}
+        className="absolute top-8 left-1/2 -translate-x-1/2 text-3xl tracking-wide"
+      >
+        Leonardo
+      </div>
       <form
         onSubmit={handleSubmit}
         className="bg-slate-900 border border-slate-800 rounded-lg p-6 shadow-xl w-full max-w-md space-y-4"
@@ -83,7 +93,7 @@ export default function LoginScreen({ onLoggedIn }: Props) {
         </div>
 
         <label className="block text-sm">
-          <span className="text-slate-300">User ID</span>
+          <span className="text-slate-300">Username</span>
           <input
             className="mt-1 w-full rounded bg-slate-800 border border-slate-700 px-3 py-2"
             value={id}
@@ -99,6 +109,17 @@ export default function LoginScreen({ onLoggedIn }: Props) {
             type="email"
             value={email}
             onChange={(e) => setEmail(e.target.value)}
+            required
+          />
+        </label>
+
+        <label className="block text-sm">
+          <span className="text-slate-300">Password</span>
+          <input
+            className="mt-1 w-full rounded bg-slate-800 border border-slate-700 px-3 py-2"
+            type="password"
+            value={password}
+            onChange={(e) => setPassword(e.target.value)}
             required
           />
         </label>
@@ -134,6 +155,13 @@ export default function LoginScreen({ onLoggedIn }: Props) {
         >
           {loading ? "Working…" : "Continue"}
         </button>
+
+        {mode === "sign-in" && (
+          <p className="text-xs text-emerald-400">Welcome back!</p>
+        )}
+        {mode === "sign-up" && (
+          <p className="text-xs text-emerald-400">Account created.</p>
+        )}
       </form>
     </div>
   );

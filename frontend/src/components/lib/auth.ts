@@ -84,6 +84,7 @@ export async function fetchCurrentUser(): Promise<CurrentUser> {
 export async function registerUser(data: {
   id: string;
   email: string;
+  password: string;
   name?: string;
   role?: "engineer" | "guest";
 }): Promise<CurrentUser> {
@@ -95,6 +96,27 @@ export async function registerUser(data: {
   if (!res.ok) {
     const text = await res.text().catch(() => "");
     const err: any = new Error(text || `Registration failed: ${res.status}`);
+    err.status = res.status;
+    throw err;
+  }
+  const payload = await res.json();
+  const normalized = normalizeUser(payload);
+  if (!normalized) throw new Error("Invalid user payload");
+  return normalized;
+}
+
+export async function loginUser(data: {
+  idOrEmail: string;
+  password: string;
+}): Promise<CurrentUser> {
+  const res = await fetch(`${API_ROOT}/users/login`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ id_or_email: data.idOrEmail, password: data.password }),
+  });
+  if (!res.ok) {
+    const text = await res.text().catch(() => "");
+    const err: any = new Error(text || `Login failed: ${res.status}`);
     err.status = res.status;
     throw err;
   }

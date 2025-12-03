@@ -4,7 +4,14 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 
 from .auth import get_current_user, require_admin
-from .users import User, get_user, list_users, upsert_user
+from .users import (
+    User,
+    get_user,
+    hash_password,
+    list_users,
+    upsert_user,
+    verify_password,
+)
 
 router = APIRouter(prefix="/api/users", tags=["users"])
 
@@ -14,6 +21,12 @@ class UserRegister(BaseModel):
     email: str
     name: str | None = None
     role: str | None = None
+    password: str
+
+
+class UserLogin(BaseModel):
+    id_or_email: str
+    password: str
 
 
 def _normalize(field: str | None) -> str:
@@ -25,11 +38,14 @@ def register_user(body: UserRegister):
     user_id = _normalize(body.id)
     email = _normalize(body.email)
     name = _normalize(body.name) or None
+    password = _normalize(body.password)
 
     if not user_id or " " in user_id or "@" in user_id:
         raise HTTPException(status_code=400, detail="Invalid user id")
     if not email or "@" not in email:
         raise HTTPException(status_code=400, detail="Invalid email address")
+    if len(password) < 8:
+        raise HTTPException(status_code=400, detail="Password must be at least 8 characters")
 
     existing = get_user(user_id)
     if existing:
@@ -49,8 +65,38 @@ def register_user(body: UserRegister):
         is_admin = True
         role = "admin"
 
-    user = User(id=user_id, email=email, name=name, is_admin=is_admin, role=role)
+    user = User(
+        id=user_id,
+        email=email,
+        name=name,
+        is_admin=is_admin,
+        role=role,
+        password_hash=hash_password(password),
+    )
     return upsert_user(user)
+
+
+@router.post("/login", response_model=User)
+def login(body: UserLogin):
+    identifier = _normalize(body.id_or_email)
+    password = _normalize(body.password)
+    if not identifier or not password:
+        raise HTTPException(status_code=400, detail="Missing credentials")
+
+    user = get_user(identifier)
+    if user is None:
+        for u in list_users():
+            if u.email.lower() == identifier.lower():
+                user = u
+                break
+
+    if user is None:
+        raise HTTPException(status_code=404, detail="User not found")
+
+    if not verify_password(password, user.password_hash):
+        raise HTTPException(status_code=401, detail="Invalid password")
+
+    return user
 
 
 @router.get("/me", response_model=User)
