@@ -73,6 +73,8 @@ class ProjectState(BaseModel):
     routes: List[Dict[str, Any]] = Field(default_factory=list)
     routeStyle: Dict[str, Any] = Field(default_factory=lambda: {"width": 8, "color": "#94a3b8"})
 
+    deviceVertices: List[Dict[str, Any]] = Field(default_factory=list)  # river/device vertices on the canvas
+
     # Cable labeling storage
     cables: List[CableRecord] = Field(default_factory=list)
     labelCounters: Dict[str, int] = Field(default_factory=dict)  # {"DV": 12, "IP": 3}
