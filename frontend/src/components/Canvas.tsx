@@ -34,7 +34,7 @@ type Props = {
   selectedIds: Set<string>;
   selectedConnIds: Set<string>;
   selectedVertexId?: string | null;
-  onSelectedConnectionsChange: (ids: Set<string>) => void;
+  onSelectedConnectionsChange: (ids: Set<string>, opts?: { preserveDevices?: boolean }) => void;
   focusedPorts: string[];
   onFocusedPortsChange: (ports: string[]) => void;
   onClearFocusedPorts: () => void;
@@ -363,9 +363,9 @@ export function Canvas({
   }, [selectedConnIds]);
 
   const updateConnectionSelection = useCallback(
-    (next: Set<string>) => {
+    (next: Set<string>, opts?: { preserveDevices?: boolean }) => {
       setConnIdsSafe(next);
-      onSelectedConnectionsChange(next);
+      onSelectedConnectionsChange(next, opts);
     },
     [onSelectedConnectionsChange]
   );
@@ -1328,20 +1328,20 @@ export function Canvas({
   );
 
   const selectConnectionsByIds = useCallback(
-    (ids: string[], additive = false) => {
+    (ids: string[], additive = false, preserveDevices = false) => {
       onSelectVertex?.(null);
 
       const next = additive ? new Set(connIdsSafe) : new Set<string>();
       ids.forEach((id) => next.add(id));
 
-      updateConnectionSelection(next);
+      updateConnectionSelection(next, { preserveDevices });
       return next;
     },
     [connIdsSafe, onSelectVertex, updateConnectionSelection]
   );
 
   const toggleConnectionSelection = useCallback(
-    (id: string) => {
+    (id: string, preserveDevices = false) => {
       onSelectVertex?.(null);
 
       const next = new Set(connIdsSafe);
@@ -1351,7 +1351,7 @@ export function Canvas({
         next.add(id);
       }
 
-      updateConnectionSelection(next);
+      updateConnectionSelection(next, { preserveDevices });
       return next;
     },
     [connIdsSafe, onSelectVertex, updateConnectionSelection]
@@ -1575,7 +1575,7 @@ export function Canvas({
   );
 
   const handlePointerUp = useCallback(
-    (_evt: PointerEvent | React.PointerEvent<HTMLDivElement>) => {
+    (evt: PointerEvent | React.PointerEvent<HTMLDivElement>) => {
       let clearedRouteDrag = false;
       if (routeMove) {
         setRouteMove(null);
@@ -1595,6 +1595,8 @@ export function Canvas({
       }
       finishPan();
       if (!(isMarqueeActive && marqueeStart && marqueeCurrent)) return;
+
+      const additive = evt.ctrlKey || evt.metaKey;
 
       const x1 = Math.min(marqueeStart.x, marqueeCurrent.x);
       const x2 = Math.max(marqueeStart.x, marqueeCurrent.x);
@@ -1616,18 +1618,19 @@ export function Canvas({
           if (intersects) selected.push(d.id);
         }
 
-        selectDevicesByIds(selected);
+        selectDevicesByIds(selected, additive);
         onClearFocusedPorts();
       }
 
       const R = normRect(x1, y1, x2, y2);
 
-      if (mode === "selectCables") {
+      if (mode === "selectCables" || mode === "selectDevices") {
         const ids: string[] = [];
         for (const c of visibleConnections) {
           if (connectionIntersectsRect(c, R)) ids.push(c.id);
         }
-        selectConnectionsByIds(ids, false);
+        // NOTE: extended to support connection/cable selection + marquee, matching device selection behavior.
+        selectConnectionsByIds(ids, additive, true);
       }
 
       setIsMarqueeActive(false);
@@ -1668,7 +1671,7 @@ export function Canvas({
 
       const additive = e.ctrlKey || e.metaKey;
       const nextSelection = additive
-        ? toggleConnectionSelection(conn.id)
+        ? toggleConnectionSelection(conn.id, true)
         : selectConnectionsByIds([conn.id], false);
 
       const sourceKey = makePortKey(conn.from.deviceId, conn.from.portId ?? null, conn.from.portName);
