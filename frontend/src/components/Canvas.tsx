@@ -776,22 +776,44 @@ export function Canvas({
     );
   }
 
-  /** Sample the cubic (same geometry you draw) and test against rect */
-  function cableHitsRect(
-    A: { x: number; y: number },
-    B: { x: number; y: number },
-    rect: { left: number; top: number; right: number; bottom: number }
-  ) {
-    const midX = (A.x + B.x) / 2;
-    const p0 = A;
-    const p1 = { x: midX, y: A.y };
-    const p2 = { x: midX, y: B.y };
-    const p3 = B;
+  function connectionSegmentsForSelection(c: typeof visibleConnections[number]) {
+    const Adev = deviceMap.get(c.from.deviceId);
+    const Bdev = deviceMap.get(c.to.deviceId);
+    const Aports = visiblePortsByDevice.get(Adev?.id ?? "") ?? Adev?.ports ?? [];
+    const Bports = visiblePortsByDevice.get(Bdev?.id ?? "") ?? Bdev?.ports ?? [];
+    const Aport = resolvePortForDevice(Adev, c.from, Aports);
+    const Bport = resolvePortForDevice(Bdev, c.to, Bports);
 
-    // sample to small segments
+    if (!Adev || !Bdev) return [] as Point[][];
+
+    const A = Aport ? getPortWorldPosition(Adev, Aport, Aports) : deviceCenter(Adev);
+    const B = Bport ? getPortWorldPosition(Bdev, Bport, Bports) : deviceCenter(Bdev);
+
+    const fromVertex = c.sourceVertexId ? verticesById[c.sourceVertexId] ?? null : null;
+    const toVertex = c.targetVertexId ? verticesById[c.targetVertexId] ?? null : null;
+    const hasVertexRouting = Boolean(fromVertex || toVertex);
+
+    if (hideVertexLines && hasVertexRouting) {
+      const segments: Point[][] = [];
+
+      if (fromVertex) segments.push([A, { x: fromVertex.x, y: A.y }]);
+      if (toVertex) segments.push([{ x: toVertex.x, y: B.y }, B]);
+
+      return segments;
+    }
+
+    if (hasVertexRouting) {
+      return [buildVertexConnectionPoints(A, B, fromVertex, toVertex)];
+    }
+
+    const sample: Point[] = [];
+    const p0 = A;
+    const p3 = B;
+    const midX = (p0.x + p3.x) / 2;
+    const p1 = { x: midX, y: p0.y };
+    const p2 = { x: midX, y: p3.y };
     const STEPS = 24;
-    let prev = p0;
-    for (let i = 1; i <= STEPS; i++) {
+    for (let i = 0; i <= STEPS; i++) {
       const t = i / STEPS;
       const mt = 1 - t;
       const x =
@@ -804,10 +826,44 @@ export function Canvas({
         3 * mt * mt * t * p1.y +
         3 * mt * t * t * p2.y +
         t * t * t * p3.y;
-
-      if (segIntersectsRect(prev.x, prev.y, x, y, rect)) return true;
-      prev = { x, y };
+      sample.push({ x, y });
     }
+
+    return [sample];
+  }
+
+  function connectionIntersectsRect(
+    c: typeof visibleConnections[number],
+    rect: { left: number; top: number; right: number; bottom: number }
+  ) {
+    const segments = connectionSegmentsForSelection(c);
+    if (!segments.length) return false;
+
+    const { left, top, right, bottom } = rect;
+
+    for (const pts of segments) {
+      if (pts.length < 2) continue;
+
+      const xs = pts.map((p) => p.x);
+      const ys = pts.map((p) => p.y);
+      const minX = Math.min(...xs);
+      const maxX = Math.max(...xs);
+      const minY = Math.min(...ys);
+      const maxY = Math.max(...ys);
+
+      const bboxIntersects = minX <= right && maxX >= left && minY <= bottom && maxY >= top;
+      if (!bboxIntersects) continue;
+
+      const anyInside = pts.some((p) => p.x >= left && p.x <= right && p.y >= top && p.y <= bottom);
+      if (anyInside) return true;
+
+      for (let i = 1; i < pts.length; i++) {
+        const a = pts[i - 1];
+        const b = pts[i];
+        if (segIntersectsRect(a.x, a.y, b.x, b.y, rect)) return true;
+      }
+    }
+
     return false;
   }
 
@@ -1258,6 +1314,38 @@ export function Canvas({
     [onClearSelection, onSelectVertex, onToggleSelect, setConnIdsSafe]
   );
 
+  const selectConnectionsByIds = useCallback(
+    (ids: string[], additive = false) => {
+      onSelectVertex?.(null);
+      onClearSelection();
+
+      const next = additive ? new Set(connIdsSafe) : new Set<string>();
+      ids.forEach((id) => next.add(id));
+
+      setConnIdsSafe(next);
+      return next;
+    },
+    [connIdsSafe, onClearSelection, onSelectVertex, setConnIdsSafe]
+  );
+
+  const toggleConnectionSelection = useCallback(
+    (id: string) => {
+      onSelectVertex?.(null);
+      onClearSelection();
+
+      const next = new Set(connIdsSafe);
+      if (next.has(id)) {
+        next.delete(id);
+      } else {
+        next.add(id);
+      }
+
+      setConnIdsSafe(next);
+      return next;
+    },
+    [connIdsSafe, onClearSelection, onSelectVertex, setConnIdsSafe]
+  );
+
   const handlePointerDown = useCallback(
     (e: React.PointerEvent<HTMLDivElement>) => {
       const target = e.target as Element | null;
@@ -1521,25 +1609,11 @@ export function Canvas({
       const R = normRect(x1, y1, x2, y2);
 
       if (mode === "selectCables") {
-        const next = new Set<string>();
+        const ids: string[] = [];
         for (const c of visibleConnections) {
-          const Adev = deviceMap.get(c.from.deviceId);
-          const Bdev = deviceMap.get(c.to.deviceId);
-          const Aports = visiblePortsByDevice.get(Adev?.id ?? "") ?? Adev?.ports ?? [];
-          const Bports = visiblePortsByDevice.get(Bdev?.id ?? "") ?? Bdev?.ports ?? [];
-          const Aport = resolvePortForDevice(Adev, c.from, Aports);
-          const Bport = resolvePortForDevice(Bdev, c.to, Bports);
-
-          const A = Adev && Aport
-            ? getPortWorldPosition(Adev, Aport, Aports)
-            : deviceCenter(Adev);
-          const B = Bdev && Bport
-            ? getPortWorldPosition(Bdev, Bport, Bports)
-            : deviceCenter(Bdev);
-
-          if (cableHitsRect(A, B, R)) next.add(c.id);
+          if (connectionIntersectsRect(c, R)) ids.push(c.id);
         }
-        onSelectedConnectionsChange(next);
+        selectConnectionsByIds(ids, false);
       }
 
       setIsMarqueeActive(false);
@@ -1547,7 +1621,6 @@ export function Canvas({
       setMarqueeCurrent(null);
     },
     [
-      deviceMap,
       finishPan,
       graph.devices,
       isMarqueeActive,
@@ -1556,18 +1629,58 @@ export function Canvas({
       visibleConnections,
       mode,
       onClearFocusedPorts,
-      onSelectedConnectionsChange,
       routePointDrag,
       routeMove,
       vertResize,
-      visiblePortsByDevice,
       selectDevicesByIds,
+      connectionIntersectsRect,
+      selectConnectionsByIds,
     ]
   );
 
   const handlePointerLeave = useCallback(() => {
     if (panning) finishPan();
   }, [finishPan, panning]);
+
+  const handleConnectionMouseDown = useCallback(
+    (
+      conn: typeof visibleConnections[number],
+      e: React.MouseEvent<SVGPathElement, MouseEvent>
+    ) => {
+      if (e.button !== 0) return;
+
+      e.stopPropagation();
+      e.preventDefault();
+
+      const additive = e.ctrlKey || e.metaKey;
+      const nextSelection = additive
+        ? toggleConnectionSelection(conn.id)
+        : selectConnectionsByIds([conn.id], false);
+
+      const sourceKey = makePortKey(conn.from.deviceId, conn.from.portId ?? null, conn.from.portName);
+      const targetKey = makePortKey(conn.to.deviceId, conn.to.portId ?? null, conn.to.portName);
+      const keys = [sourceKey, targetKey].filter(Boolean) as string[];
+
+      if (nextSelection.has(conn.id) && keys.length) {
+        onFocusedPortsChange(keys);
+      } else if (nextSelection.size === 0) {
+        onClearFocusedPorts();
+      }
+
+      setSelectedRouteSeg(null);
+      setSelectedRouteId(null);
+      setSelectedAnchor(null);
+    },
+    [
+      onClearFocusedPorts,
+      onFocusedPortsChange,
+      selectConnectionsByIds,
+      setSelectedAnchor,
+      setSelectedRouteId,
+      setSelectedRouteSeg,
+      toggleConnectionSelection,
+    ]
+  );
 
   useEffect(() => {
     if (!(panning || isMarqueeActive || routeMove || vertResize || routePointDrag)) return;
@@ -2217,31 +2330,6 @@ export function Canvas({
               const hasVertexRouting = Boolean(c.sourceVertexId || c.targetVertexId);
               const hideLegacyLabels = hasVertexRouting && hideVertexLines;
 
-              const handleClick: React.MouseEventHandler<SVGPathElement> = (e) => {
-                e.stopPropagation();
-                onSelectVertex?.(null);
-                const additive = e.shiftKey || e.ctrlKey || e.metaKey;
-                const next = new Set(selectedConnIds);
-                if (additive) {
-                  if (next.has(c.id)) next.delete(c.id); else next.add(c.id);
-                } else {
-                  if (!(next.size === 1 && next.has(c.id))) { next.clear(); next.add(c.id); }
-                  else next.clear();
-                }
-                onSelectedConnectionsChange(next);
-                const sourceKey = makePortKey(c.from.deviceId, c.from.portId ?? null, c.from.portName);
-                const targetKey = makePortKey(c.to.deviceId, c.to.portId ?? null, c.to.portName);
-                const keys = [sourceKey, targetKey].filter(Boolean) as string[];
-                if (next.has(c.id) && keys.length) {
-                  onFocusedPortsChange(keys);
-                } else if (next.size === 0) {
-                  onClearFocusedPorts();
-                }
-                setSelectedRouteSeg(null);
-                setSelectedRouteId(null);
-                setSelectedAnchor(null);
-              };
-
               return (
                 <g key={c.id}>
                   {geom.paths.map((path, idx) => (
@@ -2254,7 +2342,7 @@ export function Canvas({
                         strokeWidth={12}
                         pointerEvents="stroke"
                         style={{ cursor: "pointer" }}
-                        onClick={handleClick}
+                        onMouseDown={(e) => handleConnectionMouseDown(c, e)}
                       />
                       {/* visible cable */}
                       <path
