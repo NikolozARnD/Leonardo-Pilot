@@ -8,6 +8,7 @@ import {
   viewportCssTransform,
   type Viewport,
 } from "../lib/viewport";
+import { makePortKey } from "../lib/ports";
 import type {
   RouteAnchor,
   RouteCross,
@@ -34,6 +35,9 @@ type Props = {
   selectedConnIds: Set<string>;
   selectedVertexId?: string | null;
   onSelectedConnectionsChange: (ids: Set<string>) => void;
+  focusedPorts: string[];
+  onFocusedPortsChange: (ports: string[]) => void;
+  onClearFocusedPorts: () => void;
 
   /** visual routes */
   routes: RouteShape[];
@@ -248,6 +252,9 @@ export function Canvas({
   selectedConnIds,
   selectedVertexId,
   onSelectedConnectionsChange,
+  focusedPorts,
+  onFocusedPortsChange,
+  onClearFocusedPorts,
   routes,
   onRoutesChange,
   routeStyle,
@@ -306,17 +313,6 @@ export function Canvas({
     return map;
   }, [devices, activeLayer]);
 
-  function makePortKey(
-    deviceId?: string | null,
-    portId?: string | null,
-    fallbackName?: string | null
-  ): string | null {
-    if (!deviceId) return null;
-    const id = portId ?? fallbackName;
-    if (!id) return null;
-    return `${deviceId}::${id}`;
-  }
-
   const visiblePortIds = useMemo(() => {
     const set = new Set<string>();
 
@@ -351,19 +347,10 @@ export function Canvas({
     return first.value ?? null;
   }, [selectedConnIds]);
 
-  const portsUsedBySelected = useMemo(() => {
-    if (!selectedConnectionId) return new Set<string>();
-    const conn = (graph.connections ?? []).find((c) => c.id === selectedConnectionId);
-    if (!conn) return new Set<string>();
-    const fromKey = makePortKey(conn.from.deviceId, conn.from.portId ?? null, conn.from.portName);
-    const toKey = makePortKey(conn.to.deviceId, conn.to.portId ?? null, conn.to.portName);
-
-    const set = new Set<string>();
-    if (fromKey) set.add(fromKey);
-    if (toKey) set.add(toKey);
-
-    return set;
-  }, [selectedConnectionId, graph.connections]);
+  const focusedPortSet = useMemo(
+    () => new Set(focusedPorts ?? []),
+    [focusedPorts]
+  );
 
   const canvasRef = useRef<HTMLDivElement | null>(null);
   const worldRef = useRef<HTMLDivElement | null>(null);
@@ -439,6 +426,18 @@ export function Canvas({
                 e.preventDefault();
                 setConnIdsSafe(new Set([conn.id]));
                 onSelectVertex?.(null);
+                const sourceKey = makePortKey(
+                  conn.from.deviceId,
+                  conn.from.portId ?? null,
+                  conn.from.portName
+                );
+                const targetKey = makePortKey(
+                  conn.to.deviceId,
+                  conn.to.portId ?? null,
+                  conn.to.portName
+                );
+                const keys = [sourceKey, targetKey].filter(Boolean) as string[];
+                onFocusedPortsChange(keys);
               }}
             />
 
@@ -472,6 +471,7 @@ export function Canvas({
       deviceMap,
       hideVertexLines,
       onSelectVertex,
+      onFocusedPortsChange,
       selectedConnectionId,
       setConnIdsSafe,
       viewport,
@@ -1252,6 +1252,7 @@ export function Canvas({
         if (target === canvasRef.current || target === worldRef.current || isSvgBackground) {
           onClearSelection();
           onSelectedConnectionsChange(new Set());
+          onClearFocusedPorts();
           setSelectedRouteSeg(null);
           setSelectedRouteId(null);
           setSelectedAnchor(null);
@@ -1266,6 +1267,7 @@ export function Canvas({
       clientToWorld,
       mode,
       onClearSelection,
+      onClearFocusedPorts,
       onSelectedConnectionsChange,
       orthogonalFrom,
       pending,
@@ -1454,6 +1456,7 @@ export function Canvas({
           .map((d) => d.id);
 
         onClearSelection();
+        onClearFocusedPorts();
         picked.forEach((id) => onToggleSelect(id, true));
         onSelectedConnectionsChange(new Set());
       }
@@ -1490,6 +1493,7 @@ export function Canvas({
       marquee,
       mode,
       onClearSelection,
+      onClearFocusedPorts,
       onSelectedConnectionsChange,
       onToggleSelect,
       routePointDrag,
@@ -1655,6 +1659,7 @@ export function Canvas({
         // clear cable + route segment selection
         onClearSelection();
         onSelectedConnectionsChange(new Set());
+        onClearFocusedPorts();
         setSelectedRouteSeg(null);
         setSelectedRouteId(null);
         setPending(null);
@@ -1803,6 +1808,7 @@ export function Canvas({
     onChange,
     selectedConnIds,
     onSelectedConnectionsChange,
+    onClearFocusedPorts,
     routeDraft,
     routes,
     onRoutesChange,
@@ -1854,7 +1860,7 @@ export function Canvas({
         {inPortPositions.map(({ port, cx, cy }) => {
           const selected = armed === port.name;
           const portKey = makePortKey(d.id, port.id ?? null, port.name ?? null);
-          const isSelectedPort = portKey ? portsUsedBySelected.has(portKey) : false;
+          const isSelectedPort = portKey ? focusedPortSet.has(portKey) : false;
           const radius = selected || isSelectedPort ? 6 : 5;
           const strokeColor = isSelectedPort ? "#bef264" : selected ? "#34d399" : "white";
           return (
@@ -1893,7 +1899,7 @@ export function Canvas({
           }) => {
           const selected = armed === port.name;
           const portKey = makePortKey(d.id, port.id ?? null, port.name ?? null);
-          const isSelectedPort = portKey ? portsUsedBySelected.has(portKey) : false;
+          const isSelectedPort = portKey ? focusedPortSet.has(portKey) : false;
           const radius = selected || isSelectedPort ? 6 : 5;
           const strokeColor = isSelectedPort ? "#bef264" : selected ? "#60a5fa" : "white";
           const GAP = 8;
@@ -2064,6 +2070,7 @@ export function Canvas({
             e.preventDefault();
             const start = clientToWorld(e, viewport);
             onClearSelection();
+            onClearFocusedPorts();
             onSelectVertex?.(v.id);
             setVertexDrag({ vertexId: v.id, mode, start, orig: v });
           };
@@ -2160,6 +2167,14 @@ export function Canvas({
                   else next.clear();
                 }
                 onSelectedConnectionsChange(next);
+                const sourceKey = makePortKey(c.from.deviceId, c.from.portId ?? null, c.from.portName);
+                const targetKey = makePortKey(c.to.deviceId, c.to.portId ?? null, c.to.portName);
+                const keys = [sourceKey, targetKey].filter(Boolean) as string[];
+                if (next.has(c.id) && keys.length) {
+                  onFocusedPortsChange(keys);
+                } else if (next.size === 0) {
+                  onClearFocusedPorts();
+                }
                 setSelectedRouteSeg(null);
                 setSelectedRouteId(null);
                 setSelectedAnchor(null);
