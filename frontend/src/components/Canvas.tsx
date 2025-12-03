@@ -273,8 +273,9 @@ export function Canvas({
   gridSize = 16,
   onAnchorSelect,
 }: Props) {
-  const connIdsSafe: Set<string> = selectedConnIds ?? new Set<string>();
-  const setConnIdsSafe = onSelectedConnectionsChange ?? (() => {});
+  const [connIdsSafe, setConnIdsSafe] = useState<Set<string>>(
+    selectedConnIds ?? new Set<string>()
+  );
   const devices = graph.devices;
   const deviceVertices = graph.deviceVertices ?? [];
   const verticesById = useMemo(
@@ -356,6 +357,18 @@ export function Canvas({
   const worldRef = useRef<HTMLDivElement | null>(null);
 
   const viewport = useMemo<Viewport>(() => ({ pan, zoom }), [pan, zoom]);
+
+  useEffect(() => {
+    setConnIdsSafe(selectedConnIds ?? new Set<string>());
+  }, [selectedConnIds]);
+
+  const updateConnectionSelection = useCallback(
+    (next: Set<string>) => {
+      setConnIdsSafe(next);
+      onSelectedConnectionsChange(next);
+    },
+    [onSelectedConnectionsChange]
+  );
 
   const vertexCrosspoints = useMemo(() => {
     if (!hideVertexLines) return null;
@@ -440,7 +453,7 @@ export function Canvas({
               onMouseDown={(e) => {
                 e.stopPropagation();
                 e.preventDefault();
-                setConnIdsSafe(new Set([conn.id]));
+                updateConnectionSelection(new Set([conn.id]));
                 onSelectVertex?.(null);
                 const sourceKey = makePortKey(
                   conn.from.deviceId,
@@ -490,7 +503,7 @@ export function Canvas({
       onSelectVertex,
       onFocusedPortsChange,
       selectedConnectionId,
-      setConnIdsSafe,
+      updateConnectionSelection,
       viewport,
       visibleConnections,
     ]);
@@ -1284,16 +1297,16 @@ export function Canvas({
   const toggleDeviceSelection = useCallback(
     (id: string) => {
       onSelectVertex?.(null);
-      setConnIdsSafe(new Set());
+      updateConnectionSelection(new Set());
       onToggleSelect(id, true);
     },
-    [onSelectVertex, onToggleSelect, setConnIdsSafe]
+    [onSelectVertex, onToggleSelect, updateConnectionSelection]
   );
 
   const selectDevicesByIds = useCallback(
     (ids: string[], additive = false) => {
       onSelectVertex?.(null);
-      setConnIdsSafe(new Set());
+      updateConnectionSelection(new Set());
 
       if (ids.length === 0) {
         onClearSelection();
@@ -1311,7 +1324,7 @@ export function Canvas({
 
       ids.forEach((id) => onToggleSelect(id, true));
     },
-    [onClearSelection, onSelectVertex, onToggleSelect, setConnIdsSafe]
+    [onClearSelection, onSelectVertex, onToggleSelect, updateConnectionSelection]
   );
 
   const selectConnectionsByIds = useCallback(
@@ -1321,10 +1334,10 @@ export function Canvas({
       const next = additive ? new Set(connIdsSafe) : new Set<string>();
       ids.forEach((id) => next.add(id));
 
-      setConnIdsSafe(next);
+      updateConnectionSelection(next);
       return next;
     },
-    [connIdsSafe, onSelectVertex, setConnIdsSafe]
+    [connIdsSafe, onSelectVertex, updateConnectionSelection]
   );
 
   const toggleConnectionSelection = useCallback(
@@ -1338,10 +1351,10 @@ export function Canvas({
         next.add(id);
       }
 
-      setConnIdsSafe(next);
+      updateConnectionSelection(next);
       return next;
     },
-    [connIdsSafe, onSelectVertex, setConnIdsSafe]
+    [connIdsSafe, onSelectVertex, updateConnectionSelection]
   );
 
   const handlePointerDown = useCallback(
@@ -1394,7 +1407,7 @@ export function Canvas({
 
         if (isBackgroundTarget && !isConnectionPath) {
           onClearSelection();
-          onSelectedConnectionsChange(new Set());
+          updateConnectionSelection(new Set());
           onClearFocusedPorts();
           setSelectedRouteSeg(null);
           setSelectedRouteId(null);
@@ -1411,11 +1424,11 @@ export function Canvas({
       mode,
       onClearSelection,
       onClearFocusedPorts,
-      onSelectedConnectionsChange,
       orthogonalFrom,
       pending,
       startPan,
       routeDraft,
+      updateConnectionSelection,
       viewport,
     ]
   );
@@ -1834,7 +1847,7 @@ export function Canvas({
         }
         // clear cable + route segment selection
         onClearSelection();
-        onSelectedConnectionsChange(new Set());
+        updateConnectionSelection(new Set());
         onClearFocusedPorts();
         setSelectedRouteSeg(null);
         setSelectedRouteId(null);
@@ -1858,7 +1871,7 @@ export function Canvas({
             ...graph,
             connections: graph.connections.filter((c) => !toDelete.has(c.id)),
           };
-          onSelectedConnectionsChange(new Set());
+          updateConnectionSelection(new Set());
           onChange(next);
           return;
         }
@@ -1983,7 +1996,7 @@ export function Canvas({
     graph,
     onChange,
     selectedConnIds,
-    onSelectedConnectionsChange,
+    updateConnectionSelection,
     onClearFocusedPorts,
     routeDraft,
     routes,

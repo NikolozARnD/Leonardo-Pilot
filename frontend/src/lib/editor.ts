@@ -615,19 +615,22 @@ function serializeConnection(c: Connection): SerializedConnection {
   };
 }
 
+function serializeDeviceVertex(v: DeviceVertex): SerializedDeviceVertex {
+  return {
+    id: v.id,
+    deviceId: v.deviceId,
+    side: v.side,
+    x: v.x,
+    yTop: v.yTop,
+    yBottom: v.yBottom,
+  };
+}
+
 export function serializeGraph(graph: GraphState): SerializedGraph {
   return {
     devices: (graph.devices ?? []).map((d) => ({ ...d })),
     connections: (graph.connections ?? []).map(serializeConnection),
-    deviceVertices:
-      graph.deviceVertices?.map((v) => ({
-        id: v.id,
-        deviceId: v.deviceId,
-        side: v.side,
-        x: v.x,
-        yTop: v.yTop,
-        yBottom: v.yBottom,
-      })) ?? [],
+    deviceVertices: graph.deviceVertices?.map(serializeDeviceVertex) ?? [],
     routes: graph.routes ?? [],
     routeStyle: graph.routeStyle,
     policy: graph.policy,
@@ -647,18 +650,22 @@ function deserializeConnection(raw: SerializedConnection): Connection {
   };
 }
 
+function deserializeDeviceVertex(raw: SerializedDeviceVertex): DeviceVertex {
+  return {
+    id: raw.id,
+    deviceId: raw.deviceId,
+    side: raw.side,
+    x: raw.x,
+    yTop: raw.yTop,
+    yBottom: raw.yBottom,
+  };
+}
+
 export function deserializeGraph(raw: SerializedGraph): GraphState {
   const graph: GraphState = {
     devices: (raw.devices ?? []).map((d) => ({ ...d, ports: normalizePorts(d.ports ?? []) })),
     connections: (raw.connections ?? []).map(deserializeConnection),
-    deviceVertices: (raw.deviceVertices ?? []).map((v) => ({
-      id: v.id,
-      deviceId: v.deviceId,
-      side: v.side,
-      x: v.x,
-      yTop: v.yTop,
-      yBottom: v.yBottom,
-    })),
+    deviceVertices: (raw.deviceVertices ?? []).map(deserializeDeviceVertex),
     routes: raw.routes ?? [],
     routeStyle: raw.routeStyle,
     policy: raw.policy,
