@@ -1328,24 +1328,6 @@ export function Canvas({
     [connIdsSafe, onClearSelection, onSelectVertex, setConnIdsSafe]
   );
 
-  const toggleConnectionSelection = useCallback(
-    (id: string) => {
-      onSelectVertex?.(null);
-      onClearSelection();
-
-      const next = new Set(connIdsSafe);
-      if (next.has(id)) {
-        next.delete(id);
-      } else {
-        next.add(id);
-      }
-
-      setConnIdsSafe(next);
-      return next;
-    },
-    [connIdsSafe, onClearSelection, onSelectVertex, setConnIdsSafe]
-  );
-
   const handlePointerDown = useCallback(
     (e: React.PointerEvent<HTMLDivElement>) => {
       const target = e.target as Element | null;
@@ -1652,10 +1634,10 @@ export function Canvas({
       e.stopPropagation();
       e.preventDefault();
 
-      const additive = e.ctrlKey || e.metaKey;
-      const nextSelection = additive
-        ? toggleConnectionSelection(conn.id)
-        : selectConnectionsByIds([conn.id], false);
+      onSelectVertex?.(null);
+      onClearSelection();
+      const nextSelection = new Set([conn.id]);
+      setConnIdsSafe(nextSelection);
 
       const sourceKey = makePortKey(conn.from.deviceId, conn.from.portId ?? null, conn.from.portName);
       const targetKey = makePortKey(conn.to.deviceId, conn.to.portId ?? null, conn.to.portName);
@@ -1674,11 +1656,12 @@ export function Canvas({
     [
       onClearFocusedPorts,
       onFocusedPortsChange,
-      selectConnectionsByIds,
+      onClearSelection,
+      onSelectVertex,
       setSelectedAnchor,
       setSelectedRouteId,
       setSelectedRouteSeg,
-      toggleConnectionSelection,
+      setConnIdsSafe,
     ]
   );
 
