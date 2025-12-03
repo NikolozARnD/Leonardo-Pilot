@@ -306,15 +306,25 @@ export function Canvas({
     return map;
   }, [devices, activeLayer]);
 
+  function makePortKey(
+    deviceId?: string | null,
+    portId?: string | null,
+    fallbackName?: string | null
+  ): string | null {
+    if (!deviceId) return null;
+    const id = portId ?? fallbackName;
+    if (!id) return null;
+    return `${deviceId}::${id}`;
+  }
+
   const visiblePortIds = useMemo(() => {
     const set = new Set<string>();
 
     visiblePortsByDevice.forEach((ports, deviceId) => {
       ports.forEach((p) => {
-        if (p.id) {
-          set.add(`${deviceId}::${p.id}`);
-        } else if (p.name) {
-          set.add(`${deviceId}::${p.name}`);
+        const key = makePortKey(deviceId, p.id ?? null, p.name ?? null);
+        if (key) {
+          set.add(key);
         }
       });
     });
@@ -322,18 +332,11 @@ export function Canvas({
     return set;
   }, [visiblePortsByDevice]);
 
-  function makeEndpointKey(ep: ConnectionEnd): string | null {
-    if (!ep.deviceId) return null;
-    if (ep.portId) return `${ep.deviceId}::${ep.portId}`;
-    if (ep.portName) return `${ep.deviceId}::${ep.portName}`;
-    return null;
-  }
-
   const visibleConnections = useMemo(
     () =>
       (graph.connections ?? []).filter((c) => {
-        const fromKey = makeEndpointKey(c.from);
-        const toKey = makeEndpointKey(c.to);
+        const fromKey = makePortKey(c.from.deviceId, c.from.portId ?? null, c.from.portName);
+        const toKey = makePortKey(c.to.deviceId, c.to.portId ?? null, c.to.portName);
 
         if (!fromKey || !toKey) return false;
 
@@ -352,8 +355,8 @@ export function Canvas({
     if (!selectedConnectionId) return new Set<string>();
     const conn = (graph.connections ?? []).find((c) => c.id === selectedConnectionId);
     if (!conn) return new Set<string>();
-    const fromKey = makeEndpointKey(conn.from);
-    const toKey = makeEndpointKey(conn.to);
+    const fromKey = makePortKey(conn.from.deviceId, conn.from.portId ?? null, conn.from.portName);
+    const toKey = makePortKey(conn.to.deviceId, conn.to.portId ?? null, conn.to.portName);
 
     const set = new Set<string>();
     if (fromKey) set.add(fromKey);
@@ -1850,8 +1853,8 @@ export function Canvas({
       >
         {inPortPositions.map(({ port, cx, cy }) => {
           const selected = armed === port.name;
-          const portKey = `${d.id}::${port.id || port.name}`;
-          const isSelectedPort = portsUsedBySelected.has(portKey);
+          const portKey = makePortKey(d.id, port.id ?? null, port.name ?? null);
+          const isSelectedPort = portKey ? portsUsedBySelected.has(portKey) : false;
           const radius = selected || isSelectedPort ? 6 : 5;
           const strokeColor = isSelectedPort ? "#bef264" : selected ? "#34d399" : "white";
           return (
@@ -1889,8 +1892,8 @@ export function Canvas({
             commentInWidth,
           }) => {
           const selected = armed === port.name;
-          const portKey = `${d.id}::${port.id || port.name}`;
-          const isSelectedPort = portsUsedBySelected.has(portKey);
+          const portKey = makePortKey(d.id, port.id ?? null, port.name ?? null);
+          const isSelectedPort = portKey ? portsUsedBySelected.has(portKey) : false;
           const radius = selected || isSelectedPort ? 6 : 5;
           const strokeColor = isSelectedPort ? "#bef264" : selected ? "#60a5fa" : "white";
           const GAP = 8;
