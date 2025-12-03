@@ -2081,6 +2081,7 @@ export function Canvas({
 
               const handleClick: React.MouseEventHandler<SVGPathElement> = (e) => {
                 e.stopPropagation();
+                onSelectVertex?.(null);
                 const additive = e.shiftKey || e.ctrlKey || e.metaKey;
                 const next = new Set(selectedConnIds);
                 if (additive) {
@@ -2835,6 +2836,12 @@ export function Canvas({
                 }}
                 onMouseDown={(e) => {
                   if (e.button !== 0) return;
+                  e.stopPropagation();
+                  e.preventDefault();
+
+                  onSelectVertex?.(null);
+                  setConnIdsSafe(new Set());
+
                   const ids =
                     e.shiftKey || e.metaKey || e.ctrlKey
                       ? Array.from(new Set([...selectedIds, d.id]))
@@ -2842,9 +2849,6 @@ export function Canvas({
 
                   if (!(e.shiftKey || e.metaKey || e.ctrlKey)) onToggleSelect(d.id, false);
                   else onToggleSelect(d.id, true);
-
-                  // selecting a device clears connection selection
-                  setConnIdsSafe(new Set());
 
                   setDrag({
                     ids,

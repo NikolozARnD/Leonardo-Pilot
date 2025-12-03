@@ -657,15 +657,24 @@ export default function App() {
       return normalizeGraphState(resolved);
     });
   }
+  const clearSelection = useCallback(() => {
+    setSelectedIds(new Set());
+    setSelectedCableIds(new Set());
+    setSelectedVertexId(null);
+  }, []);
+
+  const deselectVertex = useCallback(() => setSelectedVertexId(null), []);
+
+  const deselectConnections = useCallback(() => setSelectedCableIds(new Set()), []);
+
   const onCanvasChange = (next: GraphState) => updateGraph(next);
 
   const handleSelectVertex = useCallback(
     (id: string | null) => {
-      setSelectedIds(new Set());
-      setSelectedCableIds(new Set());
+      clearSelection();
       setSelectedVertexId(id);
     },
-    [setSelectedCableIds, setSelectedIds, setSelectedVertexId]
+    [clearSelection]
   );
 
   useEffect(() => {
@@ -2142,7 +2151,7 @@ export default function App() {
               selectedVertexId={selectedVertexId}
               onSelectedConnectionsChange={(ids) => {
                 setSelectedIds(new Set());
-                setSelectedVertexId(null);
+                deselectVertex();
                 setSelectedCableIds(new Set(ids));
               }}
 
@@ -2155,8 +2164,8 @@ export default function App() {
               /* Modes & selection */
               mode={mode}
               onToggleSelect={(id, additive) => {
-                setSelectedCableIds(new Set());
-                setSelectedVertexId(null);
+                deselectConnections();
+                deselectVertex();
                 setSelectedIds((prev) => {
                   const next = new Set(prev);
                   if (additive) {
@@ -2169,9 +2178,7 @@ export default function App() {
                 });
               }}
               onClearSelection={() => {
-                setSelectedIds(new Set());
-                setSelectedCableIds(new Set());
-                setSelectedVertexId(null);
+                clearSelection();
               }}
 
               /* Graph changes from canvas (move devices, add connections, etc.) */
