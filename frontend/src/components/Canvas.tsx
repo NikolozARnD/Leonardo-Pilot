@@ -611,10 +611,9 @@ export function Canvas({
   }>(null);
 
   // Marquee (area selection in world coords)
-  const [marquee, setMarquee] = useState<null | {
-    start: { x: number; y: number };
-    end: { x: number; y: number };
-  }>(null);
+  const [marqueeStart, setMarqueeStart] = useState<Point | null>(null);
+  const [marqueeCurrent, setMarqueeCurrent] = useState<Point | null>(null);
+  const [isMarqueeActive, setIsMarqueeActive] = useState(false);
 
   // Connect (OUT → IN)
   const [pending, setPending] =
@@ -1260,13 +1259,18 @@ export function Canvas({
           return;
         }
 
-        if (mode === "selectCables" || mode === "selectDevices") {
+        const isBackgroundTarget =
+          target === canvasRef.current || target === worldRef.current || isSvgBackground;
+
+        if (isBackgroundTarget && (mode === "selectCables" || mode === "selectDevices")) {
           const p0 = clientToWorld(e, viewport);
-          setMarquee({ start: p0, end: p0 });
+          setMarqueeStart(p0);
+          setMarqueeCurrent(p0);
+          setIsMarqueeActive(true);
           return;
         }
 
-        if (target === canvasRef.current || target === worldRef.current || isSvgBackground) {
+        if (isBackgroundTarget) {
           onClearSelection();
           onSelectedConnectionsChange(new Set());
           onClearFocusedPorts();
@@ -1391,9 +1395,9 @@ export function Canvas({
         setCursorRoute(p);
       }
 
-      if (marquee) {
+      if (isMarqueeActive && marqueeStart) {
         const p1 = clientToWorld(e, viewport);
-        setMarquee((m) => (m ? { ...m, end: p1 } : m));
+        setMarqueeCurrent(p1);
       }
 
       if (pending) {
@@ -1416,7 +1420,8 @@ export function Canvas({
     [
       clientToWorld,
       gridSize,
-      marquee,
+      isMarqueeActive,
+      marqueeStart,
       mode,
       onRoutesChange,
       onViewChange,
@@ -1454,29 +1459,35 @@ export function Canvas({
         routeDragHistoryPushed.current = false;
       }
       finishPan();
-      if (!marquee) return;
+      if (!(isMarqueeActive && marqueeStart && marqueeCurrent)) return;
 
-      const R = normRect(marquee.start.x, marquee.start.y, marquee.end.x, marquee.end.y);
+      const x1 = Math.min(marqueeStart.x, marqueeCurrent.x);
+      const x2 = Math.max(marqueeStart.x, marqueeCurrent.x);
+      const y1 = Math.min(marqueeStart.y, marqueeCurrent.y);
+      const y2 = Math.max(marqueeStart.y, marqueeCurrent.y);
 
       if (mode === "selectDevices") {
-        const picked = graph.devices
-          .filter((d) => {
-            const w = d.w ?? BOX_W,
-              h = d.h ?? BOX_H;
-            const dx1 = d.x ?? 0,
-              dy1 = d.y ?? 0;
-            const dx2 = dx1 + w,
-              dy2 = dy1 + h;
-            const noOverlap = dx2 < R.left || dx1 > R.right || dy2 < R.top || dy1 > R.bottom;
-            return !noOverlap;
-          })
-          .map((d) => d.id);
+        const selected: string[] = [];
+        for (const d of graph.devices) {
+          const w = d.w ?? BOX_W;
+          const h = d.h ?? BOX_H;
+          const dx1 = d.x ?? 0;
+          const dy1 = d.y ?? 0;
+          const dx2 = dx1 + w;
+          const dy2 = dy1 + h;
+
+          const intersects = dx1 < x2 && dx2 > x1 && dy1 < y2 && dy2 > y1;
+
+          if (intersects) selected.push(d.id);
+        }
 
         onClearSelection();
         onClearFocusedPorts();
-        picked.forEach((id) => onToggleSelect(id, true));
+        selected.forEach((id) => onToggleSelect(id, true));
         onSelectedConnectionsChange(new Set());
       }
+
+      const R = normRect(x1, y1, x2, y2);
 
       if (mode === "selectCables") {
         const next = new Set<string>();
@@ -1500,14 +1511,18 @@ export function Canvas({
         onSelectedConnectionsChange(next);
       }
 
-      setMarquee(null);
+      setIsMarqueeActive(false);
+      setMarqueeStart(null);
+      setMarqueeCurrent(null);
     },
     [
       deviceMap,
       finishPan,
-      visibleConnections,
       graph.devices,
-      marquee,
+      isMarqueeActive,
+      marqueeCurrent,
+      marqueeStart,
+      visibleConnections,
       mode,
       onClearSelection,
       onClearFocusedPorts,
@@ -1525,7 +1540,7 @@ export function Canvas({
   }, [finishPan, panning]);
 
   useEffect(() => {
-    if (!(panning || marquee || routeMove || vertResize || routePointDrag)) return;
+    if (!(panning || isMarqueeActive || routeMove || vertResize || routePointDrag)) return;
     const onMove = (e: PointerEvent) => {
       if (canvasRef.current?.contains(e.target as Node)) return;
       handlePointerMove(e);
@@ -1542,7 +1557,7 @@ export function Canvas({
       window.removeEventListener("pointerup", onUp);
       window.removeEventListener("pointercancel", onUp);
     };
-  }, [handlePointerMove, handlePointerUp, marquee, panning, routeMove, routePointDrag, vertResize]);
+  }, [handlePointerMove, handlePointerUp, isMarqueeActive, panning, routeMove, routePointDrag, vertResize]);
 
   useEffect(() => {
     if (!pending) return;
@@ -2855,12 +2870,12 @@ export function Canvas({
         </svg>
 
         {/* Marquee overlay (world coords) */}
-        {marquee &&
+        {isMarqueeActive && marqueeStart && marqueeCurrent && (
           (() => {
-            const x = Math.min(marquee.start.x, marquee.end.x);
-            const y = Math.min(marquee.start.y, marquee.end.y);
-            const w = Math.abs(marquee.end.x - marquee.start.x);
-            const h = Math.abs(marquee.end.y - marquee.start.y);
+            const x = Math.min(marqueeStart.x, marqueeCurrent.x);
+            const y = Math.min(marqueeStart.y, marqueeCurrent.y);
+            const w = Math.abs(marqueeCurrent.x - marqueeStart.x);
+            const h = Math.abs(marqueeCurrent.y - marqueeStart.y);
             return (
               <div
                 className="absolute border border-sky-400/70 bg-sky-400/10"
@@ -2874,7 +2889,8 @@ export function Canvas({
                 }}
               />
             );
-          })()}
+          })()
+        )}
 
         {/* DEVICES */}
         {devices.map((d) => {
