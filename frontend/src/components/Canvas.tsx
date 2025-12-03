@@ -393,7 +393,23 @@ export function Canvas({
         const arrowLeft = "<";
         const arrowRight = ">";
 
-        const isSelected = conn.id === selectedConnectionId;
+        const isActiveById = selectedConnectionId === conn.id;
+        let isActive = isActiveById;
+        if (focusedPortSet.size > 0) {
+          const srcKey = makePortKey(
+            conn.from.deviceId,
+            conn.from.portId ?? null,
+            conn.from.portName
+          );
+          const dstKey = makePortKey(
+            conn.to.deviceId,
+            conn.to.portId ?? null,
+            conn.to.portName
+          );
+          if (srcKey && dstKey && focusedPortSet.has(srcKey) && focusedPortSet.has(dstKey)) {
+            isActive = true;
+          }
+        }
         const offsetX = vertex.side === "right" ? 6 : -6;
         const alignStyle = vertex.side === "right" ? {} : { transform: "translateX(-100%)" };
 
@@ -401,7 +417,7 @@ export function Canvas({
           <div
             key={conn.id + "-" + vertex.id}
             className={`absolute flex items-center gap-1 text-[10px] ${
-              isSelected ? "text-emerald-300" : "text-emerald-200"
+              isActive ? "text-emerald-300" : "text-emerald-200"
             }`}
             style={{
               left: screen.x + offsetX,
@@ -416,9 +432,9 @@ export function Canvas({
           >
             <button
               type="button"
-              className={`w-3 h-3 rounded-[2px] border ${
-                isSelected
-                  ? "bg-lime-400 border-lime-500"
+              className={`w-3 h-3 rounded-[2px] border transition-colors ${
+                isActive
+                  ? "bg-lime-400 border-lime-500 shadow-[0_0_4px_rgba(190,242,100,.8)]"
                   : "bg-slate-800 border-emerald-500 hover:bg-emerald-500"
               }`}
               onMouseDown={(e) => {
@@ -470,6 +486,7 @@ export function Canvas({
       deviceVertices,
       deviceMap,
       hideVertexLines,
+      focusedPortSet,
       onSelectVertex,
       onFocusedPortsChange,
       selectedConnectionId,
