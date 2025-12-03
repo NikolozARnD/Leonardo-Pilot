@@ -1036,7 +1036,7 @@ export default function App() {
 
   // Reset cable selection whenever the selected device changes or we leave the Control tab
   useEffect(() => {
-    if (rightTab !== "control") { setSelectedCableIds(new Set()); return; }
+    if (rightTab !== "control") return;
     const first = Array.from(selectedIds)[0] || "";
     // keep selection only for current device's cables
     setSelectedCableIds((prev) => {
@@ -1050,6 +1050,11 @@ export default function App() {
       return next;
     });
   }, [rightTab, selectedIds, graph.connections]);
+
+  useEffect(() => {
+    if (rightTab === "control") return;
+    setSelectedCableIds(new Set());
+  }, [rightTab]);
 
   // Get all connections touching a device, decorated with "other end"
   function getDeviceCables(devId: string) {
@@ -2156,8 +2161,8 @@ export default function App() {
               selectedIds={selectedIds}
               selectedConnIds={selectedCableIds}
               selectedVertexId={selectedVertexId}
-              onSelectedConnectionsChange={(ids) => {
-                setSelectedIds(new Set());
+              onSelectedConnectionsChange={(ids, opts) => {
+                if (!opts?.preserveDevices) setSelectedIds(new Set());
                 deselectVertex();
                 setSelectedCableIds(new Set(ids));
               }}
