@@ -13,6 +13,7 @@ export type ProjectDTO = {
     devices: any[];
     connections: any[];
     policy: string;
+    deviceVertices?: any[];
     routes?: any[];
     routeStyle?: { width: number; color: string };
     cables?: any[];

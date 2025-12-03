@@ -221,6 +221,10 @@ export function Canvas({
   const setConnIdsSafe = onSelectedConnectionsChange ?? (() => {});
   const devices = graph.devices;
   const deviceVertices = graph.deviceVertices ?? [];
+  const verticesById = useMemo(
+    () => Object.fromEntries(deviceVertices.map((v) => [v.id, v])),
+    [deviceVertices]
+  );
   const deviceMap = useMemo(
     () => new Map(devices.map((d) => [d.id, d] as const)),
     [devices]
@@ -398,7 +402,16 @@ export function Canvas({
 
   type LabelAnchor = { point: { x: number; y: number }; side: DeviceVertex["side"] };
 
-  function buildConnectionGeometry(c: typeof visibleConnections[number]) {
+  type ConnectionPath = { d: string; thin?: boolean };
+  type ConnectionGeometry = {
+    paths: ConnectionPath[];
+    fromLabel: LabelAnchor | null;
+    toLabel: LabelAnchor | null;
+  };
+
+  function buildConnectionGeometry(
+    c: typeof visibleConnections[number]
+  ): ConnectionGeometry | null {
     const Adev = deviceMap.get(c.from.deviceId);
     const Bdev = deviceMap.get(c.to.deviceId);
     const Aports = visiblePortsByDevice.get(Adev?.id ?? "") ?? Adev?.ports ?? [];
@@ -406,47 +419,60 @@ export function Canvas({
     const Aport = resolvePortForDevice(Adev, c.from, Aports);
     const Bport = resolvePortForDevice(Bdev, c.to, Bports);
 
-    const A = Adev && Aport
-      ? getPortWorldPosition(Adev, Aport, Aports)
-      : deviceCenter(Adev);
-    const B = Bdev && Bport
-      ? getPortWorldPosition(Bdev, Bport, Bports)
-      : deviceCenter(Bdev);
+    if (!Adev || !Bdev) return null;
 
-    const fromVertex = getDeviceVertexForConnection(Adev, Bdev, c.sourceVertexId ?? null);
-    const toVertex = getDeviceVertexForConnection(Bdev, Adev, c.targetVertexId ?? null);
+    const A = Aport ? getPortWorldPosition(Adev, Aport, Aports) : deviceCenter(Adev);
+    const B = Bport ? getPortWorldPosition(Bdev, Bport, Bports) : deviceCenter(Bdev);
 
-    let fromLabel: LabelAnchor | null = null;
-    let toLabel: LabelAnchor | null = null;
+    const fromVertex = c.sourceVertexId ? verticesById[c.sourceVertexId] ?? null : null;
+    const toVertex = c.targetVertexId ? verticesById[c.targetVertexId] ?? null : null;
+    const hasVertexRouting = Boolean(fromVertex || toVertex);
 
-    if (fromVertex || toVertex) {
-      const points: { x: number; y: number }[] = [{ ...A }];
+    const fromLabel: LabelAnchor | null = fromVertex
+      ? { point: { x: fromVertex.x, y: A.y }, side: fromVertex.side }
+      : null;
+    const toLabel: LabelAnchor | null = toVertex
+      ? { point: { x: toVertex.x, y: B.y }, side: toVertex.side }
+      : null;
 
-      if (fromVertex && toVertex) {
-        const midY = (A.y + B.y) / 2;
-        points.push({ x: fromVertex.x, y: A.y });
-        points.push({ x: fromVertex.x, y: midY });
-        points.push({ x: toVertex.x, y: midY });
-        points.push({ x: toVertex.x, y: B.y });
-        fromLabel = { point: { x: fromVertex.x, y: A.y }, side: fromVertex.side };
-        toLabel = { point: { x: toVertex.x, y: B.y }, side: toVertex.side };
-      } else if (fromVertex) {
-        points.push({ x: fromVertex.x, y: A.y });
-        points.push({ x: fromVertex.x, y: B.y });
-        fromLabel = { point: { x: fromVertex.x, y: A.y }, side: fromVertex.side };
-      } else if (toVertex) {
-        points.push({ x: toVertex.x, y: A.y });
-        points.push({ x: toVertex.x, y: B.y });
-        toLabel = { point: { x: toVertex.x, y: B.y }, side: toVertex.side };
+    if (hideVertexLines && hasVertexRouting) {
+      const paths: ConnectionPath[] = [];
+      if (fromVertex) {
+        paths.push({
+          d: pathFromPoints([A, { x: fromVertex.x, y: A.y }]),
+          thin: true,
+        });
       }
 
-      points.push({ ...B });
+      if (toVertex) {
+        paths.push({
+          d: pathFromPoints([{ x: toVertex.x, y: B.y }, B]),
+          thin: true,
+        });
+      }
 
-      return { d: pathFromPoints(points), A, B, fromLabel, toLabel };
+      return { paths, fromLabel, toLabel };
+    }
+
+    if (hasVertexRouting) {
+      const intermediatePoints: { x: number; y: number }[] = [];
+
+      if (fromVertex) {
+        intermediatePoints.push({ x: fromVertex.x, y: A.y });
+      }
+
+      if (toVertex) {
+        intermediatePoints.push({ x: toVertex.x, y: B.y });
+      }
+
+      const points = [A, ...intermediatePoints, B];
+
+      return { paths: [{ d: pathFromPoints(points) }], fromLabel, toLabel };
     }
 
     const midX = (A.x + B.x) / 2;
-    return { d: `M ${A.x},${A.y} C ${midX},${A.y} ${midX},${B.y} ${B.x},${B.y}`, A, B, fromLabel, toLabel };
+    const d = `M ${A.x},${A.y} C ${midX},${A.y} ${midX},${B.y} ${B.x},${B.y}`;
+    return { paths: [{ d }], fromLabel, toLabel };
   }
 
   // --- Route drawing (draft) ---
@@ -1970,6 +1996,7 @@ export function Canvas({
             e.stopPropagation();
             e.preventDefault();
             const start = clientToWorld(e, viewport);
+            onClearSelection();
             onSelectVertex?.(v.id);
             setVertexDrag({ vertexId: v.id, mode, start, orig: v });
           };
@@ -2022,20 +2049,19 @@ export function Canvas({
 
         {/* Device-to-device connections (existing graph.connections) */}
         {visibleConnections.map((c) => {
-          const isVertexRouted = Boolean(c.sourceVertexId || c.targetVertexId);
-          if (hideVertexLines && isVertexRouted) return null;
           const geom = buildConnectionGeometry(c);
+          if (!geom) return null;
 
-          return (
+          return geom.paths.map((path, idx) => (
             <path
-              key={c.id}
-              d={geom.d}
+              key={`${c.id}-${idx}`}
+              d={path.d}
               fill="none"
               stroke={c.color ?? "rgba(148,163,184,0.9)"}
-              strokeWidth={2}
+              strokeWidth={path.thin ? 1.5 : 2}
               pointerEvents="none"
             />
-          );
+          ));
         })}
 
         {/* Connection + routes overlay */}
@@ -2049,10 +2075,8 @@ export function Canvas({
           {/* Device-to-device connections (interactive + selectable) */}
           <g pointerEvents="visibleStroke">
             {visibleConnections.map((c) => {
-              const isVertexRouted = Boolean(c.sourceVertexId || c.targetVertexId);
-              if (hideVertexLines && isVertexRouted) return null;
               const geom = buildConnectionGeometry(c);
-              const d = geom.d;
+              if (!geom) return null;
               const isSelected = selectedConnIds.has(c.id);
 
               const handleClick: React.MouseEventHandler<SVGPathElement> = (e) => {
@@ -2073,24 +2097,32 @@ export function Canvas({
 
               return (
                 <g key={c.id}>
-                  {/* fat, transparent hit area */}
-                  <path
-                    d={d}
-                    fill="none"
-                    stroke="transparent"
-                    strokeWidth={12}
-                    pointerEvents="stroke"
-                    style={{ cursor: "pointer" }}
-                    onClick={handleClick}
-                  />
-                  {/* visible cable */}
-                  <path
-                    d={d}
-                    fill="none"
-                    stroke={isSelected ? "rgba(59,130,246,0.95)" : (c.color ?? "rgba(148,163,184,0.9)")}
-                    strokeWidth={isSelected ? 3 : 2}
-                    pointerEvents="none"
-                  />
+                  {geom.paths.map((path, idx) => (
+                    <g key={`${c.id}-${idx}`}>
+                      {/* fat, transparent hit area */}
+                      <path
+                        d={path.d}
+                        fill="none"
+                        stroke="transparent"
+                        strokeWidth={12}
+                        pointerEvents="stroke"
+                        style={{ cursor: "pointer" }}
+                        onClick={handleClick}
+                      />
+                      {/* visible cable */}
+                      <path
+                        d={path.d}
+                        fill="none"
+                        stroke={
+                          isSelected
+                            ? "rgba(59,130,246,0.95)"
+                            : c.color ?? "rgba(148,163,184,0.9)"
+                        }
+                        strokeWidth={isSelected ? (path.thin ? 2 : 3) : path.thin ? 1.5 : 2}
+                        pointerEvents="none"
+                      />
+                    </g>
+                  ))}
 
                   {c.label && geom.fromLabel ? (
                     <text

@@ -34,6 +34,7 @@ import {
   pasteDevices,
   deleteSelectedDevices,
   saveProject,
+  deserializeGraph,
   withPortIds,
   type GraphState,
   type Device,
@@ -391,7 +392,7 @@ export default function App() {
   useEffect(() => {
     try {
       const txt = localStorage.getItem(LS_KEY);
-      if (txt) updateGraph(withPortIds(JSON.parse(txt)), { skipHistory: true });
+      if (txt) updateGraph(deserializeGraph(JSON.parse(txt)), { skipHistory: true });
     } catch { }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -658,6 +659,15 @@ export default function App() {
   }
   const onCanvasChange = (next: GraphState) => updateGraph(next);
 
+  const handleSelectVertex = useCallback(
+    (id: string | null) => {
+      setSelectedIds(new Set());
+      setSelectedCableIds(new Set());
+      setSelectedVertexId(id);
+    },
+    [setSelectedCableIds, setSelectedIds, setSelectedVertexId]
+  );
+
   useEffect(() => {
     if (
       selectedVertexId &&
@@ -699,7 +709,8 @@ export default function App() {
 
   const emitDeviceVertex = useCallback(
     (deviceId: string, side: VertexSide) => {
-      setGraph((prev) => {
+      let nextSelected: string | null = null;
+      updateGraph((prev) => {
         const base = normalizeGraphState(prev);
         const device = base.devices.find((d) => d.id === deviceId);
         if (!device) return base;
@@ -707,7 +718,7 @@ export default function App() {
         const vertices = base.deviceVertices ?? [];
         const existing = vertices.find((v) => v.deviceId === deviceId && v.side === side);
         if (existing) {
-          setSelectedVertexId(existing.id);
+          nextSelected = existing.id;
           return base;
         }
 
@@ -716,7 +727,8 @@ export default function App() {
         const height = device.h ?? 80;
         const yTop = device.y ?? 0;
         const yBottom = yTop + height;
-        const x = side === "right" ? (device.x ?? 0) + width + offset : (device.x ?? 0) - offset;
+        const x =
+          side === "right" ? (device.x ?? 0) + width + offset : (device.x ?? 0) - offset;
 
         const vertex: DeviceVertex = {
           id: mkUid(),
@@ -727,11 +739,17 @@ export default function App() {
           yBottom,
         };
 
-        setSelectedVertexId(vertex.id);
+        nextSelected = vertex.id;
         return { ...base, deviceVertices: [...vertices, vertex] };
       });
+
+      if (nextSelected) {
+        setSelectedIds(new Set());
+        setSelectedCableIds(new Set());
+        setSelectedVertexId(nextSelected);
+      }
     },
-    [setGraph]
+    [setSelectedCableIds, setSelectedIds, setSelectedVertexId, updateGraph]
   );
 
   const handleCreateVertexConnections = useCallback(
@@ -816,6 +834,11 @@ export default function App() {
         return;
       }
       if (e.key === "Delete" || e.key === "Backspace") {
+        if (selectedVertexId) {
+          e.preventDefault();
+          handleDeleteVertex(selectedVertexId);
+          return;
+        }
         if (selectedIds.size) {
           e.preventDefault();
           updateGraph(deleteSelectedDevices(graph, selectedIds));
@@ -826,7 +849,15 @@ export default function App() {
     window.addEventListener("keydown", onKey, { capture: true });
     return () =>
       window.removeEventListener("keydown", onKey, { capture: true } as any);
-  }, [graph, routes, routeStyle, selectedIds, clipboard]);
+  }, [
+    clipboard,
+    graph,
+    handleDeleteVertex,
+    routes,
+    routeStyle,
+    selectedIds,
+    selectedVertexId,
+  ]);
 
   useEffect(() => {
     if (mode !== "pan") {
@@ -1914,11 +1945,15 @@ export default function App() {
               type="button"
               className="bg-red-600 hover:bg-red-700 disabled:opacity-50 disabled:cursor-not-allowed px-3 py-2 rounded-lg text-sm"
               onClick={() => {
+                if (selectedVertexId) {
+                  handleDeleteVertex(selectedVertexId);
+                  return;
+                }
                 if (!selectedIds.size) return;
                 updateGraph(deleteSelectedDevices(graph, selectedIds));
                 setSelectedIds(new Set());
               }}
-              disabled={!selectedIds.size}
+              disabled={!selectedIds.size && !selectedVertexId}
               title="Delete selected devices"
             >
               Delete
@@ -2105,7 +2140,11 @@ export default function App() {
               selectedIds={selectedIds}
               selectedConnIds={selectedCableIds}
               selectedVertexId={selectedVertexId}
-              onSelectedConnectionsChange={(ids) => setSelectedCableIds(new Set(ids))}
+              onSelectedConnectionsChange={(ids) => {
+                setSelectedIds(new Set());
+                setSelectedVertexId(null);
+                setSelectedCableIds(new Set(ids));
+              }}
 
               /* Routes (visual “river”) */
               routes={routes}
@@ -2116,6 +2155,8 @@ export default function App() {
               /* Modes & selection */
               mode={mode}
               onToggleSelect={(id, additive) => {
+                setSelectedCableIds(new Set());
+                setSelectedVertexId(null);
                 setSelectedIds((prev) => {
                   const next = new Set(prev);
                   if (additive) {
@@ -2135,7 +2176,7 @@ export default function App() {
 
               /* Graph changes from canvas (move devices, add connections, etc.) */
               onChange={(next) => onCanvasChange(next)}
-              onSelectVertex={setSelectedVertexId}
+              onSelectVertex={handleSelectVertex}
 
               /* ✅ view */
               showGrid={showGrid}

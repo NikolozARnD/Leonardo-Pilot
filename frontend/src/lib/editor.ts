@@ -16,6 +16,15 @@ export interface DeviceVertex {
   yBottom: number;
 }
 
+export interface SerializedDeviceVertex {
+  id: string;
+  deviceId: string;
+  side: "left" | "right";
+  x: number;
+  yTop: number;
+  yBottom: number;
+}
+
 export interface Port {
   id: string;
   name: string;
@@ -62,10 +71,32 @@ export interface Connection {
   targetVertexId?: string | null;
 }
 
+export interface SerializedConnection {
+  id: string;
+  from: ConnectionEnd;
+  to: ConnectionEnd;
+  label?: string | null;
+  connectionType?: string | null;
+  color?: string | null;
+  family?: string | null;
+  type?: string | null;
+  sourceVertexId?: string | null;
+  targetVertexId?: string | null;
+}
+
 export interface GraphState {
   devices: Device[];
   connections: Connection[];
   deviceVertices?: DeviceVertex[];
+  routes?: RouteShape[];
+  routeStyle?: RouteStyle;
+  policy?: string;
+}
+
+export interface SerializedGraph {
+  devices: Device[];
+  connections: SerializedConnection[];
+  deviceVertices?: SerializedDeviceVertex[];
   routes?: RouteShape[];
   routeStyle?: RouteStyle;
   policy?: string;
@@ -553,8 +584,75 @@ export function createConnectionsFromVertexMapping(
 }
 
 // ---------- Save ----------
+function serializeConnection(c: Connection): SerializedConnection {
+  return {
+    id: c.id,
+    from: c.from,
+    to: c.to,
+    label: c.label ?? null,
+    connectionType: c.connectionType ?? null,
+    color: c.color ?? null,
+    family: c.family ?? null,
+    type: c.type ?? null,
+    sourceVertexId: c.sourceVertexId ?? null,
+    targetVertexId: c.targetVertexId ?? null,
+  };
+}
+
+export function serializeGraph(graph: GraphState): SerializedGraph {
+  return {
+    devices: (graph.devices ?? []).map((d) => ({ ...d })),
+    connections: (graph.connections ?? []).map(serializeConnection),
+    deviceVertices:
+      graph.deviceVertices?.map((v) => ({
+        id: v.id,
+        deviceId: v.deviceId,
+        side: v.side,
+        x: v.x,
+        yTop: v.yTop,
+        yBottom: v.yBottom,
+      })) ?? [],
+    routes: graph.routes ?? [],
+    routeStyle: graph.routeStyle,
+    policy: graph.policy,
+  };
+}
+
+function deserializeConnection(raw: SerializedConnection): Connection {
+  return {
+    ...raw,
+    label: raw.label ?? null,
+    connectionType: raw.connectionType ?? null,
+    color: raw.color ?? null,
+    family: raw.family ?? null,
+    type: raw.type ?? null,
+    sourceVertexId: raw.sourceVertexId ?? null,
+    targetVertexId: raw.targetVertexId ?? null,
+  };
+}
+
+export function deserializeGraph(raw: SerializedGraph): GraphState {
+  const graph: GraphState = {
+    devices: (raw.devices ?? []).map((d) => ({ ...d, ports: normalizePorts(d.ports ?? []) })),
+    connections: (raw.connections ?? []).map(deserializeConnection),
+    deviceVertices: (raw.deviceVertices ?? []).map((v) => ({
+      id: v.id,
+      deviceId: v.deviceId,
+      side: v.side,
+      x: v.x,
+      yTop: v.yTop,
+      yBottom: v.yBottom,
+    })),
+    routes: raw.routes ?? [],
+    routeStyle: raw.routeStyle,
+    policy: raw.policy,
+  };
+
+  return withPortIds(graph);
+}
+
 export function serialize(state: GraphState) {
-  return JSON.stringify(state, null, 2);
+  return JSON.stringify(serializeGraph(state), null, 2);
 }
 
 export function downloadJson(filename: string, jsonText: string) {
