@@ -1225,6 +1225,15 @@ export function Canvas({
     if (next !== zoom) onViewChange({ zoom: next });
   };
 
+  const toggleDeviceSelection = useCallback(
+    (id: string) => {
+      onSelectVertex?.(null);
+      setConnIdsSafe(new Set());
+      onToggleSelect(id, true);
+    },
+    [onSelectVertex, onToggleSelect, setConnIdsSafe]
+  );
+
   const selectDevicesByIds = useCallback(
     (ids: string[], additive = false) => {
       onSelectVertex?.(null);
@@ -2977,12 +2986,21 @@ export function Canvas({
                   e.stopPropagation();
                   e.preventDefault();
 
-                  const additive = e.shiftKey || e.metaKey || e.ctrlKey;
-                  const ids = additive
-                    ? Array.from(new Set([...selectedIds, d.id]))
-                    : [d.id];
+                  const additive = e.ctrlKey || e.metaKey;
+                  const ids = (() => {
+                    if (!additive) return [d.id];
 
-                  selectDevicesByIds(ids, additive);
+                    const nextSelectedIds = selectedIds.has(d.id)
+                      ? Array.from(selectedIds).filter((id) => id !== d.id)
+                      : [...selectedIds, d.id];
+
+                    toggleDeviceSelection(d.id);
+                    return nextSelectedIds;
+                  })();
+
+                  if (!additive) {
+                    selectDevicesByIds(ids);
+                  }
 
                   setDrag({
                     ids,
