@@ -1225,6 +1225,30 @@ export function Canvas({
     if (next !== zoom) onViewChange({ zoom: next });
   };
 
+  const selectDevicesByIds = useCallback(
+    (ids: string[], additive = false) => {
+      onSelectVertex?.(null);
+      setConnIdsSafe(new Set());
+
+      if (ids.length === 0) {
+        onClearSelection();
+        return;
+      }
+
+      if (!additive) {
+        const [first, ...rest] = ids;
+        if (first) {
+          onToggleSelect(first, false);
+          rest.forEach((id) => onToggleSelect(id, true));
+        }
+        return;
+      }
+
+      ids.forEach((id) => onToggleSelect(id, true));
+    },
+    [onClearSelection, onSelectVertex, onToggleSelect, setConnIdsSafe]
+  );
+
   const handlePointerDown = useCallback(
     (e: React.PointerEvent<HTMLDivElement>) => {
       const target = e.target as Element | null;
@@ -1481,10 +1505,8 @@ export function Canvas({
           if (intersects) selected.push(d.id);
         }
 
-        onClearSelection();
+        selectDevicesByIds(selected);
         onClearFocusedPorts();
-        selected.forEach((id) => onToggleSelect(id, true));
-        onSelectedConnectionsChange(new Set());
       }
 
       const R = normRect(x1, y1, x2, y2);
@@ -1524,14 +1546,13 @@ export function Canvas({
       marqueeStart,
       visibleConnections,
       mode,
-      onClearSelection,
       onClearFocusedPorts,
       onSelectedConnectionsChange,
-      onToggleSelect,
       routePointDrag,
       routeMove,
       vertResize,
       visiblePortsByDevice,
+      selectDevicesByIds,
     ]
   );
 
@@ -2956,16 +2977,12 @@ export function Canvas({
                   e.stopPropagation();
                   e.preventDefault();
 
-                  onSelectVertex?.(null);
-                  setConnIdsSafe(new Set());
+                  const additive = e.shiftKey || e.metaKey || e.ctrlKey;
+                  const ids = additive
+                    ? Array.from(new Set([...selectedIds, d.id]))
+                    : [d.id];
 
-                  const ids =
-                    e.shiftKey || e.metaKey || e.ctrlKey
-                      ? Array.from(new Set([...selectedIds, d.id]))
-                      : [d.id];
-
-                  if (!(e.shiftKey || e.metaKey || e.ctrlKey)) onToggleSelect(d.id, false);
-                  else onToggleSelect(d.id, true);
+                  selectDevicesByIds(ids, additive);
 
                   setDrag({
                     ids,
