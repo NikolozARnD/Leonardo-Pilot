@@ -86,6 +86,11 @@ def hash_password(password: str) -> str:
     password = (password or "").strip()
     if not password:
         raise ValueError("Password cannot be empty")
+
+    encoded_password = password.encode("utf-8")
+    if len(encoded_password) > 72:
+        password = encoded_password[:72].decode("utf-8", errors="ignore")
+
     return bcrypt.hash(password)
 
 
