@@ -2988,21 +2988,29 @@ export function Canvas({
 
                   const additive = e.ctrlKey || e.metaKey;
 
-                  // Ctrl/Cmd-click: just toggle selection, no drag
+                  let ids: string[];
+
                   if (additive) {
-                    toggleDeviceSelection(d.id);
+                    // Ctrl/Cmd-click: toggle this device in the set
+                    if (selectedIds.has(d.id)) {
+                      ids = Array.from(selectedIds).filter((id) => id !== d.id);
+                    } else {
+                      ids = [...Array.from(selectedIds), d.id];
+                    }
+                  } else {
+                    // Normal click: select only this device
+                    ids = [d.id];
+                  }
+
+                  // Apply selection using the same path as marquee
+                  selectDevicesByIds(ids, false);
+
+                  // If after toggling nothing is selected, don't start a drag
+                  if (ids.length === 0) {
                     return;
                   }
 
-                  // Normal click:
-                  // If this device is already in the selection, drag all selected devices.
-                  // Otherwise, select just this device and drag it.
-                  const ids = selectedIds.has(d.id)
-                    ? Array.from(selectedIds)
-                    : [d.id];
-
-                  selectDevicesByIds(ids, false);
-
+                  // Drag group = currently selected devices
                   setDrag({
                     ids,
                     startX: e.clientX,
