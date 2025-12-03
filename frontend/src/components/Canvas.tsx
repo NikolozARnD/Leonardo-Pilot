@@ -1317,10 +1317,28 @@ export function Canvas({
   const selectConnectionsByIds = useCallback(
     (ids: string[], additive = false) => {
       onSelectVertex?.(null);
-      onClearSelection();
+      onClearSelection(); // clear device & vertex selection when focusing connections
 
       const next = additive ? new Set(connIdsSafe) : new Set<string>();
       ids.forEach((id) => next.add(id));
+
+      setConnIdsSafe(next);
+      return next;
+    },
+    [connIdsSafe, onClearSelection, onSelectVertex, setConnIdsSafe]
+  );
+
+  const toggleConnectionSelection = useCallback(
+    (id: string) => {
+      onSelectVertex?.(null);
+      onClearSelection(); // clear device & vertex selection
+
+      const next = new Set(connIdsSafe);
+      if (next.has(id)) {
+        next.delete(id);
+      } else {
+        next.add(id);
+      }
 
       setConnIdsSafe(next);
       return next;
@@ -1634,10 +1652,10 @@ export function Canvas({
       e.stopPropagation();
       e.preventDefault();
 
-      onSelectVertex?.(null);
-      onClearSelection();
-      const nextSelection = new Set([conn.id]);
-      setConnIdsSafe(nextSelection);
+      const additive = e.ctrlKey || e.metaKey;
+      const nextSelection = additive
+        ? toggleConnectionSelection(conn.id)
+        : selectConnectionsByIds([conn.id], false);
 
       const sourceKey = makePortKey(conn.from.deviceId, conn.from.portId ?? null, conn.from.portName);
       const targetKey = makePortKey(conn.to.deviceId, conn.to.portId ?? null, conn.to.portName);
@@ -1656,12 +1674,11 @@ export function Canvas({
     [
       onClearFocusedPorts,
       onFocusedPortsChange,
-      onClearSelection,
-      onSelectVertex,
+      selectConnectionsByIds,
       setSelectedAnchor,
       setSelectedRouteId,
       setSelectedRouteSeg,
-      setConnIdsSafe,
+      toggleConnectionSelection,
     ]
   );
 
