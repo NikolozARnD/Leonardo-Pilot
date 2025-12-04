@@ -1340,6 +1340,24 @@ export function Canvas({
     [connIdsSafe, onSelectVertex, updateConnectionSelection]
   );
 
+  const hitTestDevice = useCallback(
+    (p: Point) => {
+      for (let i = devices.length - 1; i >= 0; i--) {
+        const d = devices[i];
+        const w = d.w ?? BOX_W;
+        const h = d.h ?? BOX_H;
+        const x = d.x ?? 0;
+        const y = d.y ?? 0;
+
+        const withinX = p.x >= x && p.x <= x + w;
+        const withinY = p.y >= y - HEADER_H && p.y <= y + h;
+        if (withinX && withinY) return d;
+      }
+      return null;
+    },
+    [devices]
+  );
+
   const toggleConnectionSelection = useCallback(
     (id: string, preserveDevices = false) => {
       onSelectVertex?.(null);
@@ -1713,6 +1731,15 @@ export function Canvas({
       e.stopPropagation();
       e.preventDefault();
 
+      if (mode === "selectDevices") {
+        const p = clientToWorld(e, viewport);
+        const hitDevice = hitTestDevice(p);
+        if (hitDevice) {
+          handleDeviceMouseDown(hitDevice, e as any);
+          return;
+        }
+      }
+
       const additive = e.ctrlKey || e.metaKey;
       const nextSelection = additive
         ? toggleConnectionSelection(conn.id, true)
@@ -1735,6 +1762,11 @@ export function Canvas({
     [
       onClearFocusedPorts,
       onFocusedPortsChange,
+      mode,
+      clientToWorld,
+      viewport,
+      hitTestDevice,
+      handleDeviceMouseDown,
       selectConnectionsByIds,
       setSelectedAnchor,
       setSelectedRouteId,
