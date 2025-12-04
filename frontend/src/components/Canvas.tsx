@@ -1357,6 +1357,50 @@ export function Canvas({
     [connIdsSafe, onSelectVertex, updateConnectionSelection]
   );
 
+  const handleDeviceMouseDown = useCallback(
+    (d: Device, e: React.MouseEvent<HTMLDivElement, MouseEvent>) => {
+      if (e.button !== 0) return;
+
+      e.stopPropagation();
+      e.preventDefault();
+
+      const additive = e.ctrlKey || e.metaKey;
+      const isSelected = selectedIds.has(d.id);
+      const currentSelection = Array.from(selectedIds);
+
+      let ids: string[];
+
+      if (additive) {
+        if (isSelected) {
+          ids = currentSelection.filter((id) => id !== d.id);
+        } else {
+          ids = [...currentSelection, d.id];
+        }
+      } else if (isSelected) {
+        ids = currentSelection;
+      } else {
+        ids = [d.id];
+      }
+
+      selectDevicesByIds(ids, false);
+
+      if (ids.length === 0) return;
+
+      setDrag({
+        ids,
+        startX: e.clientX,
+        startY: e.clientY,
+        orig: Object.fromEntries(
+          ids.map((id) => {
+            const dev = devices.find((x) => x.id === id)!;
+            return [id, { x: dev.x ?? 0, y: dev.y ?? 0 }];
+          })
+        ),
+      });
+    },
+    [devices, selectDevicesByIds, selectedIds]
+  );
+
   const handlePointerDown = useCallback(
     (e: React.PointerEvent<HTMLDivElement>) => {
       const target = e.target as Element | null;
@@ -3060,6 +3104,7 @@ export function Canvas({
                   borderBottom: "none",
                   boxShadow: selected ? "0 0 0 2px rgba(59,130,246,0.8)" : undefined,
                 }}
+                onMouseDown={(e) => handleDeviceMouseDown(d, e)}
               >
                 <div className="h-full px-2 flex flex-col justify-center">
                   <div className="text-[12px] flex items-center justify-between leading-none">
@@ -3088,48 +3133,7 @@ export function Canvas({
                     : "0 4px 12px rgba(0,0,0,0.25)",
                   transition: "box-shadow 120ms ease",
                 }}
-                onMouseDown={(e) => {
-                  if (e.button !== 0) return;
-                  e.stopPropagation();
-                  e.preventDefault();
-
-                  const additive = e.ctrlKey || e.metaKey;
-
-                  let ids: string[];
-
-                  if (additive) {
-                    // Ctrl/Cmd-click: toggle this device in the set
-                    if (selectedIds.has(d.id)) {
-                      ids = Array.from(selectedIds).filter((id) => id !== d.id);
-                    } else {
-                      ids = [...Array.from(selectedIds), d.id];
-                    }
-                  } else {
-                    // Normal click: select only this device
-                    ids = [d.id];
-                  }
-
-                  // Apply selection using the same path as marquee
-                  selectDevicesByIds(ids, false);
-
-                  // If after toggling nothing is selected, don't start a drag
-                  if (ids.length === 0) {
-                    return;
-                  }
-
-                  // Drag group = currently selected devices
-                  setDrag({
-                    ids,
-                    startX: e.clientX,
-                    startY: e.clientY,
-                    orig: Object.fromEntries(
-                      ids.map((id) => {
-                        const dev = devices.find((x) => x.id === id)!;
-                        return [id, { x: dev.x ?? 0, y: dev.y ?? 0 }];
-                      })
-                    ),
-                  });
-                }}
+                onMouseDown={(e) => handleDeviceMouseDown(d, e)}
               >
                 {/* Ports (BODY-only SVG) */}
                 <div className="relative w-full h-full">
