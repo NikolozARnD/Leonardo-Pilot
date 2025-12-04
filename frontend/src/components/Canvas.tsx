@@ -20,14 +20,14 @@ import type { LayerId } from "../state/editorSlice";
 import { useStore } from "../store/useStore";
 
 type Mode =
-  | "select"
+  | "selectAll"
   | "pan"
   | "connect"
   | "selectDevices"
   | "selectCables"
-  | "cursor"
   | "routeDraw"
-  | "routePick";
+  | "routePick"
+  | "vertexConnect";
 
 type Props = {
   graph: GraphState;
@@ -52,7 +52,7 @@ type Props = {
   onRoutesHistoryCheckpoint?: () => void;
 
   mode: Mode;
-  onToggleSelect: (id: string, additive: boolean) => void;
+  onToggleSelect: (id: string, additive: boolean, opts?: { preserveConnections?: boolean }) => void;
   onClearSelection: () => void;
   onSelectVertex?: (id: string | null) => void;
   onChange: (next: GraphState) => void;
@@ -1460,36 +1460,45 @@ export function Canvas({
   ]);
 
   const toggleDeviceSelection = useCallback(
-    (id: string) => {
+    (id: string, preserveConnections = false) => {
       onSelectVertex?.(null);
-      updateConnectionSelection(new Set());
-      onToggleSelect(id, true);
+      if (!preserveConnections) {
+        updateConnectionSelection(new Set());
+      }
+      onToggleSelect(id, true, { preserveConnections });
     },
     [onSelectVertex, onToggleSelect, updateConnectionSelection]
   );
 
   const selectDevicesByIds = useCallback(
-    (ids: string[], additive = false) => {
+    (ids: string[], additive = false, preserveConnections = false) => {
       onSelectVertex?.(null);
-      updateConnectionSelection(new Set());
-
-      if (ids.length === 0) {
-        onClearSelection();
-        return;
+      if (!preserveConnections) {
+        updateConnectionSelection(new Set());
       }
 
-      if (!additive) {
-        const [first, ...rest] = ids;
-        if (first) {
-          onToggleSelect(first, false);
-          rest.forEach((id) => onToggleSelect(id, true));
+      if (ids.length === 0) {
+        if (!preserveConnections) {
+          onClearSelection();
         }
         return;
       }
 
-      ids.forEach((id) => onToggleSelect(id, true));
+      const targetIds = additive ? Array.from(new Set([...Array.from(selectedIds), ...ids])) : ids;
+
+      const [first, ...rest] = targetIds;
+      if (first) {
+        onToggleSelect(first, false, { preserveConnections });
+        rest.forEach((id) => onToggleSelect(id, true, { preserveConnections }));
+      }
     },
-    [onClearSelection, onSelectVertex, onToggleSelect, updateConnectionSelection]
+    [
+      onClearSelection,
+      onSelectVertex,
+      onToggleSelect,
+      selectedIds,
+      updateConnectionSelection,
+    ]
   );
 
   const selectConnectionsByIds = useCallback(
@@ -1565,7 +1574,7 @@ export function Canvas({
         ids = [d.id];
       }
 
-      selectDevicesByIds(ids, false);
+      selectDevicesByIds(ids, false, additive);
 
       if (ids.length === 0) return;
 
@@ -1624,7 +1633,10 @@ export function Canvas({
         const isBackgroundTarget =
           target === canvasRef.current || target === worldRef.current || isSvgBackground;
 
-        if (isBackgroundTarget && (mode === "select" || mode === "selectCables" || mode === "selectDevices")) {
+        if (
+          isBackgroundTarget &&
+          (mode === "selectAll" || mode === "selectCables" || mode === "selectDevices")
+        ) {
           const p0 = clientToWorld(e, viewport);
           setMarqueeStart(p0);
           setMarqueeCurrent(p0);
@@ -1841,12 +1853,15 @@ export function Canvas({
         .map((conn) => conn.id);
 
       if (mode === "selectDevices") {
-        selectDevicesByIds(deviceIds, additive);
+        selectDevicesByIds(deviceIds, additive, additive);
         onClearFocusedPorts();
       } else if (mode === "selectCables") {
-        selectConnectionsByIds(connectionIds, additive, false);
-      } else {
-        selectDevicesByIds(deviceIds, additive);
+        selectConnectionsByIds(connectionIds, additive, true);
+      } else if (mode === "selectAll") {
+        if (!additive) {
+          onClearSelection();
+        }
+        selectDevicesByIds(deviceIds, additive, true);
         selectConnectionsByIds(connectionIds, additive, true);
         onClearFocusedPorts();
       }
@@ -1863,6 +1878,7 @@ export function Canvas({
       marqueeStart,
       visibleConnections,
       mode,
+      onClearSelection,
       onClearFocusedPorts,
       routePointDrag,
       routeMove,
