@@ -81,8 +81,9 @@ import { getSessionProjectId, setSessionProjectId } from "./lib/projectSession";
 import { viewportCssTransform } from "./lib/viewport";
 
 type Mode =
-  | "select" | "pan" | "connect"
-  | "cursor"
+  | "selectAll"
+  | "pan"
+  | "connect"
   | "selectDevices"
   | "selectCables"
   | "routeDraw"
@@ -241,7 +242,7 @@ export default function App() {
   const [showRightPanel, setShowRightPanel] = useState(true);
   const [showGrid, setShowGrid] = useState(true);
   const [snapEnabled, setSnapEnabled] = useState(true);
-  const [mode, setMode] = useState<Mode>("select");
+  const [mode, setMode] = useState<Mode>("selectAll");
   // …other state…
   const [projectName, setProjectName] = useState<string | null>(null);
   const rightTab = useStore((state) => state.ui.rightSidebarTab);
@@ -250,7 +251,7 @@ export default function App() {
   const [zoom, setZoom] = useState(1);
   const [pan, setPan] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
 
-  const lastNonPanTool = useRef<Mode>("cursor");
+  const lastNonPanTool = useRef<Mode>("selectAll");
   const previousToolBeforePan = useRef<Mode | null>(null);
   const spacePanActive = useRef(false);
 
@@ -919,7 +920,7 @@ export default function App() {
         if (spacePanActive.current) return;
         if (mode === "pan") {
           const fallback =
-            lastNonPanTool.current === "pan" ? "cursor" : lastNonPanTool.current || "cursor";
+            lastNonPanTool.current === "pan" ? "selectAll" : lastNonPanTool.current || "selectAll";
           setMode(fallback);
         } else {
           setMode("pan");
@@ -927,7 +928,7 @@ export default function App() {
         return;
       }
 
-      if (key === "v") setMode("cursor");
+      if (key === "v") setMode("selectAll");
       if (key === "d") setMode("selectDevices");
       if (key === "c") setMode("selectCables");
       if (key === "r") {
@@ -948,8 +949,8 @@ export default function App() {
               prev && prev !== "pan"
                 ? prev
                 : lastNonPanTool.current === "pan"
-                  ? "cursor"
-                  : lastNonPanTool.current || "cursor";
+                  ? "selectAll"
+                  : lastNonPanTool.current || "selectAll";
             setMode(fallback);
           }
           previousToolBeforePan.current = null;
@@ -1873,8 +1874,8 @@ export default function App() {
           {/* Thin vertical rail inside the left sidebar */}
           <div className="absolute left-0 top-0 bottom-0 w-12 border-r border-slate-700/60 bg-slate-950/60 p-2 flex flex-col items-center gap-2">
             <button
-              className={`w-8 h-8 grid place-items-center rounded-md border ${mode === "cursor" ? "bg-slate-800 border-sky-500" : "bg-slate-900 border-slate-700"} text-slate-200`}
-              onClick={() => setMode("cursor")}
+              className={`w-8 h-8 grid place-items-center rounded-md border ${mode === "selectAll" ? "bg-slate-800 border-sky-500" : "bg-slate-900 border-slate-700"} text-slate-200`}
+              onClick={() => setMode("selectAll")}
               title="Just mouse (V)"
             >
               <LuMousePointer />
@@ -2178,8 +2179,10 @@ export default function App() {
 
               /* Modes & selection */
               mode={mode}
-              onToggleSelect={(id, additive) => {
-                deselectConnections();
+              onToggleSelect={(id, additive, opts) => {
+                if (!additive && !opts?.preserveConnections) {
+                  deselectConnections();
+                }
                 deselectVertex();
                 setSelectedIds((prev) => {
                   const next = new Set(prev);
@@ -3473,12 +3476,12 @@ export default function App() {
         graph={graph}
         onClose={() => {
           setVertexConnectOpen(false);
-          if (mode === "vertexConnect") setMode("cursor");
+          if (mode === "vertexConnect") setMode("selectAll");
         }}
         onCreate={(payload) => {
           handleCreateVertexConnections(payload);
           setVertexConnectOpen(false);
-          if (mode === "vertexConnect") setMode("cursor");
+          if (mode === "vertexConnect") setMode("selectAll");
         }}
       />
 
