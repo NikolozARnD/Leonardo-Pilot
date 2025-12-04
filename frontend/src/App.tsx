@@ -700,6 +700,8 @@ export default function App() {
     []
   );
 
+  const handleSelectVertex = handleSelectedVerticesChange;
+
   useEffect(() => {
     const available = new Set((graph.deviceVertices ?? []).map((v) => v.id));
     setSelectedVertexIds((prev) => {
