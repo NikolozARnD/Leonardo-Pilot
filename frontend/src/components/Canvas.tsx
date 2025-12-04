@@ -3584,6 +3584,14 @@ export function Canvas({
           else if (manufacturerLabel) subtitle = manufacturerLabel;
           else if (modelLabel) subtitle = modelLabel;
 
+          const rackName = ((d as any).__nb_rack_name || (d as any).__nb_rack || "").toString();
+          const rackPosRaw = (d as any).__nb_position;
+          const rackPosText =
+            rackPosRaw === undefined || rackPosRaw === null || rackPosRaw === ""
+              ? ""
+              : String(rackPosRaw);
+          const hasRack = Boolean(rackName.trim() && rackPosText);
+
           const x = d.x ?? 0; // BODY top-left X
           const y = d.y ?? 0; // BODY top-left Y
 
@@ -3635,6 +3643,13 @@ export function Canvas({
                 {/* Ports (BODY-only SVG) */}
                 <div className="relative w-full h-full">
                   <DevicePortsSVG d={d} />
+                  {hasRack && (
+                    <div className="absolute bottom-1 left-0 right-0 flex justify-center pointer-events-none">
+                      <div className="px-2 py-1 text-[11px] rounded-md bg-black/50 text-slate-100 border border-white/10">
+                        {rackName} - {rackPosText}
+                      </div>
+                    </div>
+                  )}
                 </div>
 
                 {/* Resize handle (BODY) */}

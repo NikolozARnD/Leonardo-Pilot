@@ -99,6 +99,18 @@ export default function NetboxExportDeviceModal({
     setDeviceType(sourceDevice?.model || ""); // ← only model; do NOT fall back to device "type"
     setSite(((sourceDevice as any)?.site || "").toString());
     setRole("");
+    const rackName =
+      ((sourceDevice as any)?.__nb_rack_name || (sourceDevice as any)?.__nb_rack || "") as string;
+    const posRaw = (sourceDevice as any)?.__nb_position;
+    const faceRaw = (sourceDevice as any)?.__nb_face;
+
+    setRack(rackName || "");
+    const numericPos =
+      posRaw === undefined || posRaw === null || posRaw === ""
+        ? ""
+        : Number(posRaw);
+    setPosition(numericPos);
+    setFace(faceRaw === "front" || faceRaw === "rear" ? faceRaw : "");
   }, [open, sourceDevice]);
 
   // Load option lists
@@ -162,6 +174,8 @@ export default function NetboxExportDeviceModal({
     setSubmitting(true);
     try {
       // 1) Prepare device payload
+      const rackSlug = rack.trim() ? rack.trim().toLowerCase() : undefined;
+      const positionValue = typeof position === "number" ? position : undefined;
       const prep = await prepareNetboxDevice({
         name: name.trim(),
         site: site.trim(),
@@ -170,8 +184,8 @@ export default function NetboxExportDeviceModal({
         manufacturer: manufacturer.trim() || selectedMfgName || undefined,
         status: "active",
         serial: serial.trim() || undefined,
-        rack: rack.trim() || undefined,
-        position: typeof position === "number" ? position : undefined,
+        rack: rackSlug,
+        position: positionValue,
         face: face || undefined,
       });
 
