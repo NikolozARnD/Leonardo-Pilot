@@ -226,15 +226,18 @@ export default function App() {
   const cloneCanvasState = (state: CanvasState): CanvasState =>
     JSON.parse(JSON.stringify(state));
 
-  const getCanvasState = (overrides?: Partial<CanvasState>): CanvasState => ({
-    devices: graph.devices,
-    connections: graph.connections,
-    deviceVertices: graph.deviceVertices ?? [],
-    routes,
-    routeStyle,
-    policy: graph.policy || "mixed-allowed",
-    ...(overrides || {}),
-  });
+  const getCanvasState = useCallback(
+    (overrides?: Partial<CanvasState>): CanvasState => ({
+      devices: graph.devices,
+      connections: graph.connections,
+      deviceVertices: graph.deviceVertices ?? [],
+      routes,
+      routeStyle,
+      policy: graph.policy || "mixed-allowed",
+      ...(overrides || {}),
+    }),
+    [graph.connections, graph.deviceVertices, graph.devices, graph.policy, routeStyle, routes]
+  );
 
   function addDefaultRoute() {
     // simple V -> H -> V “river”
@@ -656,7 +659,7 @@ export default function App() {
     if (historyLocked.current) return;
     pendingHistory.current = cloneCanvasState(getCanvasState());
     historyLocked.current = true;
-  }, []);
+  }, [cloneCanvasState, getCanvasState]);
 
   const releaseHistoryLock = useCallback(() => {
     if (pendingHistory.current) {
