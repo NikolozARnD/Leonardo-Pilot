@@ -78,6 +78,9 @@ type Props = {
   /** let App know which anchor was clicked/selected */
   onAnchorSelect?: (payload: { routeId: string; anchorId: string } | null) => void;
 
+  /** external abort signal (e.g., Escape pressed in parent) */
+  abortToken?: number;
+
   /** central relabel hook App can use too (we’ll call it locally as well) */
   onRelabelSegment?: (routeId: string, segIndex: number) => void;
 };
@@ -284,6 +287,7 @@ export function Canvas({
   snapEnabled = true,
   gridSize = 16,
   onAnchorSelect,
+  abortToken,
 }: Props) {
   const [connIdsSafe, setConnIdsSafe] = useState<Set<string>>(
     selectedConnIds ?? new Set<string>()
@@ -1647,6 +1651,11 @@ export function Canvas({
     stopInertia,
     vertResize,
   ]);
+
+  useEffect(() => {
+    if (abortToken === undefined) return;
+    cancelAllCanvasActions();
+  }, [abortToken, cancelAllCanvasActions]);
 
   const toggleDeviceSelection = useCallback(
     (id: string, preserveConnections = false) => {
