@@ -202,7 +202,7 @@ export default function App() {
     normalizeGraphState({ devices: [], connections: [], deviceVertices: [], policy: "mixed-allowed" })
   );
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
-  const [selectedVertexId, setSelectedVertexId] = useState<string | null>(null);
+  const [selectedVertexIds, setSelectedVertexIds] = useState<Set<string>>(new Set());
   const [focusedPorts, setFocusedPorts] = useState<string[]>([]);
   const [mcpOnline, setMcpOnline] = useState(false);
 
@@ -672,13 +672,13 @@ export default function App() {
   const clearSelection = useCallback(() => {
     setSelectedIds(new Set());
     setSelectedCableIds(new Set());
-    setSelectedVertexId(null);
+    setSelectedVertexIds(new Set());
     setFocusedPorts([]);
   }, []);
 
   const clearFocusedPorts = useCallback(() => setFocusedPorts([]), []);
 
-  const deselectVertex = useCallback(() => setSelectedVertexId(null), []);
+  const deselectVertex = useCallback(() => setSelectedVertexIds(new Set()), []);
 
   const deselectConnections = useCallback(() => {
     setSelectedCableIds(new Set());
@@ -687,24 +687,26 @@ export default function App() {
 
   const onCanvasChange = (next: GraphState) => updateGraph(next);
 
-  const handleSelectVertex = useCallback(
-    (id: string | null, opts?: { preserveExisting?: boolean }) => {
-      if (!opts?.preserveExisting) {
-        clearSelection();
+  const handleSelectedVerticesChange = useCallback(
+    (ids: Set<string>, opts?: { preserveDevices?: boolean; preserveConnections?: boolean }) => {
+      if (!opts?.preserveDevices) {
+        setSelectedIds(new Set());
       }
-      setSelectedVertexId(id);
+      if (!opts?.preserveConnections) {
+        setSelectedCableIds(new Set());
+      }
+      setSelectedVertexIds(new Set(ids));
     },
-    [clearSelection]
+    []
   );
 
   useEffect(() => {
-    if (
-      selectedVertexId &&
-      !(graph.deviceVertices ?? []).some((v) => v.id === selectedVertexId)
-    ) {
-      setSelectedVertexId(null);
-    }
-  }, [graph.deviceVertices, selectedVertexId]);
+    const available = new Set((graph.deviceVertices ?? []).map((v) => v.id));
+    setSelectedVertexIds((prev) => {
+      const next = new Set(Array.from(prev).filter((id) => available.has(id)));
+      return next.size === prev.size ? prev : next;
+    });
+  }, [graph.deviceVertices]);
 
   function updateRoutes(
     next: RouteShape[] | ((prev: RouteShape[]) => RouteShape[]),
@@ -775,10 +777,10 @@ export default function App() {
       if (nextSelected) {
         setSelectedIds(new Set());
         setSelectedCableIds(new Set());
-        setSelectedVertexId(nextSelected);
+        setSelectedVertexIds(new Set([nextSelected]));
       }
     },
-    [setSelectedCableIds, setSelectedIds, setSelectedVertexId, updateGraph]
+    [setSelectedCableIds, setSelectedIds, updateGraph]
   );
 
   const handleCreateVertexConnections = useCallback(
@@ -788,14 +790,18 @@ export default function App() {
     [updateGraph]
   );
 
-  const handleDeleteVertex = useCallback(
-    (vertexId: string) => {
+  const handleDeleteVertices = useCallback(
+    (vertexIds: Set<string>) => {
+      if (!vertexIds.size) return;
+
       let remainingIds: Set<string> | null = null;
+      const removeIds = new Set(vertexIds);
+
       updateGraph((g) => {
         const base = normalizeGraphState(g);
-        const nextVertices = (base.deviceVertices ?? []).filter((v) => v.id !== vertexId);
+        const nextVertices = (base.deviceVertices ?? []).filter((v) => !removeIds.has(v.id));
         const nextConnections = (base.connections ?? []).filter(
-          (c) => c.sourceVertexId !== vertexId && c.targetVertexId !== vertexId
+          (c) => !removeIds.has(c.sourceVertexId ?? "") && !removeIds.has(c.targetVertexId ?? "")
         );
         remainingIds = new Set(nextConnections.map((c) => c.id));
         return { ...base, deviceVertices: nextVertices, connections: nextConnections };
@@ -811,9 +817,18 @@ export default function App() {
         });
       }
 
-      setSelectedVertexId((prev) => (prev === vertexId ? null : prev));
+      setSelectedVertexIds((prev) => {
+        const next = new Set(prev);
+        removeIds.forEach((id) => next.delete(id));
+        return next;
+      });
     },
     [setSelectedCableIds, updateGraph]
+  );
+
+  const handleDeleteVertex = useCallback(
+    (vertexId: string) => handleDeleteVertices(new Set([vertexId])),
+    [handleDeleteVertices]
   );
 
   function renameConnectionLabel(connId: string, label: string) {
@@ -863,9 +878,9 @@ export default function App() {
         return;
       }
       if (e.key === "Delete" || e.key === "Backspace") {
-        if (selectedVertexId) {
+        if (selectedVertexIds.size) {
           e.preventDefault();
-          handleDeleteVertex(selectedVertexId);
+          handleDeleteVertices(selectedVertexIds);
           return;
         }
         if (selectedIds.size) {
@@ -882,10 +897,11 @@ export default function App() {
     clipboard,
     graph,
     handleDeleteVertex,
+    handleDeleteVertices,
     routes,
     routeStyle,
     selectedIds,
-    selectedVertexId,
+    selectedVertexIds,
   ]);
 
   useEffect(() => {
@@ -1993,15 +2009,15 @@ export default function App() {
               type="button"
               className="bg-red-600 hover:bg-red-700 disabled:opacity-50 disabled:cursor-not-allowed px-3 py-2 rounded-lg text-sm"
               onClick={() => {
-                if (selectedVertexId) {
-                  handleDeleteVertex(selectedVertexId);
+                if (selectedVertexIds.size) {
+                  handleDeleteVertices(selectedVertexIds);
                   return;
                 }
                 if (!selectedIds.size) return;
                 updateGraph(deleteSelectedDevices(graph, selectedIds));
                 setSelectedIds(new Set());
               }}
-              disabled={!selectedIds.size && !selectedVertexId}
+              disabled={!selectedIds.size && !selectedVertexIds.size}
               title="Delete selected devices"
             >
               Delete
@@ -2187,12 +2203,13 @@ export default function App() {
               graph={graph}
               selectedIds={selectedIds}
               selectedConnIds={selectedCableIds}
-              selectedVertexId={selectedVertexId}
+              selectedVertexIds={selectedVertexIds}
               onSelectedConnectionsChange={(ids, opts) => {
                 if (!opts?.preserveDevices) setSelectedIds(new Set());
                 deselectVertex();
                 setSelectedCableIds(new Set(ids));
               }}
+              onSelectedVerticesChange={handleSelectedVerticesChange}
               focusedPorts={focusedPorts}
               onFocusedPortsChange={setFocusedPorts}
               onClearFocusedPorts={clearFocusedPorts}
@@ -2992,6 +3009,8 @@ export default function App() {
                   </div>
 
                   {(() => {
+                    if (selectedVertexIds.size !== 1) return null;
+                    const [selectedVertexId] = Array.from(selectedVertexIds);
                     if (!selectedVertexId) return null;
                     const vertices = graph.deviceVertices ?? [];
                     const v = vertices.find((vv) => vv.id === selectedVertexId);
