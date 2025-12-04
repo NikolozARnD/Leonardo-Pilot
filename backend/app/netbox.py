@@ -12,7 +12,7 @@ from typing import Any, Dict, Iterable, List, Optional, Tuple
 from uuid import uuid4
 
 import httpx
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel
 
 from . import graph_engine
@@ -959,6 +959,34 @@ async def list_locations(site: str, limit: int = 500):
     rows = await _nb_list_results("/api/dcim/locations/", {"site_id": site_id, "limit": limit})
     return rows
 
+
+@router.get("/racks")
+async def list_racks(
+    site: str = Query(..., description="Site slug or name"),
+    location_id: int | None = Query(None, description="Location ID"),
+    limit: int = Query(200, ge=1, le=1000),
+):
+    """
+    List racks for a site (optionally filtered by location).
+    This is used by frontend fetchNetboxRacks.
+    """
+    args: dict[str, Any] = {
+        "site": site,
+        "limit": limit,
+        "offset": 0,
+    }
+    if location_id is not None:
+        args["location_id"] = location_id
+
+    try:
+        data = await mcp_call_tool("netbox_get_racks", args)
+        return unwrap_result(data)
+    except HTTPException as e:
+        try:
+            return await nb_get("/api/dcim/racks/", params=args)
+        except Exception:
+            raise e
+
 @router.post("/locations")
 async def create_location(body: Dict[str, Any]):
     """
@@ -1009,6 +1037,23 @@ async def create_location(body: Dict[str, Any]):
             if rows:
                 return rows[0]
         raise
+
+
+@router.post("/racks")
+async def create_rack(body: RackCreateBody):
+    """
+    Create a rack in NetBox.
+    This is used by frontend createNetboxRack.
+    """
+    payload = body.model_dump(exclude_none=True)
+
+    try:
+        data = await mcp_call_tool("netbox_create_rack", {"payload": payload})
+        return unwrap_result(data)
+    except HTTPException:
+        pass
+
+    return await nb_post("/api/dcim/racks/", json=payload)
 
 @router.post("/manufacturers")
 async def create_manufacturer(body: Dict[str, Any]):
@@ -1449,6 +1494,14 @@ async def device_with_ports(device: str, site: Optional[str] = None):
 class ExportPlanIn(BaseModel):
     graph: Dict[str, Any]
     config: Dict[str, Any]
+
+
+class RackCreateBody(BaseModel):
+    site: str
+    name: str
+    location_id: int | None = None
+    status: str | None = None
+    slug: str | None = None
 
 
 @router.post("/export-plan")
