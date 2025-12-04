@@ -666,7 +666,7 @@ export default function App() {
       setIsDirty(true);
     }
     setGraph((prev) => {
-      if (!opts?.skipHistory) {
+      if (!opts?.skipHistory && !historyLocked.current) {
         pushHistory(
           getCanvasState({
             devices: prev.devices,
@@ -732,7 +732,7 @@ export default function App() {
       setIsDirty(true);
     }
     setRoutes((prev) => {
-      if (!opts?.skipHistory) {
+      if (!opts?.skipHistory && !historyLocked.current) {
         pushHistory(getCanvasState({ routes: prev }));
       }
       return typeof next === "function" ? (next as any)(prev) : next;
@@ -747,7 +747,7 @@ export default function App() {
       setIsDirty(true);
     }
     setRouteStyle((prev) => {
-      if (!opts?.skipHistory) {
+      if (!opts?.skipHistory && !historyLocked.current) {
         pushHistory(getCanvasState({ routeStyle: prev }));
       }
       return typeof next === "function" ? (next as any)(prev) : next;
