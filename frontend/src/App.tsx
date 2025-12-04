@@ -1058,34 +1058,6 @@ export default function App() {
     })();
   }, [rightTab, showRightPanel, nbLoaded, refreshNbSites, refreshNbRoles, refreshNbManufacturers]);
 
-  // Load Device Types when Control tab is shown (unfiltered list)
-  useEffect(() => {
-    if (!(rightTab === "control" && showRightPanel)) return;
-    (async () => {
-      await refreshNbTypes();
-    })();
-  }, [rightTab, showRightPanel, refreshNbTypes]);
-
-  useEffect(() => {
-    if (rightTab !== "control") return;
-    (async () => {
-      await Promise.all([
-        refreshNbSites(),
-        refreshNbRoles(),
-        refreshNbManufacturers(),
-        refreshNbTypes(),
-      ]);
-    })();
-  }, [rightTab, selectedIds, refreshNbSites, refreshNbRoles, refreshNbManufacturers, refreshNbTypes]);
-
-  // Load racks for the selected device's site when Control tab is active
-  useEffect(() => {
-    if (!(rightTab === "control" && showRightPanel)) return;
-    if (!selectedDeviceRackMeta.siteSlug) return;
-    if (Object.prototype.hasOwnProperty.call(nbRacksBySite, selectedDeviceRackMeta.siteSlug)) return;
-    refreshNbRacks(selectedDeviceRackMeta.siteSlug);
-  }, [nbRacksBySite, refreshNbRacks, rightTab, selectedDeviceRackMeta.siteSlug, showRightPanel]);
-
   const nbRoleOptions = useMemo(
     () => [
       { value: "", label: "— select —" },
@@ -1153,6 +1125,34 @@ export default function App() {
     }
     return opts;
   }, [selectedDeviceRackMeta.rackLabel, selectedDeviceRackMeta.rackValue, selectedDeviceRacks]);
+
+  // Load Device Types when Control tab is shown (unfiltered list)
+  useEffect(() => {
+    if (!(rightTab === "control" && showRightPanel)) return;
+    (async () => {
+      await refreshNbTypes();
+    })();
+  }, [rightTab, showRightPanel, refreshNbTypes]);
+
+  useEffect(() => {
+    if (rightTab !== "control") return;
+    (async () => {
+      await Promise.all([
+        refreshNbSites(),
+        refreshNbRoles(),
+        refreshNbManufacturers(),
+        refreshNbTypes(),
+      ]);
+    })();
+  }, [rightTab, selectedIds, refreshNbSites, refreshNbRoles, refreshNbManufacturers, refreshNbTypes]);
+
+  // Load racks for the selected device's site when Control tab is active
+  useEffect(() => {
+    if (!(rightTab === "control" && showRightPanel)) return;
+    if (!selectedDeviceRackMeta.siteSlug) return;
+    if (Object.prototype.hasOwnProperty.call(nbRacksBySite, selectedDeviceRackMeta.siteSlug)) return;
+    refreshNbRacks(selectedDeviceRackMeta.siteSlug);
+  }, [nbRacksBySite, refreshNbRacks, rightTab, selectedDeviceRackMeta.siteSlug, showRightPanel]);
 
   function patchSelectedDevice(patch: Record<string, any>) {
     updateGraph((g) => {
