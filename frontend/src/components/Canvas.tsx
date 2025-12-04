@@ -1144,9 +1144,10 @@ export function Canvas({
 
   const [vertexDrag, setVertexDrag] = useState<{
     vertexId: string;
+    vertexIds: string[];
     mode: "move" | "resize-top" | "resize-bottom";
     start: { x: number; y: number };
-    orig: DeviceVertex;
+    orig: Record<string, DeviceVertex>;
   } | null>(null);
 
   useEffect(() => {
@@ -1193,13 +1194,17 @@ export function Canvas({
       const dy = p.y - vertexDrag.start.y;
 
       const updated = (graph.deviceVertices ?? []).map((v) => {
-        if (v.id !== vertexDrag.vertexId) return v;
-        if (vertexDrag.mode === "move") return { ...v, x: vertexDrag.orig.x + dx };
+        const orig = vertexDrag.orig[v.id];
+        if (!orig) return v;
+
+        if (vertexDrag.mode === "move") return { ...v, x: orig.x + dx };
+        if (vertexDrag.vertexId !== v.id) return v;
+
         if (vertexDrag.mode === "resize-top") {
-          const nextTop = Math.min(vertexDrag.orig.yBottom - 8, vertexDrag.orig.yTop + dy);
+          const nextTop = Math.min(orig.yBottom - 8, orig.yTop + dy);
           return { ...v, yTop: nextTop };
         }
-        const nextBottom = Math.max(vertexDrag.orig.yTop + 8, vertexDrag.orig.yBottom + dy);
+        const nextBottom = Math.max(orig.yTop + 8, orig.yBottom + dy);
         return { ...v, yBottom: nextBottom };
       });
 
@@ -1411,8 +1416,9 @@ export function Canvas({
   const cancelVertexDrag = useCallback(() => {
     if (!vertexDrag) return;
     const updated = (graph.deviceVertices ?? []).map((v) => {
-      if (v.id !== vertexDrag.vertexId) return v;
-      return { ...v, x: vertexDrag.orig.x, yTop: vertexDrag.orig.yTop, yBottom: vertexDrag.orig.yBottom };
+      const orig = vertexDrag.orig[v.id];
+      if (!orig) return v;
+      return { ...v, x: orig.x, yTop: orig.yTop, yBottom: orig.yBottom };
     });
     onChange({ ...graph, deviceVertices: updated });
     setVertexDrag(null);
@@ -2577,18 +2583,42 @@ export function Canvas({
             const additive = e.ctrlKey || e.metaKey;
             const start = clientToWorld(e, viewport);
             onClearFocusedPorts();
-            const nextSelection = additive ? new Set(vertexIdsSafe) : new Set<string>();
-            if (additive && nextSelection.has(v.id)) {
-              nextSelection.delete(v.id);
+
+            const isSelected = vertexIdsSafe.has(v.id);
+            const currentSelection = Array.from(vertexIdsSafe);
+
+            let ids: string[];
+
+            if (additive) {
+              if (isSelected) {
+                ids = currentSelection.filter((id) => id !== v.id);
+              } else {
+                ids = [...currentSelection, v.id];
+              }
+            } else if (isSelected) {
+              ids = currentSelection;
             } else {
-              nextSelection.add(v.id);
+              ids = [v.id];
             }
+
+            const nextSelection = new Set(ids);
 
             updateVertexSelection(nextSelection, {
               preserveDevices: additive,
               preserveConnections: additive,
             });
-            setVertexDrag({ vertexId: v.id, mode, start, orig: v });
+
+            const selectedVertices = (graph.deviceVertices ?? []).filter((vertex) =>
+              nextSelection.has(vertex.id)
+            );
+
+            setVertexDrag({
+              vertexId: v.id,
+              vertexIds: ids,
+              mode,
+              start,
+              orig: Object.fromEntries(selectedVertices.map((vertex) => [vertex.id, vertex])),
+            });
           };
 
           return (
