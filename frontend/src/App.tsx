@@ -342,6 +342,7 @@ export default function App() {
   const [clipboard, setClipboard] = useState<Device[]>([]);
   const undoStack = useRef<CanvasState[]>([]);
   const redoStack = useRef<CanvasState[]>([]);
+  const historyLocked = useRef(false);
 
   const [addOpen, setAddOpen] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
@@ -646,6 +647,16 @@ export default function App() {
     if (undoStack.current.length > 100) undoStack.current.shift();
     redoStack.current = [];
   }
+
+  const requestHistoryCheckpoint = useCallback(() => {
+    if (historyLocked.current) return;
+    pushHistory();
+    historyLocked.current = true;
+  }, []);
+
+  const releaseHistoryLock = useCallback(() => {
+    historyLocked.current = false;
+  }, []);
 
   function updateGraph(
     next: GraphState | ((prev: GraphState) => GraphState),
@@ -2224,8 +2235,9 @@ export default function App() {
               /* Routes (visual “river”) */
               routes={routes}
               onRoutesChange={(next, opts) => updateRoutes(next, opts)}
-              routeStyle={routeStyle}
-              onHistoryCheckpoint={() => pushHistory()}
+            routeStyle={routeStyle}
+              onHistoryCheckpoint={requestHistoryCheckpoint}
+              onHistoryComplete={releaseHistoryLock}
 
               /* Modes & selection */
               mode={mode}

@@ -59,6 +59,8 @@ type Props = {
 
   /** allow Canvas to request a history checkpoint before a drag */
   onHistoryCheckpoint?: () => void;
+  /** signal that a drag/resize gesture finished so history can unlock */
+  onHistoryComplete?: () => void;
 
   mode: Mode;
   onToggleSelect: (id: string, additive: boolean, opts?: { preserveConnections?: boolean }) => void;
@@ -270,6 +272,7 @@ export function Canvas({
   routeStyle,
 
   onHistoryCheckpoint,
+  onHistoryComplete,
   mode,
   onToggleSelect,
   onClearSelection,
@@ -684,6 +687,10 @@ export function Canvas({
     onHistoryCheckpoint?.();
     routeDragHistoryPushed.current = true;
   }, [onHistoryCheckpoint]);
+
+  const markHistoryComplete = useCallback(() => {
+    onHistoryComplete?.();
+  }, [onHistoryComplete]);
 
   function resolvePortForDevice(
     dev: Device | undefined,
@@ -1199,6 +1206,10 @@ export function Canvas({
     }
     function onUp() {
       if (drag?.raf) cancelAnimationFrame(drag.raf);
+      if (deviceDragHistoryPushed.current) {
+        markHistoryComplete();
+        deviceDragHistoryPushed.current = false;
+      }
       setDrag(null);
     }
     if (drag) {
@@ -1214,6 +1225,7 @@ export function Canvas({
     graph,
     onChange,
     onHistoryCheckpoint,
+    markHistoryComplete,
     zoom,
     snapEnabled,
     gridSize,
@@ -1264,6 +1276,10 @@ export function Canvas({
     }
 
     function onUp() {
+      if (vertexDragHistoryPushed.current) {
+        markHistoryComplete();
+        vertexDragHistoryPushed.current = false;
+      }
       setVertexDrag(null);
     }
 
@@ -1281,6 +1297,7 @@ export function Canvas({
     gridSize,
     onChange,
     onHistoryCheckpoint,
+    markHistoryComplete,
     snapEnabled,
     vertexDrag,
     viewport,
@@ -1330,6 +1347,10 @@ export function Canvas({
     }
     function onUp() {
       if (resizing?.raf) cancelAnimationFrame(resizing.raf);
+      if (resizeHistoryPushed.current) {
+        markHistoryComplete();
+        resizeHistoryPushed.current = false;
+      }
       setResizing(null);
     }
     if (resizing) {
@@ -1345,6 +1366,7 @@ export function Canvas({
     graph,
     onChange,
     onHistoryCheckpoint,
+    markHistoryComplete,
     zoom,
     visiblePortsByDevice,
   ]);
@@ -1447,9 +1469,12 @@ export function Canvas({
       next[idx] = { ...r0, points: routeMove.origPoints.map((pt) => ({ ...pt })) };
       onRoutesChange(next, { skipHistory: true });
     }
-    routeDragHistoryPushed.current = false;
+    if (routeDragHistoryPushed.current) {
+      markHistoryComplete();
+      routeDragHistoryPushed.current = false;
+    }
     setRouteMove(null);
-  }, [onRoutesChange, routeMove, routes]);
+  }, [markHistoryComplete, onRoutesChange, routeMove, routes]);
 
   const cancelVertResize = useCallback(() => {
     if (!vertResize) return;
@@ -1464,9 +1489,12 @@ export function Canvas({
         onRoutesChange(next, { skipHistory: true });
       }
     }
-    routeDragHistoryPushed.current = false;
+    if (routeDragHistoryPushed.current) {
+      markHistoryComplete();
+      routeDragHistoryPushed.current = false;
+    }
     setVertResize(null);
-  }, [onRoutesChange, routes, vertResize]);
+  }, [markHistoryComplete, onRoutesChange, routes, vertResize]);
 
   const cancelRoutePointDrag = useCallback(() => {
     if (!routePointDrag) return;
@@ -1485,9 +1513,12 @@ export function Canvas({
         onRoutesChange(next, { skipHistory: true });
       }
     }
-    routeDragHistoryPushed.current = false;
+    if (routeDragHistoryPushed.current) {
+      markHistoryComplete();
+      routeDragHistoryPushed.current = false;
+    }
     setRoutePointDrag(null);
-  }, [onRoutesChange, routePointDrag, routes]);
+  }, [markHistoryComplete, onRoutesChange, routePointDrag, routes]);
 
   const cancelVertexDrag = useCallback(() => {
     if (!vertexDrag) return;
@@ -1506,8 +1537,12 @@ export function Canvas({
       : graph.devices;
 
     onChange({ ...graph, devices: updatedDevices, deviceVertices: updatedVertices });
+    if (vertexDragHistoryPushed.current) {
+      markHistoryComplete();
+      vertexDragHistoryPushed.current = false;
+    }
     setVertexDrag(null);
-  }, [graph, onChange, vertexDrag]);
+  }, [graph, markHistoryComplete, onChange, vertexDrag]);
 
   const cancelDeviceDrag = useCallback(() => {
     if (!drag) return;
@@ -1526,8 +1561,12 @@ export function Canvas({
       }),
     };
     onChange(next);
+    if (deviceDragHistoryPushed.current) {
+      markHistoryComplete();
+      deviceDragHistoryPushed.current = false;
+    }
     setDrag(null);
-  }, [drag, graph, onChange]);
+  }, [drag, graph, markHistoryComplete, onChange]);
 
   const cancelResizing = useCallback(() => {
     if (!resizing) return;
@@ -1540,8 +1579,12 @@ export function Canvas({
       }),
     };
     onChange(next);
+    if (resizeHistoryPushed.current) {
+      markHistoryComplete();
+      resizeHistoryPushed.current = false;
+    }
     setResizing(null);
-  }, [graph, onChange, resizing]);
+  }, [graph, markHistoryComplete, onChange, resizing]);
 
   const cancelAllCanvasActions = useCallback(() => {
     if (pending) {
@@ -1991,10 +2034,16 @@ export function Canvas({
       }
       if (routePointDrag) {
         setRoutePointDrag(null);
-        routeDragHistoryPushed.current = false;
+        if (routeDragHistoryPushed.current) {
+          markHistoryComplete();
+          routeDragHistoryPushed.current = false;
+        }
         return;
       }
       if (clearedRouteDrag) {
+        if (routeDragHistoryPushed.current) {
+          markHistoryComplete();
+        }
         routeDragHistoryPushed.current = false;
       }
       finishPan();
@@ -2077,6 +2126,7 @@ export function Canvas({
       deviceVertices,
       updateVertexSelection,
       vertexIdsSafe,
+      markHistoryComplete,
     ]
   );
 
