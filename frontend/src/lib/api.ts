@@ -184,7 +184,10 @@ export async function fetchNetboxRacks(params: {
   const limit = params.limit ?? 200;
   const q = new URLSearchParams({ limit: String(limit), site: params.site });
   if (params.location_id != null) q.set("location_id", String(params.location_id));
-  const data = await http<{ count: number; results: NetboxRack[] }>(`/netbox/racks?${q.toString()}`);
+  const data = await http<{ count: number; results: NetboxRack[] } | NetboxRack[]>(
+    `/netbox/racks?${q.toString()}`
+  );
+  if (Array.isArray(data)) return data;
   return data?.results ?? [];
 }
 
