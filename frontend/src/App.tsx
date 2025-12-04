@@ -2270,7 +2270,7 @@ export default function App() {
               }}
 
               /* Graph changes from canvas (move devices, add connections, etc.) */
-              onChange={(next) => onCanvasChange(next)}
+              onChange={(next, opts) => onCanvasChange(next, opts)}
               onSelectVertex={handleSelectVertex}
 
               /* ✅ view */
