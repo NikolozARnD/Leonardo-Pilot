@@ -970,22 +970,13 @@ async def list_racks(
     List racks for a site (optionally filtered by location).
     This is used by frontend fetchNetboxRacks.
     """
-    args: dict[str, Any] = {
-        "site": site,
-        "limit": limit,
-        "offset": 0,
-    }
+    site_id = await _nb_resolve_site_id(site)
+    params: dict[str, Any] = {"site_id": site_id, "limit": limit}
     if location_id is not None:
-        args["location_id"] = location_id
+        params["location_id"] = location_id
 
-    try:
-        data = await mcp_call_tool("netbox_get_racks", args)
-        return unwrap_result(data)
-    except HTTPException as e:
-        try:
-            return await nb_get("/api/dcim/racks/", params=args)
-        except Exception:
-            raise e
+    rows = await _nb_list_results("/api/dcim/racks/", params)
+    return rows
 
 @router.post("/locations")
 async def create_location(body: Dict[str, Any]):
