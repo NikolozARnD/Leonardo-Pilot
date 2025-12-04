@@ -25,6 +25,7 @@ type Mode =
   | "connect"
   | "selectDevices"
   | "selectCables"
+  | "selectVertices"
   | "routeDraw"
   | "routePick"
   | "vertexConnect";
@@ -54,7 +55,7 @@ type Props = {
   mode: Mode;
   onToggleSelect: (id: string, additive: boolean, opts?: { preserveConnections?: boolean }) => void;
   onClearSelection: () => void;
-  onSelectVertex?: (id: string | null) => void;
+  onSelectVertex?: (id: string | null, opts?: { preserveExisting?: boolean }) => void;
   onChange: (next: GraphState) => void;
 
   showGrid: boolean;
@@ -454,7 +455,7 @@ export function Canvas({
                 e.stopPropagation();
                 e.preventDefault();
                 updateConnectionSelection(new Set([conn.id]));
-                onSelectVertex?.(null);
+                onSelectVertex?.(null, { preserveExisting: true });
                 const sourceKey = makePortKey(
                   conn.from.deviceId,
                   conn.from.portId ?? null,
@@ -732,6 +733,18 @@ export function Canvas({
     const dy2 = dy1 + h;
 
     return dx1 < rect.right && dx2 > rect.left && dy1 < rect.bottom && dy2 > rect.top;
+  }
+  function vertexIntersectsRect(
+    vertex: DeviceVertex,
+    rect: { left: number; top: number; right: number; bottom: number }
+  ) {
+    const pad = 4;
+    const vx1 = vertex.x - pad;
+    const vx2 = vertex.x + pad;
+    const vy1 = Math.min(vertex.yTop, vertex.yBottom);
+    const vy2 = Math.max(vertex.yTop, vertex.yBottom);
+
+    return vx1 < rect.right && vx2 > rect.left && vy1 < rect.bottom && vy2 > rect.top;
   }
   function pointInRect(
     px: number,
@@ -1461,7 +1474,7 @@ export function Canvas({
 
   const toggleDeviceSelection = useCallback(
     (id: string, preserveConnections = false) => {
-      onSelectVertex?.(null);
+      onSelectVertex?.(null, { preserveExisting: true });
       if (!preserveConnections) {
         updateConnectionSelection(new Set());
       }
@@ -1472,7 +1485,7 @@ export function Canvas({
 
   const selectDevicesByIds = useCallback(
     (ids: string[], additive = false, preserveConnections = false) => {
-      onSelectVertex?.(null);
+      onSelectVertex?.(null, { preserveExisting: true });
       if (!preserveConnections) {
         updateConnectionSelection(new Set());
       }
@@ -1503,7 +1516,7 @@ export function Canvas({
 
   const selectConnectionsByIds = useCallback(
     (ids: string[], additive = false, preserveDevices = false) => {
-      onSelectVertex?.(null);
+      onSelectVertex?.(null, { preserveExisting: true });
 
       const next = additive ? new Set(connIdsSafe) : new Set<string>();
       ids.forEach((id) => next.add(id));
@@ -1534,7 +1547,7 @@ export function Canvas({
 
   const toggleConnectionSelection = useCallback(
     (id: string, preserveDevices = false) => {
-      onSelectVertex?.(null);
+      onSelectVertex?.(null, { preserveExisting: true });
 
       const next = new Set(connIdsSafe);
       if (next.has(id)) {
@@ -1635,7 +1648,7 @@ export function Canvas({
 
         if (
           isBackgroundTarget &&
-          (mode === "selectAll" || mode === "selectCables" || mode === "selectDevices")
+          (mode === "selectAll" || mode === "selectCables" || mode === "selectDevices" || mode === "selectVertices")
         ) {
           const p0 = clientToWorld(e, viewport);
           setMarqueeStart(p0);
@@ -1852,17 +1865,35 @@ export function Canvas({
         .filter((conn) => connectionIntersectsRect(conn, rect))
         .map((conn) => conn.id);
 
+      const vertexIds = deviceVertices
+        .filter((vertex) => vertexIntersectsRect(vertex, rect))
+        .map((vertex) => vertex.id);
+
       if (mode === "selectDevices") {
         selectDevicesByIds(deviceIds, additive, additive);
         onClearFocusedPorts();
       } else if (mode === "selectCables") {
         selectConnectionsByIds(connectionIds, additive, true);
+      } else if (mode === "selectVertices") {
+        if (!additive) {
+          onClearSelection();
+        }
+        if (vertexIds.length) {
+          onSelectVertex?.(vertexIds[0], { preserveExisting: true });
+        } else if (!additive) {
+          onSelectVertex?.(null, { preserveExisting: true });
+        }
       } else if (mode === "selectAll") {
         if (!additive) {
           onClearSelection();
         }
         selectDevicesByIds(deviceIds, additive, true);
         selectConnectionsByIds(connectionIds, additive, true);
+        if (vertexIds.length) {
+          onSelectVertex?.(vertexIds[0], { preserveExisting: true });
+        } else if (!additive) {
+          onSelectVertex?.(null, { preserveExisting: true });
+        }
         onClearFocusedPorts();
       }
 
@@ -1887,6 +1918,8 @@ export function Canvas({
       connectionIntersectsRect,
       selectConnectionsByIds,
       deviceIntersectsRect,
+      deviceVertices,
+      onSelectVertex,
     ]
   );
 
