@@ -258,6 +258,7 @@ export default function App() {
   const [showRightPanel, setShowRightPanel] = useState(true);
   const [showGrid, setShowGrid] = useState(true);
   const [snapEnabled, setSnapEnabled] = useState(true);
+  const [abortCanvasToken, setAbortCanvasToken] = useState(0);
   const [mode, setMode] = useState<Mode>("selectAll");
   // …other state…
   const [projectName, setProjectName] = useState<string | null>(null);
@@ -957,6 +958,7 @@ export default function App() {
           }
           previousToolBeforePan.current = null;
         }
+        setAbortCanvasToken((tok) => tok + 1);
         setSelectedIds(new Set());
         setSelectedCableIds(new Set());
         return;
@@ -2284,8 +2286,9 @@ export default function App() {
                 if (v.zoom !== undefined) setZoom(v.zoom);
                 if (v.pan !== undefined) setPan(v.pan);
               }}
-              
+
               snapEnabled={snapEnabled}
+              abortToken={abortCanvasToken}
 
               gridSize={16}
               /* (If your Canvas uses these) */
