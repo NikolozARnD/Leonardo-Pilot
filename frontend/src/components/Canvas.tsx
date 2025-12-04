@@ -720,6 +720,19 @@ export function Canvas({
     const bottom = Math.max(y1, y2);
     return { left, top, right, bottom };
   }
+  function deviceIntersectsRect(
+    device: Device,
+    rect: { left: number; top: number; right: number; bottom: number }
+  ) {
+    const w = device.w ?? BOX_W;
+    const h = device.h ?? BOX_H;
+    const dx1 = device.x ?? 0;
+    const dy1 = device.y ?? 0;
+    const dx2 = dx1 + w;
+    const dy2 = dy1 + h;
+
+    return dx1 < rect.right && dx2 > rect.left && dy1 < rect.bottom && dy2 > rect.top;
+  }
   function pointInRect(
     px: number,
     py: number,
@@ -1459,7 +1472,7 @@ export function Canvas({
         const isBackgroundTarget =
           target === canvasRef.current || target === worldRef.current || isSvgBackground;
 
-        if (isBackgroundTarget && (mode === "selectCables" || mode === "selectDevices")) {
+        if (isBackgroundTarget && (mode === "select" || mode === "selectCables" || mode === "selectDevices")) {
           const p0 = clientToWorld(e, viewport);
           setMarqueeStart(p0);
           setMarqueeCurrent(p0);
@@ -1665,34 +1678,25 @@ export function Canvas({
       const y1 = Math.min(marqueeStart.y, marqueeCurrent.y);
       const y2 = Math.max(marqueeStart.y, marqueeCurrent.y);
 
+      const rect = normRect(x1, y1, x2, y2);
+
+      const deviceIds = graph.devices
+        .filter((device) => deviceIntersectsRect(device, rect))
+        .map((device) => device.id);
+
+      const connectionIds = visibleConnections
+        .filter((conn) => connectionIntersectsRect(conn, rect))
+        .map((conn) => conn.id);
+
       if (mode === "selectDevices") {
-        const selected: string[] = [];
-        for (const d of graph.devices) {
-          const w = d.w ?? BOX_W;
-          const h = d.h ?? BOX_H;
-          const dx1 = d.x ?? 0;
-          const dy1 = d.y ?? 0;
-          const dx2 = dx1 + w;
-          const dy2 = dy1 + h;
-
-          const intersects = dx1 < x2 && dx2 > x1 && dy1 < y2 && dy2 > y1;
-
-          if (intersects) selected.push(d.id);
-        }
-
-        selectDevicesByIds(selected, additive);
+        selectDevicesByIds(deviceIds, additive);
         onClearFocusedPorts();
-      }
-
-      const R = normRect(x1, y1, x2, y2);
-
-      if (mode === "selectCables" || mode === "selectDevices") {
-        const ids: string[] = [];
-        for (const c of visibleConnections) {
-          if (connectionIntersectsRect(c, R)) ids.push(c.id);
-        }
-        // NOTE: extended to support connection/cable selection + marquee, matching device selection behavior.
-        selectConnectionsByIds(ids, additive, true);
+      } else if (mode === "selectCables") {
+        selectConnectionsByIds(connectionIds, additive, false);
+      } else {
+        selectDevicesByIds(deviceIds, additive);
+        selectConnectionsByIds(connectionIds, additive, true);
+        onClearFocusedPorts();
       }
 
       setIsMarqueeActive(false);
@@ -1714,6 +1718,7 @@ export function Canvas({
       selectDevicesByIds,
       connectionIntersectsRect,
       selectConnectionsByIds,
+      deviceIntersectsRect,
     ]
   );
 
