@@ -110,6 +110,14 @@ export type NetboxDeviceType = {
   slug: string;
   manufacturer?: { id: number; name: string; slug: string };
 };
+export type NetboxRack = {
+  id: number;
+  name: string;
+  slug?: string;
+  site?: { id?: number; name?: string; slug?: string };
+  location?: { id?: number; name?: string; slug?: string } | null;
+  status?: string;
+};
 export type NetboxPort = { id: string; name: string; type: string; direction: "IN" | "OUT" };
 export type NetboxDevice = {
   id: number;
@@ -165,6 +173,18 @@ export async function fetchNetboxManufacturers(limit = 200, name_ic?: string): P
   const q = new URLSearchParams({ limit: String(limit) });
   if (name_ic) q.set("name_ic", name_ic);
   const data = await http<{ count: number; results: NetboxManufacturer[] }>(`/netbox/manufacturers?${q.toString()}`);
+  return data?.results ?? [];
+}
+
+export async function fetchNetboxRacks(params: {
+  site: string;
+  location_id?: number;
+  limit?: number;
+}): Promise<NetboxRack[]> {
+  const limit = params.limit ?? 200;
+  const q = new URLSearchParams({ limit: String(limit), site: params.site });
+  if (params.location_id != null) q.set("location_id", String(params.location_id));
+  const data = await http<{ count: number; results: NetboxRack[] }>(`/netbox/racks?${q.toString()}`);
   return data?.results ?? [];
 }
 
@@ -330,6 +350,7 @@ export const api = {
   fetchNetboxSites,
   fetchNetboxRoles,
   fetchNetboxManufacturers,
+  fetchNetboxRacks,
   fetchNetboxDeviceTypes,
   fetchNetboxDevicesBySite,
   fetchNetboxDeviceWithPorts,
@@ -426,6 +447,53 @@ export async function ensureNetboxLocation(
   if (hit) return hit;
 
   return await createNetboxLocation({ site: siteSlugOrName, name, slug });
+}
+
+// ---- Racks ----
+export async function createNetboxRack(input: {
+  site: string;
+  name: string;
+  location_id?: number;
+  status?: string;
+  slug?: string;
+}): Promise<NetboxRack> {
+  const res = await fetch(`${API_ROOT}/netbox/racks`, {
+    method: "POST",
+    headers: authHeaders({ "Content-Type": "application/json" }),
+    body: JSON.stringify(input),
+  });
+  if (!res.ok) throw new Error(`createNetboxRack failed: ${res.status}`);
+  return res.json();
+}
+
+export async function ensureNetboxRack(input: {
+  site: string;
+  name: string;
+  location_id?: number;
+  status?: string;
+  slug?: string;
+}): Promise<NetboxRack> {
+  const racks = await fetchNetboxRacks({
+    site: input.site,
+    location_id: input.location_id,
+    limit: 500,
+  });
+
+  const slugNormalized = input.slug
+    ? input.slug.toLowerCase().replace(/\s+/g, "-")
+    : undefined;
+  const desiredSlug = _norm(slugNormalized) || _norm(input.name);
+  const hit = racks.find((r) => _norm(r.slug || r.name) === desiredSlug);
+  if (hit) return hit;
+
+  const safeStatus = (input.status || "active").toLowerCase();
+  const slug = slugNormalized;
+
+  return await createNetboxRack({
+    ...input,
+    status: safeStatus,
+    slug,
+  });
 }
 
 // ---------- Manufacturer / Device Type ensure/create ----------

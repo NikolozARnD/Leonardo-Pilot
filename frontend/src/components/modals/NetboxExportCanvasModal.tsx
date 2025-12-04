@@ -294,6 +294,18 @@ export default function NetboxExportCanvasModal({
         const finalName = await uniqueDeviceName(siteSlugFinal, desiredName, locNameFinal);
         const siteSlugForDevice = siteSlugFinal;
 
+        const rackRaw = (d as any).__nb_rack || (d as any).__nb_rack_name || "";
+        const rackSlug = rackRaw ? String(rackRaw).trim().toLowerCase() : undefined;
+        const rawPosition = (d as any).__nb_position;
+        const positionValue =
+          rawPosition === "" || rawPosition === undefined || rawPosition === null
+            ? undefined
+            : Number(rawPosition);
+        const faceValue =
+          typeof (d as any).__nb_face === "string" && (d as any).__nb_face
+            ? String((d as any).__nb_face).toLowerCase() as "front" | "rear"
+            : undefined;
+
         push(`Creating device "${finalName}"...`);
         const prep = await prepareNetboxDevice({
           name: finalName,
@@ -303,9 +315,9 @@ export default function NetboxExportCanvasModal({
           status: "active",
           manufacturer: d.__nb_manufacturer || undefined,
           serial: d.__nb_serial || undefined,
-          rack: d.__nb_rack || undefined,
-          position: d.__nb_position === "" ? undefined : Number(d.__nb_position || undefined),
-          face: d.__nb_face || undefined,
+          rack: rackSlug,
+          position: positionValue,
+          face: faceValue,
           location_id: locIdFinal,
         });
 

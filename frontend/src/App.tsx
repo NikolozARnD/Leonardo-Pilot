@@ -26,6 +26,7 @@ import ProjectToolbar from "./components/ProjectToolbar";
 import NetboxImportModal from "./components/modals/NetboxImportModal";
 import RegistrySiteModal from "./components/modals/RegistrySiteModal";
 import RegistryLocationModal from "./components/modals/RegistryLocationModal";
+import RegistryRackModal from "./components/modals/RegistryRackModal";
 import RegistryManufacturerModal from "./components/modals/RegistryManufacturerModal";
 import RegistryDeviceTypeModal from "./components/modals/RegistryDeviceTypeModal";
 import RegistryRoleModal from "./components/modals/RegistryRoleModal";
@@ -364,6 +365,7 @@ export default function App() {
   // NetBox Registry modals
   const [registrySiteOpen, setRegistrySiteOpen] = useState(false);
   const [registryLocationOpen, setRegistryLocationOpen] = useState(false);
+  const [registryRackOpen, setRegistryRackOpen] = useState(false);
   const [registryMfgOpen, setRegistryMfgOpen] = useState(false);
   const [registryTypeOpen, setRegistryTypeOpen] = useState(false);
   const [registryRoleOpen, setRegistryRoleOpen] = useState(false);
@@ -2191,6 +2193,14 @@ export default function App() {
               </button>
               <button
                 type="button"
+                onClick={() => setRegistryRackOpen(true)}
+                className="w-full px-3 py-2 rounded-lg font-medium bg-slate-700 hover:bg-slate-600"
+                title="Create or ensure a Rack in NetBox"
+              >
+                Rack
+              </button>
+              <button
+                type="button"
                 onClick={() => setRegistryLocationOpen(true)}
                 className="w-full px-3 py-2 rounded-lg font-medium bg-slate-700 hover:bg-slate-600"
                 title="Create or ensure a Location in NetBox"
@@ -2683,6 +2693,37 @@ export default function App() {
                             </>
                           )}
                         </div>
+                      </div>
+
+                      <div className="grid grid-cols-3 gap-2 mt-3">
+                        <label className="block col-span-2">
+                          <div className="text-xs text-slate-400">Rack (NetBox slug)</div>
+                          <input
+                            value={(dev as any).__nb_rack_name || (dev as any).__nb_rack || ""}
+                            onChange={(e) => {
+                              const raw = e.target.value;
+                              const slug = raw.trim() ? raw.trim().toLowerCase() : "";
+                              patchSelectedDevice({
+                                __nb_rack_name: raw,
+                                __nb_rack: slug,
+                              });
+                            }}
+                            placeholder="lowercase slug (e.g. rack-1)"
+                            className="w-full mt-1 bg-slate-800 border border-slate-700 rounded px-2 py-1"
+                          />
+                        </label>
+                        <label className="block">
+                          <div className="text-xs text-slate-400">Position</div>
+                          <input
+                            type="number"
+                            value={(dev as any).__nb_position ?? ""}
+                            onChange={(e) => {
+                              const val = e.target.value;
+                              patchSelectedDevice({ __nb_position: val === "" ? "" : Number(val) });
+                            }}
+                            className="w-full mt-1 bg-slate-800 border border-slate-700 rounded px-2 py-1"
+                          />
+                        </label>
                       </div>
 
                       {/* Port removal */}
@@ -3574,6 +3615,14 @@ export default function App() {
       <RegistryLocationModal
         open={registryLocationOpen}
         onClose={() => setRegistryLocationOpen(false)}
+        onCreated={() => {
+          refreshNbSites();
+        }}
+      />
+
+      <RegistryRackModal
+        open={registryRackOpen}
+        onClose={() => setRegistryRackOpen(false)}
         onCreated={() => {
           refreshNbSites();
         }}
