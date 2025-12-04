@@ -2612,9 +2612,11 @@ export function Canvas({
 
             const nextSelection = new Set(ids);
 
+            const preserveExisting = additive || isSelected;
+
             updateVertexSelection(nextSelection, {
-              preserveDevices: additive,
-              preserveConnections: additive,
+              preserveDevices: preserveExisting,
+              preserveConnections: preserveExisting,
             });
 
             const selectedVertices = (graph.deviceVertices ?? []).filter((vertex) =>
