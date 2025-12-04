@@ -1139,6 +1139,8 @@ export function Canvas({
     startX: number;
     startY: number;
     orig: Record<string, { x: number; y: number }>;
+    vertexIds?: string[];
+    vertexOrig?: Record<string, DeviceVertex>;
     raf?: number;
   } | null>(null);
 
@@ -1148,6 +1150,8 @@ export function Canvas({
     mode: "move" | "resize-top" | "resize-bottom";
     start: { x: number; y: number };
     orig: Record<string, DeviceVertex>;
+    deviceIds?: string[];
+    deviceOrig?: Record<string, { x: number; y: number }>;
   } | null>(null);
 
   useEffect(() => {
@@ -1166,6 +1170,11 @@ export function Canvas({
               snapToGrid: snapEnabled,
               gridSize,
             });
+          }),
+          deviceVertices: (graph.deviceVertices ?? []).map((v) => {
+            const orig = drag.vertexOrig?.[v.id];
+            if (!orig) return v;
+            return { ...v, x: orig.x + dx, yTop: orig.yTop + dy, yBottom: orig.yBottom + dy };
           }),
         };
         onChange(next);
@@ -1193,7 +1202,7 @@ export function Canvas({
       const dx = p.x - vertexDrag.start.x;
       const dy = p.y - vertexDrag.start.y;
 
-      const updated = (graph.deviceVertices ?? []).map((v) => {
+      const updatedVertices = (graph.deviceVertices ?? []).map((v) => {
         const orig = vertexDrag.orig[v.id];
         if (!orig) return v;
 
@@ -1208,7 +1217,19 @@ export function Canvas({
         return { ...v, yBottom: nextBottom };
       });
 
-      onChange({ ...graph, deviceVertices: updated });
+      const updatedDevices =
+        vertexDrag.mode === "move" && vertexDrag.deviceOrig
+          ? graph.devices.map((d) => {
+              const orig = vertexDrag.deviceOrig?.[d.id];
+              if (!orig) return d;
+              return moveDevice({ ...d, x: orig.x, y: orig.y }, dx, dy, {
+                snapToGrid: snapEnabled,
+                gridSize,
+              });
+            })
+          : graph.devices;
+
+      onChange({ ...graph, devices: updatedDevices, deviceVertices: updatedVertices });
     }
 
     function onUp() {
@@ -1223,7 +1244,7 @@ export function Canvas({
       window.removeEventListener("mousemove", onMove);
       window.removeEventListener("mouseup", onUp);
     };
-  }, [clientToWorld, graph, onChange, vertexDrag, viewport]);
+  }, [clientToWorld, graph, gridSize, onChange, snapEnabled, vertexDrag, viewport]);
 
   // Resize BODY
   const [resizing, setResizing] = useState<null | {
@@ -1415,12 +1436,21 @@ export function Canvas({
 
   const cancelVertexDrag = useCallback(() => {
     if (!vertexDrag) return;
-    const updated = (graph.deviceVertices ?? []).map((v) => {
+    const updatedVertices = (graph.deviceVertices ?? []).map((v) => {
       const orig = vertexDrag.orig[v.id];
       if (!orig) return v;
       return { ...v, x: orig.x, yTop: orig.yTop, yBottom: orig.yBottom };
     });
-    onChange({ ...graph, deviceVertices: updated });
+
+    const updatedDevices = vertexDrag.deviceOrig
+      ? graph.devices.map((d) => {
+          const orig = vertexDrag.deviceOrig?.[d.id];
+          if (!orig) return d;
+          return { ...d, x: orig.x, y: orig.y };
+        })
+      : graph.devices;
+
+    onChange({ ...graph, devices: updatedDevices, deviceVertices: updatedVertices });
     setVertexDrag(null);
   }, [graph, onChange, vertexDrag]);
 
@@ -1433,6 +1463,11 @@ export function Canvas({
         if (!drag.ids.includes(d.id)) return d;
         const start = drag.orig[d.id];
         return { ...d, x: start.x, y: start.y };
+      }),
+      deviceVertices: (graph.deviceVertices ?? []).map((v) => {
+        const orig = drag.vertexOrig?.[v.id];
+        if (!orig) return v;
+        return { ...v, x: orig.x, yTop: orig.yTop, yBottom: orig.yBottom };
       }),
     };
     onChange(next);
@@ -1622,6 +1657,7 @@ export function Canvas({
       const additive = e.ctrlKey || e.metaKey;
       const isSelected = selectedIds.has(d.id);
       const currentSelection = Array.from(selectedIds);
+      const currentVertexSelection = Array.from(vertexIdsSafe);
 
       let ids: string[];
 
@@ -1653,9 +1689,18 @@ export function Canvas({
             return [id, { x: dev.x ?? 0, y: dev.y ?? 0 }];
           })
         ),
+        vertexIds: currentVertexSelection,
+        vertexOrig: Object.fromEntries(
+          currentVertexSelection
+            .map((id) => {
+              const vertex = deviceVertices.find((x) => x.id === id);
+              return vertex ? [id, vertex] : null;
+            })
+            .filter(Boolean) as [string, DeviceVertex][]
+        ),
       });
     },
-    [devices, selectDevicesByIds, selectedIds]
+    [devices, deviceVertices, selectDevicesByIds, selectedIds, vertexIdsSafe]
   );
 
   const handlePointerDown = useCallback(
@@ -2585,7 +2630,7 @@ export function Canvas({
 
           const startDrag = (
             e: React.MouseEvent<HTMLDivElement, MouseEvent>,
-            mode: "move" | "resize-top" | "resize-bottom"
+            dragMode: "move" | "resize-top" | "resize-bottom"
           ) => {
             e.stopPropagation();
             e.preventDefault();
@@ -2623,12 +2668,23 @@ export function Canvas({
               nextSelection.has(vertex.id)
             );
 
+            const deviceIds = dragMode === "move" ? Array.from(selectedIds) : [];
+
             setVertexDrag({
               vertexId: v.id,
               vertexIds: ids,
-              mode,
+              mode: dragMode,
               start,
               orig: Object.fromEntries(selectedVertices.map((vertex) => [vertex.id, vertex])),
+              deviceIds,
+              deviceOrig: Object.fromEntries(
+                deviceIds
+                  .map((id) => {
+                    const dev = devices.find((d) => d.id === id);
+                    return dev ? [id, { x: dev.x ?? 0, y: dev.y ?? 0 }] : null;
+                  })
+                  .filter(Boolean) as [string, { x: number; y: number }][],
+              ),
             });
           };
 
