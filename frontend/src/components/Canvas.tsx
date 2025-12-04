@@ -1652,10 +1652,16 @@ export function Canvas({
     vertResize,
   ]);
 
+  // Keep a stable reference to avoid re-triggering aborts when the callback identity changes
+  const cancelAllRef = useRef(cancelAllCanvasActions);
+  useEffect(() => {
+    cancelAllRef.current = cancelAllCanvasActions;
+  }, [cancelAllCanvasActions]);
+
   useEffect(() => {
     if (abortToken === undefined) return;
-    cancelAllCanvasActions();
-  }, [abortToken, cancelAllCanvasActions]);
+    cancelAllRef.current();
+  }, [abortToken]);
 
   const toggleDeviceSelection = useCallback(
     (id: string, preserveConnections = false) => {
