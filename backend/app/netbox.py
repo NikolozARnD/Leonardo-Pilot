@@ -963,7 +963,7 @@ async def list_locations(site: str, limit: int = 500):
 @router.get("/racks")
 async def list_racks(
     site: str = Query(..., description="Site slug or name"),
-    location_id: int | None = Query(None, description="Location ID"),
+    location_id: Optional[int] = Query(None, description="Location ID"),
     limit: int = Query(200, ge=1, le=1000),
 ):
     """
@@ -971,7 +971,7 @@ async def list_racks(
     This is used by frontend fetchNetboxRacks.
     """
     site_id = await _nb_resolve_site_id(site)
-    params: dict[str, Any] = {"site_id": site_id, "limit": limit}
+    params: Dict[str, Any] = {"site_id": site_id, "limit": limit}
     if location_id is not None:
         params["location_id"] = location_id
 
