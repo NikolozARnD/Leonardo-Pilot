@@ -35,6 +35,10 @@ type Props = {
   selectedIds: Set<string>;
   selectedConnIds: Set<string>;
   selectedVertexIds?: Set<string>;
+  onSelectVertex?: (
+    ids: Set<string>,
+    opts?: { preserveDevices?: boolean; preserveConnections?: boolean }
+  ) => void;
   onSelectedConnectionsChange: (ids: Set<string>, opts?: { preserveDevices?: boolean }) => void;
   onSelectedVerticesChange?: (
     ids: Set<string>,
@@ -255,6 +259,7 @@ export function Canvas({
   selectedIds,
   selectedConnIds,
   selectedVertexIds,
+  onSelectVertex,
   onSelectedConnectionsChange,
   onSelectedVerticesChange,
   focusedPorts,
@@ -290,9 +295,13 @@ export function Canvas({
       next: Set<string>,
       opts?: { preserveDevices?: boolean; preserveConnections?: boolean }
     ) => {
-      onSelectedVerticesChange?.(next, opts);
+      if (onSelectedVerticesChange) {
+        onSelectedVerticesChange(next, opts);
+        return;
+      }
+      onSelectVertex?.(next, opts);
     },
-    [onSelectedVerticesChange]
+    [onSelectVertex, onSelectedVerticesChange]
   );
 
   const clearVertexSelection = useCallback(
