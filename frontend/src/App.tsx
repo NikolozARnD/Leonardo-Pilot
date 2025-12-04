@@ -924,6 +924,8 @@ export default function App() {
 
       const key = e.key.toLowerCase();
 
+      if (e.ctrlKey || e.metaKey) return;
+
       if (key === "escape") {
         if (spacePanActive.current) {
           spacePanActive.current = false;
