@@ -1045,7 +1045,23 @@ async def create_rack(body: RackCreateBody):
     Create a rack in NetBox.
     This is used by frontend createNetboxRack.
     """
-    payload = body.model_dump(exclude_none=True)
+    site_key = (body.site or "").strip()
+    name = (body.name or "").strip()
+
+    if not site_key:
+        raise HTTPException(400, "site is required")
+    if not name:
+        raise HTTPException(400, "name is required")
+
+    site_id = await _nb_resolve_site_id(site_key)
+
+    payload = {"site": site_id, "name": name}
+    if body.status:
+        payload["status"] = body.status
+    if body.slug:
+        payload["slug"] = body.slug
+    if body.location_id is not None:
+        payload["location"] = body.location_id
 
     try:
         data = await mcp_call_tool("netbox_create_rack", {"payload": payload})
