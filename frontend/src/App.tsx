@@ -223,6 +223,9 @@ export default function App() {
 
   type CanvasState = GraphState & { routes: RouteShape[]; routeStyle: RouteStyle };
 
+  const cloneCanvasState = (state: CanvasState): CanvasState =>
+    JSON.parse(JSON.stringify(state));
+
   const getCanvasState = (overrides?: Partial<CanvasState>): CanvasState => ({
     devices: graph.devices,
     connections: graph.connections,
@@ -643,7 +646,7 @@ export default function App() {
   }
 
   function pushHistory(state?: CanvasState) {
-    const snapshot = state ?? getCanvasState();
+    const snapshot = cloneCanvasState(state ?? getCanvasState());
     undoStack.current.push(snapshot);
     if (undoStack.current.length > 100) undoStack.current.shift();
     redoStack.current = [];
@@ -651,7 +654,7 @@ export default function App() {
 
   const requestHistoryCheckpoint = useCallback(() => {
     if (historyLocked.current) return;
-    pendingHistory.current = getCanvasState();
+    pendingHistory.current = cloneCanvasState(getCanvasState());
     historyLocked.current = true;
   }, []);
 
@@ -870,7 +873,7 @@ export default function App() {
         e.preventDefault();
         if (undoStack.current.length) {
           const prev = undoStack.current.pop()!;
-          redoStack.current.push(getCanvasState());
+          redoStack.current.push(cloneCanvasState(getCanvasState()));
           applyCanvasState(prev);
         }
         return;
@@ -882,7 +885,7 @@ export default function App() {
         e.preventDefault();
         if (redoStack.current.length) {
           const nxt = redoStack.current.pop()!;
-          undoStack.current.push(getCanvasState());
+          undoStack.current.push(cloneCanvasState(getCanvasState()));
           applyCanvasState(nxt);
         }
         return;
