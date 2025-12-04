@@ -61,6 +61,7 @@ import {
   fetchNetboxRoles,
   fetchNetboxManufacturers,
   fetchNetboxDeviceTypes,
+  fetchNetboxRacks,
   fetchNetboxDeviceWithPorts,
   fetchNetboxChoices,
   prepareNetboxDevice,
@@ -81,6 +82,7 @@ import {
   type NetboxRole,
   type NetboxManufacturer,
   type NetboxDeviceType,
+  type NetboxRack,
   type InterfaceInput,
   type RearPortInput,
   type FrontPortInput,
@@ -287,6 +289,7 @@ export default function App() {
   const [nbRoles, setNbRoles] = useState<NetboxRole[]>([]);
   const [nbManufacturers, setNbManufacturers] = useState<NetboxManufacturer[]>([]);
   const [nbTypes, setNbTypes] = useState<NetboxDeviceType[]>([]);
+  const [nbRacksBySite, setNbRacksBySite] = useState<Record<string, NetboxRack[]>>({});
   const [nbLoaded, setNbLoaded] = useState(false);
 
   // -- Control tab NetBox lists --
@@ -344,6 +347,18 @@ export default function App() {
       setNbTypes([]);
       setNbTypesList([]);
       return [] as NetboxDeviceType[];
+    }
+  }, []);
+
+  const refreshNbRacks = useCallback(async (siteSlug: string) => {
+    if (!siteSlug) return [] as NetboxRack[];
+    try {
+      const racks = await fetchNetboxRacks({ site: siteSlug, limit: 500 });
+      setNbRacksBySite((prev) => ({ ...prev, [siteSlug]: racks || [] }));
+      return racks || [];
+    } catch {
+      setNbRacksBySite((prev) => ({ ...prev, [siteSlug]: [] }));
+      return [] as NetboxRack[];
     }
   }, []);
 
@@ -1063,6 +1078,14 @@ export default function App() {
     })();
   }, [rightTab, selectedIds, refreshNbSites, refreshNbRoles, refreshNbManufacturers, refreshNbTypes]);
 
+  // Load racks for the selected device's site when Control tab is active
+  useEffect(() => {
+    if (!(rightTab === "control" && showRightPanel)) return;
+    if (!selectedDeviceRackMeta.siteSlug) return;
+    if (Object.prototype.hasOwnProperty.call(nbRacksBySite, selectedDeviceRackMeta.siteSlug)) return;
+    refreshNbRacks(selectedDeviceRackMeta.siteSlug);
+  }, [nbRacksBySite, refreshNbRacks, rightTab, selectedDeviceRackMeta.siteSlug, showRightPanel]);
+
   const nbRoleOptions = useMemo(
     () => [
       { value: "", label: "— select —" },
@@ -1088,6 +1111,48 @@ export default function App() {
     ],
     [nbTypesList]
   );
+
+  const selectedDeviceRackMeta = useMemo(() => {
+    const id = Array.from(selectedIds)[0];
+    const dev = graph.devices.find((d) => d.id === id);
+    if (!dev) {
+      return { siteSlug: "", rackValue: "", rackLabel: "" };
+    }
+    const siteSlug = (dev as any).siteMode === "custom"
+      ? ""
+      : ((dev as any).siteSlug || (dev as any).site || "");
+    const rackValue = ((dev as any).__nb_rack || "") as string;
+    const rackLabel = ((dev as any).__nb_rack_name || rackValue || "") as string;
+    return { siteSlug, rackValue, rackLabel };
+  }, [graph.devices, selectedIds]);
+
+  const selectedDeviceRacks = useMemo(
+    () => selectedDeviceRackMeta.siteSlug
+      ? (nbRacksBySite[selectedDeviceRackMeta.siteSlug] ?? [])
+      : [],
+    [nbRacksBySite, selectedDeviceRackMeta.siteSlug]
+  );
+
+  const nbRackOptions = useMemo(() => {
+    const opts: { value: string; label: string }[] = [
+      { value: "", label: "— select —" },
+      ...selectedDeviceRacks.map((r) => ({
+        value: r.slug || r.name || String(r.id),
+        label: r.name || r.slug || `Rack ${r.id}`,
+      })),
+    ];
+
+    const hasCurrent =
+      !!selectedDeviceRackMeta.rackValue &&
+      opts.some((o) => o.value === selectedDeviceRackMeta.rackValue);
+    if (!hasCurrent && selectedDeviceRackMeta.rackValue) {
+      opts.push({
+        value: selectedDeviceRackMeta.rackValue,
+        label: selectedDeviceRackMeta.rackLabel || selectedDeviceRackMeta.rackValue,
+      });
+    }
+    return opts;
+  }, [selectedDeviceRackMeta.rackLabel, selectedDeviceRackMeta.rackValue, selectedDeviceRacks]);
 
   function patchSelectedDevice(patch: Record<string, any>) {
     updateGraph((g) => {
@@ -2696,22 +2761,32 @@ export default function App() {
                       </div>
 
                       <div className="grid grid-cols-3 gap-2 mt-3">
-                        <label className="block col-span-2">
-                          <div className="text-xs text-slate-400">Rack (NetBox slug)</div>
-                          <input
-                            value={(dev as any).__nb_rack_name || (dev as any).__nb_rack || ""}
-                            onChange={(e) => {
-                              const raw = e.target.value;
-                              const slug = raw.trim() ? raw.trim().toLowerCase() : "";
+                        <div className="col-span-2">
+                          <SearchableSelect
+                            label="Rack"
+                            value={((dev as any).__nb_rack || "") as string}
+                            onChange={(v) => {
+                              const val = v || "";
+                              const match = selectedDeviceRacks.find(
+                                (r) => (r.slug || r.name || String(r.id)) === val
+                              );
                               patchSelectedDevice({
-                                __nb_rack_name: raw,
-                                __nb_rack: slug,
+                                __nb_rack: val,
+                                __nb_rack_name: match?.name || val,
                               });
                             }}
-                            placeholder="lowercase slug (e.g. rack-1)"
-                            className="w-full mt-1 bg-slate-800 border border-slate-700 rounded px-2 py-1"
+                            options={nbRackOptions}
+                            placeholder={selectedDeviceRackMeta.siteSlug ? "Search racks…" : "Select a site first"}
+                            disabled={
+                              !selectedDeviceRackMeta.siteSlug &&
+                              selectedDeviceRacks.length === 0 &&
+                              !selectedDeviceRackMeta.rackValue
+                            }
                           />
-                        </label>
+                          {!selectedDeviceRackMeta.siteSlug && (
+                            <div className="text-[10px] text-slate-400 mt-1">Choose a site to load racks.</div>
+                          )}
+                        </div>
                         <label className="block">
                           <div className="text-xs text-slate-400">Position</div>
                           <input
