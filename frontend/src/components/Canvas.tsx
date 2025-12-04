@@ -1527,8 +1527,15 @@ export function Canvas({
   );
 
   const selectDevicesByIds = useCallback(
-    (ids: string[], additive = false, preserveConnections = false) => {
-      clearVertexSelection({ preserveDevices: true, preserveConnections: true });
+    (
+      ids: string[],
+      additive = false,
+      preserveConnections = false,
+      opts?: { preserveVertices?: boolean }
+    ) => {
+      if (!opts?.preserveVertices) {
+        clearVertexSelection({ preserveDevices: true, preserveConnections: true });
+      }
       if (!preserveConnections) {
         updateConnectionSelection(new Set());
       }
@@ -1630,7 +1637,9 @@ export function Canvas({
         ids = [d.id];
       }
 
-      selectDevicesByIds(ids, false, additive);
+      const preserveVertices = !additive && isSelected;
+      const preserveConnections = additive || isSelected;
+      selectDevicesByIds(ids, false, preserveConnections, { preserveVertices });
 
       if (ids.length === 0) return;
 
