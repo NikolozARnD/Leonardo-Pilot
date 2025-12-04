@@ -34,8 +34,12 @@ type Props = {
   graph: GraphState;
   selectedIds: Set<string>;
   selectedConnIds: Set<string>;
-  selectedVertexId?: string | null;
+  selectedVertexIds?: Set<string>;
   onSelectedConnectionsChange: (ids: Set<string>, opts?: { preserveDevices?: boolean }) => void;
+  onSelectedVerticesChange?: (
+    ids: Set<string>,
+    opts?: { preserveDevices?: boolean; preserveConnections?: boolean }
+  ) => void;
   focusedPorts: string[];
   onFocusedPortsChange: (ports: string[]) => void;
   onClearFocusedPorts: () => void;
@@ -55,7 +59,6 @@ type Props = {
   mode: Mode;
   onToggleSelect: (id: string, additive: boolean, opts?: { preserveConnections?: boolean }) => void;
   onClearSelection: () => void;
-  onSelectVertex?: (id: string | null, opts?: { preserveExisting?: boolean }) => void;
   onChange: (next: GraphState) => void;
 
   showGrid: boolean;
@@ -251,8 +254,9 @@ export function Canvas({
   graph,
   selectedIds,
   selectedConnIds,
-  selectedVertexId,
+  selectedVertexIds,
   onSelectedConnectionsChange,
+  onSelectedVerticesChange,
   focusedPorts,
   onFocusedPortsChange,
   onClearFocusedPorts,
@@ -264,7 +268,6 @@ export function Canvas({
   mode,
   onToggleSelect,
   onClearSelection,
-  onSelectVertex,
   onChange,
   showGrid,
   zoom,
@@ -276,6 +279,31 @@ export function Canvas({
 }: Props) {
   const [connIdsSafe, setConnIdsSafe] = useState<Set<string>>(
     selectedConnIds ?? new Set<string>()
+  );
+  const vertexIdsSafe = useMemo(
+    () => selectedVertexIds ?? new Set<string>(),
+    [selectedVertexIds]
+  );
+
+  const updateVertexSelection = useCallback(
+    (
+      next: Set<string>,
+      opts?: { preserveDevices?: boolean; preserveConnections?: boolean }
+    ) => {
+      onSelectedVerticesChange?.(next, opts);
+    },
+    [onSelectedVerticesChange]
+  );
+
+  const clearVertexSelection = useCallback(
+    (opts?: { preserveDevices?: boolean; preserveConnections?: boolean }) => {
+      updateVertexSelection(new Set(), {
+        preserveDevices: true,
+        preserveConnections: true,
+        ...opts,
+      });
+    },
+    [updateVertexSelection]
   );
   const devices = graph.devices;
   const deviceVertices = graph.deviceVertices ?? [];
@@ -455,7 +483,7 @@ export function Canvas({
                 e.stopPropagation();
                 e.preventDefault();
                 updateConnectionSelection(new Set([conn.id]));
-                onSelectVertex?.(null, { preserveExisting: true });
+                clearVertexSelection({ preserveDevices: true, preserveConnections: true });
                 const sourceKey = makePortKey(
                   conn.from.deviceId,
                   conn.from.portId ?? null,
@@ -501,7 +529,7 @@ export function Canvas({
       deviceMap,
       hideVertexLines,
       focusedPortSet,
-      onSelectVertex,
+      clearVertexSelection,
       onFocusedPortsChange,
       selectedConnectionId,
       updateConnectionSelection,
@@ -1474,18 +1502,18 @@ export function Canvas({
 
   const toggleDeviceSelection = useCallback(
     (id: string, preserveConnections = false) => {
-      onSelectVertex?.(null, { preserveExisting: true });
+      clearVertexSelection({ preserveDevices: true, preserveConnections: true });
       if (!preserveConnections) {
         updateConnectionSelection(new Set());
       }
       onToggleSelect(id, true, { preserveConnections });
     },
-    [onSelectVertex, onToggleSelect, updateConnectionSelection]
+    [clearVertexSelection, onToggleSelect, updateConnectionSelection]
   );
 
   const selectDevicesByIds = useCallback(
     (ids: string[], additive = false, preserveConnections = false) => {
-      onSelectVertex?.(null, { preserveExisting: true });
+      clearVertexSelection({ preserveDevices: true, preserveConnections: true });
       if (!preserveConnections) {
         updateConnectionSelection(new Set());
       }
@@ -1507,7 +1535,7 @@ export function Canvas({
     },
     [
       onClearSelection,
-      onSelectVertex,
+      clearVertexSelection,
       onToggleSelect,
       selectedIds,
       updateConnectionSelection,
@@ -1516,7 +1544,7 @@ export function Canvas({
 
   const selectConnectionsByIds = useCallback(
     (ids: string[], additive = false, preserveDevices = false) => {
-      onSelectVertex?.(null, { preserveExisting: true });
+      clearVertexSelection({ preserveDevices: true, preserveConnections: true });
 
       const next = additive ? new Set(connIdsSafe) : new Set<string>();
       ids.forEach((id) => next.add(id));
@@ -1524,7 +1552,7 @@ export function Canvas({
       updateConnectionSelection(next, { preserveDevices });
       return next;
     },
-    [connIdsSafe, onSelectVertex, updateConnectionSelection]
+    [clearVertexSelection, connIdsSafe, updateConnectionSelection]
   );
 
   const hitTestDevice = useCallback(
@@ -1547,7 +1575,7 @@ export function Canvas({
 
   const toggleConnectionSelection = useCallback(
     (id: string, preserveDevices = false) => {
-      onSelectVertex?.(null, { preserveExisting: true });
+      clearVertexSelection({ preserveDevices: true, preserveConnections: true });
 
       const next = new Set(connIdsSafe);
       if (next.has(id)) {
@@ -1559,7 +1587,7 @@ export function Canvas({
       updateConnectionSelection(next, { preserveDevices });
       return next;
     },
-    [connIdsSafe, onSelectVertex, updateConnectionSelection]
+    [clearVertexSelection, connIdsSafe, updateConnectionSelection]
   );
 
   const handleDeviceMouseDown = useCallback(
@@ -1878,10 +1906,13 @@ export function Canvas({
         if (!additive) {
           onClearSelection();
         }
-        if (vertexIds.length) {
-          onSelectVertex?.(vertexIds[0], { preserveExisting: true });
-        } else if (!additive) {
-          onSelectVertex?.(null, { preserveExisting: true });
+        const nextVertices = additive ? new Set(vertexIdsSafe) : new Set<string>();
+        vertexIds.forEach((id) => nextVertices.add(id));
+        if (vertexIds.length || !additive) {
+          updateVertexSelection(nextVertices, {
+            preserveDevices: additive,
+            preserveConnections: additive,
+          });
         }
       } else if (mode === "selectAll") {
         if (!additive) {
@@ -1889,11 +1920,12 @@ export function Canvas({
         }
         selectDevicesByIds(deviceIds, additive, true);
         selectConnectionsByIds(connectionIds, additive, true);
-        if (vertexIds.length) {
-          onSelectVertex?.(vertexIds[0], { preserveExisting: true });
-        } else if (!additive) {
-          onSelectVertex?.(null, { preserveExisting: true });
-        }
+        const nextVertices = additive ? new Set(vertexIdsSafe) : new Set<string>();
+        vertexIds.forEach((id) => nextVertices.add(id));
+        updateVertexSelection(nextVertices, {
+          preserveDevices: true,
+          preserveConnections: true,
+        });
         onClearFocusedPorts();
       }
 
@@ -1919,7 +1951,8 @@ export function Canvas({
       selectConnectionsByIds,
       deviceIntersectsRect,
       deviceVertices,
-      onSelectVertex,
+      updateVertexSelection,
+      vertexIdsSafe,
     ]
   );
 
@@ -2524,7 +2557,7 @@ export function Canvas({
         {deviceVertices.map((v) => {
           const lineH = Math.max(4, v.yBottom - v.yTop);
           const handleSize = 10;
-          const isSelected = selectedVertexId === v.id;
+          const isSelected = vertexIdsSafe.has(v.id);
 
           const startDrag = (
             e: React.MouseEvent<HTMLDivElement, MouseEvent>,
@@ -2532,10 +2565,20 @@ export function Canvas({
           ) => {
             e.stopPropagation();
             e.preventDefault();
+            const additive = e.ctrlKey || e.metaKey;
             const start = clientToWorld(e, viewport);
-            onClearSelection();
             onClearFocusedPorts();
-            onSelectVertex?.(v.id);
+            const nextSelection = additive ? new Set(vertexIdsSafe) : new Set<string>();
+            if (additive && nextSelection.has(v.id)) {
+              nextSelection.delete(v.id);
+            } else {
+              nextSelection.add(v.id);
+            }
+
+            updateVertexSelection(nextSelection, {
+              preserveDevices: additive,
+              preserveConnections: additive,
+            });
             setVertexDrag({ vertexId: v.id, mode, start, orig: v });
           };
 
