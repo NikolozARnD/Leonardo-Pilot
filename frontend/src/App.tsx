@@ -6,7 +6,16 @@ import LoginScreen from "./components/LoginScreen";
 import Chat from "./components/Chat";
 import CollapsiblePanel from "./components/layout/CollapsiblePanel";
 import PropertiesTab from "./components/PropertiesTab";
-import { LuMousePointer, LuBoxSelect, LuCable, LuGitBranch, LuPlug, LuHand, LuLink2 } from "react-icons/lu";
+import {
+  LuMousePointer,
+  LuBoxSelect,
+  LuCable,
+  LuGitBranch,
+  LuPlug,
+  LuHand,
+  LuLink2,
+  LuMilestone,
+} from "react-icons/lu";
 import { useStore } from "./store/useStore";
 import { SearchableSelect } from "./components/common/SearchableSelect";
 
@@ -86,6 +95,7 @@ type Mode =
   | "connect"
   | "selectDevices"
   | "selectCables"
+  | "selectVertices"
   | "routeDraw"
   | "routePick"
   | "vertexConnect";
@@ -678,8 +688,10 @@ export default function App() {
   const onCanvasChange = (next: GraphState) => updateGraph(next);
 
   const handleSelectVertex = useCallback(
-    (id: string | null) => {
-      clearSelection();
+    (id: string | null, opts?: { preserveExisting?: boolean }) => {
+      if (!opts?.preserveExisting) {
+        clearSelection();
+      }
       setSelectedVertexId(id);
     },
     [clearSelection]
@@ -931,11 +943,16 @@ export default function App() {
       if (key === "v") setMode("selectAll");
       if (key === "d") setMode("selectDevices");
       if (key === "c") setMode("selectCables");
+      if (key === "f") setMode("selectVertices");
       if (key === "r") {
         e.preventDefault();
         setMode("routeDraw");
       }
       if (key === "e") setMode("routePick");
+      if (key === "g") {
+        setMode("vertexConnect");
+        setVertexConnectOpen(true);
+      }
     }
     function onKeyUp(e: KeyboardEvent) {
       if (isTypingTarget(e.target)) return;
@@ -1038,6 +1055,7 @@ export default function App() {
   // Reset cable selection whenever the selected device changes or we leave the Control tab
   useEffect(() => {
     if (rightTab !== "control") return;
+    if (!selectedIds.size) return;
     const first = Array.from(selectedIds)[0] || "";
     // keep selection only for current device's cables
     setSelectedCableIds((prev) => {
@@ -1903,6 +1921,14 @@ export default function App() {
             </button>
 
             <button
+              className={`w-8 h-8 grid place-items-center rounded-md border ${mode === "selectVertices" ? "bg-slate-800 border-sky-500" : "bg-slate-900 border-slate-700"} text-slate-200`}
+              onClick={() => setMode("selectVertices")}
+              title="Vertex selector (F)"
+            >
+              <LuMilestone />
+            </button>
+
+            <button
               className={`w-8 h-8 grid place-items-center rounded-md border ${mode === "routeDraw" ? "bg-slate-800 border-sky-500" : "bg-slate-900 border-slate-700"} text-slate-200`}
               onClick={() => setMode("routeDraw")}
               title="Route draw (R)"
@@ -1927,7 +1953,7 @@ export default function App() {
                 setMode("vertexConnect");
                 setVertexConnectOpen(true);
               }}
-              title="Vertex Connect"
+              title="Vertex Connect (G)"
             >
               <LuLink2 />
             </button>
