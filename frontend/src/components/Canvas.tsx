@@ -1307,6 +1307,158 @@ export function Canvas({
     if (next !== zoom) onViewChange({ zoom: next });
   };
 
+  const cancelRouteMove = useCallback(() => {
+    if (!routeMove) return;
+    const idx = routes.findIndex((rr) => rr.id === routeMove.routeId);
+    if (idx >= 0) {
+      const r0 = routes[idx];
+      const next = routes.slice();
+      next[idx] = { ...r0, points: routeMove.origPoints.map((pt) => ({ ...pt })) };
+      onRoutesChange(next, { skipHistory: true });
+    }
+    routeDragHistoryPushed.current = false;
+    setRouteMove(null);
+  }, [onRoutesChange, routeMove, routes]);
+
+  const cancelVertResize = useCallback(() => {
+    if (!vertResize) return;
+    const idx = routes.findIndex((rr) => rr.id === vertResize.routeId);
+    if (idx >= 0) {
+      const r0 = routes[idx];
+      const pts = r0.points.slice();
+      if (pts[vertResize.pointIndex]) {
+        pts[vertResize.pointIndex] = { ...pts[vertResize.pointIndex], y: vertResize.origY };
+        const next = routes.slice();
+        next[idx] = { ...r0, points: pts };
+        onRoutesChange(next, { skipHistory: true });
+      }
+    }
+    routeDragHistoryPushed.current = false;
+    setVertResize(null);
+  }, [onRoutesChange, routes, vertResize]);
+
+  const cancelRoutePointDrag = useCallback(() => {
+    if (!routePointDrag) return;
+    const idx = routes.findIndex((rr) => rr.id === routePointDrag.routeId);
+    if (idx >= 0) {
+      const r0 = routes[idx];
+      const pts = r0.points.slice();
+      if (pts[routePointDrag.pointIndex]) {
+        pts[routePointDrag.pointIndex] = {
+          ...pts[routePointDrag.pointIndex],
+          x: routePointDrag.originalPointX,
+          y: routePointDrag.originalPointY,
+        };
+        const next = routes.slice();
+        next[idx] = { ...r0, points: pts };
+        onRoutesChange(next, { skipHistory: true });
+      }
+    }
+    routeDragHistoryPushed.current = false;
+    setRoutePointDrag(null);
+  }, [onRoutesChange, routePointDrag, routes]);
+
+  const cancelVertexDrag = useCallback(() => {
+    if (!vertexDrag) return;
+    const updated = (graph.deviceVertices ?? []).map((v) => {
+      if (v.id !== vertexDrag.vertexId) return v;
+      return { ...v, x: vertexDrag.orig.x, yTop: vertexDrag.orig.yTop, yBottom: vertexDrag.orig.yBottom };
+    });
+    onChange({ ...graph, deviceVertices: updated });
+    setVertexDrag(null);
+  }, [graph, onChange, vertexDrag]);
+
+  const cancelDeviceDrag = useCallback(() => {
+    if (!drag) return;
+    if (drag.raf) cancelAnimationFrame(drag.raf);
+    const next: GraphState = {
+      ...graph,
+      devices: graph.devices.map((d) => {
+        if (!drag.ids.includes(d.id)) return d;
+        const start = drag.orig[d.id];
+        return { ...d, x: start.x, y: start.y };
+      }),
+    };
+    onChange(next);
+    setDrag(null);
+  }, [drag, graph, onChange]);
+
+  const cancelResizing = useCallback(() => {
+    if (!resizing) return;
+    if (resizing.raf) cancelAnimationFrame(resizing.raf);
+    const next: GraphState = {
+      ...graph,
+      devices: graph.devices.map((d) => {
+        if (d.id !== resizing.id) return d;
+        return { ...d, w: resizing.w, h: resizing.h };
+      }),
+    };
+    onChange(next);
+    setResizing(null);
+  }, [graph, onChange, resizing]);
+
+  const cancelAllCanvasActions = useCallback(() => {
+    if (pending) {
+      setPending(null);
+      setCursorWorld(null);
+      onClearFocusedPorts();
+    }
+
+    if (pendingAnchor) {
+      setPendingAnchor(null);
+    }
+
+    if (routeDraft) {
+      setRouteDraft(null);
+      setCursorRoute(null);
+    }
+
+    if (isMarqueeActive || marqueeStart || marqueeCurrent) {
+      setIsMarqueeActive(false);
+      setMarqueeStart(null);
+      setMarqueeCurrent(null);
+    }
+
+    if (panning) {
+      finishPan();
+      stopInertia();
+    }
+
+    if (routeMove) cancelRouteMove();
+    if (vertResize) cancelVertResize();
+    if (routePointDrag) cancelRoutePointDrag();
+
+    cancelDeviceDrag();
+    cancelVertexDrag();
+    cancelResizing();
+
+    setSelectedRouteSeg(null);
+    setSelectedRouteId(null);
+    setSelectedAnchor(null);
+  }, [
+    cancelDeviceDrag,
+    cancelResizing,
+    cancelRouteMove,
+    cancelRoutePointDrag,
+    cancelVertResize,
+    finishPan,
+    isMarqueeActive,
+    marqueeCurrent,
+    marqueeStart,
+    onClearFocusedPorts,
+    panning,
+    pending,
+    pendingAnchor,
+    routeDraft,
+    routeMove,
+    routePointDrag,
+    setSelectedAnchor,
+    setSelectedRouteId,
+    setSelectedRouteSeg,
+    stopInertia,
+    vertResize,
+  ]);
+
   const toggleDeviceSelection = useCallback(
     (id: string) => {
       onSelectVertex?.(null);
@@ -1894,6 +2046,10 @@ export function Canvas({
 
   useEffect(() => {
     function onKeyDown(e: KeyboardEvent) {
+      const target = e.target as HTMLElement | null;
+      const isTypingTarget =
+        target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.isContentEditable);
+
       // Finish current route draft
       if (e.key === "Enter" && routeDraft && routeDraft.points.length >= 2) {
         const id = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
@@ -1922,27 +2078,11 @@ export function Canvas({
         return;
       }
 
-      if (e.key === "Escape") {
-        // cancel route draft if active
-        if (routeDraft) {
-          setRouteDraft(null);
-          setCursorRoute(null);
-          return;
-        }
-        // clear cable + route segment selection
-        onClearSelection();
-        updateConnectionSelection(new Set());
-        onClearFocusedPorts();
-        setSelectedRouteSeg(null);
-        setSelectedRouteId(null);
-        setPending(null);
-        setCursorWorld(null);
-        setSelectedAnchor(null);
-        setMarquee(null);
-        setRouteMove(null);
-        setVertResize(null);
-        finishPan();
-        stopInertia();
+      if (e.key === "Escape" || e.key === "Esc") {
+        if (isTypingTarget) return;
+        e.preventDefault();
+        e.stopPropagation();
+        cancelAllCanvasActions();
         return;
       }
 
@@ -2076,20 +2216,22 @@ export function Canvas({
 
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [
-    graph,
-    onChange,
-    selectedConnIds,
-    updateConnectionSelection,
-    onClearFocusedPorts,
-    routeDraft,
-    routes,
-    onRoutesChange,
-    selectedRouteSeg,
-    setSelectedRouteSeg,
-    selectedRouteId,
-    selectedAnchor,
-  ]);
+    }, [
+      cancelAllCanvasActions,
+      graph,
+      onChange,
+      onRoutesChange,
+      removeAnchorById,
+      routeDraft,
+      routes,
+      selectedAnchor,
+      selectedConnIds,
+      selectedRouteId,
+      selectedRouteSeg,
+      setSelectedAnchor,
+      setSelectedRouteSeg,
+      updateConnectionSelection,
+    ]);
 
   // BODY ports SVG (header is a separate element and irrelevant here)
   function DevicePortsSVG({ d }: { d: Device }) {
