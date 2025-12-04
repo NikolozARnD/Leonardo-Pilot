@@ -343,6 +343,7 @@ export default function App() {
   const undoStack = useRef<CanvasState[]>([]);
   const redoStack = useRef<CanvasState[]>([]);
   const historyLocked = useRef(false);
+  const pendingHistory = useRef<CanvasState | null>(null);
 
   const [addOpen, setAddOpen] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
@@ -650,11 +651,15 @@ export default function App() {
 
   const requestHistoryCheckpoint = useCallback(() => {
     if (historyLocked.current) return;
-    pushHistory();
+    pendingHistory.current = getCanvasState();
     historyLocked.current = true;
   }, []);
 
   const releaseHistoryLock = useCallback(() => {
+    if (pendingHistory.current) {
+      pushHistory(pendingHistory.current);
+      pendingHistory.current = null;
+    }
     historyLocked.current = false;
   }, []);
 
