@@ -649,9 +649,9 @@ export default function App() {
 
   function updateGraph(
     next: GraphState | ((prev: GraphState) => GraphState),
-    opts?: { skipHistory?: boolean }
+    opts?: { skipHistory?: boolean; markDirty?: boolean }
   ) {
-    if (!opts?.skipHistory) {
+    if (!opts?.skipHistory || opts?.markDirty) {
       setIsDirty(true);
     }
     setGraph((prev) => {
@@ -685,7 +685,10 @@ export default function App() {
     setFocusedPorts([]);
   }, []);
 
-  const onCanvasChange = (next: GraphState) => updateGraph(next);
+  const onCanvasChange = (
+    next: GraphState,
+    opts?: { skipHistory?: boolean; markDirty?: boolean }
+  ) => updateGraph(next, opts);
 
   const handleSelectedVerticesChange = useCallback(
     (ids: Set<string>, opts?: { preserveDevices?: boolean; preserveConnections?: boolean }) => {
@@ -2220,7 +2223,7 @@ export default function App() {
               routes={routes}
               onRoutesChange={(next, opts) => updateRoutes(next, opts)}
               routeStyle={routeStyle}
-              onRoutesHistoryCheckpoint={() => pushHistory()}
+              onHistoryCheckpoint={() => pushHistory()}
 
               /* Modes & selection */
               mode={mode}

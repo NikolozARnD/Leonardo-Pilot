@@ -58,12 +58,12 @@ type Props = {
   routeStyle: RouteStyle;
 
   /** allow Canvas to request a history checkpoint before a drag */
-  onRoutesHistoryCheckpoint?: () => void;
+  onHistoryCheckpoint?: () => void;
 
   mode: Mode;
   onToggleSelect: (id: string, additive: boolean, opts?: { preserveConnections?: boolean }) => void;
   onClearSelection: () => void;
-  onChange: (next: GraphState) => void;
+  onChange: (next: GraphState, opts?: { skipHistory?: boolean; markDirty?: boolean }) => void;
 
   showGrid: boolean;
   zoom: number;
@@ -269,7 +269,7 @@ export function Canvas({
   onRoutesChange,
   routeStyle,
 
-  onRoutesHistoryCheckpoint,
+  onHistoryCheckpoint,
   mode,
   onToggleSelect,
   onClearSelection,
@@ -653,6 +653,10 @@ export function Canvas({
 
   const routeDragHistoryPushed = useRef(false);
 
+  const deviceDragHistoryPushed = useRef(false);
+  const vertexDragHistoryPushed = useRef(false);
+  const resizeHistoryPushed = useRef(false);
+
   // resize FREE end of a vertical segment (V*)
   const [vertResize, setVertResize] = useState<null | {
     routeId: string;
@@ -677,9 +681,9 @@ export function Canvas({
 
   const ensureRouteHistoryCheckpoint = useCallback(() => {
     if (routeDragHistoryPushed.current) return;
-    onRoutesHistoryCheckpoint?.();
+    onHistoryCheckpoint?.();
     routeDragHistoryPushed.current = true;
-  }, [onRoutesHistoryCheckpoint]);
+  }, [onHistoryCheckpoint]);
 
   function resolvePortForDevice(
     dev: Device | undefined,
@@ -1155,8 +1159,20 @@ export function Canvas({
   } | null>(null);
 
   useEffect(() => {
+    if (!drag) deviceDragHistoryPushed.current = false;
+  }, [drag]);
+
+  useEffect(() => {
+    if (!vertexDrag) vertexDragHistoryPushed.current = false;
+  }, [vertexDrag]);
+
+  useEffect(() => {
     function onMove(e: MouseEvent) {
       if (!drag) return;
+      if (!deviceDragHistoryPushed.current) {
+        onHistoryCheckpoint?.();
+        deviceDragHistoryPushed.current = true;
+      }
       const dx = (e.clientX - drag.startX) / zoom;
       const dy = (e.clientY - drag.startY) / zoom;
       cancelAnimationFrame(drag.raf ?? 0);
@@ -1177,7 +1193,7 @@ export function Canvas({
             return { ...v, x: orig.x + dx, yTop: orig.yTop + dy, yBottom: orig.yBottom + dy };
           }),
         };
-        onChange(next);
+        onChange(next, { skipHistory: true, markDirty: true });
       });
       setDrag((r) => (r ? { ...r, raf } : r));
     }
@@ -1193,11 +1209,23 @@ export function Canvas({
       window.removeEventListener("mousemove", onMove);
       window.removeEventListener("mouseup", onUp);
     };
-  }, [drag, graph, onChange, zoom, snapEnabled, gridSize]);
+  }, [
+    drag,
+    graph,
+    onChange,
+    onHistoryCheckpoint,
+    zoom,
+    snapEnabled,
+    gridSize,
+  ]);
 
   useEffect(() => {
     function onMove(e: MouseEvent) {
       if (!vertexDrag) return;
+      if (!vertexDragHistoryPushed.current) {
+        onHistoryCheckpoint?.();
+        vertexDragHistoryPushed.current = true;
+      }
       const p = clientToWorld(e, viewport);
       const dx = p.x - vertexDrag.start.x;
       const dy = p.y - vertexDrag.start.y;
@@ -1229,7 +1257,10 @@ export function Canvas({
             })
           : graph.devices;
 
-      onChange({ ...graph, devices: updatedDevices, deviceVertices: updatedVertices });
+      onChange(
+        { ...graph, devices: updatedDevices, deviceVertices: updatedVertices },
+        { skipHistory: true, markDirty: true }
+      );
     }
 
     function onUp() {
@@ -1244,7 +1275,16 @@ export function Canvas({
       window.removeEventListener("mousemove", onMove);
       window.removeEventListener("mouseup", onUp);
     };
-  }, [clientToWorld, graph, gridSize, onChange, snapEnabled, vertexDrag, viewport]);
+  }, [
+    clientToWorld,
+    graph,
+    gridSize,
+    onChange,
+    onHistoryCheckpoint,
+    snapEnabled,
+    vertexDrag,
+    viewport,
+  ]);
 
   // Resize BODY
   const [resizing, setResizing] = useState<null | {
@@ -1257,8 +1297,16 @@ export function Canvas({
   }>(null);
 
   useEffect(() => {
+    if (!resizing) resizeHistoryPushed.current = false;
+  }, [resizing]);
+
+  useEffect(() => {
     function onMove(e: MouseEvent) {
       if (!resizing) return;
+      if (!resizeHistoryPushed.current) {
+        onHistoryCheckpoint?.();
+        resizeHistoryPushed.current = true;
+      }
       const dx = (e.clientX - resizing.sx) / zoom;
       const dy = (e.clientY - resizing.sy) / zoom;
       cancelAnimationFrame(resizing.raf ?? 0);
@@ -1276,7 +1324,7 @@ export function Canvas({
             };
           }),
         };
-        onChange(next);
+        onChange(next, { skipHistory: true, markDirty: true });
       });
       setResizing((r) => (r ? { ...r, raf } : r));
     }
@@ -1292,7 +1340,14 @@ export function Canvas({
       window.removeEventListener("mousemove", onMove);
       window.removeEventListener("mouseup", onUp);
     };
-  }, [resizing, graph, onChange, zoom, visiblePortsByDevice]);
+  }, [
+    resizing,
+    graph,
+    onChange,
+    onHistoryCheckpoint,
+    zoom,
+    visiblePortsByDevice,
+  ]);
 
   // Pan / zoom
   const [panning, setPanning] = useState<
