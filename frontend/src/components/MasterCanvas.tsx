@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from "react";
-import type { MultiCanvasState } from "../lib/editor";
+import type { Device, MultiCanvasState } from "../lib/editor";
 import { removeDeviceEverywhere } from "../lib/editor";
 import type { Rack, RackLayoutState, RackFace } from "../lib/racks";
 import { fetchNetboxLocations, fetchNetboxRacks, fetchNetboxSites, type NetboxLocation, type NetboxRack, type NetboxSite } from "../lib/api";
@@ -11,6 +11,21 @@ type Props = {
   rackLayout: RackLayoutState;
   setRackLayout: React.Dispatch<React.SetStateAction<RackLayoutState>>;
 };
+
+function getDeviceLabel(devices: Device[], id: string) {
+  const dev = devices.find((d) => d.id === id);
+  return dev?.customName || dev?.id || id;
+}
+
+function getDeviceUnitHeight(device: Device): number | undefined {
+  const explicitHeight =
+    (device as any).uHeight ?? (device as any).unitHeight ?? (device as any).unit_height ?? (device as any).u_height;
+  const nbDeviceTypeHeight =
+    (device as any).__nb_device_type?.u_height ?? (device as any).__nb_device_type?.unit_height;
+  const deviceTypeHeight =
+    (device as any).device_type?.u_height ?? (device as any).device_type?.unit_height ?? (device as any).u_height;
+  return explicitHeight ?? nbDeviceTypeHeight ?? deviceTypeHeight ?? undefined;
+}
 
 const MasterCanvas: React.FC<Props> = ({ graphs, setGraphs: _setGraphs, rackLayout, setRackLayout }) => {
   const devices = graphs.master.devices || [];
@@ -225,21 +240,39 @@ const MasterCanvas: React.FC<Props> = ({ graphs, setGraphs: _setGraphs, rackLayo
   };
 
   const renderFace = (rack: Rack, face: RackFace) => {
-    const rows = [] as React.ReactNode[];
-    for (let u = rack.uHeight; u >= 1; u -= 1) {
-      const slot = rack.devices.find(
-        (d) => d.face === face && d.uStart <= u && u < d.uStart + d.height,
-      );
-      rows.push(
-        <div key={`${face}-${u}`} className="flex items-center gap-2 border-b border-slate-800 px-2 py-1 text-xs">
-          <span className="w-8 text-right text-slate-400">U{u}</span>
-          <div className={`flex-1 rounded px-2 py-1 ${slot ? "bg-slate-700" : "bg-slate-900"}`}>
-            {slot ? slot.deviceId : ""}
-          </div>
-        </div>
-      );
-    }
-    return <div className="border border-slate-800 rounded-lg overflow-hidden">{rows}</div>;
+    const assignments = rack.devices.filter((d) => d.face === face);
+    const isOccupied = (u: number) => assignments.some((a) => u >= a.uStart && u < a.uStart + a.height);
+    const getStartAssignment = (u: number) => assignments.find((a) => a.uStart === u);
+
+    return (
+      <div className="border border-slate-800 rounded-lg overflow-hidden">
+        {Array.from({ length: rack.uHeight }).map((_, i) => {
+          const u = rack.uHeight - i;
+          const start = getStartAssignment(u);
+          const occupied = isOccupied(u);
+          const baseClasses = "flex items-center justify-between px-2 py-1 text-[11px]";
+
+          if (start) {
+            const devLabel = getDeviceLabel(devices, start.deviceId);
+            return (
+              <div key={`${face}-${u}`} className={`${baseClasses} bg-slate-700 text-slate-50`}>
+                <span className="font-semibold">U{u}</span>
+                <span className="font-semibold truncate">{devLabel}</span>
+              </div>
+            );
+          }
+
+          return (
+            <div
+              key={`${face}-${u}`}
+              className={`${baseClasses} ${occupied ? "bg-slate-800/80" : "bg-slate-900/60"} text-slate-400`}
+            >
+              <span>U{u}</span>
+            </div>
+          );
+        })}
+      </div>
+    );
   };
 
   return (
@@ -252,6 +285,7 @@ const MasterCanvas: React.FC<Props> = ({ graphs, setGraphs: _setGraphs, rackLayo
               <tr>
                 <th className="py-1">ID</th>
                 <th className="py-1">Type</th>
+                <th className="px-2 py-1 text-xs text-right text-slate-400">U</th>
                 <th className="py-1">Assignments</th>
                 <th className="py-1 text-right">Actions</th>
               </tr>
@@ -261,6 +295,9 @@ const MasterCanvas: React.FC<Props> = ({ graphs, setGraphs: _setGraphs, rackLayo
                 <tr key={device.id} className="border-t border-slate-700">
                   <td className="py-1 pr-2">{device.id}</td>
                   <td className="py-1 pr-2">{device.model || device.type || "Device"}</td>
+                  <td className="px-2 py-1 text-xs text-right">
+                    {getDeviceUnitHeight(device) ?? "—"}
+                  </td>
                   <td className="py-1 text-slate-300">
                     {deviceAssignments[device.id]?.join(", ") || "—"}
                   </td>
@@ -277,7 +314,7 @@ const MasterCanvas: React.FC<Props> = ({ graphs, setGraphs: _setGraphs, rackLayo
               ))}
               {devices.length === 0 && (
                 <tr>
-                  <td colSpan={4} className="py-4 text-center text-slate-400">
+                  <td colSpan={5} className="py-4 text-center text-slate-400">
                     No devices available.
                   </td>
                 </tr>
@@ -523,8 +560,10 @@ const MasterCanvas: React.FC<Props> = ({ graphs, setGraphs: _setGraphs, rackLayo
                       {rack.devices.map((d, idx) => (
                         <div key={`${d.deviceId}-${idx}`} className="flex items-center justify-between rounded bg-slate-900 px-2 py-1">
                           <div>
-                            <span className="font-semibold mr-2">{d.deviceId}</span>
-                            <span className="text-slate-400">{d.face} • U{d.uStart} - U{d.uStart + d.height - 1}</span>
+                            <span className="font-semibold mr-2">{getDeviceLabel(devices, d.deviceId)}</span>
+                            <span className="text-slate-400">
+                              {d.face} • U{d.uStart} – U{d.uStart + d.height - 1}
+                            </span>
                           </div>
                           <button
                             type="button"
