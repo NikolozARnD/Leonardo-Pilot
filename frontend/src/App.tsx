@@ -218,7 +218,6 @@ export default function App() {
   const [canvasKind, setCanvasKind] = useState<CanvasKind>("layer");
   const activeLayer = useStore((s) => s.ui.activeLayer);
   const setActiveLayer = useStore((s) => s.setActiveLayer);
-  const setUi = useStore((s) => s.setUi);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [selectedVertexIds, setSelectedVertexIds] = useState<Set<string>>(new Set());
   const [focusedPorts, setFocusedPorts] = useState<string[]>([]);
@@ -271,16 +270,25 @@ export default function App() {
   );
 
   function assignDeviceToLayerFromMaster(deviceId: string, layer: LayerId) {
+    console.log("[assignDeviceToLayerFromMaster] request", { deviceId, layer });
+
     setCanvasKind("layer");
-    setUi((prev) => ({ ...prev, activeLayer: layer }));
+    setActiveLayer(layer);
 
     setGraphs((prev) => {
       const mc = prev;
       const sourceDevice = mc.master.devices.find((d) => d.id === deviceId);
+      console.log("[assignDeviceToLayerFromMaster] sourceDevice", sourceDevice);
       if (!sourceDevice) return mc;
 
       const targetGraph = mc.layers[layer];
+      console.log(
+        "[assignDeviceToLayerFromMaster] before count",
+        targetGraph.devices.length,
+      );
+
       if (targetGraph.devices.some((d) => d.id === deviceId)) {
+        console.log("[assignDeviceToLayerFromMaster] already present on layer");
         return mc; // already there
       }
 
@@ -299,14 +307,21 @@ export default function App() {
         y: baseY + offsetY,
       };
 
+      const nextGraph: GraphState = {
+        ...targetGraph,
+        devices: [...targetGraph.devices, placedDevice],
+      };
+
+      console.log(
+        "[assignDeviceToLayerFromMaster] after count",
+        nextGraph.devices.length,
+      );
+
       return {
         ...mc,
         layers: {
           ...mc.layers,
-          [layer]: {
-            ...targetGraph,
-            devices: [...targetGraph.devices, placedDevice],
-          },
+          [layer]: nextGraph,
         },
       };
     });
