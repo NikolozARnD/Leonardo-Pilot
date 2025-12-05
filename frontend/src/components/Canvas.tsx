@@ -17,6 +17,7 @@ import type {
   RouteStyle,
 } from "../lib/routes";
 import type { LayerId } from "../state/editorSlice";
+import { LAYER_META } from "../state/editorSlice";
 import { useStore } from "../store/useStore";
 
 type Mode =
@@ -335,18 +336,6 @@ export function Canvas({
   const activeLayer = useStore((state) => state.ui.activeLayer);
   const hideVertexLines = useStore((state) => state.ui.hideVertexLines);
   const setActiveLayer = useStore((state) => state.setActiveLayer);
-
-  const layers: { id: LayerId; label: string }[] = [
-    { id: "video", label: "Video" },
-    { id: "audio", label: "Audio" },
-    { id: "fiber", label: "Fiber" },
-    { id: "power", label: "Power" },
-    { id: "sync", label: "Sync" },
-    { id: "network", label: "Network" },
-    { id: "ip", label: "IP" },
-    { id: "control", label: "Control" },
-    { id: "monitoring", label: "Monitoring" },
-  ];
 
   const visiblePortsByDevice = useMemo(() => {
     const map = new Map<string, Port[]>();
@@ -2695,7 +2684,7 @@ export function Canvas({
     >
       <div className="pointer-events-none absolute left-1/2 top-2 z-20 -translate-x-1/2">
         <div className="inline-flex rounded-full bg-slate-900/90 border border-slate-700 shadow">
-          {layers.map((layer) => (
+          {LAYER_META.map((layer) => (
             <button
               key={layer.id}
               type="button"
@@ -2709,7 +2698,7 @@ export function Canvas({
                   : "text-slate-300 hover:bg-slate-800"
               }`}
             >
-              {layer.label}
+              {`${layer.label} (${layer.key})`}
             </button>
           ))}
         </div>
