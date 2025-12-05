@@ -61,6 +61,8 @@ import {
   updateGraphForCanvas,
   type CanvasKind,
   cloneGraph,
+  ensureDeviceInMaster,
+  removeDeviceEverywhere,
 } from "./lib/editor";
 import { DEFAULT_ROUTE_STYLE, RouteAnchor, RoutePoint, RouteShape, RouteStyle } from "./lib/routes";
 import { createEmptyRackLayout, type RackLayoutState } from "./lib/racks";
@@ -236,11 +238,15 @@ export default function App() {
       const current = getGraphForCanvas(prev, canvasKind, activeLayer);
       const updated =
         typeof next === "function" ? (next as (g: GraphState) => GraphState)(current) : next;
+      const prevIds = new Set(current.devices.map((d) => d.id));
+      const addedDevices = updated.devices.filter((d) => !prevIds.has(d.id));
+
       const nextGraphs = updateGraphForCanvas(prev, canvasKind, activeLayer, updated);
-      if (canvasKind === "layer") {
-        return { ...nextGraphs, master: updated };
-      }
-      return nextGraphs;
+
+      return addedDevices.reduce(
+        (acc, device) => ensureDeviceInMaster(acc, device),
+        nextGraphs,
+      );
     });
   }
 
