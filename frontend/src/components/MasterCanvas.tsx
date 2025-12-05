@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useState } from "react";
 import type { Device, MultiCanvasState } from "../lib/editor";
 import { removeDeviceEverywhere } from "../lib/editor";
-import type { Rack, RackLayoutState, RackFace } from "../lib/racks";
+import type { Rack, RackId, RackLayoutState, RackFace, RackSlotDevice } from "../lib/racks";
 import { fetchNetboxLocations, fetchNetboxRacks, fetchNetboxSites, type NetboxLocation, type NetboxRack, type NetboxSite } from "../lib/api";
 import { useStore } from "../store/useStore";
 
@@ -228,6 +228,41 @@ const MasterCanvas: React.FC<Props> = ({ graphs, setGraphs: _setGraphs, rackLayo
     });
   };
 
+  function handleDropDeviceOnRack(rackId: RackId, face: RackFace, dropU: number, deviceId: string) {
+    const device = devices.find((d) => d.id === deviceId);
+    const unitHeight = (device && getDeviceUnitHeight(device)) || 1;
+
+    setRackLayout((prev) => {
+      const racks = prev.racks.map((r) => {
+        if (r.id !== rackId) return r;
+        const uStart = dropU - unitHeight + 1;
+        if (uStart < 1) return r;
+
+        const overlaps = r.devices.some((d) => {
+          if (d.face !== face) return false;
+          const aStart = d.uStart;
+          const aEnd = d.uStart + d.height - 1;
+          const bStart = uStart;
+          const bEnd = uStart + unitHeight - 1;
+          return aStart <= bEnd && bStart <= aEnd;
+        });
+        if (overlaps) return r;
+
+        const assignment: RackSlotDevice = {
+          deviceId,
+          uStart,
+          height: unitHeight,
+          face,
+        };
+        return {
+          ...r,
+          devices: [...r.devices, assignment],
+        };
+      });
+      return { ...prev, racks };
+    });
+  }
+
   const handleDeleteDeviceEverywhere = (deviceId: string) => {
     setGraphs((mc) => removeDeviceEverywhere(mc, deviceId));
     setRackLayout((prev) => ({
@@ -255,7 +290,20 @@ const MasterCanvas: React.FC<Props> = ({ graphs, setGraphs: _setGraphs, rackLayo
           if (start) {
             const devLabel = getDeviceLabel(devices, start.deviceId);
             return (
-              <div key={`${face}-${u}`} className={`${baseClasses} bg-slate-700 text-slate-50`}>
+              <div
+                key={`${face}-${u}`}
+                className={`${baseClasses} bg-slate-700 text-slate-50`}
+                onDragOver={(e) => {
+                  if (e.dataTransfer.types.includes("application/x-device-id")) {
+                    e.preventDefault();
+                  }
+                }}
+                onDrop={(e) => {
+                  const deviceId = e.dataTransfer.getData("application/x-device-id");
+                  if (!deviceId) return;
+                  handleDropDeviceOnRack(rack.id, face, u, deviceId);
+                }}
+              >
                 <span className="font-semibold">U{u}</span>
                 <span className="font-semibold truncate">{devLabel}</span>
               </div>
@@ -266,6 +314,16 @@ const MasterCanvas: React.FC<Props> = ({ graphs, setGraphs: _setGraphs, rackLayo
             <div
               key={`${face}-${u}`}
               className={`${baseClasses} ${occupied ? "bg-slate-800/80" : "bg-slate-900/60"} text-slate-400`}
+              onDragOver={(e) => {
+                if (e.dataTransfer.types.includes("application/x-device-id")) {
+                  e.preventDefault();
+                }
+              }}
+              onDrop={(e) => {
+                const deviceId = e.dataTransfer.getData("application/x-device-id");
+                if (!deviceId) return;
+                handleDropDeviceOnRack(rack.id, face, u, deviceId);
+              }}
             >
               <span>U{u}</span>
             </div>
@@ -292,7 +350,14 @@ const MasterCanvas: React.FC<Props> = ({ graphs, setGraphs: _setGraphs, rackLayo
             </thead>
             <tbody>
               {devices.map((device) => (
-                <tr key={device.id} className="border-t border-slate-700">
+                <tr
+                  key={device.id}
+                  draggable
+                  onDragStart={(e) => {
+                    e.dataTransfer.setData("application/x-device-id", device.id);
+                  }}
+                  className="border-t border-slate-700 cursor-move hover:bg-slate-800/60"
+                >
                   <td className="py-1 pr-2">{device.id}</td>
                   <td className="py-1 pr-2">{device.model || device.type || "Device"}</td>
                   <td className="px-2 py-1 text-xs text-right">
