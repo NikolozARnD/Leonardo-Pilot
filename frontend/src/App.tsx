@@ -239,17 +239,21 @@ export default function App() {
 
   function assignDeviceToLayerFromMaster(deviceId: string, layer: LayerId) {
     console.log("[assignDeviceToLayerFromMaster] request", { deviceId, layer });
-
-    setCanvasKind("layer");
-    setActiveLayer(layer);
-
     updateGraphsWithHistory((prev) => {
       const mc = prev;
       const sourceDevice = mc.master.devices.find((d) => d.id === deviceId);
       console.log("[assignDeviceToLayerFromMaster] sourceDevice", sourceDevice);
-      if (!sourceDevice) return mc;
+      if (!sourceDevice) {
+        console.warn("[assignDeviceToLayerFromMaster] device not in master.devices", deviceId);
+        return mc;
+      }
 
       const targetGraph = mc.layers[layer];
+      if (!targetGraph) {
+        console.warn("[assignDeviceToLayerFromMaster] missing target layer", layer);
+        return mc;
+      }
+
       console.log(
         "[assignDeviceToLayerFromMaster] before count",
         targetGraph.devices.length,
@@ -269,7 +273,7 @@ export default function App() {
       const offsetX = col * 260;
       const offsetY = row * 180;
 
-      const placedDevice = {
+      const placedDevice: Device = {
         ...sourceDevice,
         x: baseX + offsetX,
         y: baseY + offsetY,
@@ -335,7 +339,7 @@ export default function App() {
       if (isTypingTarget(e.target)) return;
 
       const match = LAYER_META.find((meta) => meta.key === e.key);
-      if (!match) return;
+      if (!match || canvasKind === "master") return;
 
       e.preventDefault();
       setCanvasKind("layer");
@@ -344,7 +348,7 @@ export default function App() {
 
     window.addEventListener("keydown", onLayerShortcut);
     return () => window.removeEventListener("keydown", onLayerShortcut);
-  }, [setActiveLayer, setCanvasKind]);
+  }, [canvasKind, setActiveLayer, setCanvasKind]);
 
   const cloneMultiCanvasState = useCallback(
     (state: MultiCanvasState): MultiCanvasState => ({
