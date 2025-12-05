@@ -335,61 +335,46 @@ const MasterCanvas: React.FC<Props> = ({
 
   const renderFace = (rack: Rack, face: RackFace) => {
     const assignments = rack.devices.filter((d) => d.face === face);
-    const isOccupied = (u: number) => assignments.some((a) => u >= a.uStart && u < a.uStart + a.height);
+    const getCoveringAssignment = (u: number) =>
+      assignments.find((a) => u >= a.uStart && u < a.uStart + a.height);
     const getStartAssignment = (u: number) => assignments.find((a) => a.uStart === u);
 
     return (
       <div className="border border-slate-800 rounded-lg overflow-hidden">
         {Array.from({ length: rack.uHeight }).map((_, i) => {
           const u = rack.uHeight - i;
+          const covering = getCoveringAssignment(u);
           const start = getStartAssignment(u);
-          const occupied = isOccupied(u);
-          const baseClasses = "flex items-center justify-between px-2 py-1 text-[11px]";
+          const device = covering && devices.find((d) => d.id === covering.deviceId);
 
-          if (start) {
-            const devLabel = getDeviceLabel(devices, start.deviceId);
-            const isSelected =
-              selectedAssignment &&
-              selectedAssignment.rackId === rack.id &&
-              selectedAssignment.face === face &&
-              selectedAssignment.deviceId === start.deviceId &&
-              selectedAssignment.uStart === start.uStart;
-            return (
-              <div
-                key={`${face}-${u}`}
-                className={`${baseClasses} text-slate-50 ${
-                  isSelected ? "ring-2 ring-emerald-400" : ""
-                }`}
-                style={{ backgroundColor: start.color || "#334155" }}
-                onClick={() =>
-                  setSelectedAssignment({
-                    rackId: rack.id,
-                    face,
-                    deviceId: start.deviceId,
-                    uStart: start.uStart,
-                  })
-                }
-                onDragOver={(e) => {
-                  if (e.dataTransfer.types.includes("application/x-device-id")) {
-                    e.preventDefault();
-                  }
-                }}
-                onDrop={(e) => {
-                  const deviceId = e.dataTransfer.getData("application/x-device-id");
-                  if (!deviceId) return;
-                  handleDropDeviceOnRack(rack.id, face, u, deviceId);
-                }}
-              >
-                <span className="font-semibold">U{u}</span>
-                <span className="font-semibold truncate">{devLabel}</span>
-              </div>
-            );
-          }
+          const isSelected =
+            start &&
+            selectedAssignment &&
+            selectedAssignment.rackId === rack.id &&
+            selectedAssignment.face === face &&
+            selectedAssignment.deviceId === start.deviceId &&
+            selectedAssignment.uStart === start.uStart;
+
+          const backgroundColor = covering?.color || "#020617";
+
+          const baseClasses = "flex items-center justify-between px-2 py-1 text-[11px]";
 
           return (
             <div
               key={`${face}-${u}`}
-              className={`${baseClasses} ${occupied ? "bg-slate-800/80" : "bg-slate-900/60"} text-slate-400`}
+              className={`${baseClasses} ${
+                covering ? "text-slate-50" : "text-slate-400"
+              } ${isSelected ? "ring-2 ring-emerald-400" : ""}`}
+              style={{ backgroundColor }}
+              onClick={() => {
+                if (!start) return;
+                setSelectedAssignment({
+                  rackId: rack.id,
+                  face,
+                  deviceId: start.deviceId,
+                  uStart: start.uStart,
+                });
+              }}
               onDragOver={(e) => {
                 if (e.dataTransfer.types.includes("application/x-device-id")) {
                   e.preventDefault();
@@ -401,7 +386,10 @@ const MasterCanvas: React.FC<Props> = ({
                 handleDropDeviceOnRack(rack.id, face, u, deviceId);
               }}
             >
-              <span>U{u}</span>
+              <span className="font-semibold">U{u}</span>
+              <span className="truncate font-semibold">
+                {start && device ? getDeviceLabel(devices, device.id) : ""}
+              </span>
             </div>
           );
         })}
@@ -936,50 +924,53 @@ const MasterCanvas: React.FC<Props> = ({
                   {rack.name}
                 </div>
                 <div className="border border-slate-600 bg-slate-950 flex flex-col">
-                  {Array.from({ length: rack.uHeight }).map((_, i) => {
-                    const u = rack.uHeight - i;
-                    const assignment = rack.devices.find(
-                      (d) =>
-                        d.face === "front" &&
-                        u >= d.uStart &&
-                        u < d.uStart + d.height,
-                    );
-                    const dev =
-                      assignment &&
-                      devices.find((d) => d.id === assignment.deviceId);
-                    const isSelected =
-                      assignment &&
-                      selectedAssignment &&
-                      selectedAssignment.rackId === rack.id &&
-                      selectedAssignment.face === "front" &&
-                      selectedAssignment.deviceId === assignment.deviceId &&
-                      selectedAssignment.uStart === assignment.uStart;
-                    return (
-                      <div
-                        key={u}
-                        className={`flex items-center justify-between px-2 text-[11px] border-t border-slate-700 ${
-                          assignment ? "bg-slate-700 text-slate-50" : "bg-slate-900 text-slate-400"
-                        } ${isSelected ? "ring-2 ring-emerald-400" : ""}`}
-                        style={{ minHeight: "16px" }}
-                        onClick={() =>
-                          assignment &&
-                          setSelectedAssignment({
-                            rackId: rack.id,
-                            face: "front",
-                            deviceId: assignment.deviceId,
-                            uStart: assignment.uStart,
-                          })
-                        }
-                      >
-                        <span>{u}</span>
-                        <span className="truncate">
-                          {assignment && dev
-                            ? getDeviceLabel(devices, dev.id)
-                            : ""}
-                        </span>
-                      </div>
-                    );
-                  })}
+                  {(() => {
+                    const assignments = rack.devices.filter((d) => d.face === "front");
+                    const getCoveringAssignment = (u: number) =>
+                      assignments.find((a) => u >= a.uStart && u < a.uStart + a.height);
+                    const getStartAssignment = (u: number) => assignments.find((a) => a.uStart === u);
+
+                    return Array.from({ length: rack.uHeight }).map((_, i) => {
+                      const u = rack.uHeight - i;
+                      const covering = getCoveringAssignment(u);
+                      const start = getStartAssignment(u);
+                      const dev = covering && devices.find((d) => d.id === covering.deviceId);
+
+                      const isSelected =
+                        start &&
+                        selectedAssignment &&
+                        selectedAssignment.rackId === rack.id &&
+                        selectedAssignment.face === "front" &&
+                        selectedAssignment.deviceId === start.deviceId &&
+                        selectedAssignment.uStart === start.uStart;
+
+                      const backgroundColor = covering?.color || "#020617";
+
+                      return (
+                        <div
+                          key={u}
+                          className={`flex items-center justify-between px-2 text-[11px] border-t border-slate-700 ${
+                            covering ? "text-slate-50" : "text-slate-400"
+                          } ${isSelected ? "ring-2 ring-emerald-400" : ""}`}
+                          style={{ backgroundColor, minHeight: "16px" }}
+                          onClick={() =>
+                            start &&
+                            setSelectedAssignment({
+                              rackId: rack.id,
+                              face: "front",
+                              deviceId: start.deviceId,
+                              uStart: start.uStart,
+                            })
+                          }
+                        >
+                          <span>{u}</span>
+                          <span className="truncate font-semibold">
+                            {start && dev ? getDeviceLabel(devices, dev.id) : ""}
+                          </span>
+                        </div>
+                      );
+                    });
+                  })()}
                 </div>
               </div>
             ))}
