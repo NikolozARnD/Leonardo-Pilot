@@ -9,6 +9,7 @@ import {
 } from "../lib/projects";
 import { getSessionProjectId, setSessionProjectId } from "../lib/projectSession";
 import ProjectLibraryModal from "./ProjectLibraryModal";
+import type { LayerId } from "../state/editorSlice";
 
 type Props = {
   onProjectLoaded?: (p: ProjectDTO) => void; // hydrate your editor with proj.state
@@ -17,6 +18,7 @@ type Props = {
   getCurrentState?: () => any;                // provide your current editor state
   setProjectName?: (name: string) => void;    // reflect rename in header
   onOpenMasterCanvas?: () => void;            // optional: open master canvas view
+  onOpenLayerCanvas?: (layer: LayerId) => void; // optional: open a layer canvas
 };
 
 export default function ProjectToolbar({
@@ -26,6 +28,7 @@ export default function ProjectToolbar({
   getCurrentState,
   setProjectName,
   onOpenMasterCanvas: _onOpenMasterCanvas,
+  onOpenLayerCanvas: _onOpenLayerCanvas,
 }: Props) {
   const [projectId, setProjectId] = useState<string | null>(getSessionProjectId());
   const [libraryOpen, setLibraryOpen] = useState(false);

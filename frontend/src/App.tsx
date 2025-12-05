@@ -2121,6 +2121,7 @@ export default function App() {
             }}
             setProjectName={(name) => setProjectName(name)}
             onOpenMasterCanvas={handleOpenMasterCanvas}
+            onOpenLayerCanvas={handleLayerSelect}
           />
         </div>
         <div className="flex items-center justify-between text-xs text-slate-300">
@@ -2460,6 +2461,37 @@ export default function App() {
           >
             Master Canvas
           </button>
+          <div className="mt-4 space-y-1">
+            {LAYER_META.map(({ id, label }) => {
+              const color =
+                id === "video"
+                  ? "bg-purple-600 hover:bg-purple-500"
+                  : id === "audio"
+                  ? "bg-emerald-600 hover:bg-emerald-500"
+                  : id === "network"
+                  ? "bg-sky-600 hover:bg-sky-500"
+                  : id === "ip"
+                  ? "bg-indigo-600 hover:bg-indigo-500"
+                  : id === "fiber"
+                  ? "bg-amber-500 hover:bg-amber-400"
+                  : id === "power"
+                  ? "bg-red-600 hover:bg-red-500"
+                  : id === "control"
+                  ? "bg-cyan-600 hover:bg-cyan-500"
+                  : id === "monitoring"
+                  ? "bg-lime-600 hover:bg-lime-500"
+                  : "bg-slate-600 hover:bg-slate-500"; // sync
+              return (
+                <button
+                  key={id}
+                  className={`w-full rounded px-3 py-1.5 text-xs font-semibold text-slate-50 ${color}`}
+                  onClick={() => handleLayerSelect(id)}
+                >
+                  {label} canvas
+                </button>
+              );
+            })}
+          </div>
             </aside>
           </CollapsiblePanel>
 
