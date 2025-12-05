@@ -221,19 +221,38 @@ export default function App() {
   const [rackLayout, setRackLayout] = useState<RackLayoutState>(() => createEmptyRackLayout());
   const initialRackLoadRef = useRef(false);
   const [canvasKind, setCanvasKind] = useState<CanvasKind>("layer");
+  const uiState = useStore((s) => s.ui);
   const activeLayer = useStore((s) => s.ui.activeLayer);
   const setActiveLayer = useStore((s) => s.setActiveLayer);
+  const activeLayerRef = useRef(activeLayer);
+  useEffect(() => {
+    activeLayerRef.current = activeLayer;
+  }, [activeLayer]);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [selectedVertexIds, setSelectedVertexIds] = useState<Set<string>>(new Set());
   const [focusedPorts, setFocusedPorts] = useState<string[]>([]);
   const [mcpOnline, setMcpOnline] = useState(false);
 
   const currentGraph = getGraphForCanvas(graphs, canvasKind, activeLayer);
-  const handleOpenMasterCanvas = useCallback(() => setCanvasKind("master"), []);
+  const handleRackLayoutChange = useCallback(
+    (updater: React.SetStateAction<RackLayoutState>) => {
+      setIsDirty(true);
+      setRackLayout((prev) =>
+        typeof updater === "function" ? (updater as (prev: RackLayoutState) => RackLayoutState)(prev) : updater
+      );
+    },
+    []
+  );
+
+  const handleOpenMasterCanvas = useCallback(() => {
+    setCanvasKind("master");
+    setIsDirty(true);
+  }, []);
   const handleLayerSelect = useCallback(
     (layerId: LayerId) => {
       setCanvasKind("layer");
       setActiveLayer(layerId);
+      setIsDirty(true);
     },
     [setActiveLayer]
   );
@@ -343,13 +362,12 @@ export default function App() {
       if (!match || canvasKind === "master") return;
 
       e.preventDefault();
-      setCanvasKind("layer");
-      setActiveLayer(match.id);
+      handleLayerSelect(match.id);
     }
 
     window.addEventListener("keydown", onLayerShortcut);
     return () => window.removeEventListener("keydown", onLayerShortcut);
-  }, [canvasKind, setActiveLayer, setCanvasKind]);
+  }, [canvasKind, handleLayerSelect]);
 
   const cloneMultiCanvasState = useCallback(
     (state: MultiCanvasState): MultiCanvasState => ({
@@ -690,9 +708,18 @@ export default function App() {
     function applyIncomingState(state: any) {
       const nextGraphs = buildGraphsFromState(state);
       const nextRackLayout = buildRackLayoutFromState(state);
+      const nextUi = buildUiFromState(state);
+
       setRackLayout(nextRackLayout);
+      const inferredCanvasKind =
+        nextUi.canvasKind ?? (nextRackLayout.racks.length > 0 ? "master" : "layer");
+      const inferredActiveLayer = nextUi.activeLayer ?? activeLayerRef.current ?? "video";
+
+      setCanvasKind(inferredCanvasKind);
+      setActiveLayer(inferredActiveLayer);
+
       if (!initialRackLoadRef.current) {
-        if (nextRackLayout.racks.length > 0) {
+        if (!nextUi.canvasKind && nextRackLayout.racks.length > 0) {
           setCanvasKind("master");
         }
         initialRackLoadRef.current = true;
@@ -818,9 +845,24 @@ export default function App() {
     return createEmptyRackLayout();
   }
 
+  function buildUiFromState(state: any): { canvasKind: CanvasKind | null; activeLayer: LayerId | null } {
+    const incoming = state?.ui ?? {};
+    const canvasKind = incoming.canvasKind === "master" || incoming.canvasKind === "layer"
+      ? (incoming.canvasKind as CanvasKind)
+      : null;
+
+    const validLayers = new Set(LAYER_META.map((m) => m.id));
+    const activeLayer = validLayers.has(incoming.activeLayer)
+      ? (incoming.activeLayer as LayerId)
+      : null;
+
+    return { canvasKind, activeLayer };
+  }
+
   function buildProjectStatePayload(): GraphState & {
     graphsByCanvas: MultiCanvasState;
     rackLayout: RackLayoutState;
+    ui: any;
   } {
     const masterGraph = prepareGraphForSave(graphs.master);
     const graphsByCanvas = {
@@ -839,7 +881,12 @@ export default function App() {
       policy: masterGraph.policy || "mixed-allowed",
       graphsByCanvas,
       rackLayout,
-    } as GraphState & { graphsByCanvas: MultiCanvasState; rackLayout: RackLayoutState };
+      ui: {
+        ...uiState,
+        canvasKind,
+        activeLayer: uiState.activeLayer,
+      },
+    } as GraphState & { graphsByCanvas: MultiCanvasState; rackLayout: RackLayoutState; ui: any };
   }
 
   function handleLogout() {
@@ -2602,7 +2649,7 @@ export default function App() {
                 graphs={graphs}
                 setGraphs={(updater) => updateGraphsWithHistory((prev) => updater(prev))}
                 rackLayout={rackLayout}
-                setRackLayout={setRackLayout}
+                setRackLayout={handleRackLayoutChange}
                 onAssignDeviceToLayer={assignDeviceToLayerFromMaster}
               />
             ) : (

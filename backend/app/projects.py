@@ -83,6 +83,7 @@ class ProjectState(BaseModel):
     # Multi-canvas + rack layout support
     graphsByCanvas: Optional[Dict[str, Any]] = None
     rackLayout: Optional[Dict[str, Any]] = None
+    ui: Optional[Dict[str, Any]] = None
 
 class ProjectCreate(BaseModel):
     name: Optional[str] = None
