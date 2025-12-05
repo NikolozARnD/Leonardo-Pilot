@@ -271,42 +271,53 @@ export default function App() {
   );
 
   function assignDeviceToLayerFromMaster(deviceId: string, layer: LayerId) {
+    // Switch view first
     setCanvasKind("layer");
     setUi((prev) => ({ ...prev, activeLayer: layer }));
 
     setGraphs((prev) => {
       const mc = prev;
-      const sourceDevice = mc.master.devices.find((d) => d.id === deviceId);
-      if (!sourceDevice) return mc;
 
-      const targetGraph = mc.layers[layer];
-      if (targetGraph.devices.some((d) => d.id === deviceId)) {
-        // already present on this canvas
+      // Find device in master inventory
+      const sourceDevice = mc.master.devices.find((d) => d.id === deviceId);
+      if (!sourceDevice) {
         return mc;
       }
 
-      const index = targetGraph.devices.length;
-      const baseX = 100;
-      const baseY = 100;
-      const column = index % 6;
-      const row = Math.floor(index / 6);
-      const offsetX = column * 260;
-      const offsetY = row * 160;
+      const currentGraph = mc.layers[layer];
 
-      const newDevice = {
+      // If it already exists on this canvas, keep it and just return (no duplicate)
+      const existing = currentGraph.devices.find((d) => d.id === deviceId);
+      if (existing) {
+        return mc;
+      }
+
+      // Simple non-overlap grid placement based on existing device count
+      const index = currentGraph.devices.length;
+      const baseX = 80;
+      const baseY = 80;
+      const columns = 6;
+      const col = index % columns;
+      const row = Math.floor(index / columns);
+      const offsetX = col * 260;
+      const offsetY = row * 180;
+
+      const placedDevice = {
         ...sourceDevice,
         x: baseX + offsetX,
         y: baseY + offsetY,
+      };
+
+      const nextGraph: GraphState = {
+        ...currentGraph,
+        devices: [...currentGraph.devices, placedDevice],
       };
 
       return {
         ...mc,
         layers: {
           ...mc.layers,
-          [layer]: {
-            ...targetGraph,
-            devices: [...targetGraph.devices, newDevice],
-          },
+          [layer]: nextGraph,
         },
       };
     });
