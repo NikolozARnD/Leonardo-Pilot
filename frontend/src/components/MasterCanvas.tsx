@@ -2,14 +2,23 @@ import React, { useEffect, useMemo, useState } from "react";
 import type { Device, MultiCanvasState } from "../lib/editor";
 import { removeDeviceEverywhere } from "../lib/editor";
 import type { Rack, RackId, RackLayoutState, RackFace, RackSlotDevice } from "../lib/racks";
-import { fetchNetboxLocations, fetchNetboxRacks, fetchNetboxSites, type NetboxLocation, type NetboxRack, type NetboxSite } from "../lib/api";
+import {
+  fetchNetboxLocations,
+  fetchNetboxRacks,
+  fetchNetboxSites,
+  type NetboxLocation,
+  type NetboxRack,
+  type NetboxSite,
+} from "../lib/api";
 import { useStore } from "../store/useStore";
+import { LAYER_META, type LayerId } from "../state/editorSlice";
 
 type Props = {
   graphs: MultiCanvasState;
   setGraphs: (updater: (mc: MultiCanvasState) => MultiCanvasState) => void;
   rackLayout: RackLayoutState;
   setRackLayout: React.Dispatch<React.SetStateAction<RackLayoutState>>;
+  onAssignDeviceToLayer?: (deviceId: string, layer: LayerId) => void;
 };
 
 type MasterViewMode = "layout" | "elevations";
@@ -29,7 +38,13 @@ function getDeviceUnitHeight(device: Device): number | undefined {
   return explicitHeight ?? nbDeviceTypeHeight ?? deviceTypeHeight ?? undefined;
 }
 
-const MasterCanvas: React.FC<Props> = ({ graphs, setGraphs: _setGraphs, rackLayout, setRackLayout }) => {
+const MasterCanvas: React.FC<Props> = ({
+  graphs,
+  setGraphs: _setGraphs,
+  rackLayout,
+  setRackLayout,
+  onAssignDeviceToLayer,
+}) => {
   const devices = graphs.master.devices || [];
   const netboxSites = useStore((s) => s.netbox.sites);
   const netboxLocations = useStore((s) => s.netbox.locations);
@@ -39,6 +54,7 @@ const MasterCanvas: React.FC<Props> = ({ graphs, setGraphs: _setGraphs, rackLayo
   const setNetboxRacks = useStore((s) => s.setNetboxRacks);
 
   const [viewMode, setViewMode] = useState<MasterViewMode>("layout");
+  const [selectedRackDeviceId, setSelectedRackDeviceId] = useState<string | null>(null);
   const [selectedSiteId, setSelectedSiteId] = useState<string | null>(null);
   const [selectedLocationId, setSelectedLocationId] = useState<string | null>(null);
   const [selectedRackId, setSelectedRackId] = useState<string | null>(null);
@@ -153,6 +169,25 @@ const MasterCanvas: React.FC<Props> = ({ graphs, setGraphs: _setGraphs, rackLayo
     }
     return map;
   }, [rackLayout.racks]);
+
+  useEffect(() => {
+    if (!selectedRackDeviceId) return;
+    function onKeyDown(e: KeyboardEvent) {
+      if (
+        (e.target as HTMLElement)?.tagName === "INPUT" ||
+        (e.target as HTMLElement)?.tagName === "TEXTAREA" ||
+        (e.target as HTMLElement)?.isContentEditable
+      ) {
+        return;
+      }
+      const meta = LAYER_META.find((m) => m.key === e.key);
+      if (!meta) return;
+      e.preventDefault();
+      onAssignDeviceToLayer?.(selectedRackDeviceId, meta.id);
+    }
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [selectedRackDeviceId, onAssignDeviceToLayer]);
 
   const addRack = () => {
     const nextId = `RACK-${(rackLayout.racks?.length || 0) + 1}`;
@@ -292,10 +327,14 @@ const MasterCanvas: React.FC<Props> = ({ graphs, setGraphs: _setGraphs, rackLayo
 
           if (start) {
             const devLabel = getDeviceLabel(devices, start.deviceId);
+            const isSelected = selectedRackDeviceId === start.deviceId;
             return (
               <div
                 key={`${face}-${u}`}
-                className={`${baseClasses} bg-slate-700 text-slate-50`}
+                className={`${baseClasses} bg-slate-700 text-slate-50 ${
+                  isSelected ? "ring-2 ring-emerald-400" : ""
+                }`}
+                onClick={() => setSelectedRackDeviceId(start.deviceId)}
                 onDragOver={(e) => {
                   if (e.dataTransfer.types.includes("application/x-device-id")) {
                     e.preventDefault();
@@ -360,6 +399,25 @@ const MasterCanvas: React.FC<Props> = ({ graphs, setGraphs: _setGraphs, rackLayo
           Rack elevations
         </button>
       </div>
+
+      {selectedRackDeviceId && (
+        <div className="mb-2 flex flex-wrap items-center gap-2 text-xs">
+          <span className="text-slate-300">
+            Selected device:{" "}
+            <span className="font-semibold">{selectedRackDeviceId}</span>
+          </span>
+          <span className="text-slate-500">Send to:</span>
+          {LAYER_META.map(({ id, label, key }) => (
+            <button
+              key={id}
+              className="rounded bg-slate-700 px-2 py-1 hover:bg-slate-600"
+              onClick={() => onAssignDeviceToLayer?.(selectedRackDeviceId, id)}
+            >
+              {label} <span className="opacity-70">({key})</span>
+            </button>
+          ))}
+        </div>
+      )}
 
       {viewMode === "layout" && (
         <div className="flex flex-1 gap-6">
@@ -699,13 +757,15 @@ const MasterCanvas: React.FC<Props> = ({ graphs, setGraphs: _setGraphs, rackLayo
                     const dev =
                       assignment &&
                       devices.find((d) => d.id === assignment.deviceId);
+                    const isSelected = assignment && selectedRackDeviceId === assignment.deviceId;
                     return (
                       <div
                         key={u}
                         className={`flex items-center justify-between px-2 text-[11px] border-t border-slate-700 ${
                           assignment ? "bg-slate-700 text-slate-50" : "bg-slate-900 text-slate-400"
-                        }`}
+                        } ${isSelected ? "ring-2 ring-emerald-400" : ""}`}
                         style={{ minHeight: "16px" }}
+                        onClick={() => assignment && setSelectedRackDeviceId(assignment.deviceId)}
                       >
                         <span>{u}</span>
                         <span className="truncate">
