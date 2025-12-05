@@ -183,6 +183,20 @@ const MasterCanvas: React.FC<Props> = ({
     return map;
   }, [rackLayout.racks]);
 
+  function getDeviceRuHeight(deviceId: string): number | null {
+    let maxHeight: number | null = null;
+    for (const rack of rackLayout.racks) {
+      for (const a of rack.devices) {
+        if (a.deviceId === deviceId) {
+          if (maxHeight == null || a.height > maxHeight) {
+            maxHeight = a.height;
+          }
+        }
+      }
+    }
+    return maxHeight;
+  }
+
   const selectedDeviceId = selectedAssignment?.deviceId ?? null;
 
   useEffect(() => {
@@ -323,6 +337,49 @@ const MasterCanvas: React.FC<Props> = ({
     setRackLayout({ ...rackLayout, racks });
   }
 
+  function handleMoveAssignment(
+    assignment: { rackId: RackId; face: RackFace; deviceId: string; uStart: number },
+    dropU: number,
+    face: RackFace,
+  ) {
+    setRackLayout((prev) => {
+      const racks = prev.racks.map((rack) => {
+        if (rack.id !== assignment.rackId) return rack;
+
+        const devices = rack.devices.slice();
+        const idx = devices.findIndex(
+          (d) =>
+            d.deviceId === assignment.deviceId &&
+            d.face === assignment.face &&
+            d.uStart === assignment.uStart,
+        );
+        if (idx === -1) return rack;
+
+        const original = devices[idx];
+        const height = original.height;
+        const newTop = dropU;
+        const newStart = newTop - height + 1;
+        if (newStart < 1 || newTop > rack.uHeight) {
+          return rack;
+        }
+
+        const overlaps = devices.some((d, j) => {
+          if (j === idx || d.face !== face) return false;
+          const aStart = d.uStart;
+          const aEnd = d.uStart + d.height - 1;
+          const bStart = newStart;
+          const bEnd = newTop;
+          return aStart <= bEnd && bStart <= aEnd;
+        });
+        if (overlaps) return rack;
+
+        devices[idx] = { ...original, uStart: newStart, face };
+        return { ...rack, devices };
+      });
+      return { ...prev, racks };
+    });
+  }
+
   const handleDeleteDeviceEverywhere = (deviceId: string) => {
     if (selectedAssignment?.deviceId === deviceId) {
       setSelectedAssignment(null);
@@ -341,27 +398,29 @@ const MasterCanvas: React.FC<Props> = ({
     const assignments = rack.devices.filter((d) => d.face === face);
     const getCoveringAssignment = (u: number) =>
       assignments.find((a) => u >= a.uStart && u < a.uStart + a.height);
-    const getStartAssignment = (u: number) => assignments.find((a) => a.uStart === u);
+    const getTopAssignment = (u: number) =>
+      assignments.find((a) => u === a.uStart + a.height - 1);
 
     return (
       <div className="border border-slate-800 rounded-lg overflow-hidden">
         {Array.from({ length: rack.uHeight }).map((_, i) => {
           const u = rack.uHeight - i;
           const covering = getCoveringAssignment(u);
-          const start = getStartAssignment(u);
+          const top = getTopAssignment(u);
           const device = covering && devices.find((d) => d.id === covering.deviceId);
 
           const isSelected =
-            start &&
+            top &&
             selectedAssignment &&
             selectedAssignment.rackId === rack.id &&
             selectedAssignment.face === face &&
-            selectedAssignment.deviceId === start.deviceId &&
-            selectedAssignment.uStart === start.uStart;
+            selectedAssignment.deviceId === top.deviceId &&
+            selectedAssignment.uStart === top.uStart;
 
           const backgroundColor = covering?.color || "#020617";
 
-          const baseClasses = "flex items-center justify-between px-2 py-1 text-[11px]";
+          const baseClasses =
+            "flex items-center justify-between px-2 py-1 text-[11px] rounded cursor-default";
 
           return (
             <div
@@ -370,21 +429,49 @@ const MasterCanvas: React.FC<Props> = ({
                 covering ? "text-slate-50" : "text-slate-400"
               } ${isSelected ? "ring-2 ring-emerald-400" : ""}`}
               style={{ backgroundColor }}
+              draggable={!!top}
+              onDragStart={(e) => {
+                if (!top) return;
+                e.dataTransfer.setData(
+                  "application/x-rack-assignment",
+                  JSON.stringify({
+                    rackId: rack.id,
+                    face,
+                    deviceId: top.deviceId,
+                    uStart: top.uStart,
+                  }),
+                );
+              }}
               onClick={() => {
-                if (!start) return;
+                if (!covering) return;
                 setSelectedAssignment({
                   rackId: rack.id,
                   face,
-                  deviceId: start.deviceId,
-                  uStart: start.uStart,
+                  deviceId: covering.deviceId,
+                  uStart: covering.uStart,
                 });
               }}
               onDragOver={(e) => {
-                if (e.dataTransfer.types.includes("application/x-device-id")) {
+                if (
+                  e.dataTransfer.types.includes("application/x-device-id") ||
+                  e.dataTransfer.types.includes("application/x-rack-assignment")
+                ) {
                   e.preventDefault();
                 }
               }}
               onDrop={(e) => {
+                const rawAssignment = e.dataTransfer.getData("application/x-rack-assignment");
+                if (rawAssignment) {
+                  const payload = JSON.parse(rawAssignment) as {
+                    rackId: RackId;
+                    face: RackFace;
+                    deviceId: string;
+                    uStart: number;
+                  };
+                  handleMoveAssignment(payload, u, face);
+                  return;
+                }
+
                 const deviceId = e.dataTransfer.getData("application/x-device-id");
                 if (!deviceId) return;
                 handleDropDeviceOnRack(rack.id, face, u, deviceId);
@@ -392,7 +479,7 @@ const MasterCanvas: React.FC<Props> = ({
             >
               <span className="font-semibold">U{u}</span>
               <span className="truncate font-semibold">
-                {start && device ? getDeviceLabel(devices, device.id) : ""}
+                {top && device ? getDeviceLabel(devices, device.id) : ""}
               </span>
             </div>
           );
@@ -628,8 +715,8 @@ const MasterCanvas: React.FC<Props> = ({
                     >
                       <td className="py-1 pr-2">{device.id}</td>
                       <td className="py-1 pr-2">{device.model || device.type || "Device"}</td>
-                      <td className="px-2 py-1 text-xs text-right">
-                        {getDeviceUnitHeight(device) ?? "—"}
+                      <td className="px-2 py-1 text-xs text-right align-middle">
+                        {getDeviceRuHeight(device.id) ?? 1}
                       </td>
                       <td className="py-1 text-slate-300">
                         {deviceAssignments[device.id]?.join(", ") || "—"}
@@ -932,21 +1019,22 @@ const MasterCanvas: React.FC<Props> = ({
                     const assignments = rack.devices.filter((d) => d.face === "front");
                     const getCoveringAssignment = (u: number) =>
                       assignments.find((a) => u >= a.uStart && u < a.uStart + a.height);
-                    const getStartAssignment = (u: number) => assignments.find((a) => a.uStart === u);
+                    const getTopAssignment = (u: number) =>
+                      assignments.find((a) => u === a.uStart + a.height - 1);
 
                     return Array.from({ length: rack.uHeight }).map((_, i) => {
                       const u = rack.uHeight - i;
                       const covering = getCoveringAssignment(u);
-                      const start = getStartAssignment(u);
+                      const top = getTopAssignment(u);
                       const dev = covering && devices.find((d) => d.id === covering.deviceId);
 
                       const isSelected =
-                        start &&
+                        top &&
                         selectedAssignment &&
                         selectedAssignment.rackId === rack.id &&
                         selectedAssignment.face === "front" &&
-                        selectedAssignment.deviceId === start.deviceId &&
-                        selectedAssignment.uStart === start.uStart;
+                        selectedAssignment.deviceId === top.deviceId &&
+                        selectedAssignment.uStart === top.uStart;
 
                       const backgroundColor = covering?.color || "#020617";
 
@@ -958,18 +1046,18 @@ const MasterCanvas: React.FC<Props> = ({
                           } ${isSelected ? "ring-2 ring-emerald-400" : ""}`}
                           style={{ backgroundColor, minHeight: "16px" }}
                           onClick={() =>
-                            start &&
+                            covering &&
                             setSelectedAssignment({
                               rackId: rack.id,
                               face: "front",
-                              deviceId: start.deviceId,
-                              uStart: start.uStart,
+                              deviceId: covering.deviceId,
+                              uStart: covering.uStart,
                             })
                           }
                         >
                           <span>{u}</span>
                           <span className="truncate font-semibold">
-                            {start && dev ? getDeviceLabel(devices, dev.id) : ""}
+                            {top && dev ? getDeviceLabel(devices, dev.id) : ""}
                           </span>
                         </div>
                       );
