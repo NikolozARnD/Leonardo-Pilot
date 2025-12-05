@@ -91,17 +91,36 @@ export default function VertexConnectModal({ open, graph, onClose, onCreate }: P
     setArmedSourceIds([]);
   }, [sourcePorts]);
 
-  if (!open) return null;
+  const sourceVertex = vertices.find((v) => v.id === sourceVertexId);
+  const targetVertex = vertices.find((v) => v.id === targetVertexId);
+  const sourceDevice = sourceVertex
+    ? devices.find((d) => d.id === sourceVertex.deviceId)
+    : null;
+  const targetDevice = targetVertex
+    ? devices.find((d) => d.id === targetVertex.deviceId)
+    : null;
 
   const handleSubmit = () => {
-    const sourceVertex = vertices.find((v) => v.id === sourceVertexId);
     if (!sourceVertex) return;
+
+    // Ensure each mapped row has a concrete label
+    let n = startNumber;
+    const enriched = mapping.map((row) => {
+      if (!row.targetPortId || !(row.targetVertexId ?? targetVertexId)) {
+        return row;
+      }
+      const explicit = (row.targetLabel || "").trim();
+      const label =
+        explicit || `${labelPrefix}${String(n).padStart(2, "0")}`;
+      n += 1;
+      return { ...row, targetLabel: label };
+    });
 
     onCreate({
       sourceDeviceId: sourceVertex.deviceId,
       sourceVertexId: sourceVertex.id,
       targetVertexId,
-      mapping: mapping.map((row) => ({
+      mapping: enriched.map((row) => ({
         sourcePortId: row.sourcePortId,
         targetVertexId: row.targetVertexId ?? targetVertexId,
         targetPortId: row.targetPortId ?? null,
@@ -112,6 +131,8 @@ export default function VertexConnectModal({ open, graph, onClose, onCreate }: P
     });
     onClose();
   };
+
+  if (!open) return null;
 
   return (
     <div
@@ -248,11 +269,78 @@ export default function VertexConnectModal({ open, graph, onClose, onCreate }: P
               </div>
             </div>
 
-            {/* Middle column: placeholder for routes (we’ll fill in Step 3) */}
             <div className="w-72 flex flex-col min-w-[260px]">
-              <div className="text-xs font-semibold mb-2">Routes</div>
-              <div className="flex-1 rounded border border-dashed border-slate-700 bg-slate-950/30 p-3 text-[11px] text-slate-400 overflow-y-auto">
-                <div>Mapped connections will appear here in the next step.</div>
+              <div className="text-xs font-semibold mb-1">
+                Routes
+              </div>
+              <div className="text-[11px] text-slate-400 mb-2">
+                {sourceDevice && targetDevice ? (
+                  <>
+                    {getDeviceLabel(devices, sourceDevice.id)}{" "}
+                    <span className="text-slate-500">/</span>{" "}
+                    {getDeviceLabel(devices, targetDevice.id)}
+                  </>
+                ) : (
+                  <>Pick source and target vertices.</>
+                )}
+              </div>
+
+              <div className="flex-1 rounded border border-slate-700 bg-slate-950/40 p-2 overflow-y-auto space-y-1">
+                {mapping.filter((row) => row.targetPortId).length === 0 && (
+                  <div className="text-[11px] text-slate-500">
+                    No routes yet. Arm source ports on the left, then click target ports on the right.
+                  </div>
+                )}
+
+                {mapping
+                  .filter((row) => row.targetPortId)
+                  .map((row, idx) => {
+                    const sp = sourcePorts.find((p) => p.id === row.sourcePortId);
+
+                    const tvId = row.targetVertexId ?? targetVertexId ?? null;
+                    const tv = vertices.find((v) => v.id === tvId);
+                    const td = tv ? devices.find((d) => d.id === tv.deviceId) : null;
+                    const tp = td?.ports?.find((p) => p.id === row.targetPortId);
+
+                    const autoLabel = `${labelPrefix}${String(
+                      startNumber + idx
+                    ).padStart(2, "0")}`;
+                    const value = row.targetLabel ?? autoLabel;
+
+                    return (
+                      <div
+                        key={row.sourcePortId}
+                        className="flex items-center gap-2 text-[11px]"
+                      >
+                        <div className="flex-1 truncate">
+                          <span className="font-semibold">
+                            {sp?.name || row.sourcePortId}
+                          </span>{" "}
+                          <span className="text-slate-500">→</span>{" "}
+                          <span className="font-semibold">
+                            {tp?.name || row.targetPortId}
+                          </span>
+                        </div>
+                        <input
+                          className="w-28 rounded border border-slate-700 bg-slate-900 px-2 py-0.5 text-[11px]"
+                          value={value}
+                          onChange={(e) => {
+                            const nextVal = e.target.value.toUpperCase();
+                            setMapping((prev) =>
+                              prev.map((r) =>
+                                r.sourcePortId === row.sourcePortId
+                                  ? {
+                                      ...r,
+                                      targetLabel: nextVal.trim() || null,
+                                    }
+                                  : r
+                              )
+                            );
+                          }}
+                        />
+                      </div>
+                    );
+                  })}
               </div>
             </div>
 
