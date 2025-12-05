@@ -117,7 +117,7 @@ export default function VertexConnectModal({ open, graph, onClose, onCreate }: P
       onClick={onClose}
     >
       <div
-        className="w-[720px] max-w-[95vw] rounded-xl border border-slate-700 bg-slate-900 shadow-xl"
+        className="w-[1100px] max-w-[98vw] max-h-[90vh] rounded-xl border border-slate-700 bg-slate-900 shadow-xl flex flex-col"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center justify-between border-b border-slate-800 px-4 py-3">
@@ -131,7 +131,7 @@ export default function VertexConnectModal({ open, graph, onClose, onCreate }: P
           </button>
         </div>
 
-        <div className="space-y-4 px-4 py-4 text-sm text-slate-100">
+        <div className="flex-1 px-4 py-4 text-sm text-slate-100 flex flex-col gap-4 overflow-hidden">
           <div className="grid grid-cols-2 gap-4">
             <label className="block text-xs text-slate-400">
               Source vertex
@@ -186,126 +186,142 @@ export default function VertexConnectModal({ open, graph, onClose, onCreate }: P
             </label>
           </div>
 
-          <div className="flex gap-6">
+          <div className="flex gap-4 flex-1 min-h-0">
             {/* Left: Source ports */}
-            <div className="flex-1">
-              <div className="text-xs font-semibold mb-1">Source ports</div>
-              <table className="w-full text-xs">
-                <thead>
-                  <tr>
-                    <th className="text-left">Port</th>
-                    <th className="text-left w-20">Mapped to</th>
-                    <th className="w-16"></th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {mapping.map((row) => {
-                    const sp = sourcePorts.find((p) => p.id === row.sourcePortId);
-                    const isActive = selectedSourcePortId === row.sourcePortId;
-                    return (
-                      <tr key={row.sourcePortId}>
-                        <td className="py-0.5">{sp?.name}</td>
-                        <td className="py-0.5 text-slate-300">
-                          {row.targetPortId ? (
-                            row.targetLabel ?? <span className="text-slate-500">— mapped —</span>
-                          ) : (
-                            <span className="text-slate-500">— none —</span>
-                          )}
-                        </td>
-                        <td className="py-0.5">
-                          <button
-                            type="button"
-                            className={`px-2 py-0.5 rounded text-[11px] ${
-                              isActive
-                                ? "bg-emerald-500 text-slate-900"
-                                : "bg-emerald-700 text-white hover:bg-emerald-500"
-                            }`}
-                            onClick={() =>
-                              setSelectedSourcePortId(
-                                isActive ? null : row.sourcePortId
-                              )
-                            }
-                          >
-                            {isActive ? "Armed" : "Source"}
-                          </button>
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
+            <div className="flex-1 flex flex-col min-w-[260px]">
+              <div className="text-xs font-semibold mb-2">
+                Source ports ({sourcePorts.length})
+              </div>
+              <div className="flex-1 rounded border border-slate-700 bg-slate-950/40 p-2 overflow-y-auto grid grid-cols-2 gap-2">
+                {sourcePorts.map((sp) => {
+                  const row = mapping.find((r) => r.sourcePortId === sp.id);
+                  const isActive = selectedSourcePortId === sp.id;
+                  const isMapped = !!row?.targetPortId;
+
+                  // look up mapped target display text
+                  let mappedText: string | null = null;
+                  if (row?.targetPortId) {
+                    const tvId = row.targetVertexId ?? targetVertexId ?? null;
+                    const tv = vertices.find((v) => v.id === tvId);
+                    const tDev = tv ? devices.find((d) => d.id === tv.deviceId) : null;
+                    const tPort = tDev?.ports?.find((p) => p.id === row.targetPortId);
+                    const devLabel = tDev ? getDeviceLabel(devices, tDev.id) : null;
+                    if (tPort) {
+                      mappedText = devLabel ? `${devLabel} / ${tPort.name}` : tPort.name;
+                    }
+                  }
+
+                  return (
+                    <button
+                      key={sp.id}
+                      type="button"
+                      onClick={() =>
+                        setSelectedSourcePortId(isActive ? null : sp.id)
+                      }
+                      className={[
+                        "text-left text-xs rounded-md border px-2 py-1 transition",
+                        isActive
+                          ? "border-emerald-400 bg-emerald-600/80 text-slate-950"
+                          : "border-slate-700 bg-slate-800/80 text-slate-100 hover:bg-slate-700",
+                      ].join(" ")}
+                    >
+                      <div className="font-semibold truncate">{sp.name}</div>
+                      {isMapped && mappedText && (
+                        <div className="mt-0.5 text-[10px] text-slate-200 truncate">
+                          {mappedText}
+                        </div>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Middle column: placeholder for routes (we’ll fill in Step 3) */}
+            <div className="w-72 flex flex-col min-w-[260px]">
+              <div className="text-xs font-semibold mb-2">Routes</div>
+              <div className="flex-1 rounded border border-dashed border-slate-700 bg-slate-950/30 p-3 text-[11px] text-slate-400 overflow-y-auto">
+                <div>Mapped connections will appear here in the next step.</div>
+              </div>
             </div>
 
             {/* Right: Target ports */}
-            <div className="flex-1">
-              <div className="text-xs font-semibold mb-1">Target ports</div>
-              <div className="border border-slate-700 rounded max-h-64 overflow-y-auto">
+            <div className="flex-1 flex flex-col min-w-[260px]">
+              <div className="text-xs font-semibold mb-2">
+                Target ports ({targetPorts.length})
+              </div>
+              <div className="flex-1 rounded border border-slate-700 bg-slate-950/40 p-2 overflow-y-auto grid grid-cols-2 gap-2">
                 {targetPorts.map((tp) => {
+                  const targetVertex = vertices.find((v) => v.id === targetVertexId);
+                  const targetDevice = targetVertex
+                    ? devices.find((d) => d.id === targetVertex.deviceId)
+                    : null;
+
                   const mappedRow = mapping.find(
-                    (row) => row.targetPortId === tp.id && row.targetVertexId === targetVertexId
+                    (row) =>
+                      row.targetPortId === tp.id &&
+                      (row.targetVertexId ?? targetVertexId) === targetVertexId
                   );
-                  const isMapped = Boolean(mappedRow);
+                  const isMapped = !!mappedRow;
+                  const sourcePort = isMapped
+                    ? sourcePorts.find((sp) => sp.id === mappedRow?.sourcePortId)
+                    : null;
+
                   return (
-                    <div
+                    <button
                       key={tp.id}
-                      className="flex items-center justify-between px-2 py-1 border-b border-slate-800 last:border-b-0 text-xs"
+                      type="button"
+                      disabled={!selectedSourcePortId && !isMapped}
+                      className={[
+                        "text-left text-xs rounded-md border px-2 py-1 transition",
+                        isMapped
+                          ? "border-emerald-400 bg-emerald-700/80 text-slate-50"
+                          : "border-slate-700 bg-slate-800/80 text-slate-100 hover:bg-slate-700",
+                        !selectedSourcePortId && !isMapped
+                          ? "opacity-50 cursor-not-allowed"
+                          : "",
+                      ].join(" ")}
+                      onClick={() => {
+                        if (!selectedSourcePortId) return;
+                        if (!targetVertexId) return;
+
+                        const tv = vertices.find((v) => v.id === targetVertexId);
+                        const td = tv ? devices.find((d) => d.id === tv.deviceId) : null;
+                        if (!td) return;
+
+                        setMapping((prev) => {
+                          return prev.map((row) => {
+                            // clear any previous mapping to this target port
+                            if (
+                              row.targetPortId === tp.id &&
+                              (row.targetVertexId ?? targetVertexId) === targetVertexId
+                            ) {
+                              return {
+                                ...row,
+                                targetPortId: null,
+                                targetVertexId: null,
+                              };
+                            }
+                            // set mapping for armed source
+                            if (row.sourcePortId === selectedSourcePortId) {
+                              return {
+                                ...row,
+                                targetVertexId: targetVertexId,
+                                targetPortId: tp.id,
+                              };
+                            }
+                            return row;
+                          });
+                        });
+                      }}
                     >
-                      <span className="truncate">{tp.name}</span>
-                      <div className="flex items-center gap-2">
-                        {isMapped && (
-                          <span className="text-[10px] text-slate-400">
-                            ← {sourcePorts.find((sp) => sp.id === mappedRow?.sourcePortId)?.name}
-                          </span>
-                        )}
-                        <button
-                          type="button"
-                          className="px-2 py-0.5 rounded text-[11px] bg-emerald-700 text-white hover:bg-emerald-500 disabled:opacity-40 disabled:cursor-default"
-                          disabled={!selectedSourcePortId}
-                          onClick={() => {
-                            if (!selectedSourcePortId) return;
-                            if (!targetVertexId) return;
-
-                            const targetVertex = vertices.find((v) => v.id === targetVertexId);
-                            const targetDevice = devices.find(
-                              (d) => d.id === targetVertex?.deviceId
-                            );
-                            const labelParts: string[] = [];
-                            if (targetDevice) labelParts.push(getDeviceLabel(devices, targetDevice.id));
-                            if (tp?.name) labelParts.push(tp.name);
-                            const targetLabel = labelParts.join(" / ");
-
-                            setMapping((prev) => {
-                              const next = prev.map((row) => {
-                                if (
-                                  row.targetPortId === tp.id &&
-                                  row.targetVertexId === targetVertexId
-                                ) {
-                                  return {
-                                    ...row,
-                                    targetPortId: null,
-                                    targetVertexId: null,
-                                    targetLabel: null,
-                                  };
-                                }
-                                if (row.sourcePortId === selectedSourcePortId) {
-                                  return {
-                                    ...row,
-                                    targetVertexId,
-                                    targetPortId: tp.id,
-                                    targetLabel,
-                                  };
-                                }
-                                return row;
-                              });
-                              return next;
-                            });
-                            setSelectedSourcePortId(null);
-                          }}
-                        >
-                          Dest
-                        </button>
-                      </div>
-                    </div>
+                      <div className="font-semibold truncate">{tp.name}</div>
+                      {isMapped && sourcePort && (
+                        <div className="mt-0.5 text-[10px] text-slate-200 truncate">
+                          ← {sourcePort.name}
+                        </div>
+                      )}
+                    </button>
                   );
                 })}
               </div>
