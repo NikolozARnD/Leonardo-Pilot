@@ -17,7 +17,7 @@ type Props = {
   graphs: MultiCanvasState;
   setGraphs: (updater: (mc: MultiCanvasState) => MultiCanvasState) => void;
   rackLayout: RackLayoutState;
-  setRackLayout: (r: RackLayoutState) => void;
+  setRackLayout: React.Dispatch<React.SetStateAction<RackLayoutState>>;
   onAssignDeviceToLayer?: (deviceId: string, layer: LayerId) => void;
 };
 
@@ -47,7 +47,7 @@ function getDeviceUnitHeight(device: Device): number | undefined {
 
 const MasterCanvas: React.FC<Props> = ({
   graphs,
-  setGraphs: _setGraphs,
+  setGraphs,
   rackLayout,
   setRackLayout,
   onAssignDeviceToLayer,
