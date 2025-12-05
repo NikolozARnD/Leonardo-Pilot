@@ -1,5 +1,5 @@
 // frontend/src/lib/editor.ts
-import type { RouteShape, RouteStyle } from "./routes";
+import { DEFAULT_ROUTE_STYLE, type RouteShape, type RouteStyle } from "./routes";
 import type { LayerId } from "../state/editorSlice";
 
 export type PortDirection = "IN" | "OUT";
@@ -100,6 +100,75 @@ export interface SerializedGraph {
   routes?: RouteShape[];
   routeStyle?: RouteStyle;
   policy?: string;
+}
+
+export type CanvasKind = "master" | "layer";
+
+export interface MultiCanvasState {
+  master: GraphState;
+  layers: Record<LayerId, GraphState>;
+}
+
+export function createEmptyGraph(): GraphState {
+  return {
+    devices: [],
+    connections: [],
+    deviceVertices: [],
+    routes: [],
+    routeStyle: DEFAULT_ROUTE_STYLE,
+    policy: "mixed-allowed",
+  };
+}
+
+export function createInitialMultiCanvas(): MultiCanvasState {
+  const layers = (
+    [
+      "video",
+      "audio",
+      "fiber",
+      "power",
+      "sync",
+      "network",
+      "ip",
+      "control",
+      "monitoring",
+    ] as LayerId[]
+  ).reduce(
+    (acc, layerId) => ({ ...acc, [layerId]: createEmptyGraph() }),
+    {} as Record<LayerId, GraphState>
+  );
+
+  return {
+    master: createEmptyGraph(),
+    layers,
+  };
+}
+
+export function getGraphForCanvas(
+  mc: MultiCanvasState,
+  kind: CanvasKind,
+  activeLayer: LayerId,
+): GraphState {
+  return kind === "master" ? mc.master : mc.layers[activeLayer];
+}
+
+export function updateGraphForCanvas(
+  mc: MultiCanvasState,
+  kind: CanvasKind,
+  activeLayer: LayerId,
+  next: GraphState,
+): MultiCanvasState {
+  if (kind === "master") {
+    return { ...mc, master: next };
+  }
+  return {
+    ...mc,
+    layers: { ...mc.layers, [activeLayer]: next },
+  };
+}
+
+export function cloneGraph(g: GraphState): GraphState {
+  return deserializeGraph(serializeGraph(g));
 }
 
 const LAYER_FAMILIES: Record<LayerId, string[]> = {
