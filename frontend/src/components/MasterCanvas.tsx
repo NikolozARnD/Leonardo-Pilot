@@ -62,6 +62,8 @@ const MasterCanvas: React.FC<Props> = ({
 
   const [viewMode, setViewMode] = useState<MasterViewMode>("layout");
   const [selectedAssignment, setSelectedAssignment] = useState<RackSelection>(null);
+  const [focusedDeviceId, setFocusedDeviceId] = useState<string | null>(null);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [selectedSiteId, setSelectedSiteId] = useState<string | null>(null);
   const [selectedLocationId, setSelectedLocationId] = useState<string | null>(null);
   const [selectedRackId, setSelectedRackId] = useState<string | null>(null);
@@ -197,7 +199,7 @@ const MasterCanvas: React.FC<Props> = ({
     return maxHeight;
   }
 
-  const selectedDeviceId = selectedAssignment?.deviceId ?? null;
+  const selectedDeviceId = focusedDeviceId || selectedAssignment?.deviceId || null;
 
   useEffect(() => {
     if (!selectedDeviceId) return;
@@ -384,14 +386,17 @@ const MasterCanvas: React.FC<Props> = ({
     if (selectedAssignment?.deviceId === deviceId) {
       setSelectedAssignment(null);
     }
+    if (focusedDeviceId === deviceId) {
+      setFocusedDeviceId(null);
+    }
     setGraphs((mc) => removeDeviceEverywhere(mc, deviceId));
-    setRackLayout({
-      ...rackLayout,
-      racks: (rackLayout.racks || []).map((rack) => ({
+    setRackLayout((prev) => ({
+      ...prev,
+      racks: (prev.racks || []).map((rack) => ({
         ...rack,
         devices: rack.devices.filter((d) => d.deviceId !== deviceId),
       })),
-    });
+    }));
   };
 
   const renderFace = (rack: Rack, face: RackFace) => {
@@ -450,6 +455,7 @@ const MasterCanvas: React.FC<Props> = ({
                   deviceId: covering.deviceId,
                   uStart: covering.uStart,
                 });
+                setFocusedDeviceId(covering.deviceId);
               }}
               onDragOver={(e) => {
                 if (
@@ -711,7 +717,10 @@ const MasterCanvas: React.FC<Props> = ({
                       onDragStart={(e) => {
                         e.dataTransfer.setData("application/x-device-id", device.id);
                       }}
-                      className="border-t border-slate-700 cursor-move hover:bg-slate-800/60"
+                      onClick={() => setFocusedDeviceId(device.id)}
+                      className={`border-t border-slate-700 cursor-move hover:bg-slate-800/60 ${
+                        focusedDeviceId === device.id ? "bg-slate-800/80" : ""
+                      }`}
                     >
                       <td className="py-1 pr-2">{device.id}</td>
                       <td className="py-1 pr-2">{device.model || device.type || "Device"}</td>
@@ -725,7 +734,7 @@ const MasterCanvas: React.FC<Props> = ({
                         <button
                           type="button"
                           className="rounded bg-rose-600 px-2 py-1 text-xs font-semibold text-white hover:bg-rose-500"
-                          onClick={() => handleDeleteDeviceEverywhere(device.id)}
+                          onClick={() => setConfirmDeleteId(device.id)}
                         >
                           Delete from project
                         </button>
@@ -1045,15 +1054,16 @@ const MasterCanvas: React.FC<Props> = ({
                             backgroundColor: covering?.color || "#020617",
                             minHeight: "16px",
                           }}
-                          onClick={() =>
-                            covering &&
+                          onClick={() => {
+                            if (!covering) return;
                             setSelectedAssignment({
                               rackId: rack.id,
                               face: "front",
                               deviceId: covering.deviceId,
                               uStart: covering.uStart,
-                            })
-                          }
+                            });
+                            setFocusedDeviceId(covering.deviceId);
+                          }}
                         >
                           <span>{u}</span>
                           <span className="truncate font-semibold">
@@ -1066,6 +1076,38 @@ const MasterCanvas: React.FC<Props> = ({
                 </div>
               </div>
             ))}
+          </div>
+        </div>
+      )}
+
+      {confirmDeleteId && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60">
+          <div className="w-full max-w-md rounded-lg border border-slate-700 bg-slate-900 p-6 text-slate-100 shadow-xl">
+            <h3 className="text-lg font-semibold mb-3">Delete device?</h3>
+            <p className="text-sm text-slate-300 mb-4">
+              Are you sure you want to delete <span className="font-semibold">{confirmDeleteId}</span>{" "}
+              from this project? This will remove it from the master canvas, all layers, and rack assignments.
+            </p>
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                className="rounded bg-slate-800 px-3 py-1.5 text-sm font-semibold text-slate-100 hover:bg-slate-700"
+                onClick={() => setConfirmDeleteId(null)}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                className="rounded bg-rose-600 px-3 py-1.5 text-sm font-semibold text-white hover:bg-rose-500"
+                onClick={() => {
+                  if (!confirmDeleteId) return;
+                  handleDeleteDeviceEverywhere(confirmDeleteId);
+                  setConfirmDeleteId(null);
+                }}
+              >
+                Delete everywhere
+              </button>
+            </div>
           </div>
         </div>
       )}
