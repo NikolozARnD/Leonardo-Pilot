@@ -671,7 +671,9 @@ export function createConnectionsFromVertexMapping(
     if (!fromPort || !toPort) continue;
     if (!(fromPort.direction === "OUT" && toPort.direction === "IN")) continue;
 
-    const label = `${labelPrefix}${String(n).padStart(2, "0")}`;
+    const explicitLabel = (row.targetLabel || "").trim();
+    const label =
+      explicitLabel || `${labelPrefix}${String(n).padStart(2, "0")}`;
     n += 1;
 
     nextState = addConnection(
