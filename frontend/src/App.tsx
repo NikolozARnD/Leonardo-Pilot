@@ -1,6 +1,7 @@
 // frontend/src/App.tsx
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Canvas } from "./components/Canvas";
+import MasterCanvas from "./components/MasterCanvas";
 import AddEquipmentModal from "./components/AddEquipmentModal";
 import LoginScreen from "./components/LoginScreen";
 import Chat from "./components/Chat";
@@ -18,7 +19,7 @@ import {
 } from "react-icons/lu";
 import { useStore } from "./store/useStore";
 import { SearchableSelect } from "./components/common/SearchableSelect";
-import { LAYER_META } from "./state/editorSlice";
+import { LAYER_META, type LayerId } from "./state/editorSlice";
 
 // 🔧 NEW: Project toolbar + tab-scoped session helpers
 import ProjectToolbar from "./components/ProjectToolbar";
@@ -62,6 +63,7 @@ import {
   cloneGraph,
 } from "./lib/editor";
 import { DEFAULT_ROUTE_STYLE, RouteAnchor, RoutePoint, RouteShape, RouteStyle } from "./lib/routes";
+import { createEmptyRackLayout, type RackLayoutState } from "./lib/racks";
 
 import {
   fetchNetboxSites,
@@ -210,6 +212,7 @@ export default function App() {
   const [isDirty, setIsDirty] = useState(false);
   const [presentUsers, setPresentUsers] = useState<string[]>([]);
   const [graphs, setGraphs] = useState<MultiCanvasState>(() => createInitialMultiCanvas());
+  const [rackLayout, setRackLayout] = useState<RackLayoutState>(() => createEmptyRackLayout());
   const [canvasKind, setCanvasKind] = useState<CanvasKind>("layer");
   const activeLayer = useStore((s) => s.ui.activeLayer);
   const setActiveLayer = useStore((s) => s.setActiveLayer);
@@ -219,6 +222,14 @@ export default function App() {
   const [mcpOnline, setMcpOnline] = useState(false);
 
   const currentGraph = getGraphForCanvas(graphs, canvasKind, activeLayer);
+  const handleOpenMasterCanvas = useCallback(() => setCanvasKind("master"), []);
+  const handleLayerSelect = useCallback(
+    (layerId: LayerId) => {
+      setCanvasKind("layer");
+      setActiveLayer(layerId);
+    },
+    [setActiveLayer]
+  );
 
   function setCurrentGraph(next: GraphState | ((g: GraphState) => GraphState)) {
     setGraphs((prev) => {
@@ -603,7 +614,7 @@ export default function App() {
     return () => {
       window.clearTimeout(timeout);
     };
-  }, [graphs, routes, routeStyle, currentProjectId, isDirty]);
+  }, [graphs, rackLayout, routes, routeStyle, currentProjectId, isDirty]);
 
   useEffect(() => {
     if (!currentProjectId) return;
@@ -612,6 +623,8 @@ export default function App() {
 
     function applyIncomingState(state: any) {
       const nextGraphs = buildGraphsFromState(state);
+      const nextRackLayout = buildRackLayoutFromState(state);
+      setRackLayout(nextRackLayout);
       applyGraphsState(nextGraphs);
     }
 
@@ -720,7 +733,18 @@ export default function App() {
     return initial;
   }
 
-  function buildProjectStatePayload(): GraphState & { graphsByCanvas: MultiCanvasState } {
+  function buildRackLayoutFromState(state: any): RackLayoutState {
+    const incoming = state?.rackLayout;
+    if (incoming && Array.isArray(incoming.racks)) {
+      return { racks: incoming.racks };
+    }
+    return createEmptyRackLayout();
+  }
+
+  function buildProjectStatePayload(): GraphState & {
+    graphsByCanvas: MultiCanvasState;
+    rackLayout: RackLayoutState;
+  } {
     const masterGraph = prepareGraphForSave(graphs.master);
     const graphsByCanvas = {
       master: serializeGraph(prepareGraphForSave(graphs.master)),
@@ -737,7 +761,8 @@ export default function App() {
       routeStyle: masterGraph.routeStyle ?? DEFAULT_ROUTE_STYLE,
       policy: masterGraph.policy || "mixed-allowed",
       graphsByCanvas,
-    } as GraphState & { graphsByCanvas: MultiCanvasState };
+      rackLayout,
+    } as GraphState & { graphsByCanvas: MultiCanvasState; rackLayout: RackLayoutState };
   }
 
   function handleLogout() {
@@ -751,6 +776,7 @@ export default function App() {
     setCurrentProjectVersion(null);
     setPresentUsers([]);
     setIsDirty(false);
+    setRackLayout(createEmptyRackLayout());
 
     // Optionally clear the canvas so we don't show stale data
     applyGraphsState(createInitialMultiCanvas());
@@ -2026,6 +2052,7 @@ export default function App() {
               updateRoutes([], { skipHistory: true });
               updateRouteStyle(DEFAULT_ROUTE_STYLE, { skipHistory: true });
               setSelectedIds(new Set());
+              setRackLayout(createEmptyRackLayout());
               setProjectName("Untitled Project");
               setCurrentProjectId(null);
               setCurrentProjectVersion(null);
@@ -2038,6 +2065,7 @@ export default function App() {
               undoStack.current = [];
               redoStack.current = [];
               applyGraphsState(buildGraphsFromState(state));
+              setRackLayout(buildRackLayoutFromState(state));
               setSelectedIds(new Set());
               setProjectName(proj.name || "Imported Project");
               setCurrentProjectId(proj.id);
@@ -2050,6 +2078,7 @@ export default function App() {
               return buildProjectStatePayload();
             }}
             setProjectName={(name) => setProjectName(name)}
+            onOpenMasterCanvas={handleOpenMasterCanvas}
           />
         </div>
         <div className="flex items-center justify-between text-xs text-slate-300">
@@ -2382,171 +2411,185 @@ export default function App() {
               </button>
             </div>
           </div>
+
+          <button
+            className="mt-4 w-full rounded bg-slate-800 hover:bg-slate-700 px-3 py-2 text-sm font-semibold"
+            onClick={handleOpenMasterCanvas}
+          >
+            Master Canvas
+          </button>
             </aside>
           </CollapsiblePanel>
 
           {/* Canvas + device ID overlay */}
           <main className="flex flex-col flex-1 min-w-0 min-h-0 p-4 overflow-hidden bg-slate-900">
           <div className="relative flex-1 min-w-0 min-h-0 overflow-hidden">
-            <Canvas
-              graph={graph}
-              selectedIds={selectedIds}
-              selectedConnIds={selectedCableIds}
-              selectedVertexIds={selectedVertexIds}
-              onSelectedConnectionsChange={(ids, opts) => {
-                if (!opts?.preserveDevices) setSelectedIds(new Set());
-                deselectVertex();
-                setSelectedCableIds(new Set(ids));
-              }}
-              onSelectedVerticesChange={handleSelectedVerticesChange}
-              focusedPorts={focusedPorts}
-              onFocusedPortsChange={setFocusedPorts}
-              onClearFocusedPorts={clearFocusedPorts}
-
-              /* Routes (visual “river”) */
-              routes={routes}
-              onRoutesChange={(next, opts) => updateRoutes(next, opts)}
-            routeStyle={routeStyle}
-              onHistoryCheckpoint={requestHistoryCheckpoint}
-              onHistoryComplete={releaseHistoryLock}
-
-              /* Modes & selection */
-              mode={mode}
-              onToggleSelect={(id, additive, opts) => {
-                if (!additive && !opts?.preserveConnections) {
-                  deselectConnections();
-                }
-                deselectVertex();
-                setSelectedIds((prev) => {
-                  const next = new Set(prev);
-                  if (additive) {
-                    next.has(id) ? next.delete(id) : next.add(id);
-                  } else {
-                    next.clear();
-                    next.add(id);
-                  }
-                  return next;
-                });
-              }}
-              onClearSelection={() => {
-                clearSelection();
-              }}
-
-              /* Graph changes from canvas (move devices, add connections, etc.) */
-              onChange={(next, opts) => onCanvasChange(next, opts)}
-              onSelectVertex={handleSelectVertex}
-
-              /* ✅ view */
-              showGrid={showGrid}
-              zoom={zoom}
-              pan={pan}
-              onViewChange={(v) => {
-                if (v.zoom !== undefined) setZoom(v.zoom);
-                if (v.pan !== undefined) setPan(v.pan);
-              }}
-
-              snapEnabled={snapEnabled}
-              abortToken={abortCanvasToken}
-
-              gridSize={16}
-              /* (If your Canvas uses these) */
-              portLabelBasePx={portBasePx}
-              portLabelScale={portScale}
-              onAnchorSelect={setSelectedAnchor}
-            />
-
-            {/* Route tool panel (only when Route Draw is active) */}
-            {mode === "routeDraw" && (
-              <div className="absolute right-[24rem] top-16 z-20">
-                <div className="rounded-lg border border-slate-700/60 bg-slate-900/90 backdrop-blur px-3 py-2 shadow-lg min-w-[220px]">
-                  <div className="text-slate-200 font-semibold text-sm mb-2">Route Tool</div>
-
-                  <label className="block text-xs text-slate-400 mb-1">
-                    Thickness: <span className="text-slate-200">{routeStyle.width}px</span>
-                  </label>
-                  <input
-                    type="range"
-                    min={2}           // min = current cable width
-                    max={16}          // generous max
-                    step={1}
-                    value={routeStyle.width}
-                    onChange={(e) => updateRouteStyle((s) => ({ ...s, width: Number(e.target.value) }))}
-                    className="w-full mb-3"
-                  />
-
-                  <label className="block text-xs text-slate-400 mb-1">Color</label>
-                  <div className="flex items-center gap-2">
-                    <input
-                      type="color"
-                      value={routeStyle.color.startsWith("#") ? routeStyle.color : "#94a3b8"}
-                      onChange={(e) => updateRouteStyle((s) => ({ ...s, color: e.target.value }))}
-                      className="h-7 w-10 p-0 bg-transparent border border-slate-700 rounded"
-                      title="Route color"
-                    />
-                    <input
-                      type="text"
-                      value={routeStyle.color}
-                      onChange={(e) => updateRouteStyle((s) => ({ ...s, color: e.target.value }))}
-                      className="flex-1 text-xs bg-slate-800 text-slate-200 border border-slate-700 rounded px-2 py-1"
-                      placeholder="#94a3b8 or rgba(...)"
-                      title="Hex or rgba()"
-                    />
-                  </div>
-                </div>
-              </div>
-            )}
-
-            {/* Device-ID overlay */}
-            {showIdOverlay && (
-              <div
-                style={{
-                  position: "absolute",
-                  inset: 0,
-                  pointerEvents: "none",
-                  overflow: "hidden",
-                }}
-              >
-                <div
-                  style={{
-                    position: "absolute",
-                    // Use the same viewport transform as the canvas content so IDs never drift
-                    // when panning/zooming.
-                    transform: viewportCssTransform({ pan, zoom }),
-                    transformOrigin: "top left",
-                    opacity: idOpacity,
+            {canvasKind === "master" ? (
+              <MasterCanvas graphs={graphs} rackLayout={rackLayout} />
+            ) : (
+              <>
+                <Canvas
+                  graph={graph}
+                  selectedIds={selectedIds}
+                  selectedConnIds={selectedCableIds}
+                  selectedVertexIds={selectedVertexIds}
+                  onSelectedConnectionsChange={(ids, opts) => {
+                    if (!opts?.preserveDevices) setSelectedIds(new Set());
+                    deselectVertex();
+                    setSelectedCableIds(new Set(ids));
                   }}
-                >
-                  {graph.devices.map((d) => {
-                    const labelFontPx = idBasePx * idScale;
-                    const left = (d.x ?? 0) + (d.w ?? 160) / 2;
-                    const top = (d.y ?? 0) + 6;
-                    return (
-                      <div
-                        key={`idlabel-${d.id}`}
-                        style={{
-                          position: "absolute",
-                          left,
-                          top,
-                          transform: "translate(-50%, 0)",
-                          fontSize: `${labelFontPx}px`,
-                          lineHeight: 1.05,
-                          fontWeight: 700,
-                          color: "rgba(255,255,255,0.95)",
-                          textShadow: "0 1px 2px rgba(0,0,0,0.7)",
-                          whiteSpace: "nowrap",
-                          padding: "1px 6px",
-                          borderRadius: 6,
-                          background: "rgba(2,6,23,0.45)",
-                          border: "1px solid rgba(51,65,85,0.45)",
-                        }}
-                        title={String(d.id)}
-                      >
-                        {String(d.id)}
+                  onSelectedVerticesChange={handleSelectedVerticesChange}
+                  focusedPorts={focusedPorts}
+                  onFocusedPortsChange={setFocusedPorts}
+                  onClearFocusedPorts={clearFocusedPorts}
+
+                  /* Routes (visual “river”) */
+                  routes={routes}
+                  onRoutesChange={(next, opts) => updateRoutes(next, opts)}
+                  routeStyle={routeStyle}
+                  onHistoryCheckpoint={requestHistoryCheckpoint}
+                  onHistoryComplete={releaseHistoryLock}
+
+                  /* Modes & selection */
+                  mode={mode}
+                  onToggleSelect={(id, additive, opts) => {
+                    if (!additive && !opts?.preserveConnections) {
+                      deselectConnections();
+                    }
+                    deselectVertex();
+                    setSelectedIds((prev) => {
+                      const next = new Set(prev);
+                      if (additive) {
+                        next.has(id) ? next.delete(id) : next.add(id);
+                      } else {
+                        next.clear();
+                        next.add(id);
+                      }
+                      return next;
+                    });
+                  }}
+                  onClearSelection={() => {
+                    clearSelection();
+                  }}
+
+                  /* Graph changes from canvas (move devices, add connections, etc.) */
+                  onChange={(next, opts) => onCanvasChange(next, opts)}
+                  onSelectVertex={handleSelectVertex}
+                  onLayerSelect={handleLayerSelect}
+
+                  /* ✅ view */
+                  showGrid={showGrid}
+                  zoom={zoom}
+                  pan={pan}
+                  onViewChange={(v) => {
+                    if (v.zoom !== undefined) setZoom(v.zoom);
+                    if (v.pan !== undefined) setPan(v.pan);
+                  }}
+
+                  snapEnabled={snapEnabled}
+                  abortToken={abortCanvasToken}
+
+                  gridSize={16}
+                  /* (If your Canvas uses these) */
+                  portLabelBasePx={portBasePx}
+                  portLabelScale={portScale}
+                  onAnchorSelect={setSelectedAnchor}
+                />
+
+                {/* Route tool panel (only when Route Draw is active) */}
+                {mode === "routeDraw" && (
+                  <div className="absolute right-[24rem] top-16 z-20">
+                    <div className="rounded-lg border border-slate-700/60 bg-slate-900/90 backdrop-blur px-3 py-2 shadow-lg min-w-[220px]">
+                      <div className="text-slate-200 font-semibold text-sm mb-2">Route Tool</div>
+
+                      <label className="block text-xs text-slate-400 mb-1">
+                        Thickness: <span className="text-slate-200">{routeStyle.width}px</span>
+                      </label>
+                      <input
+                        type="range"
+                        min={2}           // min = current cable width
+                        max={16}          // generous max
+                        step={1}
+                        value={routeStyle.width}
+                        onChange={(e) => updateRouteStyle((s) => ({ ...s, width: Number(e.target.value) }))}
+                        className="w-full mb-3"
+                      />
+
+                      <label className="block text-xs text-slate-400 mb-1">Color</label>
+                      <div className="flex items-center gap-2">
+                        <input
+                          type="color"
+                          value={routeStyle.color.startsWith("#") ? routeStyle.color : "#94a3b8"}
+                          onChange={(e) => updateRouteStyle((s) => ({ ...s, color: e.target.value }))}
+                          className="h-7 w-10 p-0 bg-transparent border border-slate-700 rounded"
+                          title="Route color"
+                        />
+                        <input
+                          type="text"
+                          value={routeStyle.color}
+                          onChange={(e) => updateRouteStyle((s) => ({ ...s, color: e.target.value }))}
+                          className="flex-1 text-xs bg-slate-800 text-slate-200 border border-slate-700 rounded px-2 py-1"
+                          placeholder="#94a3b8 or rgba(...)"
+                          title="Hex or rgba()"
+                        />
                       </div>
-                    );
-                  })}
-                </div>
-              </div>
+                    </div>
+                  </div>
+                )}
+
+                {/* Device-ID overlay */}
+                {showIdOverlay && (
+                  <div
+                    style={{
+                      position: "absolute",
+                      inset: 0,
+                      pointerEvents: "none",
+                      overflow: "hidden",
+                    }}
+                  >
+                    <div
+                      style={{
+                        position: "absolute",
+                        // Use the same viewport transform as the canvas content so IDs never drift
+                        // when panning/zooming.
+                        transform: viewportCssTransform({ pan, zoom }),
+                        transformOrigin: "top left",
+                        opacity: idOpacity,
+                      }}
+                    >
+                      {graph.devices.map((d) => {
+                        const labelFontPx = idBasePx * idScale;
+                        const left = (d.x ?? 0) + (d.w ?? 160) / 2;
+                        const top = (d.y ?? 0) + 6;
+                        return (
+                          <div
+                            key={`idlabel-${d.id}`}
+                            style={{
+                              position: "absolute",
+                              left,
+                              top,
+                              transform: "translate(-50%, 0)",
+                              fontSize: `${labelFontPx}px`,
+                              lineHeight: 1.05,
+                              fontWeight: 700,
+                              color: "rgba(255,255,255,0.95)",
+                              textShadow: "0 1px 2px rgba(0,0,0,0.7)",
+                              whiteSpace: "nowrap",
+                              padding: "1px 6px",
+                              borderRadius: 6,
+                              background: "rgba(2,6,23,0.45)",
+                              border: "1px solid rgba(51,65,85,0.45)",
+                            }}
+                            title={String(d.id)}
+                          >
+                            {String(d.id)}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+              </>
             )}
           </div>
         </main>
