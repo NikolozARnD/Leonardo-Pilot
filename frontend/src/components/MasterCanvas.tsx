@@ -17,7 +17,7 @@ type Props = {
   graphs: MultiCanvasState;
   setGraphs: (updater: (mc: MultiCanvasState) => MultiCanvasState) => void;
   rackLayout: RackLayoutState;
-  setRackLayout: React.Dispatch<React.SetStateAction<RackLayoutState>>;
+  setRackLayout: (r: RackLayoutState) => void;
   onAssignDeviceToLayer?: (deviceId: string, layer: LayerId) => void;
 };
 
@@ -270,46 +270,44 @@ const MasterCanvas: React.FC<Props> = ({
     const device = devices.find((d) => d.id === deviceId);
     const unitHeight = (device && getDeviceUnitHeight(device)) || 1;
 
-    setRackLayout((prev) => {
-      const racks = prev.racks.map((r) => {
-        if (r.id !== rackId) return r;
-        const uStart = dropU - unitHeight + 1;
-        if (uStart < 1) return r;
+    const racks = (rackLayout.racks || []).map((r) => {
+      if (r.id !== rackId) return r;
+      const uStart = dropU - unitHeight + 1;
+      if (uStart < 1) return r;
 
-        const overlaps = r.devices.some((d) => {
-          if (d.face !== face) return false;
-          const aStart = d.uStart;
-          const aEnd = d.uStart + d.height - 1;
-          const bStart = uStart;
-          const bEnd = uStart + unitHeight - 1;
-          return aStart <= bEnd && bStart <= aEnd;
-        });
-        if (overlaps) return r;
-
-        const assignment: RackSlotDevice = {
-          deviceId,
-          uStart,
-          height: unitHeight,
-          face,
-        };
-        return {
-          ...r,
-          devices: [...r.devices, assignment],
-        };
+      const overlaps = r.devices.some((d) => {
+        if (d.face !== face) return false;
+        const aStart = d.uStart;
+        const aEnd = d.uStart + d.height - 1;
+        const bStart = uStart;
+        const bEnd = uStart + unitHeight - 1;
+        return aStart <= bEnd && bStart <= aEnd;
       });
-      return { ...prev, racks };
+      if (overlaps) return r;
+
+      const assignment: RackSlotDevice = {
+        deviceId,
+        uStart,
+        height: unitHeight,
+        face,
+      };
+      return {
+        ...r,
+        devices: [...r.devices, assignment],
+      };
     });
+    setRackLayout({ ...rackLayout, racks });
   }
 
   const handleDeleteDeviceEverywhere = (deviceId: string) => {
     setGraphs((mc) => removeDeviceEverywhere(mc, deviceId));
-    setRackLayout((prev) => ({
-      ...prev,
-      racks: prev.racks.map((rack) => ({
+    setRackLayout({
+      ...rackLayout,
+      racks: (rackLayout.racks || []).map((rack) => ({
         ...rack,
         devices: rack.devices.filter((d) => d.deviceId !== deviceId),
       })),
-    }));
+    });
   };
 
   const renderFace = (rack: Rack, face: RackFace) => {
