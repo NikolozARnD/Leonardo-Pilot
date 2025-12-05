@@ -23,6 +23,13 @@ type Props = {
 
 type MasterViewMode = "layout" | "elevations";
 
+type RackSelection = {
+  rackId: RackId;
+  face: RackFace;
+  deviceId: string;
+  uStart: number;
+} | null;
+
 function getDeviceLabel(devices: Device[], id: string) {
   const dev = devices.find((d) => d.id === id);
   return dev?.customName || dev?.id || id;
@@ -54,7 +61,7 @@ const MasterCanvas: React.FC<Props> = ({
   const setNetboxRacks = useStore((s) => s.setNetboxRacks);
 
   const [viewMode, setViewMode] = useState<MasterViewMode>("layout");
-  const [selectedRackDeviceId, setSelectedRackDeviceId] = useState<string | null>(null);
+  const [selectedAssignment, setSelectedAssignment] = useState<RackSelection>(null);
   const [selectedSiteId, setSelectedSiteId] = useState<string | null>(null);
   const [selectedLocationId, setSelectedLocationId] = useState<string | null>(null);
   const [selectedRackId, setSelectedRackId] = useState<string | null>(null);
@@ -158,6 +165,12 @@ const MasterCanvas: React.FC<Props> = ({
     ? netboxRacks.find((r) => String(r.id) === selectedRackId)
     : undefined;
 
+  const getDeviceRackHeight = (deviceId: string): number | undefined => {
+    const device = devices.find((d) => d.id === deviceId);
+    if (!device) return undefined;
+    return getDeviceUnitHeight(device) ?? undefined;
+  };
+
   const deviceAssignments = useMemo(() => {
     const map: Record<string, string[]> = {};
     for (const rack of rackLayout.racks || []) {
@@ -171,7 +184,7 @@ const MasterCanvas: React.FC<Props> = ({
   }, [rackLayout.racks]);
 
   useEffect(() => {
-    if (!selectedRackDeviceId) return;
+    if (!selectedAssignment?.deviceId) return;
     function onKeyDown(e: KeyboardEvent) {
       if (
         (e.target as HTMLElement)?.tagName === "INPUT" ||
@@ -183,11 +196,11 @@ const MasterCanvas: React.FC<Props> = ({
       const meta = LAYER_META.find((m) => m.key === e.key);
       if (!meta) return;
       e.preventDefault();
-      onAssignDeviceToLayer?.(selectedRackDeviceId, meta.id);
+      onAssignDeviceToLayer?.(selectedAssignment.deviceId, meta.id);
     }
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [selectedRackDeviceId, onAssignDeviceToLayer]);
+  }, [selectedAssignment, onAssignDeviceToLayer]);
 
   const addRack = () => {
     const nextId = `RACK-${(rackLayout.racks?.length || 0) + 1}`;
@@ -239,16 +252,20 @@ const MasterCanvas: React.FC<Props> = ({
     deviceId: string,
     face: RackFace,
     uStart: number,
-    height: number,
+    height?: number,
   ) => {
-    if (!deviceId || !rackId || !uStart || !height) return;
+    if (!deviceId || !rackId || !uStart) return;
+    const unitHeight = height || getDeviceRackHeight(deviceId) || 1;
     setRackLayout({
       ...rackLayout,
       racks: rackLayout.racks.map((rack) =>
         rack.id === rackId
           ? {
               ...rack,
-              devices: [...rack.devices, { deviceId, face, uStart, height }],
+              devices: [
+                ...rack.devices,
+                { deviceId, face, uStart, height: unitHeight, color: "#1f2937" },
+              ],
             }
           : rack
       ),
@@ -256,6 +273,9 @@ const MasterCanvas: React.FC<Props> = ({
   };
 
   const removeDeviceFromRack = (rackId: string, deviceId: string) => {
+    if (selectedAssignment?.rackId === rackId && selectedAssignment.deviceId === deviceId) {
+      setSelectedAssignment(null);
+    }
     setRackLayout({
       ...rackLayout,
       racks: rackLayout.racks.map((rack) =>
@@ -267,8 +287,7 @@ const MasterCanvas: React.FC<Props> = ({
   };
 
   function handleDropDeviceOnRack(rackId: RackId, face: RackFace, dropU: number, deviceId: string) {
-    const device = devices.find((d) => d.id === deviceId);
-    const unitHeight = (device && getDeviceUnitHeight(device)) || 1;
+    const unitHeight = getDeviceRackHeight(deviceId) || 1;
 
     const racks = (rackLayout.racks || []).map((r) => {
       if (r.id !== rackId) return r;
@@ -290,6 +309,7 @@ const MasterCanvas: React.FC<Props> = ({
         uStart,
         height: unitHeight,
         face,
+        color: "#1f2937",
       };
       return {
         ...r,
@@ -300,6 +320,9 @@ const MasterCanvas: React.FC<Props> = ({
   }
 
   const handleDeleteDeviceEverywhere = (deviceId: string) => {
+    if (selectedAssignment?.deviceId === deviceId) {
+      setSelectedAssignment(null);
+    }
     setGraphs((mc) => removeDeviceEverywhere(mc, deviceId));
     setRackLayout({
       ...rackLayout,
@@ -325,14 +348,27 @@ const MasterCanvas: React.FC<Props> = ({
 
           if (start) {
             const devLabel = getDeviceLabel(devices, start.deviceId);
-            const isSelected = selectedRackDeviceId === start.deviceId;
+            const isSelected =
+              selectedAssignment &&
+              selectedAssignment.rackId === rack.id &&
+              selectedAssignment.face === face &&
+              selectedAssignment.deviceId === start.deviceId &&
+              selectedAssignment.uStart === start.uStart;
             return (
               <div
                 key={`${face}-${u}`}
-                className={`${baseClasses} bg-slate-700 text-slate-50 ${
+                className={`${baseClasses} text-slate-50 ${
                   isSelected ? "ring-2 ring-emerald-400" : ""
                 }`}
-                onClick={() => setSelectedRackDeviceId(start.deviceId)}
+                style={{ backgroundColor: start.color || "#334155" }}
+                onClick={() =>
+                  setSelectedAssignment({
+                    rackId: rack.id,
+                    face,
+                    deviceId: start.deviceId,
+                    uStart: start.uStart,
+                  })
+                }
                 onDragOver={(e) => {
                   if (e.dataTransfer.types.includes("application/x-device-id")) {
                     e.preventDefault();
@@ -373,6 +409,118 @@ const MasterCanvas: React.FC<Props> = ({
     );
   };
 
+  function handleChangeAssignmentHeight(newHeight: number) {
+    if (!selectedAssignment || newHeight < 1) return;
+    setRackLayout((prev) => {
+      const racks = prev.racks.map((rack) => {
+        if (rack.id !== selectedAssignment.rackId) return rack;
+        return {
+          ...rack,
+          devices: rack.devices.map((d) => {
+            if (
+              d.deviceId === selectedAssignment.deviceId &&
+              d.face === selectedAssignment.face &&
+              d.uStart === selectedAssignment.uStart
+            ) {
+              const newEnd = d.uStart + newHeight - 1;
+              if (newEnd > rack.uHeight) {
+                return d;
+              }
+              const overlaps = rack.devices.some((other) => {
+                if (other === d || other.face !== d.face) return false;
+                const aStart = other.uStart;
+                const aEnd = other.uStart + other.height - 1;
+                const bStart = d.uStart;
+                const bEnd = newEnd;
+                return aStart <= bEnd && bStart <= aEnd;
+              });
+              if (overlaps) {
+                return d;
+              }
+              return { ...d, height: newHeight };
+            }
+            return d;
+          }),
+        };
+      });
+      return { ...prev, racks };
+    });
+  }
+
+  function handleChangeAssignmentColor(color: string) {
+    if (!selectedAssignment) return;
+    setRackLayout((prev) => {
+      const racks = prev.racks.map((rack) => {
+        if (rack.id !== selectedAssignment.rackId) return rack;
+        return {
+          ...rack,
+          devices: rack.devices.map((d) =>
+            d.deviceId === selectedAssignment.deviceId &&
+            d.face === selectedAssignment.face &&
+            d.uStart === selectedAssignment.uStart
+              ? { ...d, color }
+              : d
+          ),
+        };
+      });
+      return { ...prev, racks };
+    });
+  }
+
+  function handleCopyAssignmentToOppositeFace() {
+    if (!selectedAssignment) return;
+    setRackLayout((prev) => {
+      const racks = prev.racks.map((rack) => {
+        if (rack.id !== selectedAssignment.rackId) return rack;
+        const original = rack.devices.find(
+          (d) =>
+            d.deviceId === selectedAssignment.deviceId &&
+            d.face === selectedAssignment.face &&
+            d.uStart === selectedAssignment.uStart,
+        );
+        if (!original) return rack;
+        const newFace: RackFace = selectedAssignment.face === "front" ? "rear" : "front";
+        const newStart = original.uStart;
+        const newEnd = original.uStart + original.height - 1;
+
+        const overlaps = rack.devices.some((d) => {
+          if (d.face !== newFace) return false;
+          const aStart = d.uStart;
+          const aEnd = d.uStart + d.height - 1;
+          return aStart <= newEnd && newStart <= aEnd;
+        });
+        if (overlaps) return rack;
+
+        const clone: RackSlotDevice = {
+          ...original,
+          face: newFace,
+        };
+        return {
+          ...rack,
+          devices: [...rack.devices, clone],
+        };
+      });
+      return { ...prev, racks };
+    });
+  }
+
+  function getAssignmentBySelection(sel: RackSelection): RackSlotDevice | null {
+    if (!sel) return null;
+    const rack = rackLayout.racks.find((r) => r.id === sel.rackId);
+    if (!rack) return null;
+    return (
+      rack.devices.find(
+        (d) =>
+          d.deviceId === sel.deviceId &&
+          d.face === sel.face &&
+          d.uStart === sel.uStart,
+      ) ?? null
+    );
+  }
+
+  const currentAssignment = getAssignmentBySelection(selectedAssignment);
+  const currentAssignmentHeight = currentAssignment?.height ?? 1;
+
   return (
     <div className="flex h-full w-full flex-col gap-4 bg-slate-900 p-6 text-slate-100 overflow-auto">
       <div className="mb-3 flex gap-2 text-xs">
@@ -398,22 +546,66 @@ const MasterCanvas: React.FC<Props> = ({
         </button>
       </div>
 
-      {selectedRackDeviceId && (
+      {selectedAssignment && (
         <div className="mb-2 flex flex-wrap items-center gap-2 text-xs">
           <span className="text-slate-300">
             Selected device:{" "}
-            <span className="font-semibold">{selectedRackDeviceId}</span>
+            <span className="font-semibold">{selectedAssignment.deviceId}</span>
           </span>
           <span className="text-slate-500">Send to:</span>
           {LAYER_META.map(({ id, label, key }) => (
             <button
               key={id}
               className="rounded bg-slate-700 px-2 py-1 hover:bg-slate-600"
-              onClick={() => onAssignDeviceToLayer?.(selectedRackDeviceId, id)}
+              onClick={() => onAssignDeviceToLayer?.(selectedAssignment.deviceId, id)}
             >
               {label} <span className="opacity-70">({key})</span>
             </button>
           ))}
+        </div>
+      )}
+
+      {selectedAssignment && (
+        <div className="mb-3 flex flex-wrap items-center gap-3 text-xs">
+          <span className="text-slate-300">
+            Rack: <span className="font-semibold">{selectedAssignment.rackId}</span>{" "}
+            • Face: <span className="font-semibold">{selectedAssignment.face}</span>{" "}
+            • U start: <span className="font-semibold">{selectedAssignment.uStart}</span>
+          </span>
+
+          <label className="flex items-center gap-1">
+            <span className="text-slate-400">Height (U)</span>
+            <input
+              type="number"
+              min={1}
+              className="w-14 rounded border border-slate-700 bg-slate-900 px-1 py-0.5"
+              value={currentAssignmentHeight}
+              onChange={(e) => handleChangeAssignmentHeight(parseInt(e.target.value, 10) || 1)}
+            />
+          </label>
+
+          <div className="flex items-center gap-1">
+            <span className="text-slate-400">Color</span>
+            {["#38bdf8", "#22c55e", "#f97316", "#ef4444", "#a855f7", "#64748b"].map(
+              (color) => (
+                <button
+                  key={color}
+                  type="button"
+                  className="h-4 w-4 rounded border border-slate-700"
+                  style={{ backgroundColor: color }}
+                  onClick={() => handleChangeAssignmentColor(color)}
+                />
+              ),
+            )}
+          </div>
+
+          <button
+            type="button"
+            className="rounded bg-slate-700 px-2 py-1 hover:bg-slate-600"
+            onClick={handleCopyAssignmentToOppositeFace}
+          >
+            Copy to {selectedAssignment.face === "front" ? "rear" : "front"}
+          </button>
         </div>
       )}
 
@@ -755,7 +947,13 @@ const MasterCanvas: React.FC<Props> = ({
                     const dev =
                       assignment &&
                       devices.find((d) => d.id === assignment.deviceId);
-                    const isSelected = assignment && selectedRackDeviceId === assignment.deviceId;
+                    const isSelected =
+                      assignment &&
+                      selectedAssignment &&
+                      selectedAssignment.rackId === rack.id &&
+                      selectedAssignment.face === "front" &&
+                      selectedAssignment.deviceId === assignment.deviceId &&
+                      selectedAssignment.uStart === assignment.uStart;
                     return (
                       <div
                         key={u}
@@ -763,7 +961,15 @@ const MasterCanvas: React.FC<Props> = ({
                           assignment ? "bg-slate-700 text-slate-50" : "bg-slate-900 text-slate-400"
                         } ${isSelected ? "ring-2 ring-emerald-400" : ""}`}
                         style={{ minHeight: "16px" }}
-                        onClick={() => assignment && setSelectedRackDeviceId(assignment.deviceId)}
+                        onClick={() =>
+                          assignment &&
+                          setSelectedAssignment({
+                            rackId: rack.id,
+                            face: "front",
+                            deviceId: assignment.deviceId,
+                            uStart: assignment.uStart,
+                          })
+                        }
                       >
                         <span>{u}</span>
                         <span className="truncate">

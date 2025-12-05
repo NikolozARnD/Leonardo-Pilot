@@ -7,6 +7,7 @@ export interface RackSlotDevice {
   uStart: number;  // 1-based, inclusive
   height: number;  // number of rack units
   face: RackFace;
+  color?: string; // hex or tailwind-like string
 }
 
 export interface Rack {
