@@ -963,14 +963,16 @@ const MasterCanvas: React.FC<Props> = ({
                       </div>
                     </div>
 
-                    <div className="grid grid-cols-2 gap-4">
-                      <div>
-                        <div className="font-semibold mb-2">Front</div>
-                        {renderFace(rack, "front")}
-                      </div>
-                      <div>
-                        <div className="font-semibold mb-2">Rear</div>
-                        {renderFace(rack, "rear")}
+                    <div className="rounded border border-slate-700 bg-slate-900/80 p-4 overflow-x-auto">
+                      <div className="flex gap-4">
+                        <div className="w-[360px] flex-none flex flex-col">
+                          <div className="font-semibold mb-2">Front</div>
+                          {renderFace(rack, "front")}
+                        </div>
+                        <div className="w-[360px] flex-none flex flex-col">
+                          <div className="font-semibold mb-2">Rear</div>
+                          {renderFace(rack, "rear")}
+                        </div>
                       </div>
                     </div>
 
@@ -1017,16 +1019,13 @@ const MasterCanvas: React.FC<Props> = ({
                 <div className="border border-slate-600 bg-slate-950 flex flex-col">
                   {(() => {
                     const assignments = rack.devices.filter((d) => d.face === "front");
-                    const getCoveringAssignment = (u: number) =>
-                      assignments.find((a) => u >= a.uStart && u < a.uStart + a.height);
-                    const getTopAssignment = (u: number) =>
-                      assignments.find((a) => u === a.uStart + a.height - 1);
-
                     return Array.from({ length: rack.uHeight }).map((_, i) => {
                       const u = rack.uHeight - i;
-                      const covering = getCoveringAssignment(u);
-                      const top = getTopAssignment(u);
-                      const dev = covering && devices.find((d) => d.id === covering.deviceId);
+                      const covering = assignments.find(
+                        (a) => u >= a.uStart && u < a.uStart + a.height,
+                      );
+                      const top = assignments.find((a) => u === a.uStart + a.height - 1);
+                      const device = covering && devices.find((d) => d.id === covering.deviceId);
 
                       const isSelected =
                         top &&
@@ -1036,15 +1035,16 @@ const MasterCanvas: React.FC<Props> = ({
                         selectedAssignment.deviceId === top.deviceId &&
                         selectedAssignment.uStart === top.uStart;
 
-                      const backgroundColor = covering?.color || "#020617";
-
                       return (
                         <div
                           key={u}
                           className={`flex items-center justify-between px-2 text-[11px] border-t border-slate-700 ${
                             covering ? "text-slate-50" : "text-slate-400"
                           } ${isSelected ? "ring-2 ring-emerald-400" : ""}`}
-                          style={{ backgroundColor, minHeight: "16px" }}
+                          style={{
+                            backgroundColor: covering?.color || "#020617",
+                            minHeight: "16px",
+                          }}
                           onClick={() =>
                             covering &&
                             setSelectedAssignment({
@@ -1057,7 +1057,7 @@ const MasterCanvas: React.FC<Props> = ({
                         >
                           <span>{u}</span>
                           <span className="truncate font-semibold">
-                            {top && dev ? getDeviceLabel(devices, dev.id) : ""}
+                            {top && covering && device ? getDeviceLabel(devices, device.id) : ""}
                           </span>
                         </div>
                       );
