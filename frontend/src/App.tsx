@@ -237,42 +237,6 @@ export default function App() {
     [setActiveLayer]
   );
 
-  const handleOpenInLayer = useCallback(
-    (deviceId: string, layer: LayerId) => {
-      setCanvasKind("layer");
-      setActiveLayer(layer);
-
-      updateGraphsWithHistory((prev) => {
-        const mc = prev;
-        const target = mc.layers[layer];
-        if (!target) return mc;
-
-        const already = target.devices.some((d) => d.id === deviceId);
-        if (already) return mc;
-
-        const sourceDevice =
-          mc.master.devices.find((d) => d.id === deviceId) ??
-          getGraphForCanvas(mc, canvasKind, activeLayer).devices.find(
-            (d) => d.id === deviceId,
-          );
-        if (!sourceDevice) return mc;
-
-        const cloned = { ...sourceDevice, x: (sourceDevice.x ?? 0) + 40, y: (sourceDevice.y ?? 0) + 40 };
-        return {
-          ...mc,
-          layers: {
-            ...mc.layers,
-            [layer]: {
-              ...target,
-              devices: [...target.devices, cloned],
-            },
-          },
-        };
-      });
-    },
-    [activeLayer, canvasKind, setActiveLayer, updateGraphsWithHistory]
-  );
-
   function assignDeviceToLayerFromMaster(deviceId: string, layer: LayerId) {
     console.log("[assignDeviceToLayerFromMaster] request", { deviceId, layer });
 
@@ -949,6 +913,40 @@ export default function App() {
       opts,
     );
   }
+
+  const handleOpenInLayer = useCallback(
+    (deviceId: string, layer: LayerId) => {
+      setCanvasKind("layer");
+      setActiveLayer(layer);
+
+      updateGraphsWithHistory((prev) => {
+        const mc = prev;
+        const target = mc.layers[layer];
+        if (!target) return mc;
+
+        const already = target.devices.some((d) => d.id === deviceId);
+        if (already) return mc;
+
+        const sourceDevice =
+          mc.master.devices.find((d) => d.id === deviceId) ??
+          getGraphForCanvas(mc, canvasKind, activeLayer).devices.find((d) => d.id === deviceId);
+        if (!sourceDevice) return mc;
+
+        const cloned = { ...sourceDevice, x: (sourceDevice.x ?? 0) + 40, y: (sourceDevice.y ?? 0) + 40 };
+        return {
+          ...mc,
+          layers: {
+            ...mc.layers,
+            [layer]: {
+              ...target,
+              devices: [...target.devices, cloned],
+            },
+          },
+        };
+      });
+    },
+    [activeLayer, canvasKind, setActiveLayer, updateGraphsWithHistory]
+  );
   const clearSelection = useCallback(() => {
     setSelectedIds(new Set());
     setSelectedCableIds(new Set());
