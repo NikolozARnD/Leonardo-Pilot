@@ -1,7 +1,25 @@
 // frontend/src/lib/projects.ts
 import { API_ROOT, authHeaders } from "../components/lib/auth";
+import type { MultiCanvasState } from "./editor";
+import type { RackLayoutState } from "./racks";
 
 // ---- Types ----
+export type ProjectStateV1 = {
+  // legacy single-graph fields
+  devices?: any[];
+  connections?: any[];
+  policy?: string;
+  cables?: any[];
+  labelCounters?: Record<string, number>;
+  labelPrefixMap?: Record<string, string>;
+
+  // NEW
+  graphsByCanvas?: MultiCanvasState;
+  rackLayout?: RackLayoutState;
+  // allow any extra backend fields to remain
+  [key: string]: any;
+};
+
 export type ProjectDTO = {
   id: string;
   name?: string | null;
@@ -9,17 +27,7 @@ export type ProjectDTO = {
   sharedWith?: string[];
   createdAt: string;
   updatedAt: string;
-  state: {
-    devices: any[];
-    connections: any[];
-    policy: string;
-    deviceVertices?: any[];
-    routes?: any[];
-    routeStyle?: { width: number; color: string };
-    cables?: any[];
-    labelCounters?: Record<string, number>;
-    labelPrefixMap?: Record<string, string>;
-  };
+  state: ProjectStateV1;
   version?: number;
 };
 
