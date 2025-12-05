@@ -16,6 +16,10 @@ export interface Rack {
   location?: string | null;
   uHeight: number;
   devices: RackSlotDevice[];
+  // NetBox references
+  netboxSiteId?: string | number;
+  netboxLocationId?: string | number;
+  netboxRackId?: string | number;
 }
 
 export interface RackLayoutState {
