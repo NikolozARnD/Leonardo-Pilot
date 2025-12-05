@@ -1,12 +1,13 @@
 import React, { useMemo, useState } from "react";
 import type { MultiCanvasState } from "../lib/editor";
+import { removeDeviceEverywhere } from "../lib/editor";
 import type { Rack, RackLayoutState, RackFace } from "../lib/racks";
 
 type Props = {
   graphs: MultiCanvasState;
   setGraphs: (updater: (mc: MultiCanvasState) => MultiCanvasState) => void;
   rackLayout: RackLayoutState;
-  setRackLayout: (rl: RackLayoutState) => void;
+  setRackLayout: React.Dispatch<React.SetStateAction<RackLayoutState>>;
 };
 
 const MasterCanvas: React.FC<Props> = ({ graphs, setGraphs: _setGraphs, rackLayout, setRackLayout }) => {
@@ -88,6 +89,17 @@ const MasterCanvas: React.FC<Props> = ({ graphs, setGraphs: _setGraphs, rackLayo
     });
   };
 
+  const handleDeleteDeviceEverywhere = (deviceId: string) => {
+    setGraphs((mc) => removeDeviceEverywhere(mc, deviceId));
+    setRackLayout((prev) => ({
+      ...prev,
+      racks: prev.racks.map((rack) => ({
+        ...rack,
+        devices: rack.devices.filter((d) => d.deviceId !== deviceId),
+      })),
+    }));
+  };
+
   const renderFace = (rack: Rack, face: RackFace) => {
     const rows = [] as React.ReactNode[];
     for (let u = rack.uHeight; u >= 1; u -= 1) {
@@ -117,6 +129,7 @@ const MasterCanvas: React.FC<Props> = ({ graphs, setGraphs: _setGraphs, rackLayo
                 <th className="py-1">ID</th>
                 <th className="py-1">Type</th>
                 <th className="py-1">Assignments</th>
+                <th className="py-1 text-right">Actions</th>
               </tr>
             </thead>
             <tbody>
@@ -127,11 +140,20 @@ const MasterCanvas: React.FC<Props> = ({ graphs, setGraphs: _setGraphs, rackLayo
                   <td className="py-1 text-slate-300">
                     {deviceAssignments[device.id]?.join(", ") || "—"}
                   </td>
+                  <td className="py-1 text-right">
+                    <button
+                      type="button"
+                      className="rounded bg-rose-600 px-2 py-1 text-xs font-semibold text-white hover:bg-rose-500"
+                      onClick={() => handleDeleteDeviceEverywhere(device.id)}
+                    >
+                      Delete from project
+                    </button>
+                  </td>
                 </tr>
               ))}
               {devices.length === 0 && (
                 <tr>
-                  <td colSpan={3} className="py-4 text-center text-slate-400">
+                  <td colSpan={4} className="py-4 text-center text-slate-400">
                     No devices available.
                   </td>
                 </tr>

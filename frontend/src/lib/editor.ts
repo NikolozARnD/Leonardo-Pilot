@@ -109,6 +109,37 @@ export interface MultiCanvasState {
   layers: Record<LayerId, GraphState>;
 }
 
+export function ensureDeviceInMaster(mc: MultiCanvasState, device: Device): MultiCanvasState {
+  const exists = mc.master.devices.some((d) => d.id === device.id);
+  if (exists) return mc;
+  return {
+    ...mc,
+    master: {
+      ...mc.master,
+      devices: [...mc.master.devices, { ...device }],
+    },
+  };
+}
+
+export function removeDeviceEverywhere(
+  mc: MultiCanvasState,
+  deviceId: string,
+): MultiCanvasState {
+  const prune = (g: GraphState): GraphState => ({
+    ...g,
+    devices: g.devices.filter((d) => d.id !== deviceId),
+    connections: g.connections.filter(
+      (c) => c.from.deviceId !== deviceId && c.to.deviceId !== deviceId,
+    ),
+  });
+  return {
+    master: prune(mc.master),
+    layers: Object.fromEntries(
+      Object.entries(mc.layers).map(([k, g]) => [k, prune(g as GraphState)]),
+    ) as MultiCanvasState["layers"],
+  };
+}
+
 export function createEmptyGraph(): GraphState {
   return {
     devices: [],
