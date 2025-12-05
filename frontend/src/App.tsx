@@ -45,6 +45,7 @@ import {
   deleteSelectedDevices,
   saveProject,
   deserializeGraph,
+  serializeGraph,
   withPortIds,
   type GraphState,
   type Device,
@@ -52,6 +53,12 @@ import {
   type DeviceVertex,
   type VertexSide,
   createConnectionsFromVertexMapping,
+  type MultiCanvasState,
+  createInitialMultiCanvas,
+  getGraphForCanvas,
+  updateGraphForCanvas,
+  type CanvasKind,
+  cloneGraph,
 } from "./lib/editor";
 import { DEFAULT_ROUTE_STYLE, RouteAnchor, RoutePoint, RouteShape, RouteStyle } from "./lib/routes";
 
@@ -201,13 +208,31 @@ export default function App() {
   const [currentProjectVersion, setCurrentProjectVersion] = useState<number | null>(null);
   const [isDirty, setIsDirty] = useState(false);
   const [presentUsers, setPresentUsers] = useState<string[]>([]);
-  const [graph, setGraph] = useState<GraphState>(
-    normalizeGraphState({ devices: [], connections: [], deviceVertices: [], policy: "mixed-allowed" })
-  );
+  const [graphs, setGraphs] = useState<MultiCanvasState>(() => createInitialMultiCanvas());
+  const [canvasKind, setCanvasKind] = useState<CanvasKind>("layer");
+  const activeLayer = useStore((s) => s.ui.activeLayer);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [selectedVertexIds, setSelectedVertexIds] = useState<Set<string>>(new Set());
   const [focusedPorts, setFocusedPorts] = useState<string[]>([]);
   const [mcpOnline, setMcpOnline] = useState(false);
+
+  const currentGraph = getGraphForCanvas(graphs, canvasKind, activeLayer);
+
+  function setCurrentGraph(next: GraphState | ((g: GraphState) => GraphState)) {
+    setGraphs((prev) => {
+      const current = getGraphForCanvas(prev, canvasKind, activeLayer);
+      const updated =
+        typeof next === "function" ? (next as (g: GraphState) => GraphState)(current) : next;
+      const nextGraphs = updateGraphForCanvas(prev, canvasKind, activeLayer, updated);
+      if (canvasKind === "layer") {
+        return { ...nextGraphs, master: updated };
+      }
+      return nextGraphs;
+    });
+  }
+
+  const graph = currentGraph;
+  const setGraph = setCurrentGraph;
 
   // --- ROUTES ---
   const [routes, setRoutes] = useState<RouteShape[]>([]);
@@ -231,15 +256,15 @@ export default function App() {
 
   const getCanvasState = useCallback(
     (overrides?: Partial<CanvasState>): CanvasState => ({
-      devices: graph.devices,
-      connections: graph.connections,
-      deviceVertices: graph.deviceVertices ?? [],
+      devices: currentGraph.devices,
+      connections: currentGraph.connections,
+      deviceVertices: currentGraph.deviceVertices ?? [],
       routes,
       routeStyle,
-      policy: graph.policy || "mixed-allowed",
+      policy: currentGraph.policy || "mixed-allowed",
       ...(overrides || {}),
     }),
-    [graph.connections, graph.deviceVertices, graph.devices, graph.policy, routeStyle, routes]
+    [currentGraph.connections, currentGraph.deviceVertices, currentGraph.devices, currentGraph.policy, routeStyle, routes]
   );
 
   function addDefaultRoute() {
@@ -547,7 +572,8 @@ export default function App() {
 
     const timeout = window.setTimeout(async () => {
       try {
-        const state = { ...getCanvasState(), policy: graph.policy || "mixed-allowed" } as GraphState;
+        const state = buildProjectStatePayload();
+
         const updated = await updateProject(currentProjectId, { state } as any);
         setCurrentProjectVersion(updated.version ?? null);
         setIsDirty(false);
@@ -559,7 +585,7 @@ export default function App() {
     return () => {
       window.clearTimeout(timeout);
     };
-  }, [graph, routes, routeStyle, currentProjectId, isDirty]);
+  }, [graphs, routes, routeStyle, currentProjectId, isDirty]);
 
   useEffect(() => {
     if (!currentProjectId) return;
@@ -567,19 +593,8 @@ export default function App() {
     let cancelled = false;
 
     function applyIncomingState(state: any) {
-      const routesFromState = Array.isArray(state?.routes) ? state.routes : [];
-      const styleFromState =
-        state?.routeStyle && typeof state.routeStyle.width === "number" && typeof state.routeStyle.color === "string"
-          ? state.routeStyle
-          : DEFAULT_ROUTE_STYLE;
-      applyCanvasState({
-        devices: state?.devices ?? [],
-        connections: state?.connections ?? [],
-        deviceVertices: state?.deviceVertices ?? [],
-        routes: routesFromState,
-        routeStyle: styleFromState,
-        policy: state?.policy ?? "mixed-allowed",
-      });
+      const nextGraphs = buildGraphsFromState(state);
+      applyGraphsState(nextGraphs);
     }
 
     async function pollOnce() {
@@ -622,26 +637,89 @@ export default function App() {
     };
   }, [currentProjectId]);
 
-  function applyCanvasState(state: CanvasState) {
-    const nextGraph = withPortIds(
-      normalizeGraphState({
-        devices: state.devices ?? [],
-        connections: state.connections ?? [],
-        deviceVertices: state.deviceVertices ?? [],
-        routes: state.routes,
-        routeStyle: state.routeStyle,
-        policy: state.policy ?? "mixed-allowed",
-      } as GraphState)
-    );
-
-    setGraph(nextGraph);
-    setRoutes(state.routes ?? []);
-    setRouteStyle(state.routeStyle ?? DEFAULT_ROUTE_STYLE);
+  function applyGraphsState(next: MultiCanvasState) {
+    setGraphs(next);
+    const nextCurrent = getGraphForCanvas(next, canvasKind, activeLayer);
+    setRoutes(nextCurrent.routes ?? []);
+    setRouteStyle(nextCurrent.routeStyle ?? DEFAULT_ROUTE_STYLE);
     setSelectedIds(new Set());
     setSelectedCableIds(new Set());
     setSelectedRouteId(null);
     setSelectedAnchor(null);
     setIsDirty(true);
+  }
+
+  function prepareGraphForSave(g: GraphState): GraphState {
+    return withPortIds(
+      normalizeGraphState({
+        ...g,
+        routes: g.routes ?? [],
+        routeStyle: g.routeStyle ?? DEFAULT_ROUTE_STYLE,
+        policy: g.policy ?? "mixed-allowed",
+      } as GraphState)
+    );
+  }
+
+  function buildGraphsFromState(state: any): MultiCanvasState {
+    const initial = createInitialMultiCanvas();
+
+    if (state?.graphsByCanvas) {
+      const incoming = state.graphsByCanvas as MultiCanvasState;
+      const masterGraph = incoming.master
+        ? withPortIds(normalizeGraphState(deserializeGraph(incoming.master as any)))
+        : initial.master;
+      const layers = { ...initial.layers } as typeof initial.layers;
+
+      for (const key of Object.keys(layers)) {
+        const layerKey = key as keyof typeof layers;
+        const rawLayer = (incoming.layers as any)?.[layerKey];
+        if (rawLayer) {
+          layers[layerKey] = withPortIds(normalizeGraphState(deserializeGraph(rawLayer)));
+        }
+      }
+
+      return { master: masterGraph, layers };
+    }
+
+    if (state?.devices || state?.connections) {
+      const legacyGraph = withPortIds(
+        normalizeGraphState({
+          devices: state?.devices ?? [],
+          connections: state?.connections ?? [],
+          deviceVertices: state?.deviceVertices ?? [],
+          routes: state?.routes ?? [],
+          routeStyle: state?.routeStyle ?? DEFAULT_ROUTE_STYLE,
+          policy: state?.policy ?? "mixed-allowed",
+        } as GraphState)
+      );
+
+      return {
+        master: legacyGraph,
+        layers: { ...initial.layers, video: cloneGraph(legacyGraph) },
+      };
+    }
+
+    return initial;
+  }
+
+  function buildProjectStatePayload(): GraphState & { graphsByCanvas: MultiCanvasState } {
+    const masterGraph = prepareGraphForSave(graphs.master);
+    const graphsByCanvas = {
+      master: serializeGraph(prepareGraphForSave(graphs.master)),
+      layers: Object.fromEntries(
+        Object.entries(graphs.layers).map(([key, g]) => [key, serializeGraph(prepareGraphForSave(g))])
+      ),
+    } as MultiCanvasState;
+
+    return {
+      devices: masterGraph.devices ?? [],
+      connections: masterGraph.connections ?? [],
+      deviceVertices: masterGraph.deviceVertices ?? [],
+      routes: masterGraph.routes ?? [],
+      routeStyle: masterGraph.routeStyle ?? DEFAULT_ROUTE_STYLE,
+      policy: masterGraph.policy || "mixed-allowed",
+      graphsByCanvas,
+    } as GraphState & { graphsByCanvas: MultiCanvasState };
   }
 
   function handleLogout() {
@@ -657,13 +735,7 @@ export default function App() {
     setIsDirty(false);
 
     // Optionally clear the canvas so we don't show stale data
-    applyCanvasState({
-      devices: [],
-      connections: [],
-      routes: [],
-      routeStyle: DEFAULT_ROUTE_STYLE,
-      policy: "mixed-allowed",
-    });
+    applyGraphsState(createInitialMultiCanvas());
   }
 
   function pushHistory(state?: CanvasState) {
@@ -694,7 +766,7 @@ export default function App() {
     if (!opts?.skipHistory || opts?.markDirty) {
       setIsDirty(true);
     }
-    setGraph((prev) => {
+    setCurrentGraph((prev) => {
       if (!opts?.skipHistory && !historyLocked.current) {
         pushHistory(
           getCanvasState({
@@ -706,7 +778,7 @@ export default function App() {
       }
       const resolved =
         typeof next === "function" ? (next as any)(normalizeGraphState(prev)) : next;
-      return normalizeGraphState(resolved);
+      return normalizeGraphState({ ...resolved, routes, routeStyle });
     });
   }
   const clearSelection = useCallback(() => {
@@ -764,7 +836,9 @@ export default function App() {
       if (!opts?.skipHistory && !historyLocked.current) {
         pushHistory(getCanvasState({ routes: prev }));
       }
-      return typeof next === "function" ? (next as any)(prev) : next;
+      const resolved = typeof next === "function" ? (next as any)(prev) : next;
+      setCurrentGraph((g) => ({ ...g, routes: resolved }));
+      return resolved;
     });
   }
 
@@ -779,7 +853,9 @@ export default function App() {
       if (!opts?.skipHistory && !historyLocked.current) {
         pushHistory(getCanvasState({ routeStyle: prev }));
       }
-      return typeof next === "function" ? (next as any)(prev) : next;
+      const resolved = typeof next === "function" ? (next as any)(prev) : next;
+      setCurrentGraph((g) => ({ ...g, routeStyle: resolved }));
+      return resolved;
     });
   }
 
@@ -1943,18 +2019,7 @@ export default function App() {
               const state = proj.state as any;
               undoStack.current = [];
               redoStack.current = [];
-              const routesFromState = Array.isArray(state?.routes) ? state.routes : [];
-              const styleFromState =
-                state?.routeStyle && typeof state.routeStyle.width === "number" && typeof state.routeStyle.color === "string"
-                  ? state.routeStyle
-                  : DEFAULT_ROUTE_STYLE;
-              applyCanvasState({
-                devices: state?.devices ?? [],
-                connections: state?.connections ?? [],
-                routes: routesFromState,
-                routeStyle: styleFromState,
-                policy: state?.policy ?? "mixed-allowed",
-              });
+              applyGraphsState(buildGraphsFromState(state));
               setSelectedIds(new Set());
               setProjectName(proj.name || "Imported Project");
               setCurrentProjectId(proj.id);
@@ -1964,7 +2029,7 @@ export default function App() {
               if (user?.id) setPresentUsers([user.id]);
             }}
             getCurrentState={() => {
-              return { ...getCanvasState(), policy: graph.policy || "mixed-allowed" };
+              return buildProjectStatePayload();
             }}
             setProjectName={(name) => setProjectName(name)}
           />
