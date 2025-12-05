@@ -12,6 +12,8 @@ type Props = {
   setRackLayout: React.Dispatch<React.SetStateAction<RackLayoutState>>;
 };
 
+type MasterViewMode = "layout" | "elevations";
+
 function getDeviceLabel(devices: Device[], id: string) {
   const dev = devices.find((d) => d.id === id);
   return dev?.customName || dev?.id || id;
@@ -36,6 +38,7 @@ const MasterCanvas: React.FC<Props> = ({ graphs, setGraphs: _setGraphs, rackLayo
   const setNetboxLocations = useStore((s) => s.setNetboxLocations);
   const setNetboxRacks = useStore((s) => s.setNetboxRacks);
 
+  const [viewMode, setViewMode] = useState<MasterViewMode>("layout");
   const [selectedSiteId, setSelectedSiteId] = useState<string | null>(null);
   const [selectedLocationId, setSelectedLocationId] = useState<string | null>(null);
   const [selectedRackId, setSelectedRackId] = useState<string | null>(null);
@@ -334,319 +337,391 @@ const MasterCanvas: React.FC<Props> = ({ graphs, setGraphs: _setGraphs, rackLayo
   };
 
   return (
-    <div className="flex h-full w-full gap-6 bg-slate-900 p-6 text-slate-100 overflow-auto">
-      <div className="w-1/3 min-w-[300px] space-y-4">
-        <div className="rounded-lg bg-slate-800 p-4 shadow">
-          <h2 className="text-lg font-semibold mb-2">Devices</h2>
-          <table className="w-full text-sm">
-            <thead className="text-left text-slate-400">
-              <tr>
-                <th className="py-1">ID</th>
-                <th className="py-1">Type</th>
-                <th className="px-2 py-1 text-xs text-right text-slate-400">U</th>
-                <th className="py-1">Assignments</th>
-                <th className="py-1 text-right">Actions</th>
-              </tr>
-            </thead>
-            <tbody>
-              {devices.map((device) => (
-                <tr
-                  key={device.id}
-                  draggable
-                  onDragStart={(e) => {
-                    e.dataTransfer.setData("application/x-device-id", device.id);
-                  }}
-                  className="border-t border-slate-700 cursor-move hover:bg-slate-800/60"
-                >
-                  <td className="py-1 pr-2">{device.id}</td>
-                  <td className="py-1 pr-2">{device.model || device.type || "Device"}</td>
-                  <td className="px-2 py-1 text-xs text-right">
-                    {getDeviceUnitHeight(device) ?? "—"}
-                  </td>
-                  <td className="py-1 text-slate-300">
-                    {deviceAssignments[device.id]?.join(", ") || "—"}
-                  </td>
-                  <td className="py-1 text-right">
-                    <button
-                      type="button"
-                      className="rounded bg-rose-600 px-2 py-1 text-xs font-semibold text-white hover:bg-rose-500"
-                      onClick={() => handleDeleteDeviceEverywhere(device.id)}
-                    >
-                      Delete from project
-                    </button>
-                  </td>
-                </tr>
-              ))}
-              {devices.length === 0 && (
-                <tr>
-                  <td colSpan={5} className="py-4 text-center text-slate-400">
-                    No devices available.
-                  </td>
-                </tr>
-              )}
-            </tbody>
-          </table>
-        </div>
+    <div className="flex h-full w-full flex-col gap-4 bg-slate-900 p-6 text-slate-100 overflow-auto">
+      <div className="mb-3 flex gap-2 text-xs">
+        <button
+          className={`px-3 py-1 rounded ${
+            viewMode === "layout"
+              ? "bg-slate-700 text-white"
+              : "bg-slate-800 text-slate-300"
+          }`}
+          onClick={() => setViewMode("layout")}
+        >
+          Layout
+        </button>
+        <button
+          className={`px-3 py-1 rounded ${
+            viewMode === "elevations"
+              ? "bg-slate-700 text-white"
+              : "bg-slate-800 text-slate-300"
+          }`}
+          onClick={() => setViewMode("elevations")}
+        >
+          Rack elevations
+        </button>
+      </div>
 
-        <div className="rounded-lg bg-slate-800 p-4 shadow space-y-3">
-          <h2 className="text-lg font-semibold">Add Rack</h2>
-          <div className="grid grid-cols-2 gap-2 text-sm">
-            <label className="col-span-2">
-              <div className="text-slate-400 text-xs mb-1">Site (NetBox)</div>
-              <select
-                className="w-full rounded border border-slate-700 bg-slate-900 px-2 py-1 text-sm"
-                value={selectedSiteId ?? ""}
-                onChange={(e) => {
-                  const val = e.target.value || null;
-                  setSelectedSiteId(val);
-                  setSelectedLocationId(null);
-                  setSelectedRackId(null);
-                }}
-              >
-                <option value="">Select site…</option>
-                {siteOptions.map((s) => (
-                  <option key={s.id} value={s.id}>
-                    {s.name}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label className="col-span-2">
-              <div className="text-slate-400 text-xs mb-1">Location (NetBox)</div>
-              <select
-                className="w-full rounded border border-slate-700 bg-slate-900 px-2 py-1 text-sm"
-                value={selectedLocationId ?? ""}
-                onChange={(e) => {
-                  const val = e.target.value || null;
-                  setSelectedLocationId(val);
-                  setSelectedRackId(null);
-                }}
-                disabled={!locationOptions.length}
-              >
-                <option value="">Select location…</option>
-                {locationOptions.map((l) => (
-                  <option key={l.id} value={l.id}>
-                    {l.name}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label className="col-span-2">
-              <div className="text-slate-400 text-xs mb-1">Rack</div>
-              <select
-                className="w-full rounded border border-slate-700 bg-slate-900 px-2 py-1 text-sm"
-                value={selectedRackId ?? ""}
-                onChange={(e) => setSelectedRackId(e.target.value || null)}
-                disabled={!rackOptions.length}
-              >
-                <option value="">Select rack…</option>
-                {rackOptions.map((r) => (
-                  <option key={r.id} value={r.id}>
-                    {r.name}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <div className="col-span-2 text-xs text-slate-400 mt-1">
-              Leave the rack empty to add a custom rack manually.
+      {viewMode === "layout" && (
+        <div className="flex flex-1 gap-6">
+          <div className="w-1/3 min-w-[300px] space-y-4">
+            <div className="rounded-lg bg-slate-800 p-4 shadow">
+              <h2 className="text-lg font-semibold mb-2">Devices</h2>
+              <table className="w-full text-sm">
+                <thead className="text-left text-slate-400">
+                  <tr>
+                    <th className="py-1">ID</th>
+                    <th className="py-1">Type</th>
+                    <th className="px-2 py-1 text-xs text-right text-slate-400">U</th>
+                    <th className="py-1">Assignments</th>
+                    <th className="py-1 text-right">Actions</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {devices.map((device) => (
+                    <tr
+                      key={device.id}
+                      draggable
+                      onDragStart={(e) => {
+                        e.dataTransfer.setData("application/x-device-id", device.id);
+                      }}
+                      className="border-t border-slate-700 cursor-move hover:bg-slate-800/60"
+                    >
+                      <td className="py-1 pr-2">{device.id}</td>
+                      <td className="py-1 pr-2">{device.model || device.type || "Device"}</td>
+                      <td className="px-2 py-1 text-xs text-right">
+                        {getDeviceUnitHeight(device) ?? "—"}
+                      </td>
+                      <td className="py-1 text-slate-300">
+                        {deviceAssignments[device.id]?.join(", ") || "—"}
+                      </td>
+                      <td className="py-1 text-right">
+                        <button
+                          type="button"
+                          className="rounded bg-rose-600 px-2 py-1 text-xs font-semibold text-white hover:bg-rose-500"
+                          onClick={() => handleDeleteDeviceEverywhere(device.id)}
+                        >
+                          Delete from project
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                  {devices.length === 0 && (
+                    <tr>
+                      <td colSpan={5} className="py-4 text-center text-slate-400">
+                        No devices available.
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
             </div>
-            <label className="col-span-2">
-              <div className="text-slate-400 text-xs mb-1">Custom name (manual)</div>
-              <input
-                className="w-full rounded bg-slate-900 px-2 py-1 text-slate-100"
-                value={rackForm.name}
-                onChange={(e) => setRackForm({ ...rackForm, name: e.target.value })}
-                placeholder="Rack name"
-                disabled={!!selectedRackId}
-              />
-            </label>
-            <label>
-              <div className="text-slate-400 text-xs mb-1">Custom site (manual)</div>
-              <input
-                className="w-full rounded bg-slate-900 px-2 py-1 text-slate-100"
-                value={rackForm.site}
-                onChange={(e) => setRackForm({ ...rackForm, site: e.target.value })}
-                placeholder="Site"
-                disabled={!!selectedRackId}
-              />
-            </label>
-            <label>
-              <div className="text-slate-400 text-xs mb-1">Custom location (manual)</div>
-              <input
-                className="w-full rounded bg-slate-900 px-2 py-1 text-slate-100"
-                value={rackForm.location}
-                onChange={(e) => setRackForm({ ...rackForm, location: e.target.value })}
-                placeholder="Location"
-                disabled={!!selectedRackId}
-              />
-            </label>
-            <label>
-              <div className="text-slate-400 text-xs mb-1">Height (U)</div>
-              <input
-                type="number"
-                min={1}
-                className="w-full rounded bg-slate-900 px-2 py-1 text-slate-100"
-                value={selectedNetboxRack?.u_height ?? rackForm.uHeight}
-                onChange={(e) => setRackForm({ ...rackForm, uHeight: parseInt(e.target.value, 10) || 42 })}
-                disabled={!!selectedRackId}
-              />
-            </label>
-          </div>
-          <button
-            type="button"
-            onClick={addRack}
-            className="w-full rounded bg-indigo-600 hover:bg-indigo-500 px-3 py-2 text-sm font-semibold"
-          >
-            Add Rack
-          </button>
-        </div>
-      </div>
 
-      <div className="w-2/3 space-y-4">
-        <h2 className="text-xl font-semibold">Racks</h2>
-        {rackLayout.racks.length === 0 && (
-          <div className="rounded-lg bg-slate-800 p-4 text-slate-300">No racks yet. Add one to begin.</div>
-        )}
-        <div className="space-y-4">
-          {rackLayout.racks.map((rack) => {
-            const form = assignmentForms[rack.id] || { deviceId: "", face: "front" as RackFace, uStart: "", height: "" };
-            const siteLabel = rack.netboxSiteId
-              ? netboxSites.find((s) => String(s.id) === String(rack.netboxSiteId))?.name || rack.site
-              : rack.site;
-            const locationLabel = rack.netboxLocationId
-              ? netboxLocations.find((l) => String(l.id) === String(rack.netboxLocationId))?.name || rack.location
-              : rack.location;
-            return (
-              <div key={rack.id} className="rounded-lg bg-slate-800 p-4 shadow space-y-3">
-                <div className="flex items-center justify-between">
-                  <div>
-                    <div className="text-lg font-semibold">{rack.name}</div>
-                    <div className="text-xs text-slate-400">
-                      <span className="mr-3">ID: {rack.id}</span>
-                      <span className="mr-3">U: {rack.uHeight}</span>
-                      {siteLabel && <span className="mr-3">Site: {siteLabel}</span>}
-                      {locationLabel && <span>Location: {locationLabel}</span>}
-                    </div>
-                  </div>
+            <div className="rounded-lg bg-slate-800 p-4 shadow space-y-3">
+              <h2 className="text-lg font-semibold">Add Rack</h2>
+              <div className="grid grid-cols-2 gap-2 text-sm">
+                <label className="col-span-2">
+                  <div className="text-slate-400 text-xs mb-1">Site (NetBox)</div>
+                  <select
+                    className="w-full rounded border border-slate-700 bg-slate-900 px-2 py-1 text-sm"
+                    value={selectedSiteId ?? ""}
+                    onChange={(e) => {
+                      const val = e.target.value || null;
+                      setSelectedSiteId(val);
+                      setSelectedLocationId(null);
+                      setSelectedRackId(null);
+                    }}
+                  >
+                    <option value="">Select site…</option>
+                    {siteOptions.map((s) => (
+                      <option key={s.id} value={s.id}>
+                        {s.name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label className="col-span-2">
+                  <div className="text-slate-400 text-xs mb-1">Location (NetBox)</div>
+                  <select
+                    className="w-full rounded border border-slate-700 bg-slate-900 px-2 py-1 text-sm"
+                    value={selectedLocationId ?? ""}
+                    onChange={(e) => {
+                      const val = e.target.value || null;
+                      setSelectedLocationId(val);
+                      setSelectedRackId(null);
+                    }}
+                    disabled={!locationOptions.length}
+                  >
+                    <option value="">Select location…</option>
+                    {locationOptions.map((l) => (
+                      <option key={l.id} value={l.id}>
+                        {l.name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label className="col-span-2">
+                  <div className="text-slate-400 text-xs mb-1">Rack</div>
+                  <select
+                    className="w-full rounded border border-slate-700 bg-slate-900 px-2 py-1 text-sm"
+                    value={selectedRackId ?? ""}
+                    onChange={(e) => setSelectedRackId(e.target.value || null)}
+                    disabled={!rackOptions.length}
+                  >
+                    <option value="">Select rack…</option>
+                    {rackOptions.map((r) => (
+                      <option key={r.id} value={r.id}>
+                        {r.name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <div className="col-span-2 text-xs text-slate-400 mt-1">
+                  Leave the rack empty to add a custom rack manually.
                 </div>
-
-                <div className="rounded border border-slate-700 p-3 space-y-2 text-sm">
-                  <div className="font-semibold">Assign device</div>
-                  <div className="grid grid-cols-5 gap-2">
-                    <select
-                      className="col-span-2 rounded bg-slate-900 px-2 py-1"
-                      value={form.deviceId}
-                      onChange={(e) =>
-                        setAssignmentForms({
-                          ...assignmentForms,
-                          [rack.id]: { ...form, deviceId: e.target.value },
-                        })
-                      }
-                    >
-                      <option value="">Select device</option>
-                      {devices.map((d) => (
-                        <option key={d.id} value={d.id}>
-                          {d.customName || d.model || d.type || d.id}
-                        </option>
-                      ))}
-                    </select>
-                    <select
-                      className="rounded bg-slate-900 px-2 py-1"
-                      value={form.face}
-                      onChange={(e) =>
-                        setAssignmentForms({
-                          ...assignmentForms,
-                          [rack.id]: { ...form, face: e.target.value as RackFace },
-                        })
-                      }
-                    >
-                      <option value="front">Front</option>
-                      <option value="rear">Rear</option>
-                    </select>
-                    <input
-                      type="number"
-                      className="rounded bg-slate-900 px-2 py-1"
-                      placeholder="U start"
-                      value={form.uStart}
-                      onChange={(e) =>
-                        setAssignmentForms({
-                          ...assignmentForms,
-                          [rack.id]: { ...form, uStart: e.target.value },
-                        })
-                      }
-                    />
-                    <input
-                      type="number"
-                      className="rounded bg-slate-900 px-2 py-1"
-                      placeholder="Height"
-                      value={form.height}
-                      onChange={(e) =>
-                        setAssignmentForms({
-                          ...assignmentForms,
-                          [rack.id]: { ...form, height: e.target.value },
-                        })
-                      }
-                    />
+                <label className="col-span-2">
+                  <div className="text-slate-400 text-xs mb-1">Custom name (manual)</div>
+                  <input
+                    className="w-full rounded bg-slate-900 px-2 py-1 text-slate-100"
+                    value={rackForm.name}
+                    onChange={(e) => setRackForm({ ...rackForm, name: e.target.value })}
+                    placeholder="Rack name"
+                    disabled={!!selectedRackId}
+                  />
+                </label>
+                <label>
+                  <div className="text-slate-400 text-xs mb-1">Custom site (manual)</div>
+                  <input
+                    className="w-full rounded bg-slate-900 px-2 py-1 text-slate-100"
+                    value={rackForm.site}
+                    onChange={(e) => setRackForm({ ...rackForm, site: e.target.value })}
+                    placeholder="Site"
+                    disabled={!!selectedRackId}
+                  />
+                </label>
+                <label>
+                  <div className="text-slate-400 text-xs mb-1">Custom location (manual)</div>
+                  <input
+                    className="w-full rounded bg-slate-900 px-2 py-1 text-slate-100"
+                    value={rackForm.location}
+                    onChange={(e) => setRackForm({ ...rackForm, location: e.target.value })}
+                    placeholder="Location"
+                    disabled={!!selectedRackId}
+                  />
+                </label>
+                <label>
+                  <div className="text-slate-400 text-xs mb-1">Height (U)
                   </div>
-                  <div className="flex justify-end">
-                    <button
-                      type="button"
-                      className="rounded bg-indigo-600 hover:bg-indigo-500 px-3 py-1 text-sm font-semibold"
-                      onClick={() =>
-                        assignDeviceToRack(
-                          rack.id,
-                          form.deviceId,
-                          form.face,
-                          parseInt(form.uStart, 10),
-                          parseInt(form.height, 10),
-                        )
-                      }
-                    >
-                      Add
-                    </button>
-                  </div>
-                </div>
-
-                <div className="grid grid-cols-2 gap-4">
-                  <div>
-                    <div className="font-semibold mb-2">Front</div>
-                    {renderFace(rack, "front")}
-                  </div>
-                  <div>
-                    <div className="font-semibold mb-2">Rear</div>
-                    {renderFace(rack, "rear")}
-                  </div>
-                </div>
-
-                {rack.devices.length > 0 && (
-                  <div className="text-sm">
-                    <div className="font-semibold mb-2">Assignments</div>
-                    <div className="space-y-1">
-                      {rack.devices.map((d, idx) => (
-                        <div key={`${d.deviceId}-${idx}`} className="flex items-center justify-between rounded bg-slate-900 px-2 py-1">
-                          <div>
-                            <span className="font-semibold mr-2">{getDeviceLabel(devices, d.deviceId)}</span>
-                            <span className="text-slate-400">
-                              {d.face} • U{d.uStart} – U{d.uStart + d.height - 1}
-                            </span>
-                          </div>
-                          <button
-                            type="button"
-                            className="text-xs rounded bg-slate-700 hover:bg-slate-600 px-2 py-1"
-                            onClick={() => removeDeviceFromRack(rack.id, d.deviceId)}
-                          >
-                            Remove
-                          </button>
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                )}
+                  <input
+                    type="number"
+                    min={1}
+                    className="w-full rounded bg-slate-900 px-2 py-1 text-slate-100"
+                    value={selectedNetboxRack?.u_height ?? rackForm.uHeight}
+                    onChange={(e) => setRackForm({ ...rackForm, uHeight: parseInt(e.target.value, 10) || 42 })}
+                    disabled={!!selectedRackId}
+                  />
+                </label>
               </div>
-            );
-          })}
+              <button
+                type="button"
+                onClick={addRack}
+                className="w-full rounded bg-indigo-600 hover:bg-indigo-500 px-3 py-2 text-sm font-semibold"
+              >
+                Add Rack
+              </button>
+            </div>
+          </div>
+
+          <div className="w-2/3 space-y-4">
+            <h2 className="text-xl font-semibold">Racks</h2>
+            {rackLayout.racks.length === 0 && (
+              <div className="rounded-lg bg-slate-800 p-4 text-slate-300">No racks yet. Add one to begin.</div>
+            )}
+            <div className="space-y-4">
+              {rackLayout.racks.map((rack) => {
+                const form = assignmentForms[rack.id] || { deviceId: "", face: "front" as RackFace, uStart: "", height: "" };
+                const siteLabel = rack.netboxSiteId
+                  ? netboxSites.find((s) => String(s.id) === String(rack.netboxSiteId))?.name || rack.site
+                  : rack.site;
+                const locationLabel = rack.netboxLocationId
+                  ? netboxLocations.find((l) => String(l.id) === String(rack.netboxLocationId))?.name || rack.location
+                  : rack.location;
+                return (
+                  <div key={rack.id} className="rounded-lg bg-slate-800 p-4 shadow space-y-3">
+                    <div className="flex items-center justify-between">
+                      <div>
+                        <div className="text-lg font-semibold">{rack.name}</div>
+                        <div className="text-xs text-slate-400">
+                          <span className="mr-3">ID: {rack.id}</span>
+                          <span className="mr-3">U: {rack.uHeight}</span>
+                          {siteLabel && <span className="mr-3">Site: {siteLabel}</span>}
+                          {locationLabel && <span>Location: {locationLabel}</span>}
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="rounded border border-slate-700 p-3 space-y-2 text-sm">
+                      <div className="font-semibold">Assign device</div>
+                      <div className="grid grid-cols-5 gap-2">
+                        <select
+                          className="col-span-2 rounded bg-slate-900 px-2 py-1"
+                          value={form.deviceId}
+                          onChange={(e) =>
+                            setAssignmentForms({
+                              ...assignmentForms,
+                              [rack.id]: { ...form, deviceId: e.target.value },
+                            })
+                          }
+                        >
+                          <option value="">Select device</option>
+                          {devices.map((d) => (
+                            <option key={d.id} value={d.id}>
+                              {d.customName || d.model || d.type || d.id}
+                            </option>
+                          ))}
+                        </select>
+                        <select
+                          className="rounded bg-slate-900 px-2 py-1"
+                          value={form.face}
+                          onChange={(e) =>
+                            setAssignmentForms({
+                              ...assignmentForms,
+                              [rack.id]: { ...form, face: e.target.value as RackFace },
+                            })
+                          }
+                        >
+                          <option value="front">Front</option>
+                          <option value="rear">Rear</option>
+                        </select>
+                        <input
+                          type="number"
+                          className="rounded bg-slate-900 px-2 py-1"
+                          placeholder="U start"
+                          value={form.uStart}
+                          onChange={(e) =>
+                            setAssignmentForms({
+                              ...assignmentForms,
+                              [rack.id]: { ...form, uStart: e.target.value },
+                            })
+                          }
+                        />
+                        <input
+                          type="number"
+                          className="rounded bg-slate-900 px-2 py-1"
+                          placeholder="Height"
+                          value={form.height}
+                          onChange={(e) =>
+                            setAssignmentForms({
+                              ...assignmentForms,
+                              [rack.id]: { ...form, height: e.target.value },
+                            })
+                          }
+                        />
+                      </div>
+                      <div className="flex justify-end">
+                        <button
+                          type="button"
+                          className="rounded bg-indigo-600 hover:bg-indigo-500 px-3 py-1 text-sm font-semibold"
+                          onClick={() =>
+                            assignDeviceToRack(
+                              rack.id,
+                              form.deviceId,
+                              form.face,
+                              parseInt(form.uStart, 10),
+                              parseInt(form.height, 10),
+                            )
+                          }
+                        >
+                          Add
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-4">
+                      <div>
+                        <div className="font-semibold mb-2">Front</div>
+                        {renderFace(rack, "front")}
+                      </div>
+                      <div>
+                        <div className="font-semibold mb-2">Rear</div>
+                        {renderFace(rack, "rear")}
+                      </div>
+                    </div>
+
+                    {rack.devices.length > 0 && (
+                      <div className="text-sm">
+                        <div className="font-semibold mb-2">Assignments</div>
+                        <div className="space-y-1">
+                          {rack.devices.map((d, idx) => (
+                            <div key={`${d.deviceId}-${idx}`} className="flex items-center justify-between rounded bg-slate-900 px-2 py-1">
+                              <div>
+                                <span className="font-semibold mr-2">{getDeviceLabel(devices, d.deviceId)}</span>
+                                <span className="text-slate-400">
+                                  {d.face} • U{d.uStart} – U{d.uStart + d.height - 1}
+                                </span>
+                              </div>
+                              <button
+                                type="button"
+                                className="text-xs rounded bg-slate-700 hover:bg-slate-600 px-2 py-1"
+                                onClick={() => removeDeviceFromRack(rack.id, d.deviceId)}
+                              >
+                                Remove
+                              </button>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          </div>
         </div>
-      </div>
+      )}
+
+      {viewMode === "elevations" && (
+        <div className="flex-1 rounded border border-slate-700 bg-slate-900/80 p-4 overflow-x-auto">
+          <div className="flex gap-6">
+            {rackLayout.racks.map((rack) => (
+              <div key={rack.id} className="min-w-[220px]">
+                <div className="text-xs font-semibold mb-2">
+                  {rack.name}
+                </div>
+                <div className="border border-slate-600 bg-slate-950 flex flex-col">
+                  {Array.from({ length: rack.uHeight }).map((_, i) => {
+                    const u = rack.uHeight - i;
+                    const assignment = rack.devices.find(
+                      (d) =>
+                        d.face === "front" &&
+                        u >= d.uStart &&
+                        u < d.uStart + d.height,
+                    );
+                    const dev =
+                      assignment &&
+                      devices.find((d) => d.id === assignment.deviceId);
+                    return (
+                      <div
+                        key={u}
+                        className={`flex items-center justify-between px-2 text-[11px] border-t border-slate-700 ${
+                          assignment ? "bg-slate-700 text-slate-50" : "bg-slate-900 text-slate-400"
+                        }`}
+                        style={{ minHeight: "16px" }}
+                      >
+                        <span>{u}</span>
+                        <span className="truncate">
+                          {assignment && dev
+                            ? getDeviceLabel(devices, dev.id)
+                            : ""}
+                        </span>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
     </div>
   );
 };
