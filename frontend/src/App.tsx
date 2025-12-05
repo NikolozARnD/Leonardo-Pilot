@@ -218,6 +218,7 @@ export default function App() {
   const [canvasKind, setCanvasKind] = useState<CanvasKind>("layer");
   const activeLayer = useStore((s) => s.ui.activeLayer);
   const setActiveLayer = useStore((s) => s.setActiveLayer);
+  const setUi = useStore((s) => s.setUi);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [selectedVertexIds, setSelectedVertexIds] = useState<Set<string>>(new Set());
   const [focusedPorts, setFocusedPorts] = useState<string[]>([]);
@@ -268,6 +269,48 @@ export default function App() {
     },
     [activeLayer, canvasKind, setActiveLayer, setGraphs]
   );
+
+  function assignDeviceToLayerFromMaster(deviceId: string, layer: LayerId) {
+    setCanvasKind("layer");
+    setUi((prev) => ({ ...prev, activeLayer: layer }));
+
+    setGraphs((prev) => {
+      const mc = prev;
+      const sourceDevice = mc.master.devices.find((d) => d.id === deviceId);
+      if (!sourceDevice) return mc;
+
+      const targetGraph = mc.layers[layer];
+      if (targetGraph.devices.some((d) => d.id === deviceId)) {
+        // already present on this canvas
+        return mc;
+      }
+
+      const index = targetGraph.devices.length;
+      const baseX = 100;
+      const baseY = 100;
+      const column = index % 6;
+      const row = Math.floor(index / 6);
+      const offsetX = column * 260;
+      const offsetY = row * 160;
+
+      const newDevice = {
+        ...sourceDevice,
+        x: baseX + offsetX,
+        y: baseY + offsetY,
+      };
+
+      return {
+        ...mc,
+        layers: {
+          ...mc.layers,
+          [layer]: {
+            ...targetGraph,
+            devices: [...targetGraph.devices, newDevice],
+          },
+        },
+      };
+    });
+  }
 
   function setCurrentGraph(next: GraphState | ((g: GraphState) => GraphState)) {
     setGraphs((prev) => {
@@ -2504,6 +2547,7 @@ export default function App() {
                 setGraphs={(updater) => setGraphs((prev) => updater(prev))}
                 rackLayout={rackLayout}
                 setRackLayout={setRackLayout}
+                onAssignDeviceToLayer={assignDeviceToLayerFromMaster}
               />
             ) : (
               <>
