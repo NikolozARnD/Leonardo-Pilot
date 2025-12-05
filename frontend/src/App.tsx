@@ -18,6 +18,7 @@ import {
 } from "react-icons/lu";
 import { useStore } from "./store/useStore";
 import { SearchableSelect } from "./components/common/SearchableSelect";
+import { LAYER_META } from "./state/editorSlice";
 
 // 🔧 NEW: Project toolbar + tab-scoped session helpers
 import ProjectToolbar from "./components/ProjectToolbar";
@@ -211,6 +212,7 @@ export default function App() {
   const [graphs, setGraphs] = useState<MultiCanvasState>(() => createInitialMultiCanvas());
   const [canvasKind, setCanvasKind] = useState<CanvasKind>("layer");
   const activeLayer = useStore((s) => s.ui.activeLayer);
+  const setActiveLayer = useStore((s) => s.setActiveLayer);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [selectedVertexIds, setSelectedVertexIds] = useState<Set<string>>(new Set());
   const [focusedPorts, setFocusedPorts] = useState<string[]>([]);
@@ -248,6 +250,22 @@ export default function App() {
   const setRightPanelCollapsed = useStore((state) => state.setRightPanelCollapsed);
   const setAiExpanded = useStore((state) => state.setAiExpanded);
   const setHideVertexLines = useStore((state) => state.setHideVertexLines);
+
+  useEffect(() => {
+    function onLayerShortcut(e: KeyboardEvent) {
+      if (isTypingTarget(e.target)) return;
+
+      const match = LAYER_META.find((meta) => meta.key === e.key);
+      if (!match) return;
+
+      e.preventDefault();
+      setCanvasKind("layer");
+      setActiveLayer(match.id);
+    }
+
+    window.addEventListener("keydown", onLayerShortcut);
+    return () => window.removeEventListener("keydown", onLayerShortcut);
+  }, [setActiveLayer, setCanvasKind]);
 
   type CanvasState = GraphState & { routes: RouteShape[]; routeStyle: RouteStyle };
 
