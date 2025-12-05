@@ -219,6 +219,7 @@ export default function App() {
     graphsRef.current = graphs;
   }, [graphs]);
   const [rackLayout, setRackLayout] = useState<RackLayoutState>(() => createEmptyRackLayout());
+  const initialRackLoadRef = useRef(false);
   const [canvasKind, setCanvasKind] = useState<CanvasKind>("layer");
   const activeLayer = useStore((s) => s.ui.activeLayer);
   const setActiveLayer = useStore((s) => s.setActiveLayer);
@@ -690,6 +691,12 @@ export default function App() {
       const nextGraphs = buildGraphsFromState(state);
       const nextRackLayout = buildRackLayoutFromState(state);
       setRackLayout(nextRackLayout);
+      if (!initialRackLoadRef.current) {
+        if (nextRackLayout.racks.length > 0) {
+          setCanvasKind("master");
+        }
+        initialRackLoadRef.current = true;
+      }
       applyGraphsState(nextGraphs);
     }
 
@@ -731,6 +738,11 @@ export default function App() {
       cancelled = true;
       window.clearInterval(interval);
     };
+  }, [currentProjectId]);
+
+  useEffect(() => {
+    // Reset the flag when switching projects so initial rack layout sets the canvas
+    initialRackLoadRef.current = false;
   }, [currentProjectId]);
 
   function applyGraphsState(next: MultiCanvasState) {
@@ -842,6 +854,7 @@ export default function App() {
     setPresentUsers([]);
     setIsDirty(false);
     setRackLayout(createEmptyRackLayout());
+    initialRackLoadRef.current = false;
 
     // Optionally clear the canvas so we don't show stale data
     applyGraphsState(createInitialMultiCanvas());
@@ -2189,7 +2202,11 @@ export default function App() {
               undoStack.current = [];
               redoStack.current = [];
               applyGraphsState(buildGraphsFromState(state));
-              setRackLayout(buildRackLayoutFromState(state));
+              const nextRackLayout = buildRackLayoutFromState(state);
+              setRackLayout(nextRackLayout);
+              if (nextRackLayout.racks.length > 0) {
+                setCanvasKind("master");
+              }
               setSelectedIds(new Set());
               setProjectName(proj.name || "Imported Project");
               setCurrentProjectId(proj.id);
