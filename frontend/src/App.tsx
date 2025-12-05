@@ -233,6 +233,42 @@ export default function App() {
     [setActiveLayer]
   );
 
+  const handleOpenInLayer = useCallback(
+    (deviceId: string, layer: LayerId) => {
+      setCanvasKind("layer");
+      setActiveLayer(layer);
+
+      setGraphs((prev) => {
+        const mc = prev;
+        const target = mc.layers[layer];
+        if (!target) return mc;
+
+        const already = target.devices.some((d) => d.id === deviceId);
+        if (already) return mc;
+
+        const sourceDevice =
+          mc.master.devices.find((d) => d.id === deviceId) ??
+          getGraphForCanvas(mc, canvasKind, activeLayer).devices.find(
+            (d) => d.id === deviceId,
+          );
+        if (!sourceDevice) return mc;
+
+        const cloned = { ...sourceDevice, x: (sourceDevice.x ?? 0) + 40, y: (sourceDevice.y ?? 0) + 40 };
+        return {
+          ...mc,
+          layers: {
+            ...mc.layers,
+            [layer]: {
+              ...target,
+              devices: [...target.devices, cloned],
+            },
+          },
+        };
+      });
+    },
+    [activeLayer, canvasKind, setActiveLayer, setGraphs]
+  );
+
   function setCurrentGraph(next: GraphState | ((g: GraphState) => GraphState)) {
     setGraphs((prev) => {
       const current = getGraphForCanvas(prev, canvasKind, activeLayer);
@@ -2487,6 +2523,7 @@ export default function App() {
                   onChange={(next, opts) => onCanvasChange(next, opts)}
                   onSelectVertex={handleSelectVertex}
                   onLayerSelect={handleLayerSelect}
+                  onOpenInLayer={handleOpenInLayer}
 
                   /* ✅ view */
                   showGrid={showGrid}
