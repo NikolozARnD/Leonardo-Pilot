@@ -68,6 +68,8 @@ type Props = {
   onClearSelection: () => void;
   onChange: (next: GraphState, opts?: { skipHistory?: boolean; markDirty?: boolean }) => void;
 
+  onLayerSelect?: (layerId: LayerId) => void;
+
   showGrid: boolean;
   zoom: number;
   pan: { x: number; y: number };
@@ -281,6 +283,7 @@ export function Canvas({
   onToggleSelect,
   onClearSelection,
   onChange,
+  onLayerSelect,
   showGrid,
   zoom,
   pan,
@@ -2690,7 +2693,11 @@ export function Canvas({
               type="button"
               onClick={(e) => {
                 e.stopPropagation();
-                setActiveLayer(layer.id);
+                if (onLayerSelect) {
+                  onLayerSelect(layer.id);
+                } else {
+                  setActiveLayer(layer.id);
+                }
               }}
               className={`pointer-events-auto px-3 py-1 text-xs font-medium first:rounded-l-full last:rounded-r-full ${
                 activeLayer === layer.id

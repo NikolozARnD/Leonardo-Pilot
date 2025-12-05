@@ -16,6 +16,7 @@ type Props = {
   isDirty?: boolean;                          // optional: warn before New
   getCurrentState?: () => any;                // provide your current editor state
   setProjectName?: (name: string) => void;    // reflect rename in header
+  onOpenMasterCanvas?: () => void;            // optional: open master canvas view
 };
 
 export default function ProjectToolbar({
@@ -24,6 +25,7 @@ export default function ProjectToolbar({
   isDirty,
   getCurrentState,
   setProjectName,
+  onOpenMasterCanvas: _onOpenMasterCanvas,
 }: Props) {
   const [projectId, setProjectId] = useState<string | null>(getSessionProjectId());
   const [libraryOpen, setLibraryOpen] = useState(false);
