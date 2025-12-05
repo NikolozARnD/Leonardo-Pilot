@@ -51,6 +51,14 @@
         "policy": {
           "type": "string"
         },
+        "graphsByCanvas": {
+          "type": ["object", "null"],
+          "additionalProperties": true
+        },
+        "rackLayout": {
+          "type": ["object", "null"],
+          "additionalProperties": true
+        },
         "cables": {
           "type": "array",
           "items": {

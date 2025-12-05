@@ -80,6 +80,10 @@ class ProjectState(BaseModel):
     labelCounters: Dict[str, int] = Field(default_factory=dict)  # {"DV": 12, "IP": 3}
     labelPrefixMap: Dict[str, str] = Field(default_factory=lambda: DEFAULT_PREFIX_MAP.copy())
 
+    # Multi-canvas + rack layout support
+    graphsByCanvas: Optional[Dict[str, Any]] = None
+    rackLayout: Optional[Dict[str, Any]] = None
+
 class ProjectCreate(BaseModel):
     name: Optional[str] = None
     state: Optional[ProjectState] = None
