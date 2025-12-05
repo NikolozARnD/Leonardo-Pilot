@@ -50,6 +50,7 @@ export default function VertexConnectModal({ open, graph, onClose, onCreate }: P
   const [startNumber, setStartNumber] = useState(1);
   const [selectedSourcePortId, setSelectedSourcePortId] =
     useState<string | null>(null);
+  const [armedSourceIds, setArmedSourceIds] = useState<string[]>([]);
 
   useEffect(() => {
     if (!open) return;
@@ -87,6 +88,7 @@ export default function VertexConnectModal({ open, graph, onClose, onCreate }: P
     }));
     setMapping(initial);
     setSelectedSourcePortId(null);
+    setArmedSourceIds([]);
   }, [sourcePorts]);
 
   if (!open) return null;
@@ -195,7 +197,7 @@ export default function VertexConnectModal({ open, graph, onClose, onCreate }: P
               <div className="flex-1 rounded border border-slate-700 bg-slate-950/40 p-2 overflow-y-auto grid grid-cols-2 gap-2">
                 {sourcePorts.map((sp) => {
                   const row = mapping.find((r) => r.sourcePortId === sp.id);
-                  const isActive = selectedSourcePortId === sp.id;
+                  const isActive = armedSourceIds.includes(sp.id);
                   const isMapped = !!row?.targetPortId;
 
                   // look up mapped target display text
@@ -215,9 +217,18 @@ export default function VertexConnectModal({ open, graph, onClose, onCreate }: P
                     <button
                       key={sp.id}
                       type="button"
-                      onClick={() =>
-                        setSelectedSourcePortId(isActive ? null : sp.id)
-                      }
+                      onClick={() => {
+                        setArmedSourceIds((prev) => {
+                          const exists = prev.includes(sp.id);
+                          if (exists) {
+                            return prev.filter((id) => id !== sp.id);
+                          }
+                          return [...prev, sp.id];
+                        });
+                        setSelectedSourcePortId((prev) =>
+                          prev === sp.id ? null : sp.id
+                        );
+                      }}
                       className={[
                         "text-left text-xs rounded-md border px-2 py-1 transition",
                         isActive
@@ -271,18 +282,21 @@ export default function VertexConnectModal({ open, graph, onClose, onCreate }: P
                     <button
                       key={tp.id}
                       type="button"
-                      disabled={!selectedSourcePortId && !isMapped}
+                      disabled={!armedSourceIds.length && !isMapped}
                       className={[
                         "text-left text-xs rounded-md border px-2 py-1 transition",
                         isMapped
                           ? "border-emerald-400 bg-emerald-700/80 text-slate-50"
                           : "border-slate-700 bg-slate-800/80 text-slate-100 hover:bg-slate-700",
-                        !selectedSourcePortId && !isMapped
+                        !armedSourceIds.length && !isMapped
                           ? "opacity-50 cursor-not-allowed"
                           : "",
                       ].join(" ")}
                       onClick={() => {
-                        if (!selectedSourcePortId) return;
+                        const nextSourceId = armedSourceIds.length
+                          ? armedSourceIds[0]
+                          : selectedSourcePortId;
+                        if (!nextSourceId) return;
                         if (!targetVertexId) return;
 
                         const tv = vertices.find((v) => v.id === targetVertexId);
@@ -303,7 +317,7 @@ export default function VertexConnectModal({ open, graph, onClose, onCreate }: P
                               };
                             }
                             // set mapping for armed source
-                            if (row.sourcePortId === selectedSourcePortId) {
+                            if (row.sourcePortId === nextSourceId) {
                               return {
                                 ...row,
                                 targetVertexId: targetVertexId,
@@ -312,6 +326,16 @@ export default function VertexConnectModal({ open, graph, onClose, onCreate }: P
                             }
                             return row;
                           });
+                        });
+                        setArmedSourceIds((prev) => {
+                          if (!prev.length) return prev;
+                          const [, ...rest] = prev;
+                          return rest;
+                        });
+                        setSelectedSourcePortId((prev) => {
+                          if (!armedSourceIds.length) return prev;
+                          const [, ...rest] = armedSourceIds;
+                          return rest[0] ?? null;
                         });
                       }}
                     >
