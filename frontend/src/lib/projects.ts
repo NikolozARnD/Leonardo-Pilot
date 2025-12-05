@@ -1,7 +1,8 @@
 // frontend/src/lib/projects.ts
 import { API_ROOT, authHeaders } from "../components/lib/auth";
-import type { MultiCanvasState } from "./editor";
+import type { CanvasKind, MultiCanvasState } from "./editor";
 import type { RackLayoutState } from "./racks";
+import type { LayerId } from "../state/editorSlice";
 
 // ---- Types ----
 // Project state now supports both legacy single-graph data and
@@ -18,6 +19,7 @@ export type ProjectStateV1 = {
   // NEW
   graphsByCanvas?: MultiCanvasState;
   rackLayout?: RackLayoutState;
+  ui?: { canvasKind?: CanvasKind; activeLayer?: LayerId; [key: string]: any };
   // allow any extra backend fields to remain
   [key: string]: any;
 };
