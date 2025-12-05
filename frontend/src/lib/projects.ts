@@ -4,6 +4,8 @@ import type { MultiCanvasState } from "./editor";
 import type { RackLayoutState } from "./racks";
 
 // ---- Types ----
+// Project state now supports both legacy single-graph data and
+// newer multi-canvas graph plus rack layout metadata.
 export type ProjectStateV1 = {
   // legacy single-graph fields
   devices?: any[];

@@ -1,3 +1,4 @@
+// frontend/src/lib/racks.ts
 export type RackId = string;
 export type RackFace = "front" | "rear";
 
