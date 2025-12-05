@@ -271,29 +271,20 @@ export default function App() {
   );
 
   function assignDeviceToLayerFromMaster(deviceId: string, layer: LayerId) {
-    // Switch view first
     setCanvasKind("layer");
     setUi((prev) => ({ ...prev, activeLayer: layer }));
 
     setGraphs((prev) => {
       const mc = prev;
-
-      // Find device in master inventory
       const sourceDevice = mc.master.devices.find((d) => d.id === deviceId);
-      if (!sourceDevice) {
-        return mc;
+      if (!sourceDevice) return mc;
+
+      const targetGraph = mc.layers[layer];
+      if (targetGraph.devices.some((d) => d.id === deviceId)) {
+        return mc; // already there
       }
 
-      const currentGraph = mc.layers[layer];
-
-      // If it already exists on this canvas, keep it and just return (no duplicate)
-      const existing = currentGraph.devices.find((d) => d.id === deviceId);
-      if (existing) {
-        return mc;
-      }
-
-      // Simple non-overlap grid placement based on existing device count
-      const index = currentGraph.devices.length;
+      const index = targetGraph.devices.length;
       const baseX = 80;
       const baseY = 80;
       const columns = 6;
@@ -308,16 +299,14 @@ export default function App() {
         y: baseY + offsetY,
       };
 
-      const nextGraph: GraphState = {
-        ...currentGraph,
-        devices: [...currentGraph.devices, placedDevice],
-      };
-
       return {
         ...mc,
         layers: {
           ...mc.layers,
-          [layer]: nextGraph,
+          [layer]: {
+            ...targetGraph,
+            devices: [...targetGraph.devices, placedDevice],
+          },
         },
       };
     });

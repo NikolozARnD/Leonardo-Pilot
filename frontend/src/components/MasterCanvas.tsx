@@ -183,24 +183,28 @@ const MasterCanvas: React.FC<Props> = ({
     return map;
   }, [rackLayout.racks]);
 
+  const selectedDeviceId = selectedAssignment?.deviceId ?? null;
+
   useEffect(() => {
-    if (!selectedAssignment?.deviceId) return;
+    if (!selectedDeviceId) return;
     function onKeyDown(e: KeyboardEvent) {
+      const target = e.target as HTMLElement | null;
       if (
-        (e.target as HTMLElement)?.tagName === "INPUT" ||
-        (e.target as HTMLElement)?.tagName === "TEXTAREA" ||
-        (e.target as HTMLElement)?.isContentEditable
+        target &&
+        (target.tagName === "INPUT" ||
+          target.tagName === "TEXTAREA" ||
+          target.isContentEditable)
       ) {
         return;
       }
       const meta = LAYER_META.find((m) => m.key === e.key);
       if (!meta) return;
       e.preventDefault();
-      onAssignDeviceToLayer?.(selectedAssignment.deviceId, meta.id);
+      onAssignDeviceToLayer?.(selectedDeviceId, meta.id);
     }
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [selectedAssignment, onAssignDeviceToLayer]);
+  }, [selectedDeviceId, onAssignDeviceToLayer]);
 
   const addRack = () => {
     const nextId = `RACK-${(rackLayout.racks?.length || 0) + 1}`;
@@ -534,18 +538,18 @@ const MasterCanvas: React.FC<Props> = ({
         </button>
       </div>
 
-      {selectedAssignment && (
+      {selectedDeviceId && (
         <div className="mb-2 flex flex-wrap items-center gap-2 text-xs">
           <span className="text-slate-300">
             Selected device:{" "}
-            <span className="font-semibold">{selectedAssignment.deviceId}</span>
+            <span className="font-semibold">{selectedDeviceId}</span>
           </span>
           <span className="text-slate-500">Send to:</span>
           {LAYER_META.map(({ id, label, key }) => (
             <button
               key={id}
               className="rounded bg-slate-700 px-2 py-1 hover:bg-slate-600"
-              onClick={() => onAssignDeviceToLayer?.(selectedAssignment.deviceId, id)}
+              onClick={() => onAssignDeviceToLayer?.(selectedDeviceId, id)}
             >
               {label} <span className="opacity-70">({key})</span>
             </button>
