@@ -117,6 +117,9 @@ export type NetboxRack = {
   site?: { id?: number; name?: string; slug?: string };
   location?: { id?: number; name?: string; slug?: string } | null;
   status?: string;
+  site_id?: number;
+  location_id?: number | null;
+  u_height?: number | null;
 };
 export type NetboxPort = { id: string; name: string; type: string; direction: "IN" | "OUT" };
 export type NetboxDevice = {

@@ -1,6 +1,7 @@
 import { useSyncExternalStore } from 'react';
 import type { LayerId, UiState } from "../state/editorSlice";
 import { defaultUiState } from "../state/editorSlice";
+import type { NetboxLocation, NetboxRack, NetboxSite } from "../lib/api";
 import { loadUiState, saveUiState } from "../state/uiPersistence";
 
 type Listener = () => void;
@@ -71,6 +72,14 @@ interface State {
   setAiExpanded: (expanded: boolean) => void;
   setShowModelOutput: (show: boolean) => void;
   setHideVertexLines: (hide: boolean) => void;
+  netbox: {
+    sites: NetboxSite[];
+    locations: NetboxLocation[];
+    racks: NetboxRack[];
+  };
+  setNetboxSites: (sites: NetboxSite[]) => void;
+  setNetboxLocations: (locations: NetboxLocation[]) => void;
+  setNetboxRacks: (racks: NetboxRack[]) => void;
 }
 
 const persistedUi = typeof window !== "undefined" ? loadUiState() : null;
@@ -97,6 +106,11 @@ export const useStore = create<State>((set) => ({
     set((state) => ({ ui: { ...state.ui, showModelOutput: show } })),
   setHideVertexLines: (hide) =>
     set((state) => ({ ui: { ...state.ui, hideVertexLines: hide } })),
+  netbox: { sites: [], locations: [], racks: [] },
+  setNetboxSites: (sites) => set((state) => ({ netbox: { ...state.netbox, sites } })),
+  setNetboxLocations: (locations) =>
+    set((state) => ({ netbox: { ...state.netbox, locations } })),
+  setNetboxRacks: (racks) => set((state) => ({ netbox: { ...state.netbox, racks } })),
 }));
 
 if (typeof window !== "undefined") {
