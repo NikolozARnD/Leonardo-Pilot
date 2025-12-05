@@ -214,6 +214,10 @@ export default function App() {
   const [isDirty, setIsDirty] = useState(false);
   const [presentUsers, setPresentUsers] = useState<string[]>([]);
   const [graphs, setGraphs] = useState<MultiCanvasState>(() => createInitialMultiCanvas());
+  const graphsRef = useRef(graphs);
+  useEffect(() => {
+    graphsRef.current = graphs;
+  }, [graphs]);
   const [rackLayout, setRackLayout] = useState<RackLayoutState>(() => createEmptyRackLayout());
   const [canvasKind, setCanvasKind] = useState<CanvasKind>("layer");
   const activeLayer = useStore((s) => s.ui.activeLayer);
@@ -238,7 +242,7 @@ export default function App() {
       setCanvasKind("layer");
       setActiveLayer(layer);
 
-      setGraphs((prev) => {
+      updateGraphsWithHistory((prev) => {
         const mc = prev;
         const target = mc.layers[layer];
         if (!target) return mc;
@@ -266,7 +270,7 @@ export default function App() {
         };
       });
     },
-    [activeLayer, canvasKind, setActiveLayer, setGraphs]
+    [activeLayer, canvasKind, setActiveLayer, updateGraphsWithHistory]
   );
 
   function assignDeviceToLayerFromMaster(deviceId: string, layer: LayerId) {
@@ -275,7 +279,7 @@ export default function App() {
     setCanvasKind("layer");
     setActiveLayer(layer);
 
-    setGraphs((prev) => {
+    updateGraphsWithHistory((prev) => {
       const mc = prev;
       const sourceDevice = mc.master.devices.find((d) => d.id === deviceId);
       console.log("[assignDeviceToLayerFromMaster] sourceDevice", sourceDevice);
@@ -328,7 +332,7 @@ export default function App() {
   }
 
   function setCurrentGraph(next: GraphState | ((g: GraphState) => GraphState)) {
-    setGraphs((prev) => {
+    updateGraphsWithHistory((prev) => {
       const current = getGraphForCanvas(prev, canvasKind, activeLayer);
       const updated =
         typeof next === "function" ? (next as (g: GraphState) => GraphState)(current) : next;
@@ -378,23 +382,16 @@ export default function App() {
     return () => window.removeEventListener("keydown", onLayerShortcut);
   }, [setActiveLayer, setCanvasKind]);
 
-  type CanvasState = GraphState & { routes: RouteShape[]; routeStyle: RouteStyle };
-
-  const cloneCanvasState = (state: CanvasState): CanvasState =>
-    JSON.parse(JSON.stringify(state));
-
-  const getCanvasState = useCallback(
-    (overrides?: Partial<CanvasState>): CanvasState => ({
-      devices: currentGraph.devices,
-      connections: currentGraph.connections,
-      deviceVertices: currentGraph.deviceVertices ?? [],
-      routes,
-      routeStyle,
-      policy: currentGraph.policy || "mixed-allowed",
-      ...(overrides || {}),
+  const cloneMultiCanvasState = useCallback(
+    (state: MultiCanvasState): MultiCanvasState => ({
+      master: cloneGraph(state.master),
+      layers: Object.fromEntries(
+        Object.entries(state.layers).map(([key, g]) => [key, cloneGraph(g as GraphState)])
+      ) as MultiCanvasState["layers"],
     }),
-    [currentGraph.connections, currentGraph.deviceVertices, currentGraph.devices, currentGraph.policy, routeStyle, routes]
+    []
   );
+
 
   function addDefaultRoute() {
     // simple V -> H -> V “river”
@@ -517,10 +514,10 @@ export default function App() {
   }, []);
 
   const [clipboard, setClipboard] = useState<Device[]>([]);
-  const undoStack = useRef<CanvasState[]>([]);
-  const redoStack = useRef<CanvasState[]>([]);
+  const undoStack = useRef<MultiCanvasState[]>([]);
+  const redoStack = useRef<MultiCanvasState[]>([]);
   const historyLocked = useRef(false);
-  const pendingHistory = useRef<CanvasState | null>(null);
+  const pendingHistory = useRef<MultiCanvasState | null>(null);
 
   const [addOpen, setAddOpen] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
@@ -882,18 +879,21 @@ export default function App() {
     applyGraphsState(createInitialMultiCanvas());
   }
 
-  function pushHistory(state?: CanvasState) {
-    const snapshot = cloneCanvasState(state ?? getCanvasState());
-    undoStack.current.push(snapshot);
-    if (undoStack.current.length > 100) undoStack.current.shift();
-    redoStack.current = [];
-  }
+  const pushHistory = useCallback(
+    (state?: MultiCanvasState) => {
+      const snapshot = cloneMultiCanvasState(state ?? graphsRef.current);
+      undoStack.current.push(snapshot);
+      if (undoStack.current.length > 100) undoStack.current.shift();
+      redoStack.current = [];
+    },
+    [cloneMultiCanvasState]
+  );
 
   const requestHistoryCheckpoint = useCallback(() => {
     if (historyLocked.current) return;
-    pendingHistory.current = cloneCanvasState(getCanvasState());
+    pendingHistory.current = cloneMultiCanvasState(graphsRef.current);
     historyLocked.current = true;
-  }, [cloneCanvasState, getCanvasState]);
+  }, [cloneMultiCanvasState]);
 
   const releaseHistoryLock = useCallback(() => {
     if (pendingHistory.current) {
@@ -901,29 +901,53 @@ export default function App() {
       pendingHistory.current = null;
     }
     historyLocked.current = false;
-  }, []);
+  }, [pushHistory]);
+
+  const updateGraphsWithHistory = useCallback(
+    (
+      updater: (mc: MultiCanvasState) => MultiCanvasState,
+      opts?: { skipHistory?: boolean; markDirty?: boolean }
+    ) => {
+      if (!opts?.skipHistory || opts?.markDirty) {
+        setIsDirty(true);
+      }
+
+      setGraphs((prev) => {
+        if (!opts?.skipHistory && !historyLocked.current) {
+          pushHistory(prev);
+        }
+        return updater(prev);
+      });
+    },
+    [pushHistory]
+  );
 
   function updateGraph(
     next: GraphState | ((prev: GraphState) => GraphState),
     opts?: { skipHistory?: boolean; markDirty?: boolean }
   ) {
-    if (!opts?.skipHistory || opts?.markDirty) {
-      setIsDirty(true);
-    }
-    setCurrentGraph((prev) => {
-      if (!opts?.skipHistory && !historyLocked.current) {
-        pushHistory(
-          getCanvasState({
-            devices: prev.devices,
-            connections: prev.connections,
-            deviceVertices: prev.deviceVertices ?? [],
-          })
+    updateGraphsWithHistory(
+      (prevGraphs) => {
+        const current = getGraphForCanvas(prevGraphs, canvasKind, activeLayer);
+        const resolved =
+          typeof next === "function" ? (next as any)(normalizeGraphState(current)) : next;
+        const normalized = normalizeGraphState({
+          ...resolved,
+          routes: resolved.routes ?? routes,
+          routeStyle: resolved.routeStyle ?? routeStyle,
+        });
+        const prevIds = new Set(current.devices.map((d) => d.id));
+        const addedDevices = normalized.devices.filter((d) => !prevIds.has(d.id));
+
+        const nextGraphs = updateGraphForCanvas(prevGraphs, canvasKind, activeLayer, normalized);
+
+        return addedDevices.reduce(
+          (acc, device) => ensureDeviceInMaster(acc, device),
+          nextGraphs,
         );
-      }
-      const resolved =
-        typeof next === "function" ? (next as any)(normalizeGraphState(prev)) : next;
-      return normalizeGraphState({ ...resolved, routes, routeStyle });
-    });
+      },
+      opts,
+    );
   }
   const clearSelection = useCallback(() => {
     setSelectedIds(new Set());
@@ -973,34 +997,32 @@ export default function App() {
     next: RouteShape[] | ((prev: RouteShape[]) => RouteShape[]),
     opts?: { skipHistory?: boolean }
   ) {
-    if (!opts?.skipHistory) {
-      setIsDirty(true);
-    }
-    setRoutes((prev) => {
-      if (!opts?.skipHistory && !historyLocked.current) {
-        pushHistory(getCanvasState({ routes: prev }));
-      }
-      const resolved = typeof next === "function" ? (next as any)(prev) : next;
-      setCurrentGraph((g) => ({ ...g, routes: resolved }));
-      return resolved;
-    });
+    const resolved = typeof next === "function" ? (next as any)(routes) : next;
+    updateGraphsWithHistory(
+      (prevGraphs) => {
+        const current = normalizeGraphState(getGraphForCanvas(prevGraphs, canvasKind, activeLayer));
+        const updated = { ...current, routes: resolved };
+        return updateGraphForCanvas(prevGraphs, canvasKind, activeLayer, updated);
+      },
+      opts,
+    );
+    setRoutes(resolved);
   }
 
   function updateRouteStyle(
     next: RouteStyle | ((prev: RouteStyle) => RouteStyle),
     opts?: { skipHistory?: boolean }
   ) {
-    if (!opts?.skipHistory) {
-      setIsDirty(true);
-    }
-    setRouteStyle((prev) => {
-      if (!opts?.skipHistory && !historyLocked.current) {
-        pushHistory(getCanvasState({ routeStyle: prev }));
-      }
-      const resolved = typeof next === "function" ? (next as any)(prev) : next;
-      setCurrentGraph((g) => ({ ...g, routeStyle: resolved }));
-      return resolved;
-    });
+    const resolved = typeof next === "function" ? (next as any)(routeStyle) : next;
+    updateGraphsWithHistory(
+      (prevGraphs) => {
+        const current = normalizeGraphState(getGraphForCanvas(prevGraphs, canvasKind, activeLayer));
+        const updated = { ...current, routeStyle: resolved };
+        return updateGraphForCanvas(prevGraphs, canvasKind, activeLayer, updated);
+      },
+      opts,
+    );
+    setRouteStyle(resolved);
   }
 
   const emitDeviceVertex = useCallback(
@@ -1114,8 +1136,8 @@ export default function App() {
         e.preventDefault();
         if (undoStack.current.length) {
           const prev = undoStack.current.pop()!;
-          redoStack.current.push(cloneCanvasState(getCanvasState()));
-          applyCanvasState(prev);
+          redoStack.current.push(cloneMultiCanvasState(graphsRef.current));
+          applyGraphsState(prev);
         }
         return;
       }
@@ -1126,8 +1148,8 @@ export default function App() {
         e.preventDefault();
         if (redoStack.current.length) {
           const nxt = redoStack.current.pop()!;
-          undoStack.current.push(cloneCanvasState(getCanvasState()));
-          applyCanvasState(nxt);
+          undoStack.current.push(cloneMultiCanvasState(graphsRef.current));
+          applyGraphsState(nxt);
         }
         return;
       }
@@ -2559,7 +2581,7 @@ export default function App() {
             {canvasKind === "master" ? (
               <MasterCanvas
                 graphs={graphs}
-                setGraphs={(updater) => setGraphs((prev) => updater(prev))}
+                setGraphs={(updater) => updateGraphsWithHistory((prev) => updater(prev))}
                 rackLayout={rackLayout}
                 setRackLayout={setRackLayout}
                 onAssignDeviceToLayer={assignDeviceToLayerFromMaster}
