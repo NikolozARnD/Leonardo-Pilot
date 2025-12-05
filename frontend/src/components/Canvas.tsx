@@ -19,6 +19,7 @@ import type {
 import type { LayerId } from "../state/editorSlice";
 import { LAYER_META } from "../state/editorSlice";
 import { useStore } from "../store/useStore";
+import { DeviceNode } from "./DeviceNode";
 
 type Mode =
   | "selectAll"
@@ -69,6 +70,7 @@ type Props = {
   onChange: (next: GraphState, opts?: { skipHistory?: boolean; markDirty?: boolean }) => void;
 
   onLayerSelect?: (layerId: LayerId) => void;
+  onOpenInLayer?: (deviceId: string, layer: LayerId) => void;
 
   showGrid: boolean;
   zoom: number;
@@ -284,6 +286,7 @@ export function Canvas({
   onClearSelection,
   onChange,
   onLayerSelect,
+  onOpenInLayer,
   showGrid,
   zoom,
   pan,
@@ -3599,7 +3602,7 @@ export function Canvas({
           const y = d.y ?? 0; // BODY top-left Y
 
           return (
-            <React.Fragment key={d.id}>
+            <DeviceNode key={d.id} device={d} onOpenInLayer={onOpenInLayer}>
               {/* HEADER above the body */}
               <div
                 className="absolute rounded-t-xl border border-white/10"
@@ -3671,7 +3674,7 @@ export function Canvas({
                   title="Resize"
                 />
               </div>
-            </React.Fragment>
+            </DeviceNode>
           );
         })}
       </div>
