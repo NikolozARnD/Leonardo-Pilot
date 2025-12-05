@@ -2425,7 +2425,12 @@ export default function App() {
           <main className="flex flex-col flex-1 min-w-0 min-h-0 p-4 overflow-hidden bg-slate-900">
           <div className="relative flex-1 min-w-0 min-h-0 overflow-hidden">
             {canvasKind === "master" ? (
-              <MasterCanvas graphs={graphs} rackLayout={rackLayout} />
+              <MasterCanvas
+                graphs={graphs}
+                setGraphs={(updater) => setGraphs((prev) => updater(prev))}
+                rackLayout={rackLayout}
+                setRackLayout={setRackLayout}
+              />
             ) : (
               <>
                 <Canvas

@@ -1,19 +1,331 @@
-import React from "react";
+import React, { useMemo, useState } from "react";
 import type { MultiCanvasState } from "../lib/editor";
-import type { RackLayoutState } from "../lib/racks";
+import type { Rack, RackLayoutState, RackFace } from "../lib/racks";
 
 type Props = {
   graphs: MultiCanvasState;
+  setGraphs: (updater: (mc: MultiCanvasState) => MultiCanvasState) => void;
   rackLayout: RackLayoutState;
+  setRackLayout: (rl: RackLayoutState) => void;
 };
 
-const MasterCanvas: React.FC<Props> = ({ graphs, rackLayout }) => {
+const MasterCanvas: React.FC<Props> = ({ graphs, setGraphs: _setGraphs, rackLayout, setRackLayout }) => {
+  const devices = graphs.master.devices || [];
+  const [rackForm, setRackForm] = useState({
+    name: "",
+    site: "",
+    location: "",
+    uHeight: 42,
+  });
+
+  const [assignmentForms, setAssignmentForms] = useState<Record<string, {
+    deviceId: string;
+    face: RackFace;
+    uStart: string;
+    height: string;
+  }>>({});
+
+  const deviceAssignments = useMemo(() => {
+    const map: Record<string, string[]> = {};
+    for (const rack of rackLayout.racks || []) {
+      for (const slot of rack.devices || []) {
+        const range = `${slot.uStart}-${slot.uStart + slot.height - 1}`;
+        const label = `${rack.id} ${slot.face[0].toUpperCase()}:${range}`;
+        map[slot.deviceId] = [...(map[slot.deviceId] || []), label];
+      }
+    }
+    return map;
+  }, [rackLayout.racks]);
+
+  const addRack = () => {
+    const nextId = `RACK-${(rackLayout.racks?.length || 0) + 1}`;
+    const nextRack: Rack = {
+      id: nextId,
+      name: rackForm.name.trim() || nextId,
+      site: rackForm.site.trim() || null,
+      location: rackForm.location.trim() || null,
+      uHeight: rackForm.uHeight || 42,
+      devices: [],
+    };
+
+    setRackLayout({
+      ...rackLayout,
+      racks: [...(rackLayout.racks || []), nextRack],
+    });
+
+    setRackForm({ name: "", site: "", location: "", uHeight: 42 });
+  };
+
+  const assignDeviceToRack = (
+    rackId: string,
+    deviceId: string,
+    face: RackFace,
+    uStart: number,
+    height: number,
+  ) => {
+    if (!deviceId || !rackId || !uStart || !height) return;
+    setRackLayout({
+      ...rackLayout,
+      racks: rackLayout.racks.map((rack) =>
+        rack.id === rackId
+          ? {
+              ...rack,
+              devices: [...rack.devices, { deviceId, face, uStart, height }],
+            }
+          : rack
+      ),
+    });
+  };
+
+  const removeDeviceFromRack = (rackId: string, deviceId: string) => {
+    setRackLayout({
+      ...rackLayout,
+      racks: rackLayout.racks.map((rack) =>
+        rack.id === rackId
+          ? { ...rack, devices: rack.devices.filter((d) => d.deviceId !== deviceId) }
+          : rack
+      ),
+    });
+  };
+
+  const renderFace = (rack: Rack, face: RackFace) => {
+    const rows = [] as React.ReactNode[];
+    for (let u = rack.uHeight; u >= 1; u -= 1) {
+      const slot = rack.devices.find(
+        (d) => d.face === face && d.uStart <= u && u < d.uStart + d.height,
+      );
+      rows.push(
+        <div key={`${face}-${u}`} className="flex items-center gap-2 border-b border-slate-800 px-2 py-1 text-xs">
+          <span className="w-8 text-right text-slate-400">U{u}</span>
+          <div className={`flex-1 rounded px-2 py-1 ${slot ? "bg-slate-700" : "bg-slate-900"}`}>
+            {slot ? slot.deviceId : ""}
+          </div>
+        </div>
+      );
+    }
+    return <div className="border border-slate-800 rounded-lg overflow-hidden">{rows}</div>;
+  };
+
   return (
-    <div className="flex h-full w-full items-center justify-center bg-slate-900 text-slate-100">
-      <div className="text-center">
-        <div className="text-xl font-semibold mb-2">Master Canvas</div>
-        <div className="text-sm opacity-70">
-          Placeholder view. Racks and device inventory UI will be implemented in the next steps.
+    <div className="flex h-full w-full gap-6 bg-slate-900 p-6 text-slate-100 overflow-auto">
+      <div className="w-1/3 min-w-[300px] space-y-4">
+        <div className="rounded-lg bg-slate-800 p-4 shadow">
+          <h2 className="text-lg font-semibold mb-2">Devices</h2>
+          <table className="w-full text-sm">
+            <thead className="text-left text-slate-400">
+              <tr>
+                <th className="py-1">ID</th>
+                <th className="py-1">Type</th>
+                <th className="py-1">Assignments</th>
+              </tr>
+            </thead>
+            <tbody>
+              {devices.map((device) => (
+                <tr key={device.id} className="border-t border-slate-700">
+                  <td className="py-1 pr-2">{device.id}</td>
+                  <td className="py-1 pr-2">{device.model || device.type || "Device"}</td>
+                  <td className="py-1 text-slate-300">
+                    {deviceAssignments[device.id]?.join(", ") || "—"}
+                  </td>
+                </tr>
+              ))}
+              {devices.length === 0 && (
+                <tr>
+                  <td colSpan={3} className="py-4 text-center text-slate-400">
+                    No devices available.
+                  </td>
+                </tr>
+              )}
+            </tbody>
+          </table>
+        </div>
+
+        <div className="rounded-lg bg-slate-800 p-4 shadow space-y-3">
+          <h2 className="text-lg font-semibold">Add Rack</h2>
+          <div className="grid grid-cols-2 gap-2 text-sm">
+            <label className="col-span-2">
+              <div className="text-slate-400 text-xs mb-1">Name</div>
+              <input
+                className="w-full rounded bg-slate-900 px-2 py-1 text-slate-100"
+                value={rackForm.name}
+                onChange={(e) => setRackForm({ ...rackForm, name: e.target.value })}
+                placeholder="Rack name"
+              />
+            </label>
+            <label>
+              <div className="text-slate-400 text-xs mb-1">Site</div>
+              <input
+                className="w-full rounded bg-slate-900 px-2 py-1 text-slate-100"
+                value={rackForm.site}
+                onChange={(e) => setRackForm({ ...rackForm, site: e.target.value })}
+                placeholder="Site"
+              />
+            </label>
+            <label>
+              <div className="text-slate-400 text-xs mb-1">Location</div>
+              <input
+                className="w-full rounded bg-slate-900 px-2 py-1 text-slate-100"
+                value={rackForm.location}
+                onChange={(e) => setRackForm({ ...rackForm, location: e.target.value })}
+                placeholder="Location"
+              />
+            </label>
+            <label>
+              <div className="text-slate-400 text-xs mb-1">Height (U)</div>
+              <input
+                type="number"
+                min={1}
+                className="w-full rounded bg-slate-900 px-2 py-1 text-slate-100"
+                value={rackForm.uHeight}
+                onChange={(e) => setRackForm({ ...rackForm, uHeight: parseInt(e.target.value, 10) || 42 })}
+              />
+            </label>
+          </div>
+          <button
+            type="button"
+            onClick={addRack}
+            className="w-full rounded bg-indigo-600 hover:bg-indigo-500 px-3 py-2 text-sm font-semibold"
+          >
+            Add Rack
+          </button>
+        </div>
+      </div>
+
+      <div className="w-2/3 space-y-4">
+        <h2 className="text-xl font-semibold">Racks</h2>
+        {rackLayout.racks.length === 0 && (
+          <div className="rounded-lg bg-slate-800 p-4 text-slate-300">No racks yet. Add one to begin.</div>
+        )}
+        <div className="space-y-4">
+          {rackLayout.racks.map((rack) => {
+            const form = assignmentForms[rack.id] || { deviceId: "", face: "front" as RackFace, uStart: "", height: "" };
+            return (
+              <div key={rack.id} className="rounded-lg bg-slate-800 p-4 shadow space-y-3">
+                <div className="flex items-center justify-between">
+                  <div>
+                    <div className="text-lg font-semibold">{rack.name}</div>
+                    <div className="text-xs text-slate-400">
+                      <span className="mr-3">ID: {rack.id}</span>
+                      <span className="mr-3">U: {rack.uHeight}</span>
+                      {rack.site && <span className="mr-3">Site: {rack.site}</span>}
+                      {rack.location && <span>Location: {rack.location}</span>}
+                    </div>
+                  </div>
+                </div>
+
+                <div className="rounded border border-slate-700 p-3 space-y-2 text-sm">
+                  <div className="font-semibold">Assign device</div>
+                  <div className="grid grid-cols-5 gap-2">
+                    <select
+                      className="col-span-2 rounded bg-slate-900 px-2 py-1"
+                      value={form.deviceId}
+                      onChange={(e) =>
+                        setAssignmentForms({
+                          ...assignmentForms,
+                          [rack.id]: { ...form, deviceId: e.target.value },
+                        })
+                      }
+                    >
+                      <option value="">Select device</option>
+                      {devices.map((d) => (
+                        <option key={d.id} value={d.id}>
+                          {d.customName || d.model || d.type || d.id}
+                        </option>
+                      ))}
+                    </select>
+                    <select
+                      className="rounded bg-slate-900 px-2 py-1"
+                      value={form.face}
+                      onChange={(e) =>
+                        setAssignmentForms({
+                          ...assignmentForms,
+                          [rack.id]: { ...form, face: e.target.value as RackFace },
+                        })
+                      }
+                    >
+                      <option value="front">Front</option>
+                      <option value="rear">Rear</option>
+                    </select>
+                    <input
+                      type="number"
+                      className="rounded bg-slate-900 px-2 py-1"
+                      placeholder="U start"
+                      value={form.uStart}
+                      onChange={(e) =>
+                        setAssignmentForms({
+                          ...assignmentForms,
+                          [rack.id]: { ...form, uStart: e.target.value },
+                        })
+                      }
+                    />
+                    <input
+                      type="number"
+                      className="rounded bg-slate-900 px-2 py-1"
+                      placeholder="Height"
+                      value={form.height}
+                      onChange={(e) =>
+                        setAssignmentForms({
+                          ...assignmentForms,
+                          [rack.id]: { ...form, height: e.target.value },
+                        })
+                      }
+                    />
+                  </div>
+                  <div className="flex justify-end">
+                    <button
+                      type="button"
+                      className="rounded bg-indigo-600 hover:bg-indigo-500 px-3 py-1 text-sm font-semibold"
+                      onClick={() =>
+                        assignDeviceToRack(
+                          rack.id,
+                          form.deviceId,
+                          form.face,
+                          parseInt(form.uStart, 10),
+                          parseInt(form.height, 10),
+                        )
+                      }
+                    >
+                      Add
+                    </button>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-2 gap-4">
+                  <div>
+                    <div className="font-semibold mb-2">Front</div>
+                    {renderFace(rack, "front")}
+                  </div>
+                  <div>
+                    <div className="font-semibold mb-2">Rear</div>
+                    {renderFace(rack, "rear")}
+                  </div>
+                </div>
+
+                {rack.devices.length > 0 && (
+                  <div className="text-sm">
+                    <div className="font-semibold mb-2">Assignments</div>
+                    <div className="space-y-1">
+                      {rack.devices.map((d, idx) => (
+                        <div key={`${d.deviceId}-${idx}`} className="flex items-center justify-between rounded bg-slate-900 px-2 py-1">
+                          <div>
+                            <span className="font-semibold mr-2">{d.deviceId}</span>
+                            <span className="text-slate-400">{d.face} • U{d.uStart} - U{d.uStart + d.height - 1}</span>
+                          </div>
+                          <button
+                            type="button"
+                            className="text-xs rounded bg-slate-700 hover:bg-slate-600 px-2 py-1"
+                            onClick={() => removeDeviceFromRack(rack.id, d.deviceId)}
+                          >
+                            Remove
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
+            );
+          })}
         </div>
       </div>
     </div>
