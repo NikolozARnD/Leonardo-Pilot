@@ -103,6 +103,7 @@ import { fetchPresence, getProject, heartbeatPresence, updateProject } from "./l
 import { API_ROOT, AuthUser, authHeaders, loadAuthUser, setCurrentUser } from "./components/lib/auth";
 import { getSessionProjectId, setSessionProjectId } from "./lib/projectSession";
 import { viewportCssTransform } from "./lib/viewport";
+import { loadUiView, saveUiView } from "./lib/uiPersistence";
 
 type Mode =
   | "selectAll"
@@ -221,13 +222,22 @@ export default function App() {
   const [rackLayout, setRackLayout] = useState<RackLayoutState>(() => createEmptyRackLayout());
   const initialRackLoadRef = useRef(false);
   const [canvasKind, setCanvasKind] = useState<CanvasKind>("layer");
-  const uiState = useStore((s) => s.ui);
   const activeLayer = useStore((s) => s.ui.activeLayer);
   const setActiveLayer = useStore((s) => s.setActiveLayer);
   const activeLayerRef = useRef(activeLayer);
   useEffect(() => {
     activeLayerRef.current = activeLayer;
   }, [activeLayer]);
+  const setCanvasView = useCallback(
+    (nextCanvasKind: CanvasKind, nextLayer: LayerId) => {
+      setCanvasKind(nextCanvasKind);
+      setActiveLayer(nextLayer);
+      if (currentProjectId) {
+        saveUiView(currentProjectId, { canvasKind: nextCanvasKind, activeLayer: nextLayer });
+      }
+    },
+    [currentProjectId, setActiveLayer]
+  );
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [selectedVertexIds, setSelectedVertexIds] = useState<Set<string>>(new Set());
   const [focusedPorts, setFocusedPorts] = useState<string[]>([]);
@@ -245,16 +255,13 @@ export default function App() {
   );
 
   const handleOpenMasterCanvas = useCallback(() => {
-    setCanvasKind("master");
-    setIsDirty(true);
-  }, []);
+    setCanvasView("master", activeLayerRef.current ?? activeLayer);
+  }, [activeLayer, setCanvasView]);
   const handleLayerSelect = useCallback(
     (layerId: LayerId) => {
-      setCanvasKind("layer");
-      setActiveLayer(layerId);
-      setIsDirty(true);
+      setCanvasView("layer", layerId);
     },
-    [setActiveLayer]
+    [setCanvasView]
   );
 
   function assignDeviceToLayerFromMaster(deviceId: string, layer: LayerId) {
@@ -708,20 +715,15 @@ export default function App() {
     function applyIncomingState(state: any) {
       const nextGraphs = buildGraphsFromState(state);
       const nextRackLayout = buildRackLayoutFromState(state);
-      const nextUi = buildUiFromState(state);
 
       setRackLayout(nextRackLayout);
-      const inferredCanvasKind =
-        nextUi.canvasKind ?? (nextRackLayout.racks.length > 0 ? "master" : "layer");
-      const inferredActiveLayer = nextUi.activeLayer ?? activeLayerRef.current ?? "video";
-
-      setCanvasKind(inferredCanvasKind);
-      setActiveLayer(inferredActiveLayer);
-
       if (!initialRackLoadRef.current) {
-        if (!nextUi.canvasKind && nextRackLayout.racks.length > 0) {
-          setCanvasKind("master");
-        }
+        const persistedView = currentProjectId ? loadUiView(currentProjectId) : null;
+        const inferredCanvasKind =
+          persistedView?.canvasKind ?? (nextRackLayout.racks.length > 0 ? "master" : "layer");
+        const inferredActiveLayer = persistedView?.activeLayer ?? activeLayerRef.current ?? "video";
+
+        setCanvasView(inferredCanvasKind, inferredActiveLayer);
         initialRackLoadRef.current = true;
       }
       applyGraphsState(nextGraphs);
@@ -765,7 +767,7 @@ export default function App() {
       cancelled = true;
       window.clearInterval(interval);
     };
-  }, [currentProjectId]);
+  }, [currentProjectId, setCanvasView]);
 
   useEffect(() => {
     // Reset the flag when switching projects so initial rack layout sets the canvas
@@ -845,24 +847,9 @@ export default function App() {
     return createEmptyRackLayout();
   }
 
-  function buildUiFromState(state: any): { canvasKind: CanvasKind | null; activeLayer: LayerId | null } {
-    const incoming = state?.ui ?? {};
-    const canvasKind = incoming.canvasKind === "master" || incoming.canvasKind === "layer"
-      ? (incoming.canvasKind as CanvasKind)
-      : null;
-
-    const validLayers = new Set(LAYER_META.map((m) => m.id));
-    const activeLayer = validLayers.has(incoming.activeLayer)
-      ? (incoming.activeLayer as LayerId)
-      : null;
-
-    return { canvasKind, activeLayer };
-  }
-
   function buildProjectStatePayload(): GraphState & {
     graphsByCanvas: MultiCanvasState;
     rackLayout: RackLayoutState;
-    ui: any;
   } {
     const masterGraph = prepareGraphForSave(graphs.master);
     const graphsByCanvas = {
@@ -881,12 +868,7 @@ export default function App() {
       policy: masterGraph.policy || "mixed-allowed",
       graphsByCanvas,
       rackLayout,
-      ui: {
-        ...uiState,
-        canvasKind,
-        activeLayer: uiState.activeLayer,
-      },
-    } as GraphState & { graphsByCanvas: MultiCanvasState; rackLayout: RackLayoutState; ui: any };
+    } as GraphState & { graphsByCanvas: MultiCanvasState; rackLayout: RackLayoutState };
   }
 
   function handleLogout() {
@@ -980,8 +962,7 @@ export default function App() {
 
   const handleOpenInLayer = useCallback(
     (deviceId: string, layer: LayerId) => {
-      setCanvasKind("layer");
-      setActiveLayer(layer);
+      setCanvasView("layer", layer);
 
       updateGraphsWithHistory((prev) => {
         const mc = prev;
@@ -1009,7 +990,7 @@ export default function App() {
         };
       });
     },
-    [activeLayer, canvasKind, setActiveLayer, updateGraphsWithHistory]
+    [activeLayer, canvasKind, setCanvasView, updateGraphsWithHistory]
   );
   const clearSelection = useCallback(() => {
     setSelectedIds(new Set());
