@@ -1289,6 +1289,28 @@ export default function App() {
         return;
       }
 
+      if (canvasKind === "layer") {
+        const selectedDeviceId = selectedIds.size === 1 ? Array.from(selectedIds)[0] : null;
+
+        if (key === "i" && selectedDeviceId) {
+          e.preventDefault();
+          emitDeviceVertex(selectedDeviceId, "left");
+          return;
+        }
+
+        if (key === "o" && selectedDeviceId) {
+          e.preventDefault();
+          emitDeviceVertex(selectedDeviceId, "right");
+          return;
+        }
+
+        if (key === "h") {
+          e.preventDefault();
+          setHideVertexLines(!hideVertexLines);
+          return;
+        }
+      }
+
       if (key === "v") setMode("selectAll");
       if (key === "d") setMode("selectDevices");
       if (key === "c") setMode("selectCables");
@@ -1329,7 +1351,14 @@ export default function App() {
       window.removeEventListener("keydown", onKeyDown);
       window.removeEventListener("keyup", onKeyUp);
     };
-  }, [mode]);
+  }, [
+    canvasKind,
+    emitDeviceVertex,
+    hideVertexLines,
+    mode,
+    selectedIds,
+    setHideVertexLines,
+  ]);
 
   const handleSaveFile = () => saveProject(graph, "project.json");
 

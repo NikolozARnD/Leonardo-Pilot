@@ -67,29 +67,66 @@ export default function VertexConnectModal({ open, graph, onClose, onCreate }: P
     return dev.ports ?? [];
   };
 
-  const sourcePorts = useMemo(() => getPorts(sourceVertexId), [sourceVertexId, vertices, devices]);
-  const targetPorts = useMemo(() => getPorts(targetVertexId), [targetVertexId, vertices, devices]);
-
-  const [mapping, setMapping] = useState<MappingRow[]>(() =>
-    sourcePorts.map((sp) => ({
-      sourcePortId: sp.id,
-      targetVertexId: null,
-      targetPortId: null,
-      targetLabel: null,
-    }))
+  const sourcePorts = useMemo(
+    () => getPorts(sourceVertexId).filter((p) => (p.direction || "").toUpperCase() === "IN"),
+    [sourceVertexId, vertices, devices]
+  );
+  const targetPorts = useMemo(
+    () => getPorts(targetVertexId).filter((p) => (p.direction || "").toUpperCase() === "OUT"),
+    [targetVertexId, vertices, devices]
   );
 
+  const existingMappings = useMemo(() => {
+    if (!sourceVertexId || !targetVertexId) return [] as MappingRow[];
+    return (graph.connections ?? [])
+      .filter((conn) => {
+        const s = conn.sourceVertexId ?? null;
+        const t = conn.targetVertexId ?? null;
+        return (
+          (s === sourceVertexId && t === targetVertexId) ||
+          (s === targetVertexId && t === sourceVertexId)
+        );
+      })
+      .map((conn) => {
+        const isForward = (conn.sourceVertexId ?? null) === sourceVertexId;
+        const leftSide = isForward ? conn.from : conn.to;
+        const rightSide = isForward ? conn.to : conn.from;
+
+        return {
+          sourcePortId: leftSide.portId ?? leftSide.portName,
+          targetPortId: rightSide.portId ?? rightSide.portName,
+          targetVertexId: isForward ? conn.targetVertexId ?? null : conn.sourceVertexId ?? null,
+          targetLabel: conn.label ?? null,
+        };
+      })
+      .filter((row) => !!row.sourcePortId && !!row.targetPortId);
+  }, [graph.connections, sourceVertexId, targetVertexId]);
+
+  const [mapping, setMapping] = useState<MappingRow[]>([]);
+
   useEffect(() => {
-    const initial: MappingRow[] = sourcePorts.map((sp) => ({
-      sourcePortId: sp.id,
-      targetVertexId: null,
-      targetPortId: null,
-      targetLabel: null,
-    }));
+    if (!open) return;
+
+    const initial: MappingRow[] = sourcePorts.map((sp) => {
+      const existing = existingMappings.find(
+        (row) => row.sourcePortId === sp.id || row.sourcePortId === sp.name
+      );
+      const matchedTarget = existing
+        ? targetPorts.find((tp) => tp.id === existing.targetPortId || tp.name === existing.targetPortId)
+        : null;
+      return {
+        sourcePortId: sp.id,
+        targetVertexId: matchedTarget ? targetVertexId ?? null : null,
+        targetPortId: matchedTarget ? matchedTarget.id : null,
+        targetLabel: existing?.targetLabel ?? null,
+      };
+    });
     setMapping(initial);
     setSelectedSourcePortId(null);
     setArmedSourceIds([]);
-  }, [sourcePorts]);
+  }, [existingMappings, open, sourcePorts, targetPorts, targetVertexId]);
+
+  const formatPortLabel = (port: Port) => `${port.name} (${port.direction})`;
 
   const sourceVertex = vertices.find((v) => v.id === sourceVertexId);
   const targetVertex = vertices.find((v) => v.id === targetVertexId);
@@ -213,7 +250,7 @@ export default function VertexConnectModal({ open, graph, onClose, onCreate }: P
             {/* Left: Source ports */}
             <div className="flex-1 flex flex-col min-w-[260px]">
               <div className="text-xs font-semibold mb-2">
-                Source ports ({sourcePorts.length})
+                Source ports (IN) ({sourcePorts.length})
               </div>
               <div className="flex-1 rounded border border-slate-700 bg-slate-950/40 p-2 overflow-y-auto grid grid-cols-2 gap-2">
                 {sourcePorts.map((sp) => {
@@ -230,7 +267,8 @@ export default function VertexConnectModal({ open, graph, onClose, onCreate }: P
                     const tPort = tDev?.ports?.find((p) => p.id === row.targetPortId);
                     const devLabel = tDev ? getDeviceLabel(devices, tDev.id) : null;
                     if (tPort) {
-                      mappedText = devLabel ? `${devLabel} / ${tPort.name}` : tPort.name;
+                      const portLabel = formatPortLabel(tPort);
+                      mappedText = devLabel ? `${devLabel} / ${portLabel}` : portLabel;
                     }
                   }
 
@@ -257,7 +295,7 @@ export default function VertexConnectModal({ open, graph, onClose, onCreate }: P
                           : "border-slate-700 bg-slate-800/80 text-slate-100 hover:bg-slate-700",
                       ].join(" ")}
                     >
-                      <div className="font-semibold truncate">{sp.name}</div>
+                      <div className="font-semibold truncate">{formatPortLabel(sp)}</div>
                       {isMapped && mappedText && (
                         <div className="mt-0.5 text-[10px] text-slate-200 truncate">
                           {mappedText}
@@ -314,11 +352,11 @@ export default function VertexConnectModal({ open, graph, onClose, onCreate }: P
                       >
                         <div className="flex-1 truncate">
                           <span className="font-semibold">
-                            {sp?.name || row.sourcePortId}
+                            {sp ? formatPortLabel(sp) : row.sourcePortId}
                           </span>{" "}
                           <span className="text-slate-500">→</span>{" "}
                           <span className="font-semibold">
-                            {tp?.name || row.targetPortId}
+                            {tp ? formatPortLabel(tp) : row.targetPortId}
                           </span>
                         </div>
                         <input
@@ -347,7 +385,7 @@ export default function VertexConnectModal({ open, graph, onClose, onCreate }: P
             {/* Right: Target ports */}
             <div className="flex-1 flex flex-col min-w-[260px]">
               <div className="text-xs font-semibold mb-2">
-                Target ports ({targetPorts.length})
+                Target ports (OUT) ({targetPorts.length})
               </div>
               <div className="flex-1 rounded border border-slate-700 bg-slate-950/40 p-2 overflow-y-auto grid grid-cols-2 gap-2">
                 {targetPorts.map((tp) => {
@@ -427,10 +465,10 @@ export default function VertexConnectModal({ open, graph, onClose, onCreate }: P
                         });
                       }}
                     >
-                      <div className="font-semibold truncate">{tp.name}</div>
+                      <div className="font-semibold truncate">{formatPortLabel(tp)}</div>
                       {isMapped && sourcePort && (
                         <div className="mt-0.5 text-[10px] text-slate-200 truncate">
-                          ← {sourcePort.name}
+                          ← {formatPortLabel(sourcePort)}
                         </div>
                       )}
                     </button>
