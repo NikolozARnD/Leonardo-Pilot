@@ -669,7 +669,30 @@ export function createConnectionsFromVertexMapping(
     const fromPort = source.ports.find((p) => p.id === row.sourcePortId);
     const toPort = targetDevice.ports.find((p) => p.id === rowTargetPortId);
     if (!fromPort || !toPort) continue;
-    if (!(fromPort.direction === "OUT" && toPort.direction === "IN")) continue;
+
+    const sourceIsOut = fromPort.direction === "OUT" && toPort.direction === "IN";
+    const reversed = fromPort.direction === "IN" && toPort.direction === "OUT";
+    if (!sourceIsOut && !reversed) continue;
+
+    const actualFromPort = reversed ? toPort : fromPort;
+    const actualToPort = reversed ? fromPort : toPort;
+    const actualFromDevice = reversed ? targetDevice : source;
+    const actualToDevice = reversed ? source : targetDevice;
+    const actualSourceVertexId = reversed ? targetVertex.id : sourceVertexId;
+    const actualTargetVertexId = reversed ? sourceVertexId : targetVertex.id;
+
+    const alreadyExists = (nextState.connections ?? []).some((conn) => {
+      const sourceVertexMatch = (conn.sourceVertexId ?? null) === actualSourceVertexId;
+      const targetVertexMatch = (conn.targetVertexId ?? null) === actualTargetVertexId;
+      const sourcePortMatch = conn.from.portId
+        ? conn.from.portId === actualFromPort.id
+        : conn.from.portName === actualFromPort.name;
+      const targetPortMatch = conn.to.portId
+        ? conn.to.portId === actualToPort.id
+        : conn.to.portName === actualToPort.name;
+      return sourceVertexMatch && targetVertexMatch && sourcePortMatch && targetPortMatch;
+    });
+    if (alreadyExists) continue;
 
     const explicitLabel = (row.targetLabel || "").trim();
     const label =
@@ -679,21 +702,21 @@ export function createConnectionsFromVertexMapping(
     nextState = addConnection(
       nextState,
       {
-        deviceId: sourceDeviceId,
-        portName: fromPort.name,
-        portId: fromPort.id,
+        deviceId: actualFromDevice.id,
+        portName: actualFromPort.name,
+        portId: actualFromPort.id,
       },
       {
-        deviceId: targetDevice.id,
-        portName: toPort.name,
-        portId: toPort.id,
+        deviceId: actualToDevice.id,
+        portName: actualToPort.name,
+        portId: actualToPort.id,
       },
       null,
       {
         label,
-        family: family ?? fromPort.family ?? toPort.family ?? null,
-        sourceVertexId,
-        targetVertexId: targetVertex.id,
+        family: family ?? actualFromPort.family ?? actualToPort.family ?? null,
+        sourceVertexId: actualSourceVertexId,
+        targetVertexId: actualTargetVertexId,
       }
     );
   }
