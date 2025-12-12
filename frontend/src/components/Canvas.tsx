@@ -1848,8 +1848,11 @@ export function Canvas({
           return;
         }
 
-        const isBackgroundTarget =
-          target === canvasRef.current || target === worldRef.current || isSvgBackground;
+      const isBackgroundTarget =
+        target === canvasRef.current ||
+        target === worldRef.current ||
+        isSvgBackground ||
+        (target instanceof Element && target.hasAttribute("data-world-background"));
 
         if (
           isBackgroundTarget &&
@@ -2727,6 +2730,7 @@ export function Canvas({
       )}
 
       <div className="absolute inset-0">
+        <div className="absolute inset-0" data-world-background />
         {/* World wrapper */}
         <div
           ref={worldRef}
@@ -3547,28 +3551,6 @@ export function Canvas({
         </svg>
 
         {/* Marquee overlay (world coords) */}
-        {isMarqueeActive && marqueeStart && marqueeCurrent && (
-          (() => {
-            const x = Math.min(marqueeStart.x, marqueeCurrent.x);
-            const y = Math.min(marqueeStart.y, marqueeCurrent.y);
-            const w = Math.abs(marqueeCurrent.x - marqueeStart.x);
-            const h = Math.abs(marqueeCurrent.y - marqueeStart.y);
-            return (
-              <div
-                className="absolute border border-sky-400/70 bg-sky-400/10"
-                style={{
-                  left: x,
-                  top: y,
-                  width: w,
-                  height: h,
-                  pointerEvents: "none",
-                  boxShadow: "0 0 0 1px rgba(56,189,248,0.4) inset",
-                }}
-              />
-            );
-          })()
-        )}
-
         {/* DEVICES */}
         {devices.map((d) => {
           const w = d.w ?? BOX_W; // BODY width
@@ -3677,6 +3659,29 @@ export function Canvas({
             </DeviceNode>
           );
         })}
+
+        {isMarqueeActive && marqueeStart && marqueeCurrent && (
+          (() => {
+            const x = Math.min(marqueeStart.x, marqueeCurrent.x);
+            const y = Math.min(marqueeStart.y, marqueeCurrent.y);
+            const w = Math.abs(marqueeCurrent.x - marqueeStart.x);
+            const h = Math.abs(marqueeCurrent.y - marqueeStart.y);
+            return (
+              <div
+                className="absolute border border-sky-400/70 bg-sky-400/10"
+                style={{
+                  left: x,
+                  top: y,
+                  width: w,
+                  height: h,
+                  pointerEvents: "none",
+                  boxShadow: "0 0 0 1px rgba(56,189,248,0.4) inset",
+                  zIndex: 30,
+                }}
+              />
+            );
+          })()
+        )}
       </div>
 
       {hideVertexLines && Array.isArray(vertexCrosspoints) && vertexCrosspoints.length > 0 ? (
