@@ -1,6 +1,5 @@
 import React, { useEffect, useState } from "react";
-import { getLocalProject, listLocalProjects, type LocalProjectSummary } from "../../lib/localProjects";
-import type { ProjectDTO } from "../../lib/projects";
+import { getProject, listProjects, type ProjectDTO, type ProjectSummary } from "../../lib/projects";
 
 type Props = {
   open: boolean;
@@ -9,7 +8,7 @@ type Props = {
 };
 
 export default function LocalProjectsModal({ open, onClose, onOpen }: Props) {
-  const [rows, setRows] = useState<LocalProjectSummary[]>([]);
+  const [rows, setRows] = useState<ProjectSummary[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -24,7 +23,7 @@ export default function LocalProjectsModal({ open, onClose, onOpen }: Props) {
     setLoading(true);
     setError(null);
     try {
-      const list = await listLocalProjects();
+      const list = await listProjects();
       setRows(list);
       if (list.length) setSelectedId(list[0].id);
     } catch (err: any) {
@@ -38,8 +37,8 @@ export default function LocalProjectsModal({ open, onClose, onOpen }: Props) {
     if (!selectedId) return;
     setError(null);
     try {
-      const proj = await getLocalProject(selectedId);
-      onOpen({ ...proj, storage: "local" });
+      const proj = await getProject(selectedId);
+      onOpen({ ...proj, storage: "remote" });
       onClose();
     } catch (err: any) {
       setError(err?.message || "Failed to open project");
@@ -64,7 +63,7 @@ export default function LocalProjectsModal({ open, onClose, onOpen }: Props) {
               <thead className="bg-slate-900 text-slate-300">
                 <tr>
                   <th className="text-left p-2">Name</th>
-                  <th className="text-left p-2">Filename</th>
+                  <th className="text-left p-2">Owner</th>
                   <th className="text-left p-2">Updated</th>
                 </tr>
               </thead>
@@ -76,7 +75,7 @@ export default function LocalProjectsModal({ open, onClose, onOpen }: Props) {
                     onClick={() => setSelectedId(row.id)}
                   >
                     <td className="p-2">{row.name || "Untitled Project"}</td>
-                    <td className="p-2 text-slate-300">{row.filename}</td>
+                    <td className="p-2 text-slate-300">{row.ownerId || "n/a"}</td>
                     <td className="p-2 text-slate-300">{new Date(row.updatedAt).toLocaleString()}</td>
                   </tr>
                 ))}
@@ -99,7 +98,7 @@ export default function LocalProjectsModal({ open, onClose, onOpen }: Props) {
           </div>
           <div className="flex items-center justify-between">
             <div className="text-sm text-slate-300">
-              {selectedId ? rows.find((r) => r.id === selectedId)?.filename : "Select a project"}
+              {selectedId ? rows.find((r) => r.id === selectedId)?.name : "Select a project"}
             </div>
             <div className="flex items-center gap-2">
               <button
@@ -123,4 +122,3 @@ export default function LocalProjectsModal({ open, onClose, onOpen }: Props) {
     </div>
   );
 }
-

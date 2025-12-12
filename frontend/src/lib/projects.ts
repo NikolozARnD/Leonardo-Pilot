@@ -51,10 +51,11 @@ export type PresenceEntry = { userId: string; lastSeen: string };
 const BASE = `${API_ROOT}/projects`;
 
 // ---- API ----
-export async function createProject(name?: string): Promise<ProjectDTO> {
+export async function createProject(name?: string, state?: any): Promise<ProjectDTO> {
   const normalizedName = name?.trim();
-  const payload: { name?: string } = {};
+  const payload: { name?: string; state?: any } = {};
   if (normalizedName) payload.name = normalizedName;
+  if (state !== undefined) payload.state = state;
 
   const res = await fetch(BASE, {
     method: "POST",

@@ -34,12 +34,21 @@ def _sanitize_name(name: str) -> str:
 
 
 def _project_path(project_id: str) -> Path:
+    _require_projects_dir()
     if not FILENAME_RE.match(project_id):
         raise HTTPException(status_code=400, detail="Invalid project id")
     path = PROJECTS_DIR / f"{project_id}.leonardo.json"
     if not path.is_file():
         raise HTTPException(status_code=404, detail="Project not found")
     return path
+
+
+def _require_projects_dir():
+    try:
+        ensure_projects_dir()
+    except Exception as exc:  # pragma: no cover - defensive
+        logger.error("Projects directory unavailable: %s", exc)
+        raise HTTPException(status_code=500, detail="Projects directory unavailable")
 
 
 def _atomic_write(path: Path, data: dict) -> None:
@@ -110,7 +119,7 @@ def _project_skeleton(name: str, project_id: str) -> Dict[str, Any]:
 
 
 def _list_files() -> List[Path]:
-    ensure_projects_dir()
+    _require_projects_dir()
     return sorted(PROJECTS_DIR.glob("*.leonardo.json"), key=lambda p: p.stat().st_mtime, reverse=True)
 
 
@@ -152,7 +161,7 @@ def create_local_project(body: Dict[str, Any]):
     name = str(body.get("name") or "Untitled Project").strip() or "Untitled Project"
     base = _sanitize_name(name)
     candidate = base
-    ensure_projects_dir()
+    _require_projects_dir()
     counter = 1
     while (PROJECTS_DIR / f"{candidate}.leonardo.json").exists():
         counter += 1
@@ -192,25 +201,15 @@ def rename_local_project(project_id: str, body: Dict[str, Any]):
     if not new_name:
         raise HTTPException(status_code=400, detail="Name is required")
 
-    new_id = _sanitize_name(new_name)
-    target = PROJECTS_DIR / f"{new_id}.leonardo.json"
-    if target.exists():
-        raise HTTPException(status_code=409, detail="A project with that name already exists")
-
     with path.open("r", encoding="utf-8") as fp:
         doc = json.load(fp)
 
-    doc["id"] = new_id
     doc["name"] = new_name
     doc["storage"] = "local"
     doc["updatedAt"] = _now_iso()
 
-    with _project_lock(target):
-        _atomic_write(target, doc)
-        try:
-            path.unlink()
-        except FileNotFoundError:
-            pass
+    with _project_lock(path):
+        _atomic_write(path, doc)
 
-    return {"id": new_id, "name": new_name, "filename": target.name, "updatedAt": doc["updatedAt"], **doc}
+    return {"id": project_id, "name": new_name, "filename": path.name, "updatedAt": doc["updatedAt"], **doc}
 
