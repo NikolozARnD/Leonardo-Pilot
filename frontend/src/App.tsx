@@ -7,6 +7,7 @@ import LoginScreen from "./components/LoginScreen";
 import Chat from "./components/Chat";
 import CollapsiblePanel from "./components/layout/CollapsiblePanel";
 import PropertiesTab from "./components/PropertiesTab";
+import RiverPortOverview from "./components/RiverPortOverview";
 import {
   LuMousePointer,
   LuBoxSelect,
@@ -39,6 +40,7 @@ import BulkAssignSiteLocationModal from "./components/modals/BulkAssignSiteLocat
 
 import NetboxExportDeviceModal from "./components/NetboxExportDeviceModal";
 import VertexConnectModal from "./components/modals/VertexConnectModal";
+import RiverConnectionsModal from "./components/modals/RiverConnectionsModal";
 
 import {
   addDevice,
@@ -242,6 +244,10 @@ export default function App() {
   const [selectedVertexIds, setSelectedVertexIds] = useState<Set<string>>(new Set());
   const [focusedPorts, setFocusedPorts] = useState<string[]>([]);
   const [mcpOnline, setMcpOnline] = useState(false);
+  const primarySelectedDeviceId = selectedIds.size ? Array.from(selectedIds)[0] : null;
+  const [connectionsModal, setConnectionsModal] = useState<
+    { vertexId: string; side: VertexSide } | null
+  >(null);
 
   const currentGraph = getGraphForCanvas(graphs, canvasKind, activeLayer);
   const handleRackLayoutChange = useCallback(
@@ -3477,31 +3483,38 @@ export default function App() {
                 <div className="rounded-xl border border-slate-700 bg-slate-800/40 p-3">
                   <div className="text-xs font-semibold text-slate-300 mb-2">River</div>
 
+                  <RiverPortOverview
+                    graph={graph}
+                    selectedDeviceId={primarySelectedDeviceId}
+                    onOpenVertexConnections={(vertexId, side) =>
+                      setConnectionsModal({ vertexId, side })
+                    }
+                  />
+
                   {(() => {
-                    const selectedDeviceId = selectedIds.size ? Array.from(selectedIds)[0] : null;
                     const vertices = graph.deviceVertices ?? [];
                     const existingLeft = vertices.find(
-                      (v) => v.deviceId === selectedDeviceId && v.side === "left"
+                      (v) => v.deviceId === primarySelectedDeviceId && v.side === "left"
                     );
                     const existingRight = vertices.find(
-                      (v) => v.deviceId === selectedDeviceId && v.side === "right"
+                      (v) => v.deviceId === primarySelectedDeviceId && v.side === "right"
                     );
 
-                    if (!selectedDeviceId) return null;
+                    if (!primarySelectedDeviceId) return null;
 
                     return (
                       <div className="grid grid-cols-2 gap-2 mb-3">
                         <button
                           type="button"
                           className="px-2 py-1 text-xs rounded bg-emerald-700 hover:bg-emerald-600 text-white"
-                          onClick={() => emitDeviceVertex(selectedDeviceId, "left")}
+                          onClick={() => emitDeviceVertex(primarySelectedDeviceId, "left")}
                         >
                           {existingLeft ? "Select Left Vertex" : "Emit vertex (Left)"}
                         </button>
                         <button
                           type="button"
                           className="px-2 py-1 text-xs rounded bg-emerald-700 hover:bg-emerald-600 text-white"
-                          onClick={() => emitDeviceVertex(selectedDeviceId, "right")}
+                          onClick={() => emitDeviceVertex(primarySelectedDeviceId, "right")}
                         >
                           {existingRight ? "Select Right Vertex" : "Emit vertex (Right)"}
                         </button>
@@ -4027,6 +4040,14 @@ export default function App() {
           return graph.devices.find((d) => d.id === id) || null;
         })()}
       />
+
+      {connectionsModal && (
+        <RiverConnectionsModal
+          graph={graph}
+          vertexId={connectionsModal.vertexId}
+          onClose={() => setConnectionsModal(null)}
+        />
+      )}
 
       <VertexConnectModal
         open={vertexConnectOpen}
