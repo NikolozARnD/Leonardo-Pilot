@@ -19,8 +19,10 @@ export interface Rack {
   devices: RackSlotDevice[];
   // NetBox references
   netboxSiteId?: string | number;
+  netboxSiteSlug?: string;
   netboxLocationId?: string | number;
   netboxRackId?: string | number;
+  netboxRackName?: string;
 }
 
 export interface RackLayoutState {
