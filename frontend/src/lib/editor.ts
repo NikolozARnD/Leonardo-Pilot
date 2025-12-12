@@ -16,6 +16,18 @@ export interface DeviceVertex {
   yBottom: number;
 }
 
+export interface DeviceBay {
+  id: string;
+  name: string;
+  position: number;
+  installedDeviceId?: string;
+}
+
+export interface DeviceParenting {
+  parentDeviceId: string;
+  bayId: string;
+}
+
 export interface SerializedDeviceVertex {
   id: string;
   deviceId: string;
@@ -46,6 +58,11 @@ export interface Device {
   customName?: string;
   manufacturer?: string;
   model?: string;
+  deviceTypeId?: string | number;
+  deviceTypeRole?: "parent" | "child" | "neither";
+  uHeight?: number | null;
+  deviceBays?: DeviceBay[];
+  installedIn?: DeviceParenting;
   ports: Port[];
 }
 
@@ -379,6 +396,11 @@ export function addDevice(
     defaultPorts?: Partial<Port>[];
     manufacturer?: string;
     model?: string;
+    deviceTypeId?: string | number;
+    deviceTypeRole?: "parent" | "child" | "neither";
+    uHeight?: number | null;
+    deviceBays?: DeviceBay[];
+    installedIn?: DeviceParenting;
   }
 ): GraphState {
   const {
@@ -393,6 +415,11 @@ export function addDevice(
     defaultPorts = [],
     manufacturer,
     model,
+    deviceTypeId,
+    deviceTypeRole,
+    uHeight,
+    deviceBays,
+    installedIn,
   } = payload;
 
   const portsNorm = normalizePorts(defaultPorts);
@@ -438,6 +465,11 @@ export function addDevice(
           customName: customNameBase ? `${customNameBase} ${i + 1}` : undefined,
           manufacturer,
           model,
+          deviceTypeId,
+          deviceTypeRole,
+          uHeight,
+          deviceBays: deviceBays?.map((b) => ({ ...b })),
+          installedIn,
           ports: portsNorm,
         },
       ],
@@ -453,9 +485,20 @@ export function deleteSelectedDevices(
   const keep = new Set(
     state.devices.filter((d) => !selectedIds.has(d.id)).map((d) => d.id)
   );
+  const devicesCleaned = state.devices
+    .filter((d) => keep.has(d.id))
+    .map((d) => {
+      const bays = d.deviceBays?.map((b) =>
+        keep.has(b.installedDeviceId || "") ? b : { ...b, installedDeviceId: undefined }
+      );
+      const installedIn = d.installedIn && keep.has(d.installedIn.parentDeviceId)
+        ? { ...d.installedIn }
+        : undefined;
+      return { ...d, deviceBays: bays, installedIn } as Device;
+    });
   return {
     ...state,
-    devices: state.devices.filter((d) => keep.has(d.id)),
+    devices: devicesCleaned,
     connections: state.connections.filter(
       (c) => keep.has(c.from.deviceId) && keep.has(c.to.deviceId)
     ),

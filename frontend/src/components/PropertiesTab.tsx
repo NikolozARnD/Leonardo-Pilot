@@ -6,14 +6,30 @@ interface PropertiesTabProps {
   graph: GraphState;
   selectedDeviceId: string | null;
   mcpOnline: boolean;
+  availableChildren?: { id: string; label: string }[];
+  onInstallChild?: (parentId: string, bayId: string, childId: string) => void;
+  onRemoveChild?: (parentId: string, bayId: string) => void;
 }
 
-export default function PropertiesTab({ graph, selectedDeviceId, mcpOnline }: PropertiesTabProps) {
+export default function PropertiesTab({
+  graph,
+  selectedDeviceId,
+  mcpOnline,
+  availableChildren = [],
+  onInstallChild,
+  onRemoveChild,
+}: PropertiesTabProps) {
   const selectedDevice = graph.devices.find((d) => d.id === selectedDeviceId) || null;
   const devicePorts = selectedDevice?.ports ?? [];
   const deviceConnections = (graph.connections ?? []).filter(
     (c) => c.from.deviceId === selectedDeviceId || c.to.deviceId === selectedDeviceId
   );
+
+  const [baySelections, setBaySelections] = React.useState<Record<string, string>>({});
+
+  React.useEffect(() => {
+    setBaySelections({});
+  }, [selectedDeviceId]);
 
   if (!selectedDevice) {
     return (
@@ -84,6 +100,76 @@ export default function PropertiesTab({ graph, selectedDeviceId, mcpOnline }: Pr
           )}
         </div>
       </div>
+
+      {selectedDevice?.installedIn ? (
+        <div className="px-3">
+          <div className="text-xs uppercase tracking-wide text-slate-400 mb-1">Installed In</div>
+          <div className="text-xs text-slate-100 bg-slate-800/60 border border-slate-700 rounded px-3 py-2">
+            {selectedDevice.installedIn.parentDeviceId} · bay {selectedDevice.installedIn.bayId}
+          </div>
+        </div>
+      ) : null}
+
+      {selectedDevice?.deviceBays?.length ? (
+        <div className="px-3 pb-2">
+          <div className="text-xs uppercase tracking-wide text-slate-400 mb-1">Device Bays</div>
+          <div className="rounded border border-slate-800 bg-slate-900/60 max-h-60 overflow-y-auto divide-y divide-slate-800">
+            {selectedDevice.deviceBays
+              .slice()
+              .sort((a, b) => (a.position ?? 0) - (b.position ?? 0))
+              .map((bay) => {
+                const installed = bay.installedDeviceId
+                  ? graph.devices.find((d) => d.id === bay.installedDeviceId)
+                  : null;
+                const choice = baySelections[bay.id] || "";
+                return (
+                  <div key={bay.id} className="px-3 py-2 text-xs space-y-1">
+                    <div className="flex items-center justify-between">
+                      <div className="font-semibold text-slate-100">{bay.name}</div>
+                      <div className="text-slate-400">Pos {bay.position}</div>
+                    </div>
+                    {installed ? (
+                      <div className="flex items-center justify-between">
+                        <div className="text-slate-200">{installed.id}</div>
+                        <button
+                          className="text-red-300 hover:text-red-200"
+                          onClick={() => onRemoveChild?.(selectedDevice.id, bay.id)}
+                        >
+                          Remove
+                        </button>
+                      </div>
+                    ) : (
+                      <div className="flex items-center gap-2">
+                        <select
+                          value={choice}
+                          onChange={(e) =>
+                            setBaySelections((prev) => ({ ...prev, [bay.id]: e.target.value }))
+                          }
+                          className="bg-slate-800 border border-slate-700 rounded px-2 py-1 flex-1"
+                        >
+                          <option value="">— choose device —</option>
+                          {availableChildren.map((c) => (
+                            <option key={c.id} value={c.id}>
+                              {c.label}
+                            </option>
+                          ))}
+                        </select>
+                        <button
+                          className="px-2 py-1 rounded bg-slate-700 hover:bg-slate-600"
+                          onClick={() => {
+                            if (choice) onInstallChild?.(selectedDevice.id, bay.id, choice);
+                          }}
+                        >
+                          Install
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+          </div>
+        </div>
+      ) : null}
 
       <div className="mt-auto flex items-center justify-center pb-3">
         <BsCircleFill
