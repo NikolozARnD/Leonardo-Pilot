@@ -64,6 +64,21 @@ export interface Device {
   deviceBays?: DeviceBay[];
   installedIn?: DeviceParenting;
   ports: Port[];
+  // Optional NetBox metadata snapshot preserved across canvases
+  netbox?: {
+    site?: { id?: number | string; name?: string; slug?: string | null } | null;
+    role?: { id?: number | string; name?: string; slug?: string | null } | null;
+    manufacturer?: { id?: number | string; name?: string; slug?: string | null } | null;
+    deviceType?: { id?: number | string; name?: string | null; model?: string | null; slug?: string | null } | null;
+    rack?: { id?: number | string; name?: string | null } | null;
+    position?: {
+      rackId?: string | number | null;
+      rackName?: string | null;
+      face?: "front" | "rear" | string | null;
+      uStart?: number | null;
+      uEnd?: number | null;
+    } | null;
+  };
 }
 
 export interface ConnectionEnd {

@@ -24,6 +24,7 @@ export default function PropertiesTab({
   const deviceConnections = (graph.connections ?? []).filter(
     (c) => c.from.deviceId === selectedDeviceId || c.to.deviceId === selectedDeviceId
   );
+  const netboxMeta = selectedDevice?.netbox;
 
   const [baySelections, setBaySelections] = React.useState<Record<string, string>>({});
 
@@ -58,6 +59,54 @@ export default function PropertiesTab({
           <div className="text-[11px] text-slate-400">{selectedDevice.customName}</div>
         )}
       </div>
+
+      {netboxMeta ? (
+        <div className="px-3">
+          <div className="text-xs uppercase tracking-wide text-slate-400 mb-1">NetBox</div>
+          <div className="rounded border border-slate-800 bg-slate-900/60 divide-y divide-slate-800 text-[11px]">
+            <div className="px-3 py-2 flex justify-between">
+              <span className="text-slate-400">Site</span>
+              <span className="text-slate-100">
+                {netboxMeta.site?.name || netboxMeta.site?.slug || "—"}
+              </span>
+            </div>
+            <div className="px-3 py-2 flex justify-between">
+              <span className="text-slate-400">Role</span>
+              <span className="text-slate-100">
+                {netboxMeta.role?.name || netboxMeta.role?.slug || "—"}
+              </span>
+            </div>
+            <div className="px-3 py-2 flex justify-between">
+              <span className="text-slate-400">Manufacturer</span>
+              <span className="text-slate-100">
+                {netboxMeta.manufacturer?.name || "—"}
+              </span>
+            </div>
+            <div className="px-3 py-2 flex justify-between">
+              <span className="text-slate-400">Device type</span>
+              <span className="text-slate-100">
+                {netboxMeta.deviceType?.model || netboxMeta.deviceType?.name || netboxMeta.deviceType?.slug || "—"}
+              </span>
+            </div>
+            <div className="px-3 py-2 flex justify-between">
+              <span className="text-slate-400">Rack</span>
+              <span className="text-slate-100">
+                {netboxMeta.rack?.name || netboxMeta.position?.rackName || netboxMeta.position?.rackId || "—"}
+              </span>
+            </div>
+            <div className="px-3 py-2 flex justify-between">
+              <span className="text-slate-400">Position</span>
+              <span className="text-slate-100">
+                {netboxMeta.position
+                  ? `${netboxMeta.position.face || ""} U${netboxMeta.position.uStart || "?"}${
+                      netboxMeta.position.uEnd ? `-${netboxMeta.position.uEnd}` : ""
+                    }`
+                  : "—"}
+              </span>
+            </div>
+          </div>
+        </div>
+      ) : null}
 
       <div className="px-3">
         <div className="text-xs uppercase tracking-wide text-slate-400 mb-1">Ports</div>
