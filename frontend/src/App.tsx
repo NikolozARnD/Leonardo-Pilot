@@ -949,7 +949,12 @@ export default function App() {
   function buildRackLayoutFromState(state: any): RackLayoutState {
     const incoming = state?.rackLayout;
     if (incoming && Array.isArray(incoming.racks)) {
-      return { racks: incoming.racks };
+      return {
+        racks: incoming.racks,
+        selectedRackId: incoming.selectedRackId ?? null,
+        defaultSite: incoming.defaultSite ?? null,
+        defaultLocation: incoming.defaultLocation ?? null,
+      };
     }
     return createEmptyRackLayout();
   }
