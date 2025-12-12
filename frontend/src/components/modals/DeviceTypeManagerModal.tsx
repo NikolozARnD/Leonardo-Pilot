@@ -26,9 +26,9 @@ export default function DeviceTypeManagerModal({ open, onClose, onRefreshTypes }
   const [mfgs, setMfgs] = useState<NetboxManufacturer[]>([]);
   const [types, setTypes] = useState<Array<NetboxDeviceType & DeviceTypeExtras>>([]);
   const [search, setSearch] = useState("");
-  const [selectedKey, setSelectedKey] = useState<string>("");
+  const [selectedDeviceTypeId, setSelectedDeviceTypeId] = useState<string | null>(null);
 
-  const [form, setForm] = useState<Partial<NetboxDeviceType & DeviceTypeExtras>>({});
+  const [draft, setDraft] = useState<Partial<NetboxDeviceType & DeviceTypeExtras> | null>(null);
   const [baysOpen, setBaysOpen] = useState(false);
 
   useEffect(() => {
@@ -43,7 +43,6 @@ export default function DeviceTypeManagerModal({ open, onClose, onRefreshTypes }
         const merged = mergeExtras(tp || [], extras);
         setMfgs(mf || []);
         setTypes(merged);
-        if (merged.length) setSelectedKey(deviceTypeKey(merged[0]) || "");
         onRefreshTypes?.(merged);
       } catch (e) {
         console.error(e);
@@ -54,10 +53,51 @@ export default function DeviceTypeManagerModal({ open, onClose, onRefreshTypes }
   }, [open, onRefreshTypes]);
 
   useEffect(() => {
-    if (!selectedKey) return;
-    const hit = types.find((t) => deviceTypeKey(t) === selectedKey);
-    if (hit) setForm({ ...hit });
-  }, [selectedKey, types]);
+    if (!selectedDeviceTypeId && types.length > 0) {
+      const firstId = types[0].id ?? (deviceTypeKey(types[0]) || null);
+      if (firstId !== null) setSelectedDeviceTypeId(String(firstId));
+    }
+  }, [selectedDeviceTypeId, types]);
+
+  const selectedDeviceType = useMemo(
+    () => types.find((t) => String(t.id ?? deviceTypeKey(t)) === selectedDeviceTypeId) ?? null,
+    [types, selectedDeviceTypeId]
+  );
+
+  useEffect(() => {
+    if (selectedDeviceTypeId === "__new") {
+      setDraft({
+        manufacturer: undefined,
+        model: "",
+        slug: "",
+        uHeight: 1,
+        deviceTypeRole: "neither",
+        comments: "",
+        bays: [],
+      });
+      return;
+    }
+    if (!selectedDeviceType) return;
+    setDraft({
+      manufacturer: selectedDeviceType.manufacturer,
+      model: selectedDeviceType.model ?? "",
+      slug: selectedDeviceType.slug ?? "",
+      uHeight: (selectedDeviceType as any).uHeight ?? (selectedDeviceType as any).u_height ?? 1,
+      deviceTypeRole:
+        (selectedDeviceType as any).deviceTypeRole ?? (selectedDeviceType as any).subdevice_role ?? "neither",
+      comments: (selectedDeviceType as any).comments ?? (selectedDeviceType as any).description ?? "",
+      bays: (selectedDeviceType as any).bays || [],
+      id: (selectedDeviceType as any).id ?? (selectedDeviceType as any).deviceTypeId,
+      deviceTypeId: (selectedDeviceType as any).id ?? (selectedDeviceType as any).deviceTypeId,
+    });
+  }, [selectedDeviceTypeId]);
+
+  useEffect(() => {
+    if (selectedDeviceTypeId && selectedDeviceTypeId !== "__new" && !selectedDeviceType && types.length > 0) {
+      const fallbackId = types[0].id ?? (deviceTypeKey(types[0]) || null);
+      if (fallbackId !== null) setSelectedDeviceTypeId(String(fallbackId));
+    }
+  }, [selectedDeviceType, selectedDeviceTypeId, types]);
 
   const filteredTypes = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -68,8 +108,6 @@ export default function DeviceTypeManagerModal({ open, onClose, onRefreshTypes }
         .includes(q)
     );
   }, [search, types]);
-
-  const selected = types.find((t) => deviceTypeKey(t) === selectedKey) || null;
 
   if (!open) return null;
 
@@ -96,8 +134,15 @@ export default function DeviceTypeManagerModal({ open, onClose, onRefreshTypes }
               <button
                 className="mt-2 w-full bg-slate-700 hover:bg-slate-600 text-sm py-1 rounded"
                 onClick={() => {
-                  setForm({ model: "", slug: "", manufacturer: undefined, deviceTypeRole: "neither", uHeight: 1 });
-                  setSelectedKey("__new");
+                  setDraft({
+                    manufacturer: undefined,
+                    model: "",
+                    slug: "",
+                    deviceTypeRole: "neither",
+                    uHeight: 1,
+                    bays: [],
+                  });
+                  setSelectedDeviceTypeId("__new");
                 }}
               >
                 + New Device Type
@@ -105,12 +150,12 @@ export default function DeviceTypeManagerModal({ open, onClose, onRefreshTypes }
             </div>
             <div className="flex-1 overflow-y-auto">
               {filteredTypes.map((t) => {
-                const key = deviceTypeKey(t);
-                const active = key === selectedKey;
+                const key = t.id ?? deviceTypeKey(t);
+                const active = String(key) === selectedDeviceTypeId;
                 return (
                   <button
                     key={key || t.model}
-                    onClick={() => setSelectedKey(key || "")}
+                    onClick={() => setSelectedDeviceTypeId(key ? String(key) : null)}
                     className={`w-full text-left px-3 py-2 border-b border-slate-800 ${active ? "bg-slate-800" : "hover:bg-slate-850"}`}
                   >
                     <div className="text-sm text-slate-100">{t.model}</div>
@@ -122,7 +167,7 @@ export default function DeviceTypeManagerModal({ open, onClose, onRefreshTypes }
           </div>
 
           <div className="col-span-2 p-4 overflow-y-auto">
-            {!selected && selectedKey !== "__new" ? (
+            {!selectedDeviceType && selectedDeviceTypeId !== "__new" ? (
               <div className="text-slate-400 text-sm">Select a device type to view details.</div>
             ) : (
               <div className="space-y-3">
@@ -130,15 +175,26 @@ export default function DeviceTypeManagerModal({ open, onClose, onRefreshTypes }
                   <label className="flex flex-col">
                     <span className="text-xs text-slate-400">Manufacturer</span>
                     <select
-                      value={(form as any).manufacturer?.name || (form as any).manufacturer || ""}
+                      value={(draft as any)?.manufacturer?.id ?? (draft as any)?.manufacturer?.name ?? ""}
                       onChange={(e) =>
-                        setForm((prev) => ({ ...prev, manufacturer: { name: e.target.value, slug: e.target.value } }))
+                        setDraft((prev) => ({
+                          ...(prev || {}),
+                          manufacturer:
+                            mfgs.find((m) => String(m.id) === e.target.value) ||
+                            (e.target.value
+                              ? {
+                                  id: Number(e.target.value),
+                                  name: e.target.value,
+                                  slug: e.target.value,
+                                }
+                              : undefined),
+                        }))
                       }
                       className="bg-slate-800 border border-slate-700 rounded px-2 py-1"
                     >
                       <option value="">— select —</option>
                       {mfgs.map((m) => (
-                        <option key={m.id} value={m.name}>
+                        <option key={m.id} value={m.id}>
                           {m.name}
                         </option>
                       ))}
@@ -147,16 +203,16 @@ export default function DeviceTypeManagerModal({ open, onClose, onRefreshTypes }
                   <label className="flex flex-col">
                     <span className="text-xs text-slate-400">Model</span>
                     <input
-                      value={form.model || ""}
-                      onChange={(e) => setForm((prev) => ({ ...prev, model: e.target.value }))}
+                      value={(draft as any)?.model || ""}
+                      onChange={(e) => setDraft((prev) => ({ ...(prev || {}), model: e.target.value }))}
                       className="bg-slate-800 border border-slate-700 rounded px-2 py-1"
                     />
                   </label>
                   <label className="flex flex-col">
                     <span className="text-xs text-slate-400">Slug</span>
                     <input
-                      value={form.slug || ""}
-                      onChange={(e) => setForm((prev) => ({ ...prev, slug: e.target.value }))}
+                      value={(draft as any)?.slug || ""}
+                      onChange={(e) => setDraft((prev) => ({ ...(prev || {}), slug: e.target.value }))}
                       className="bg-slate-800 border border-slate-700 rounded px-2 py-1"
                       placeholder="auto if blank"
                     />
@@ -166,16 +222,18 @@ export default function DeviceTypeManagerModal({ open, onClose, onRefreshTypes }
                     <input
                       type="number"
                       min={0}
-                      value={form.uHeight ?? form.u_height ?? 1}
-                      onChange={(e) => setForm((prev) => ({ ...prev, uHeight: Number(e.target.value || 0) }))}
+                      value={(draft as any)?.uHeight ?? (draft as any)?.u_height ?? 1}
+                      onChange={(e) =>
+                        setDraft((prev) => ({ ...(prev || {}), uHeight: Number(e.target.value || 0) }))
+                      }
                       className="bg-slate-800 border border-slate-700 rounded px-2 py-1"
                     />
                   </label>
                   <label className="flex flex-col">
                     <span className="text-xs text-slate-400">Device Type Role</span>
                     <select
-                      value={(form.deviceTypeRole as any) || form.subdevice_role || "neither"}
-                      onChange={(e) => setForm((prev) => ({ ...prev, deviceTypeRole: e.target.value as any }))}
+                      value={(draft as any)?.deviceTypeRole || (draft as any)?.subdevice_role || "neither"}
+                      onChange={(e) => setDraft((prev) => ({ ...(prev || {}), deviceTypeRole: e.target.value as any }))}
                       className="bg-slate-800 border border-slate-700 rounded px-2 py-1"
                     >
                       <option value="parent">Parent (has bays)</option>
@@ -186,8 +244,8 @@ export default function DeviceTypeManagerModal({ open, onClose, onRefreshTypes }
                   <label className="flex flex-col col-span-2">
                     <span className="text-xs text-slate-400">Comments</span>
                     <textarea
-                      value={(form as any).comments || form.description || ""}
-                      onChange={(e) => setForm((prev) => ({ ...prev, comments: e.target.value }))}
+                      value={(draft as any)?.comments || (draft as any)?.description || ""}
+                      onChange={(e) => setDraft((prev) => ({ ...(prev || {}), comments: e.target.value }))}
                       className="bg-slate-800 border border-slate-700 rounded px-2 py-1"
                       rows={2}
                     />
@@ -198,7 +256,7 @@ export default function DeviceTypeManagerModal({ open, onClose, onRefreshTypes }
                   <button
                     className="px-3 py-2 rounded bg-slate-700"
                     onClick={() => setBaysOpen(true)}
-                    disabled={((form.deviceTypeRole || "neither") as string) !== "parent"}
+                    disabled={(((draft as any)?.deviceTypeRole || "neither") as string) !== "parent"}
                   >
                     Device Bays…
                   </button>
@@ -214,11 +272,11 @@ export default function DeviceTypeManagerModal({ open, onClose, onRefreshTypes }
                   <button
                     className="px-3 py-2 rounded bg-green-600 hover:bg-green-700"
                     onClick={async () => {
-                      if (!(form.model || "").trim()) {
+                      if (!(draft?.model || "").trim()) {
                         alert("Model is required.");
                         return;
                       }
-                      const manufacturerName = (form as any).manufacturer?.name || (form as any).manufacturer?.slug || (form as any).manufacturer;
+                      const manufacturerName = (draft as any)?.manufacturer?.name || (draft as any)?.manufacturer?.slug;
                       if (!manufacturerName) {
                         alert("Select a manufacturer.");
                         return;
@@ -232,14 +290,14 @@ export default function DeviceTypeManagerModal({ open, onClose, onRefreshTypes }
                         console.warn("Failed ensuring manufacturer", e);
                       }
 
-                      const role = (form.deviceTypeRole as any) || "neither";
-                      const height = Number(form.uHeight ?? form.u_height ?? 1) || 0;
+                      const role = ((draft as any)?.deviceTypeRole as any) || "neither";
+                      const height = Number((draft as any)?.uHeight ?? (draft as any)?.u_height ?? 1) || 0;
 
                       try {
-                        const ensured = await ensureNetboxDeviceType(ensuredMfg, form.model || "", form.slug || undefined, {
+                        const ensured = await ensureNetboxDeviceType(ensuredMfg, draft?.model || "", draft?.slug || undefined, {
                           u_height: height,
                           subdevice_role: role === "neither" ? "" : (role as any),
-                          description: (form as any).comments || form.description || undefined,
+                          description: (draft as any)?.comments || (draft as any)?.description || undefined,
                         });
 
                         const extras: DeviceTypeExtras = {
@@ -249,15 +307,15 @@ export default function DeviceTypeManagerModal({ open, onClose, onRefreshTypes }
                           manufacturer: ensuredMfg,
                           uHeight: height,
                           deviceTypeRole: role as any,
-                          comments: (form as any).comments || form.description || null,
-                          bays: form.bays || (form as any).bays,
+                          comments: (draft as any)?.comments || (draft as any)?.description || null,
+                          bays: (draft as any)?.bays,
                           localOnly: false,
                         };
                         upsertDeviceTypeExtras(extras);
                         const extrasMap = loadDeviceTypeExtrasMap();
                         const merged = mergeExtras(await fetchNetboxDeviceTypes({}), extrasMap);
                         setTypes(merged);
-                        setSelectedKey(deviceTypeKey(extras) || "");
+                        setSelectedDeviceTypeId(String(ensured.id ?? deviceTypeKey(extras)));
                         onRefreshTypes?.(merged);
                         alert("Device type saved/ensured.");
                       } catch (e) {
@@ -278,16 +336,16 @@ export default function DeviceTypeManagerModal({ open, onClose, onRefreshTypes }
       <DeviceTypeBaysModal
         open={baysOpen}
         deviceType={{
-          ...form,
-          deviceTypeId: (form as any).id || (form as any).deviceTypeId,
-          bays: (form as any).bays || [],
-          deviceTypeRole: (form as any).deviceTypeRole || (form as any).subdevice_role,
-          uHeight: (form as any).uHeight ?? (form as any).u_height,
-          localOnly: !selected,
+          ...(draft || {}),
+          deviceTypeId: (draft as any)?.id || (draft as any)?.deviceTypeId,
+          bays: (draft as any)?.bays || [],
+          deviceTypeRole: (draft as any)?.deviceTypeRole || (draft as any)?.subdevice_role,
+          uHeight: (draft as any)?.uHeight ?? (draft as any)?.u_height,
+          localOnly: !selectedDeviceType,
         }}
         onClose={() => setBaysOpen(false)}
         onSave={(bays) => {
-          setForm((prev) => ({ ...prev, bays }));
+          setDraft((prev) => ({ ...(prev || {}), bays }));
         }}
       />
     </div>
