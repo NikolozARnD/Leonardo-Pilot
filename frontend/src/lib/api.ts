@@ -188,7 +188,8 @@ export async function fetchNetboxRacks(params: {
   limit?: number;
 }): Promise<NetboxRack[]> {
   const limit = params.limit ?? 200;
-  const q = new URLSearchParams({ limit: String(limit), site: params.site });
+  const siteKey = (params.site || "").split(":")[0].trim();
+  const q = new URLSearchParams({ limit: String(limit), site: siteKey });
   if (params.location_id != null) q.set("location_id", String(params.location_id));
   const data = await http<{ count: number; results: NetboxRack[] } | NetboxRack[]>(
     `/netbox/racks?${q.toString()}`
