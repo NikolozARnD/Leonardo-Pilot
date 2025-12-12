@@ -277,6 +277,50 @@ export default function App() {
     [setCanvasView]
   );
 
+  function buildNetboxSnapshot(sourceDevice: Device): Device["netbox"] {
+    const base = sourceDevice.netbox ? { ...sourceDevice.netbox } : {};
+
+    const clone = (obj: any) => (obj ? { ...obj } : undefined);
+    const snapshot: Device["netbox"] = {
+      site: clone(base.site),
+      role: clone(base.role),
+      manufacturer: clone(base.manufacturer) ?? (sourceDevice.manufacturer ? { name: sourceDevice.manufacturer } : undefined),
+      deviceType:
+        clone(base.deviceType) ??
+        (sourceDevice.deviceTypeId || sourceDevice.model || sourceDevice.type
+          ? {
+              id: sourceDevice.deviceTypeId ?? undefined,
+              name: sourceDevice.model ?? undefined,
+              model: sourceDevice.model ?? sourceDevice.type ?? undefined,
+              slug: typeof sourceDevice.type === "string" ? sourceDevice.type : undefined,
+            }
+          : undefined),
+      rack: clone(base.rack),
+      position: base.position ? { ...base.position } : undefined,
+    };
+
+    const rackMatch = rackLayout.racks.find((r) => r.devices.some((d) => d.deviceId === sourceDevice.id));
+    const rackDevice = rackMatch?.devices.find((d) => d.deviceId === sourceDevice.id) ?? null;
+    if (rackMatch && rackDevice) {
+      snapshot.rack = snapshot.rack ?? { id: rackMatch.netboxRackId ?? rackMatch.id, name: rackMatch.name };
+      snapshot.site =
+        snapshot.site ??
+        (rackMatch.netboxSiteId || rackMatch.site
+          ? { id: rackMatch.netboxSiteId, name: rackMatch.site ?? undefined, slug: rackMatch.site ?? undefined }
+          : undefined);
+      snapshot.position = snapshot.position ?? {
+        rackId: rackMatch.netboxRackId ?? rackMatch.id,
+        rackName: rackMatch.name,
+        face: rackDevice.face,
+        uStart: rackDevice.uStart,
+        uEnd: rackDevice.uStart + (rackDevice.height ?? 1) - 1,
+      };
+    }
+
+    const hasData = Object.values(snapshot).some((v) => v !== undefined && v !== null);
+    return hasData ? snapshot : undefined;
+  }
+
   function assignDeviceToLayerFromMaster(deviceId: string, layer: LayerId) {
     console.log("[assignDeviceToLayerFromMaster] request", { deviceId, layer });
     updateGraphsWithHistory((prev) => {
@@ -317,6 +361,7 @@ export default function App() {
         ...sourceDevice,
         x: baseX + offsetX,
         y: baseY + offsetY,
+        netbox: buildNetboxSnapshot(sourceDevice),
       };
 
       const nextGraph: GraphState = {
