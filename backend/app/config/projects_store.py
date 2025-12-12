@@ -2,7 +2,7 @@ import logging
 import os
 from pathlib import Path
 
-from .projects import get_projects_dir
+from backend.config.projects import get_projects_dir
 
 
 PROJECTS_DIR = get_projects_dir()
