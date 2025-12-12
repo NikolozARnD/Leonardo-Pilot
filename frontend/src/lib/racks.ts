@@ -27,8 +27,11 @@ export interface Rack {
 
 export interface RackLayoutState {
   racks: Rack[];
+  selectedRackId?: RackId | null;
+  defaultSite?: string | null;
+  defaultLocation?: string | null;
 }
 
 export function createEmptyRackLayout(): RackLayoutState {
-  return { racks: [] };
+  return { racks: [], selectedRackId: null, defaultSite: null, defaultLocation: null };
 }

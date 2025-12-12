@@ -214,7 +214,7 @@ export default function ProjectToolbar({
 
       {toast ? (
         <div
-          className={`absolute right-0 -bottom-12 px-3 py-2 rounded text-xs shadow-lg ${toast.kind === "error" ? "bg-red-700 text-white" : "bg-emerald-700 text-white"}`}
+          className={`fixed right-4 top-4 z-50 px-3 py-2 rounded text-xs shadow-lg ${toast.kind === "error" ? "bg-red-700 text-white" : "bg-emerald-700 text-white"}`}
         >
           {toast.message}
         </div>
