@@ -104,11 +104,13 @@ import {
 } from "./lib/api";
 import { loadDeviceTypeExtrasMap, mergeExtras, type DeviceTypeExtras } from "./lib/deviceTypeRegistry";
 import { fetchPresence, getProject, heartbeatPresence, updateProject } from "./lib/projects";
+import { getLocalProject, saveLocalProject } from "./lib/localProjects";
 import { API_ROOT, AuthUser, authHeaders, loadAuthUser, setCurrentUser } from "./components/lib/auth";
 import { getSessionProjectId, setSessionProjectId } from "./lib/projectSession";
 import { viewportCssTransform } from "./lib/viewport";
 import { loadUiView, saveUiView } from "./lib/uiPersistence";
 import { useNetboxRegistry } from "./hooks/useNetboxRegistry";
+import { loadLastProject, saveLastProject, type ProjectPointer } from "./lib/lastProject";
 
 type Mode =
   | "selectAll"
@@ -220,7 +222,13 @@ function nextEvenT(existing: RouteAnchor[], segIndex: number) {
 ========================================================= */
 export default function App() {
   const [user, setUser] = useState<AuthUser | null>(() => loadAuthUser());
-  const [currentProjectId, setCurrentProjectId] = useState<string | null>(getSessionProjectId());
+  const initialPointer: ProjectPointer | null = loadLastProject();
+  const [currentProjectId, setCurrentProjectId] = useState<string | null>(
+    initialPointer?.id ?? getSessionProjectId()
+  );
+  const [projectStorage, setProjectStorage] = useState<"remote" | "local">(
+    initialPointer?.source ?? "remote"
+  );
   const [currentProjectVersion, setCurrentProjectVersion] = useState<number | null>(null);
   const [isDirty, setIsDirty] = useState(false);
   const [presentUsers, setPresentUsers] = useState<string[]>([]);
@@ -229,6 +237,7 @@ export default function App() {
   useEffect(() => {
     graphsRef.current = graphs;
   }, [graphs]);
+  const currentProjectRef = useRef<any>(null);
   const [rackLayout, setRackLayout] = useState<RackLayoutState>(() => createEmptyRackLayout());
   const initialRackLoadRef = useRef(false);
   const [canvasKind, setCanvasKind] = useState<CanvasKind>("layer");
@@ -248,6 +257,29 @@ export default function App() {
     },
     [currentProjectId, setActiveLayer]
   );
+
+  useEffect(() => {
+    if (!initialPointer?.id) return;
+    let cancelled = false;
+
+    async function restoreLastProject() {
+      try {
+        const proj =
+          initialPointer.source === "local"
+            ? await getLocalProject(initialPointer.id)
+            : await getProject(initialPointer.id);
+        if (!cancelled) applyLoadedProject({ ...proj, storage: initialPointer.source }, proj.name || "Imported Project");
+      } catch (e) {
+        console.warn("Failed to restore last project", e);
+        saveLastProject(null);
+      }
+    }
+
+    restoreLastProject();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [selectedVertexIds, setSelectedVertexIds] = useState<Set<string>>(new Set());
   const [focusedPorts, setFocusedPorts] = useState<string[]>([]);
@@ -740,8 +772,8 @@ export default function App() {
   }, [graph]);
 
   useEffect(() => {
-    if (!currentProjectId || !user) {
-      setPresentUsers([]);
+    if (!currentProjectId || !user || projectStorage === "local") {
+      setPresentUsers(user?.id ? [user.id] : []);
       return;
     }
 
@@ -765,7 +797,7 @@ export default function App() {
       cancelled = true;
       window.clearInterval(handle);
     };
-  }, [currentProjectId, user]);
+  }, [currentProjectId, user, projectStorage]);
 
   useEffect(() => {
     if (!currentProjectId) return;
@@ -774,9 +806,23 @@ export default function App() {
     const timeout = window.setTimeout(async () => {
       try {
         const state = buildProjectStatePayload();
-
-        const updated = await updateProject(currentProjectId, { state } as any);
-        setCurrentProjectVersion(updated.version ?? null);
+        if (projectStorage === "local") {
+          const base =
+            currentProjectRef.current ||
+            ({
+              id: currentProjectId,
+              name: projectName || "Untitled Project",
+              createdAt: new Date().toISOString(),
+              updatedAt: new Date().toISOString(),
+              state,
+            } as any);
+          const saved = await saveLocalProject(currentProjectId, { ...base, state } as any);
+          currentProjectRef.current = saved;
+          setCurrentProjectVersion(saved.version ?? null);
+        } else {
+          const updated = await updateProject(currentProjectId, { state } as any);
+          setCurrentProjectVersion(updated.version ?? null);
+        }
         setIsDirty(false);
       } catch (e) {
         console.warn("Auto-save updateProject failed:", e);
@@ -786,10 +832,11 @@ export default function App() {
     return () => {
       window.clearTimeout(timeout);
     };
-  }, [graphs, rackLayout, routes, routeStyle, currentProjectId, isDirty]);
+  }, [graphs, rackLayout, routes, routeStyle, currentProjectId, isDirty, projectStorage, projectName]);
 
   useEffect(() => {
     if (!currentProjectId) return;
+    if (projectStorage === "local") return;
 
     let cancelled = false;
 
@@ -848,7 +895,7 @@ export default function App() {
       cancelled = true;
       window.clearInterval(interval);
     };
-  }, [currentProjectId, setCanvasView]);
+  }, [currentProjectId, setCanvasView, projectStorage]);
 
   useEffect(() => {
     // Reset the flag when switching projects so initial rack layout sets the canvas
@@ -950,6 +997,32 @@ export default function App() {
       graphsByCanvas,
       rackLayout,
     } as GraphState & { graphsByCanvas: MultiCanvasState; rackLayout: RackLayoutState };
+  }
+
+  function applyLoadedProject(proj: any, fallbackName: string) {
+    const state = proj.state as any;
+    undoStack.current = [];
+    redoStack.current = [];
+    initialRackLoadRef.current = false;
+    applyGraphsState(buildGraphsFromState(state));
+    const nextRackLayout = buildRackLayoutFromState(state);
+    setRackLayout(nextRackLayout);
+    const persistedView = proj.id ? loadUiView(proj.id) : null;
+    if (persistedView) {
+      setCanvasView(persistedView.canvasKind, persistedView.activeLayer);
+    } else if (nextRackLayout.racks.length > 0) {
+      setCanvasKind("master");
+    }
+    setSelectedIds(new Set());
+    setProjectName(proj.name || fallbackName);
+    setCurrentProjectId(proj.id);
+    setCurrentProjectVersion(proj.version ?? 1);
+    setProjectStorage(proj.storage === "local" ? "local" : "remote");
+    setIsDirty(false);
+    setSessionProjectId(proj.id);
+    saveLastProject({ id: proj.id, source: proj.storage === "local" ? "local" : "remote" });
+    currentProjectRef.current = { ...proj, storage: proj.storage ?? "remote" };
+    if (user?.id) setPresentUsers([user.id]);
   }
 
   function handleLogout() {
@@ -2429,24 +2502,13 @@ export default function App() {
               setPresentUsers([]);
               setIsDirty(false);
               setSessionProjectId(null);
+              setProjectStorage("local");
+              saveLastProject(null);
+              currentProjectRef.current = null;
+              initialRackLoadRef.current = false;
             }}
             onProjectLoaded={(proj) => {
-              const state = proj.state as any;
-              undoStack.current = [];
-              redoStack.current = [];
-              applyGraphsState(buildGraphsFromState(state));
-              const nextRackLayout = buildRackLayoutFromState(state);
-              setRackLayout(nextRackLayout);
-              if (nextRackLayout.racks.length > 0) {
-                setCanvasKind("master");
-              }
-              setSelectedIds(new Set());
-              setProjectName(proj.name || "Imported Project");
-              setCurrentProjectId(proj.id);
-              setCurrentProjectVersion(proj.version ?? 1);
-              setIsDirty(false);
-              setSessionProjectId(proj.id);
-              if (user?.id) setPresentUsers([user.id]);
+              applyLoadedProject(proj, proj.name || "Imported Project");
             }}
             getCurrentState={() => {
               return buildProjectStatePayload();
@@ -2454,6 +2516,8 @@ export default function App() {
             setProjectName={(name) => setProjectName(name)}
             onOpenMasterCanvas={handleOpenMasterCanvas}
             onOpenLayerCanvas={handleLayerSelect}
+            projectStorage={projectStorage}
+            currentProjectName={projectName}
           />
         </div>
         <div className="flex items-center justify-between text-xs text-slate-300">
