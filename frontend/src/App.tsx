@@ -33,6 +33,7 @@ import RegistryRackModal from "./components/modals/RegistryRackModal";
 import RegistryManufacturerModal from "./components/modals/RegistryManufacturerModal";
 import RegistryDeviceTypeModal from "./components/modals/RegistryDeviceTypeModal";
 import RegistryRoleModal from "./components/modals/RegistryRoleModal";
+import DeviceTypeManagerModal from "./components/modals/DeviceTypeManagerModal";
 import NetboxExportCanvasModal from "./components/modals/NetboxExportCanvasModal";
 import NetboxExportPortsModal from "./components/modals/NetboxExportPortsModal";
 import NBPortModal from "./components/modals/NBPortModal";
@@ -101,6 +102,7 @@ import {
   type RearPortInput,
   type FrontPortInput,
 } from "./lib/api";
+import { loadDeviceTypeExtrasMap, mergeExtras, type DeviceTypeExtras } from "./lib/deviceTypeRegistry";
 import { fetchPresence, getProject, heartbeatPresence, updateProject } from "./lib/projects";
 import { API_ROOT, AuthUser, authHeaders, loadAuthUser, setCurrentUser } from "./components/lib/auth";
 import { getSessionProjectId, setSessionProjectId } from "./lib/projectSession";
@@ -178,6 +180,11 @@ function mkUid() {
   return typeof crypto !== "undefined" && crypto.randomUUID
     ? crypto.randomUUID()
     : Math.random().toString(36).slice(2);
+}
+
+function nbRoleToLocal(role?: string | null): "parent" | "child" | "neither" {
+  if (role === "parent" || role === "child") return role;
+  return "neither";
 }
 
 function normalizeGraphState(g: GraphState): GraphState {
@@ -442,12 +449,23 @@ export default function App() {
   const [nbTypes, setNbTypes] = useState<NetboxDeviceType[]>([]);
   const [nbRacksBySite, setNbRacksBySite] = useState<Record<string, NetboxRack[]>>({});
   const [nbLoaded, setNbLoaded] = useState(false);
+  const [deviceTypeExtras, setDeviceTypeExtras] = useState<Record<string, DeviceTypeExtras>>(() =>
+    loadDeviceTypeExtrasMap()
+  );
 
   // -- Control tab NetBox lists --
   const [nbSitesList, setNbSitesList] = useState<NetboxSite[]>([]);
   const [nbRolesList, setNbRolesList] = useState<NetboxRole[]>([]);
   const [nbMfgsList, setNbMfgsList] = useState<NetboxManufacturer[]>([]);
   const [nbTypesList, setNbTypesList] = useState<NetboxDeviceType[]>([]);
+
+  const availableChildDevices = useMemo(
+    () =>
+      graph.devices
+        .filter((d) => (d.deviceTypeRole || "neither") === "child")
+        .map((d) => ({ id: d.id, label: d.customName || d.id })),
+    [graph.devices]
+  );
 
   const refreshNbSites = useCallback(async () => {
     try {
@@ -490,10 +508,13 @@ export default function App() {
 
   const refreshNbTypes = useCallback(async () => {
     try {
+      const extras = loadDeviceTypeExtrasMap();
+      setDeviceTypeExtras(extras);
       const types = await fetchNetboxDeviceTypes({});
-      setNbTypes(types || []);
-      setNbTypesList(types || []);
-      return types;
+      const merged = mergeExtras(types || [], extras);
+      setNbTypes(merged as NetboxDeviceType[]);
+      setNbTypesList(merged as NetboxDeviceType[]);
+      return merged as NetboxDeviceType[];
     } catch {
       setNbTypes([]);
       setNbTypesList([]);
@@ -534,6 +555,7 @@ export default function App() {
   const [registryRackOpen, setRegistryRackOpen] = useState(false);
   const [registryMfgOpen, setRegistryMfgOpen] = useState(false);
   const [registryTypeOpen, setRegistryTypeOpen] = useState(false);
+  const [registryTypeManagerOpen, setRegistryTypeManagerOpen] = useState(false);
   const [registryRoleOpen, setRegistryRoleOpen] = useState(false);
 
   // NB port modal
@@ -1636,6 +1658,9 @@ export default function App() {
     // new fields
     site?: string;                // optional tag we keep on the device
     deviceIdOverride?: string;    // first device only
+    deviceTypeId?: number;
+    deviceTypeRole?: "parent" | "child" | "neither";
+    uHeight?: number;
     // single-group (back-compat)
     interfaces?: { type: string; quantity: number; direction?: "IN" | "OUT" | "BIDI" | "BOTH" };
     rearPorts?: { type: string; quantity: number; direction?: "IN" | "OUT" };
@@ -1712,6 +1737,12 @@ export default function App() {
       const visualPorts: { name: string; type: string; direction: "IN" | "OUT" }[] = [];
       const nbInterfaces: any[] = [];
       const nbRearPorts: any[] = [];
+
+      const typeExtras = p.deviceTypeId ? deviceTypeExtras[String(p.deviceTypeId)] : undefined;
+      const nbType = p.deviceTypeId ? nbTypes.find((t) => t.id === p.deviceTypeId) : undefined;
+      const typeRole = (p.deviceTypeRole as any) || typeExtras?.deviceTypeRole || nbRoleToLocal(nbType?.subdevice_role);
+      const typeHeight = p.uHeight ?? typeExtras?.uHeight ?? (nbType?.u_height ?? 1);
+      const bayTemplates = typeRole === "parent" ? (typeExtras?.bays || []) : [];
 
       const NAME = (base: string, i: number) => `${base} ${i}`;
 
@@ -1792,6 +1823,18 @@ export default function App() {
           color,
           manufacturer: p.manufacturer,
           model: p.model,
+          deviceTypeId: p.deviceTypeId ? String(p.deviceTypeId) : undefined,
+          deviceTypeRole: typeRole,
+          uHeight: typeHeight,
+          deviceBays:
+            typeRole === "parent"
+              ? bayTemplates.map((b) => ({
+                id: b.id || mkUid(),
+                name: b.name,
+                position: b.position,
+                installedDeviceId: undefined,
+              }))
+              : undefined,
           defaultPorts: visualPorts,   // what Leonardo renders
           site: p.site || undefined,
         };
@@ -1872,6 +1915,80 @@ export default function App() {
       return s;
     });
   }
+
+  const installChildInBay = (parentId: string, bayId: string, childId: string) => {
+    updateGraph((g) => {
+      const devices = g.devices.map((d) => ({
+        ...d,
+        deviceBays: d.deviceBays?.map((b) => ({ ...b })),
+        installedIn: d.installedIn ? { ...d.installedIn } : undefined,
+      }));
+
+      const parentIdx = devices.findIndex((d) => d.id === parentId);
+      const childIdx = devices.findIndex((d) => d.id === childId);
+      if (parentIdx < 0 || childIdx < 0) return g;
+
+      const parent = devices[parentIdx];
+      const child = devices[childIdx];
+      if (!parent.deviceBays) return g;
+
+      // Clear child's previous placement
+      if (child.installedIn) {
+        const prevParent = devices.find((d) => d.id === child.installedIn?.parentDeviceId);
+        if (prevParent?.deviceBays) {
+          prevParent.deviceBays = prevParent.deviceBays.map((b) =>
+            b.id === child.installedIn?.bayId ? { ...b, installedDeviceId: undefined } : b
+          );
+        }
+      }
+
+      // If bay already occupied, clear the old child's installedIn
+      const targetBay = parent.deviceBays.find((b) => b.id === bayId);
+      if (targetBay?.installedDeviceId) {
+        const existingChild = devices.find((d) => d.id === targetBay.installedDeviceId);
+        if (existingChild) {
+          existingChild.installedIn = undefined;
+        }
+      }
+
+      parent.deviceBays = parent.deviceBays.map((b) =>
+        b.id === bayId ? { ...b, installedDeviceId: child.id } : b
+      );
+      child.installedIn = { parentDeviceId: parent.id, bayId };
+
+      devices[parentIdx] = { ...parent };
+      devices[childIdx] = { ...child };
+
+      return { ...g, devices };
+    });
+  };
+
+  const removeChildFromBay = (parentId: string, bayId: string) => {
+    updateGraph((g) => {
+      const devices = g.devices.map((d) => ({
+        ...d,
+        deviceBays: d.deviceBays?.map((b) => ({ ...b })),
+        installedIn: d.installedIn ? { ...d.installedIn } : undefined,
+      }));
+      const parentIdx = devices.findIndex((d) => d.id === parentId);
+      if (parentIdx < 0) return g;
+      const parent = devices[parentIdx];
+      if (!parent.deviceBays) return g;
+      const bay = parent.deviceBays.find((b) => b.id === bayId);
+      if (!bay) return g;
+      if (bay.installedDeviceId) {
+        const childIdx = devices.findIndex((d) => d.id === bay.installedDeviceId);
+        if (childIdx >= 0) {
+          devices[childIdx] = { ...devices[childIdx], installedIn: undefined };
+        }
+      }
+      parent.deviceBays = parent.deviceBays.map((b) =>
+        b.id === bayId ? { ...b, installedDeviceId: undefined } : b
+      );
+      devices[parentIdx] = { ...parent };
+      return { ...g, devices };
+    });
+  };
 
   const getSelectedDevice = (): [Device | undefined, number] => {
     const id = Array.from(selectedIds)[0];
@@ -2600,11 +2717,19 @@ export default function App() {
               </button>
               <button
                 type="button"
-                onClick={() => setRegistryTypeOpen(true)}
+                onClick={() => setRegistryTypeManagerOpen(true)}
                 className="w-full px-3 py-2 rounded-lg font-medium bg-slate-700 hover:bg-slate-600"
                 title="Create or ensure a Device Type in NetBox"
               >
                 Device Type
+              </button>
+              <button
+                type="button"
+                onClick={() => setRegistryTypeOpen(true)}
+                className="w-full px-3 py-1 rounded-lg font-medium bg-slate-800 hover:bg-slate-700 text-xs"
+                title="Open the simple Device Type modal"
+              >
+                Device Type (legacy)
               </button>
               <button
                 type="button"
@@ -2886,6 +3011,9 @@ export default function App() {
                   graph={graph}
                   selectedDeviceId={selectedIds.size ? Array.from(selectedIds)[0] : null}
                   mcpOnline={mcpOnline}
+                  availableChildren={availableChildDevices}
+                  onInstallChild={installChildInBay}
+                  onRemoveChild={removeChildFromBay}
                 />
               </div>
 
@@ -4135,6 +4263,16 @@ export default function App() {
         onClose={() => setRegistryMfgOpen(false)}
         onCreated={() => {
           refreshNbManufacturers();
+        }}
+      />
+
+      <DeviceTypeManagerModal
+        open={registryTypeManagerOpen}
+        onClose={() => setRegistryTypeManagerOpen(false)}
+        onRefreshTypes={(list) => {
+          setDeviceTypeExtras(loadDeviceTypeExtrasMap());
+          setNbTypes(list as NetboxDeviceType[]);
+          setNbTypesList(list as NetboxDeviceType[]);
         }}
       />
 

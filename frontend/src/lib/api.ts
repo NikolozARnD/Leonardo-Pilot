@@ -109,6 +109,9 @@ export type NetboxDeviceType = {
   model: string;
   slug: string;
   manufacturer?: { id: number; name: string; slug: string };
+  u_height?: number | null;
+  subdevice_role?: "parent" | "child" | "" | null;
+  description?: string | null;
 };
 export type NetboxRack = {
   id: number;
@@ -536,6 +539,9 @@ export async function createNetboxDeviceType(input: {
   manufacturer: string; // allow the server to resolve name -> id
   model: string;
   slug?: string;
+  u_height?: number;
+  subdevice_role?: "parent" | "child" | "" | null;
+  description?: string | null;
 }) {
   const res = await fetch(`${API_ROOT}/netbox/device-types`, {
     method: "POST",
@@ -549,7 +555,8 @@ export async function createNetboxDeviceType(input: {
 export async function ensureNetboxDeviceType(
   manufacturerName: string,
   model: string,
-  slug?: string
+  slug?: string,
+  opts?: { u_height?: number; subdevice_role?: "parent" | "child" | "" | null; description?: string | null }
 ) {
   // Try to find an existing device-type by manufacturer+model
   // (client-side search; server can also provide a filtered endpoint if you have it)
@@ -576,6 +583,9 @@ export async function ensureNetboxDeviceType(
     manufacturer: ensuredMfg.name,
     model,
     slug,
+    u_height: opts?.u_height,
+    subdevice_role: opts?.subdevice_role,
+    description: opts?.description,
   });
   return created;
 }
