@@ -108,6 +108,7 @@ import { API_ROOT, AuthUser, authHeaders, loadAuthUser, setCurrentUser } from ".
 import { getSessionProjectId, setSessionProjectId } from "./lib/projectSession";
 import { viewportCssTransform } from "./lib/viewport";
 import { loadUiView, saveUiView } from "./lib/uiPersistence";
+import { useNetboxRegistry } from "./hooks/useNetboxRegistry";
 
 type Mode =
   | "selectAll"
@@ -493,6 +494,13 @@ export default function App() {
   const [nbManufacturers, setNbManufacturers] = useState<NetboxManufacturer[]>([]);
   const [nbTypes, setNbTypes] = useState<NetboxDeviceType[]>([]);
   const [nbRacksBySite, setNbRacksBySite] = useState<Record<string, NetboxRack[]>>({});
+  const {
+    reloadSites: reloadRegistrySites,
+    reloadRoles: reloadRegistryRoles,
+    reloadManufacturers: reloadRegistryManufacturers,
+    reloadDeviceTypes: reloadRegistryDeviceTypes,
+    reloadRacks: reloadRegistryRacks,
+  } = useNetboxRegistry();
   const [nbLoaded, setNbLoaded] = useState(false);
   const [deviceTypeExtras, setDeviceTypeExtras] = useState<Record<string, DeviceTypeExtras>>(() =>
     loadDeviceTypeExtrasMap()
@@ -514,7 +522,7 @@ export default function App() {
 
   const refreshNbSites = useCallback(async () => {
     try {
-      const sites = await fetchNetboxSites(500);
+      const sites = await reloadRegistrySites();
       setNbSites(sites || []);
       setNbSitesList(sites || []);
       return sites;
@@ -523,11 +531,11 @@ export default function App() {
       setNbSitesList([]);
       return [] as NetboxSite[];
     }
-  }, []);
+  }, [reloadRegistrySites]);
 
   const refreshNbRoles = useCallback(async () => {
     try {
-      const roles = await fetchNetboxRoles(500);
+      const roles = await reloadRegistryRoles();
       setNbRoles(roles || []);
       setNbRolesList(roles || []);
       return roles;
@@ -536,11 +544,11 @@ export default function App() {
       setNbRolesList([]);
       return [] as NetboxRole[];
     }
-  }, []);
+  }, [reloadRegistryRoles]);
 
   const refreshNbManufacturers = useCallback(async () => {
     try {
-      const mfgs = await fetchNetboxManufacturers(500);
+      const mfgs = await reloadRegistryManufacturers();
       setNbManufacturers(mfgs || []);
       setNbMfgsList(mfgs || []);
       return mfgs;
@@ -549,13 +557,13 @@ export default function App() {
       setNbMfgsList([]);
       return [] as NetboxManufacturer[];
     }
-  }, []);
+  }, [reloadRegistryManufacturers]);
 
   const refreshNbTypes = useCallback(async () => {
     try {
       const extras = loadDeviceTypeExtrasMap();
       setDeviceTypeExtras(extras);
-      const types = await fetchNetboxDeviceTypes({});
+      const types = await reloadRegistryDeviceTypes();
       const merged = mergeExtras(types || [], extras);
       setNbTypes(merged as NetboxDeviceType[]);
       setNbTypesList(merged as NetboxDeviceType[]);
@@ -565,19 +573,19 @@ export default function App() {
       setNbTypesList([]);
       return [] as NetboxDeviceType[];
     }
-  }, []);
+  }, [reloadRegistryDeviceTypes]);
 
   const refreshNbRacks = useCallback(async (siteSlug: string) => {
     if (!siteSlug) return [] as NetboxRack[];
     try {
-      const racks = await fetchNetboxRacks({ site: siteSlug, limit: 500 });
+      const racks = await reloadRegistryRacks({ site: siteSlug, limit: 500 });
       setNbRacksBySite((prev) => ({ ...prev, [siteSlug]: racks || [] }));
       return racks || [];
     } catch {
       setNbRacksBySite((prev) => ({ ...prev, [siteSlug]: [] }));
       return [] as NetboxRack[];
     }
-  }, []);
+  }, [reloadRegistryRacks]);
 
   const [clipboard, setClipboard] = useState<Device[]>([]);
   const undoStack = useRef<MultiCanvasState[]>([]);

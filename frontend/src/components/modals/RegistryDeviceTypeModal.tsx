@@ -1,12 +1,11 @@
 import React, { useEffect, useState } from "react";
 import {
-  fetchNetboxManufacturers,
   ensureNetboxManufacturer,
   ensureNetboxDeviceType,
-  type NetboxManufacturer,
   type NetboxDeviceType,
 } from "../../lib/api";
 import { useSafeAsync } from "../../hooks/useSafeAsync";
+import { useNetboxRegistry } from "../../hooks/useNetboxRegistry";
 
 export default function RegistryDeviceTypeModal({
   open,
@@ -18,9 +17,9 @@ export default function RegistryDeviceTypeModal({
   onCreated?: (dt: NetboxDeviceType) => void;
 }) {
   const isAlive = useSafeAsync();
+  const { manufacturers: mfgs, reloadManufacturers, reloadDeviceTypes } = useNetboxRegistry();
 
   const [mode, setMode] = useState<"select" | "custom">("select");
-  const [mfgs, setMfgs] = useState<NetboxManufacturer[]>([]);
   const [mfgName, setMfgName] = useState<string>(""); // for custom
   const [mfgSel, setMfgSel] = useState<string>("");   // slug or name for select
 
@@ -29,18 +28,19 @@ export default function RegistryDeviceTypeModal({
 
   useEffect(() => {
     if (!open) return;
-    (async () => {
-      try {
-        const rows = await fetchNetboxManufacturers(500);
-        if (!isAlive()) return;
-        setMfgs(rows || []);
-        if (rows?.length) setMfgSel(rows[0].name || "");
-      } catch {
-        if (isAlive()) setMfgs([]);
-      }
-    })();
+    reloadManufacturers().then((rows) => {
+      if (!isAlive()) return;
+      if (rows?.length && !mfgSel) setMfgSel(rows[0].name || "");
+    });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
+
+  useEffect(() => {
+    if (!open) return;
+    if (!mfgSel && mfgs.length) {
+      setMfgSel(mfgs[0].name || mfgs[0].slug || "");
+    }
+  }, [mfgSel, mfgs, open]);
 
   if (!open) return null;
   return (
@@ -148,6 +148,7 @@ export default function RegistryDeviceTypeModal({
                 if (mode === "custom") {
                   if (!mfgName.trim()) return alert("Enter a manufacturer name.");
                   const ensured = await ensureNetboxManufacturer(mfgName.trim(), undefined);
+                  await reloadManufacturers();
                   manufacturerKey = ensured.slug || ensured.name;
                 }
                 const type = await ensureNetboxDeviceType(
@@ -155,6 +156,7 @@ export default function RegistryDeviceTypeModal({
                   model.trim(),
                   slug.trim() || undefined
                 );
+                await reloadDeviceTypes();
                 onCreated?.(type as NetboxDeviceType);
                 onClose();
                 if (isAlive()) {

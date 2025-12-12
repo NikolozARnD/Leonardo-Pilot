@@ -2,16 +2,10 @@ import React, { useEffect, useMemo, useState } from "react";
 import type { Device, MultiCanvasState } from "../lib/editor";
 import { removeDeviceEverywhere } from "../lib/editor";
 import type { Rack, RackId, RackLayoutState, RackFace, RackSlotDevice } from "../lib/racks";
-import {
-  fetchNetboxLocations,
-  fetchNetboxRacks,
-  fetchNetboxSites,
-  type NetboxLocation,
-  type NetboxRack,
-  type NetboxSite,
-} from "../lib/api";
+import { type NetboxLocation, type NetboxRack, type NetboxSite } from "../lib/api";
 import { useStore } from "../store/useStore";
 import { LAYER_META, type LayerId } from "../state/editorSlice";
+import { useNetboxRegistry } from "../hooks/useNetboxRegistry";
 
 type Props = {
   graphs: MultiCanvasState;
@@ -83,12 +77,16 @@ const MasterCanvas: React.FC<Props> = ({
   onAssignDeviceToLayer,
 }) => {
   const devices = graphs.master.devices || [];
-  const netboxSites = useStore((s) => s.netbox.sites);
-  const netboxLocations = useStore((s) => s.netbox.locations);
-  const netboxRacks = useStore((s) => s.netbox.racks);
-  const setNetboxSites = useStore((s) => s.setNetboxSites);
-  const setNetboxLocations = useStore((s) => s.setNetboxLocations);
-  const setNetboxRacks = useStore((s) => s.setNetboxRacks);
+  const {
+    sites: netboxSites,
+    locations: netboxLocations,
+    racks: netboxRacks,
+    reloadSites,
+    reloadLocations,
+    reloadRacks,
+    setNetboxLocations,
+    setNetboxRacks,
+  } = useNetboxRegistry();
 
   const [viewMode, setViewMode] = useState<MasterViewMode>("layout");
   const [selectedAssignment, setSelectedAssignment] = useState<RackSelection>(null);
@@ -108,12 +106,11 @@ const MasterCanvas: React.FC<Props> = ({
     (async () => {
       try {
         if (!netboxSites.length) {
-          const sites = await fetchNetboxSites(500);
-          setNetboxSites(sites || []);
+          await reloadSites();
         }
       } catch (e) {
         console.error("Failed to load NetBox sites", e);
-        setNetboxSites([]);
+        reloadSites();
       }
     })();
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -135,8 +132,7 @@ const MasterCanvas: React.FC<Props> = ({
     if (!site) return;
     (async () => {
       try {
-        const locs = await fetchNetboxLocations(site.slug || site.name, 500);
-        setNetboxLocations(locs || []);
+        const locs = await reloadLocations(site.slug || site.name);
         if (!selectedLocationId && locs?.length) {
           setSelectedLocationId(String(locs[0].id));
         }
@@ -158,12 +154,11 @@ const MasterCanvas: React.FC<Props> = ({
     const locationIdNum = selectedLocationId ? Number(selectedLocationId) : undefined;
     (async () => {
       try {
-        const racks = await fetchNetboxRacks({
+        const racks = await reloadRacks({
           site: site.slug || site.name,
           location_id: locationIdNum,
           limit: 500,
         });
-        setNetboxRacks(racks || []);
         if (locationIdNum && racks?.length && !selectedRackId) {
           setSelectedRackId(String(racks[0].id));
         }

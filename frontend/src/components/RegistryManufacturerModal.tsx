@@ -1,5 +1,6 @@
 import React, { useState } from "react";
 import { ensureNetboxManufacturer } from "../../lib/api";
+import { useNetboxRegistry } from "../hooks/useNetboxRegistry";
 
 /* =========================================================
     Netbox Register Manufacturer Modal
@@ -11,6 +12,7 @@ type Props = {
 };
 
 export default function RegistryManufacturerModal({ open, onClose }: Props) {
+  const { reloadManufacturers } = useNetboxRegistry();
   const [name, setName] = useState("");
   const [slug, setSlug] = useState("");
 
@@ -76,6 +78,7 @@ export default function RegistryManufacturerModal({ open, onClose }: Props) {
                   name.trim(),
                   slug.trim() || undefined
                 );
+                await reloadManufacturers();
                 onClose();
                 alert(
                   `Manufacturer ready: ${m.name}${

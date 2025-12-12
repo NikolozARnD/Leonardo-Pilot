@@ -1,5 +1,6 @@
 import React, { useState } from "react";
 import { ensureNetboxRole } from "../../lib/api";
+import { useNetboxRegistry } from "../../hooks/useNetboxRegistry";
 import { useSafeAsync } from "../../hooks/useSafeAsync";
 
 type Props = {
@@ -10,6 +11,7 @@ type Props = {
 
 export default function RegistryRoleModal({ open, onClose, onCreated }: Props) {
   const isAlive = useSafeAsync();
+  const { reloadRoles } = useNetboxRegistry();
 
   const [name, setName] = useState("");
   const [slug, setSlug] = useState("");
@@ -76,6 +78,7 @@ export default function RegistryRoleModal({ open, onClose, onCreated }: Props) {
                   name.trim(),
                   slug.trim() || undefined
                 );
+                await reloadRoles();
                 onCreated?.(role);
                 onClose();
                 if (isAlive()) {
