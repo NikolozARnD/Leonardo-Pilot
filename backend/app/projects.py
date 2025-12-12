@@ -1,23 +1,26 @@
 # backend/app/projects.py
 from __future__ import annotations
+import json
+import logging
+import re
+from copy import deepcopy
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from threading import Lock
+from typing import Any, Dict, List, Literal, Optional
+from uuid import uuid4
+
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
-from typing import Any, Dict, List, Optional, Literal
-from uuid import uuid4
-from datetime import datetime, timezone, timedelta
-from pathlib import Path
-from threading import Lock
-from copy import deepcopy
-import json
-import re
 
 from .auth import get_current_user
+from .config.projects_store import PROJECTS_DIR, ensure_projects_dir
 from .users import User
 
-DATA_DIR = Path(__file__).resolve().parent / "data"
-PROJECTS_DIR = DATA_DIR / "projects"
-HISTORY_DIR = DATA_DIR / "history"
+logger = logging.getLogger("leonardo.projects")
+
+HISTORY_DIR = PROJECTS_DIR / "history"
 
 router = APIRouter(prefix="/api/projects", tags=["projects"])
 
@@ -137,12 +140,16 @@ class CableRename(BaseModel):
 # ---- Helpers ----
 
 def _ensure_storage_dirs() -> None:
-    PROJECTS_DIR.mkdir(parents=True, exist_ok=True)
-    HISTORY_DIR.mkdir(parents=True, exist_ok=True)
+    try:
+        ensure_projects_dir()
+        HISTORY_DIR.mkdir(parents=True, exist_ok=True)
+    except Exception as exc:
+        logger.error("Failed to initialize project storage: %s", exc)
+        raise HTTPException(status_code=500, detail="Projects storage unavailable")
 
 
 def _project_file(project_id: str) -> Path:
-    return PROJECTS_DIR / f"{project_id}.json"
+    return PROJECTS_DIR / f"{project_id}.leonardo.json"
 
 
 def _history_file(project_id: str) -> Path:
@@ -247,7 +254,10 @@ def load_all_projects() -> Dict[str, Dict[str, Any]]:
     """Scan the project storage directory and load every project file."""
     _ensure_storage_dirs()
     projects: Dict[str, Dict[str, Any]] = {}
-    for file_path in PROJECTS_DIR.glob("*.json"):
+    files = list(PROJECTS_DIR.glob("*.leonardo.json"))
+    files += [p for p in PROJECTS_DIR.glob("*.json") if not str(p).endswith(".leonardo.json")]
+
+    for file_path in files:
         try:
             with file_path.open("r", encoding="utf-8") as fh:
                 payload = json.load(fh)
@@ -257,7 +267,7 @@ def load_all_projects() -> Dict[str, Dict[str, Any]]:
         if not isinstance(payload, dict):
             continue
 
-        project_id = str(payload.get("id") or file_path.stem)
+        project_id = str(payload.get("id") or file_path.name.replace(".leonardo.json", "").replace(".json", ""))
         payload["id"] = project_id
         payload.setdefault("version", 1)
         projects[project_id] = _normalize_project(payload)
@@ -326,15 +336,18 @@ def load_project(project_id: str) -> Optional[Dict[str, Any]]:
 
     _ensure_storage_dirs()
     path = _project_file(project_id)
+    legacy_path = PROJECTS_DIR / f"{project_id}.json"
     lock = _get_project_lock(project_id)
     with lock:
-        if not path.exists():
+        file_path = path if path.exists() else legacy_path
+        if not file_path.exists():
             return None
         try:
-            with path.open("r", encoding="utf-8") as fh:
+            with file_path.open("r", encoding="utf-8") as fh:
                 payload = json.load(fh)
-        except Exception:
-            return None
+        except Exception as exc:
+            logger.error("Failed to read project %s: %s", project_id, exc)
+            raise HTTPException(status_code=500, detail="Unable to read project file")
 
     if not isinstance(payload, dict):
         return None
@@ -353,8 +366,18 @@ def save_project(project: Dict[str, Any]) -> None:
     project_id = project["id"]
     lock = _get_project_lock(project_id)
     with lock:
-        with _project_file(project_id).open("w", encoding="utf-8") as fh:
-            json.dump(project, fh, indent=2)
+        try:
+            with _project_file(project_id).open("w", encoding="utf-8") as fh:
+                json.dump(project, fh, indent=2)
+            legacy_path = PROJECTS_DIR / f"{project_id}.json"
+            if legacy_path.exists():
+                try:
+                    legacy_path.unlink()
+                except Exception:
+                    logger.warning("Unable to remove legacy project file %s", legacy_path)
+        except Exception as exc:
+            logger.error("Failed to write project %s: %s", project_id, exc)
+            raise HTTPException(status_code=500, detail="Unable to save project")
 
     PROJECTS[project_id] = project
 
@@ -365,11 +388,25 @@ def delete_project_file(project_id: str) -> None:
     with lock:
         project_path = _project_file(project_id)
         if project_path.exists():
-            project_path.unlink()
+            try:
+                project_path.unlink()
+            except Exception as exc:
+                logger.error("Failed to remove project %s: %s", project_id, exc)
+                raise HTTPException(status_code=500, detail="Unable to delete project file")
+
+        legacy_path = PROJECTS_DIR / f"{project_id}.json"
+        if legacy_path.exists():
+            try:
+                legacy_path.unlink()
+            except Exception:
+                pass
 
         history_path = _history_file(project_id)
         if history_path.exists():
-            history_path.unlink()
+            try:
+                history_path.unlink()
+            except Exception:
+                pass
 
     PROJECTS.pop(project_id, None)
     PROJECT_HISTORY.pop(project_id, None)

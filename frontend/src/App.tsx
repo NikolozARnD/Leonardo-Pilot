@@ -104,13 +104,12 @@ import {
 } from "./lib/api";
 import { loadDeviceTypeExtrasMap, mergeExtras, type DeviceTypeExtras } from "./lib/deviceTypeRegistry";
 import { fetchPresence, getProject, heartbeatPresence, updateProject } from "./lib/projects";
-import { getLocalProject, saveLocalProject } from "./lib/localProjects";
 import { API_ROOT, AuthUser, authHeaders, loadAuthUser, setCurrentUser } from "./components/lib/auth";
 import { getSessionProjectId, setSessionProjectId } from "./lib/projectSession";
 import { viewportCssTransform } from "./lib/viewport";
 import { loadUiView, saveUiView } from "./lib/uiPersistence";
 import { useNetboxRegistry } from "./hooks/useNetboxRegistry";
-import { loadLastProject, saveLastProject, type ProjectPointer } from "./lib/lastProject";
+import { loadLastProject, saveLastProject } from "./lib/lastProject";
 
 type Mode =
   | "selectAll"
@@ -222,13 +221,11 @@ function nextEvenT(existing: RouteAnchor[], segIndex: number) {
 ========================================================= */
 export default function App() {
   const [user, setUser] = useState<AuthUser | null>(() => loadAuthUser());
-  const initialPointer: ProjectPointer | null = loadLastProject();
+  const initialProjectId: string | null = loadLastProject();
   const [currentProjectId, setCurrentProjectId] = useState<string | null>(
-    initialPointer?.id ?? getSessionProjectId()
+    initialProjectId ?? getSessionProjectId()
   );
-  const [projectStorage, setProjectStorage] = useState<"remote" | "local">(
-    initialPointer?.source ?? "remote"
-  );
+  const [projectStorage, setProjectStorage] = useState<"remote" | "local">("remote");
   const [currentProjectVersion, setCurrentProjectVersion] = useState<number | null>(null);
   const [isDirty, setIsDirty] = useState(false);
   const [presentUsers, setPresentUsers] = useState<string[]>([]);
@@ -259,16 +256,13 @@ export default function App() {
   );
 
   useEffect(() => {
-    if (!initialPointer?.id) return;
+    if (!initialProjectId) return;
     let cancelled = false;
 
     async function restoreLastProject() {
       try {
-        const proj =
-          initialPointer.source === "local"
-            ? await getLocalProject(initialPointer.id)
-            : await getProject(initialPointer.id);
-        if (!cancelled) applyLoadedProject({ ...proj, storage: initialPointer.source }, proj.name || "Imported Project");
+        const proj = await getProject(initialProjectId);
+        if (!cancelled) applyLoadedProject(proj, proj.name || "Imported Project");
       } catch (e) {
         console.warn("Failed to restore last project", e);
         saveLastProject(null);
@@ -279,7 +273,7 @@ export default function App() {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [initialProjectId]);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [selectedVertexIds, setSelectedVertexIds] = useState<Set<string>>(new Set());
   const [focusedPorts, setFocusedPorts] = useState<string[]>([]);
@@ -806,23 +800,8 @@ export default function App() {
     const timeout = window.setTimeout(async () => {
       try {
         const state = buildProjectStatePayload();
-        if (projectStorage === "local") {
-          const base =
-            currentProjectRef.current ||
-            ({
-              id: currentProjectId,
-              name: projectName || "Untitled Project",
-              createdAt: new Date().toISOString(),
-              updatedAt: new Date().toISOString(),
-              state,
-            } as any);
-          const saved = await saveLocalProject(currentProjectId, { ...base, state } as any);
-          currentProjectRef.current = saved;
-          setCurrentProjectVersion(saved.version ?? null);
-        } else {
-          const updated = await updateProject(currentProjectId, { state } as any);
-          setCurrentProjectVersion(updated.version ?? null);
-        }
+        const updated = await updateProject(currentProjectId, { state } as any);
+        setCurrentProjectVersion(updated.version ?? null);
         setIsDirty(false);
       } catch (e) {
         console.warn("Auto-save updateProject failed:", e);
@@ -832,7 +811,7 @@ export default function App() {
     return () => {
       window.clearTimeout(timeout);
     };
-  }, [graphs, rackLayout, routes, routeStyle, currentProjectId, isDirty, projectStorage, projectName]);
+  }, [graphs, rackLayout, routes, routeStyle, currentProjectId, isDirty, projectName]);
 
   useEffect(() => {
     if (!currentProjectId) return;
@@ -1017,11 +996,11 @@ export default function App() {
     setProjectName(proj.name || fallbackName);
     setCurrentProjectId(proj.id);
     setCurrentProjectVersion(proj.version ?? 1);
-    setProjectStorage(proj.storage === "local" ? "local" : "remote");
+    setProjectStorage("remote");
     setIsDirty(false);
     setSessionProjectId(proj.id);
-    saveLastProject({ id: proj.id, source: proj.storage === "local" ? "local" : "remote" });
-    currentProjectRef.current = { ...proj, storage: proj.storage ?? "remote" };
+    saveLastProject(proj.id);
+    currentProjectRef.current = { ...proj, storage: "remote" };
     if (user?.id) setPresentUsers([user.id]);
   }
 
@@ -2502,7 +2481,7 @@ export default function App() {
               setPresentUsers([]);
               setIsDirty(false);
               setSessionProjectId(null);
-              setProjectStorage("local");
+              setProjectStorage("remote");
               saveLastProject(null);
               currentProjectRef.current = null;
               initialRackLoadRef.current = false;
@@ -2516,8 +2495,8 @@ export default function App() {
             setProjectName={(name) => setProjectName(name)}
             onOpenMasterCanvas={handleOpenMasterCanvas}
             onOpenLayerCanvas={handleLayerSelect}
-            projectStorage={projectStorage}
             currentProjectName={projectName}
+            currentProjectId={currentProjectId}
           />
         </div>
         <div className="flex items-center justify-between text-xs text-slate-300">

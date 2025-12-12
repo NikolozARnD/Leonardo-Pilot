@@ -1,31 +1,24 @@
 // frontend/src/components/ProjectToolbar.tsx
-import React, { useRef, useState } from "react";
-import {
-  deleteProject,
-  updateProject,
-  type ProjectDTO,
-} from "../lib/projects";
+import React, { useEffect, useRef, useState } from "react";
+import { createProject, updateProject, type ProjectDTO } from "../lib/projects";
 import { getSessionProjectId, setSessionProjectId } from "../lib/projectSession";
-import {
-  createLocalProject,
-  renameLocalProject,
-  saveLocalProject,
-} from "../lib/localProjects";
 import LocalProjectsModal from "./modals/LocalProjectsModal";
 import ProjectNameModal from "./modals/ProjectNameModal";
 import type { LayerId } from "../state/editorSlice";
 
 type Props = {
   onProjectLoaded?: (p: ProjectDTO) => void; // hydrate your editor with proj.state
-  onProjectCleared?: () => void;             // clear editor state
-  isDirty?: boolean;                          // optional: warn before New
-  getCurrentState?: () => any;                // provide your current editor state
-  setProjectName?: (name: string) => void;    // reflect rename in header
-  onOpenMasterCanvas?: () => void;            // optional: open master canvas view
+  onProjectCleared?: () => void; // clear editor state
+  isDirty?: boolean; // optional: warn before New
+  getCurrentState?: () => any; // provide your current editor state
+  setProjectName?: (name: string) => void; // reflect rename in header
+  onOpenMasterCanvas?: () => void; // optional: open master canvas view
   onOpenLayerCanvas?: (layer: LayerId) => void; // optional: open a layer canvas
-  projectStorage?: "remote" | "local";
   currentProjectName?: string | null;
+  currentProjectId?: string | null;
 };
+
+type Toast = { message: string; kind: "success" | "error" };
 
 export default function ProjectToolbar({
   onProjectLoaded,
@@ -35,13 +28,34 @@ export default function ProjectToolbar({
   setProjectName,
   onOpenMasterCanvas: _onOpenMasterCanvas,
   onOpenLayerCanvas: _onOpenLayerCanvas,
-  projectStorage,
   currentProjectName,
+  currentProjectId,
 }: Props) {
   const [projectId, setProjectId] = useState<string | null>(getSessionProjectId());
   const [libraryOpen, setLibraryOpen] = useState(false);
   const [nameModal, setNameModal] = useState<null | { mode: "new" | "saveAs" | "rename" }>(null);
+  const [toast, setToast] = useState<Toast | null>(null);
+  const toastTimeout = useRef<number | null>(null);
   const currentProjectRef = useRef<ProjectDTO | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (toastTimeout.current) window.clearTimeout(toastTimeout.current);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (currentProjectId && currentProjectId !== projectId) {
+      setProjectId(currentProjectId);
+      setSessionProjectId(currentProjectId);
+    }
+  }, [currentProjectId]);
+
+  function showToast(message: string, kind: Toast["kind"] = "success") {
+    if (toastTimeout.current) window.clearTimeout(toastTimeout.current);
+    setToast({ message, kind });
+    toastTimeout.current = window.setTimeout(() => setToast(null), 2500);
+  }
 
   function applyLoadedProject(proj: ProjectDTO, fallbackName: string) {
     setSessionProjectId(proj.id);
@@ -55,18 +69,11 @@ export default function ProjectToolbar({
     if (isDirty && !confirm("Start a new project? Unsaved changes in this tab will be lost.")) {
       return;
     }
-    const current = getSessionProjectId();
-    if (current && projectStorage === "remote") {
-      try { await deleteProject(current); } catch {}
-    }
-    const proj = await createLocalProject(name || "Untitled Project");
-    setSessionProjectId(proj.id);
-    setProjectId(proj.id);
-    currentProjectRef.current = proj;
     onProjectCleared?.();
-    onProjectLoaded?.(proj);
-    setProjectName?.(proj.name || name || "Untitled Project");
+    const proj = await createProject(name || "Untitled Project");
+    applyLoadedProject(proj, name || "Untitled Project");
     setLibraryOpen(false);
+    showToast("New project created", "success");
   }
 
   function handleNew() {
@@ -77,34 +84,28 @@ export default function ProjectToolbar({
     setLibraryOpen(true);
   }
 
-  // Push latest state to server (optional but recommended so export contains newest)
   async function pushLatestState(id: string) {
     if (!getCurrentState) return;
     try {
       const state = getCurrentState();
-      if (projectStorage === "local") {
-        const base = currentProjectRef.current || ({ id, name: currentProjectName || "Untitled Project", createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(), state } as any);
-        const saved = await saveLocalProject(id, { ...base, state } as any);
-        currentProjectRef.current = saved;
-      } else {
-        await updateProject(id, { state });
-      }
-    } catch (e) {
+      const updated = await updateProject(id, { state });
+      currentProjectRef.current = updated;
+      showToast("Project saved", "success");
+    } catch (e: any) {
       console.warn("updateProject(state) failed:", e);
+      showToast(e?.message || "Save failed", "error");
     }
   }
 
-  // Save (uses current name). Downloads JSON; name derived from server or local fallback.
   async function handleSave() {
     const id = projectId || getSessionProjectId();
-    if (!id || projectStorage !== "local") {
+    if (!id) {
       setNameModal({ mode: "saveAs" });
       return;
     }
     await pushLatestState(id);
   }
 
-  // Save As… (lets user provide a name, stores it, then downloads)
   function handleSaveAs() {
     setNameModal({ mode: "saveAs" });
   }
@@ -119,7 +120,7 @@ export default function ProjectToolbar({
   }
 
   return (
-    <div className="flex items-center gap-2">
+    <div className="flex items-center gap-2 relative">
       <button
         onClick={handleNew}
         className="px-2 py-1 rounded bg-slate-700 hover:bg-slate-600 text-xs"
@@ -149,7 +150,6 @@ export default function ProjectToolbar({
         onClick={handleSaveAs}
         className="px-2 py-1 rounded bg-slate-700 hover:bg-slate-600 text-xs disabled:opacity-50"
         type="button"
-        disabled={!projectId}
       >
         Save As…
       </button>
@@ -167,7 +167,7 @@ export default function ProjectToolbar({
         open={libraryOpen}
         onClose={() => setLibraryOpen(false)}
         onOpen={(proj) => {
-          applyLoadedProject({ ...proj, storage: "local" }, proj.name || "Imported Project");
+          applyLoadedProject(proj, proj.name || "Imported Project");
           setLibraryOpen(false);
         }}
       />
@@ -185,31 +185,40 @@ export default function ProjectToolbar({
         onClose={() => setNameModal(null)}
         onConfirm={async (name) => {
           const id = projectId || getSessionProjectId();
-          if (nameModal?.mode === "new") {
-            await handleNewConfirmed(name);
-            setNameModal(null);
-            return;
-          }
-          if (nameModal?.mode === "saveAs") {
-            const base = await createLocalProject(name);
-            const state = getCurrentState ? getCurrentState() : base.state;
-            const saved = await saveLocalProject(base.id, { ...base, name, state } as any);
-            applyLoadedProject(saved, name);
-            setNameModal(null);
-            return;
-          }
-          if (nameModal?.mode === "rename" && id) {
-            if (projectStorage === "local") {
-              const renamed = await renameLocalProject(id, name);
-              applyLoadedProject(renamed, name);
-            } else {
+          try {
+            if (nameModal?.mode === "new") {
+              await handleNewConfirmed(name);
+              setNameModal(null);
+              return;
+            }
+            if (nameModal?.mode === "saveAs") {
+              const state = getCurrentState ? getCurrentState() : undefined;
+              const created = await createProject(name, state);
+              applyLoadedProject(created, name);
+              showToast("Project saved", "success");
+              setNameModal(null);
+              return;
+            }
+            if (nameModal?.mode === "rename" && id) {
               const proj = await updateProject(id, { name });
               applyLoadedProject(proj, name);
+              showToast("Project renamed", "success");
+              setNameModal(null);
             }
-            setNameModal(null);
+          } catch (e: any) {
+            console.warn("Project action failed", e);
+            showToast(e?.message || "Project action failed", "error");
           }
         }}
       />
+
+      {toast ? (
+        <div
+          className={`absolute right-0 -bottom-12 px-3 py-2 rounded text-xs shadow-lg ${toast.kind === "error" ? "bg-red-700 text-white" : "bg-emerald-700 text-white"}`}
+        >
+          {toast.message}
+        </div>
+      ) : null}
     </div>
   );
 }

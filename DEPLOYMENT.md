@@ -42,6 +42,10 @@ If using NetBox integration, either MCP or REST fallback must be configured.
 docker-compose up --build -d
 ```
 
+Projects are stored on the host under `/opt/Projects`, mounted into the backend
+container at `/projects`. The FastAPI process runs as UID `1001`; ensure the
+host directory is writable by that user before starting the stack.
+
 ### Exposed Ports
 | Service | Port | Description |
 |---------|------|-------------|

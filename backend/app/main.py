@@ -53,6 +53,13 @@ async def seed_users_on_startup():
 
     seed_default_users()
 
+
+@app.on_event("startup")
+async def ensure_projects_dir_on_startup():
+    """Make sure the projects directory exists and is writable at boot."""
+
+    ensure_projects_dir()
+
 GRAPH_SCHEMA_PATH = Path(__file__).parent / "schema" / "graph_schema_v1.json"
 with GRAPH_SCHEMA_PATH.open("r", encoding="utf-8") as fp:
     GRAPH_SCHEMA = json.load(fp)
