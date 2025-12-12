@@ -522,7 +522,7 @@ const MasterCanvas: React.FC<Props> = ({
                 <div className="truncate font-semibold">
                   {top && device ? getDeviceLabel(devices, device.id) : ""}
                 </div>
-                {metaLine && (
+                {top && metaLine && (
                   <div className="truncate text-[10px] font-normal">
                     {metaLine}
                   </div>
@@ -1076,6 +1076,10 @@ const MasterCanvas: React.FC<Props> = ({
                       );
                       const top = assignments.find((a) => u === a.uStart + a.height - 1);
                       const device = covering && devices.find((d) => d.id === covering.deviceId);
+                      const { manufacturerName, modelName } = getDeviceDisplayMeta(device || undefined);
+                      const metaLine = manufacturerName && modelName
+                        ? `${manufacturerName} • ${modelName}`
+                        : manufacturerName || modelName || "";
 
                       const isSelected =
                         top &&
@@ -1095,11 +1099,11 @@ const MasterCanvas: React.FC<Props> = ({
                             backgroundColor: covering?.color || "#020617",
                             minHeight: "16px",
                           }}
-                          onClick={() => {
-                            if (!covering) return;
-                            setSelectedAssignment({
-                              rackId: rack.id,
-                              face: "front",
+                        onClick={() => {
+                          if (!covering) return;
+                          setSelectedAssignment({
+                            rackId: rack.id,
+                            face: "front",
                               deviceId: covering.deviceId,
                               uStart: covering.uStart,
                             });
@@ -1107,9 +1111,16 @@ const MasterCanvas: React.FC<Props> = ({
                           }}
                         >
                           <span>{u}</span>
-                          <span className="truncate font-semibold">
-                            {top && covering && device ? getDeviceLabel(devices, device.id) : ""}
-                          </span>
+                          <div className="flex-1 min-w-0 text-right leading-tight">
+                            <div className="truncate font-semibold">
+                              {top && covering && device ? getDeviceLabel(devices, device.id) : ""}
+                            </div>
+                            {top && metaLine && (
+                              <div className="truncate text-[10px] font-normal">
+                                {metaLine}
+                              </div>
+                            )}
+                          </div>
                         </div>
                       );
                     });
