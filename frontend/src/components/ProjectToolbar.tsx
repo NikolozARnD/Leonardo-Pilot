@@ -1,14 +1,18 @@
 // frontend/src/components/ProjectToolbar.tsx
-import React, { useState } from "react";
+import React, { useRef, useState } from "react";
 import {
-  createProject,
-  exportProject,
   deleteProject,
   updateProject,
   type ProjectDTO,
 } from "../lib/projects";
 import { getSessionProjectId, setSessionProjectId } from "../lib/projectSession";
-import ProjectLibraryModal from "./ProjectLibraryModal";
+import {
+  createLocalProject,
+  renameLocalProject,
+  saveLocalProject,
+} from "../lib/localProjects";
+import LocalProjectsModal from "./modals/LocalProjectsModal";
+import ProjectNameModal from "./modals/ProjectNameModal";
 import type { LayerId } from "../state/editorSlice";
 
 type Props = {
@@ -19,6 +23,8 @@ type Props = {
   setProjectName?: (name: string) => void;    // reflect rename in header
   onOpenMasterCanvas?: () => void;            // optional: open master canvas view
   onOpenLayerCanvas?: (layer: LayerId) => void; // optional: open a layer canvas
+  projectStorage?: "remote" | "local";
+  currentProjectName?: string | null;
 };
 
 export default function ProjectToolbar({
@@ -29,31 +35,42 @@ export default function ProjectToolbar({
   setProjectName,
   onOpenMasterCanvas: _onOpenMasterCanvas,
   onOpenLayerCanvas: _onOpenLayerCanvas,
+  projectStorage,
+  currentProjectName,
 }: Props) {
   const [projectId, setProjectId] = useState<string | null>(getSessionProjectId());
   const [libraryOpen, setLibraryOpen] = useState(false);
+  const [nameModal, setNameModal] = useState<null | { mode: "new" | "saveAs" | "rename" }>(null);
+  const currentProjectRef = useRef<ProjectDTO | null>(null);
 
   function applyLoadedProject(proj: ProjectDTO, fallbackName: string) {
     setSessionProjectId(proj.id);
     setProjectId(proj.id);
     onProjectLoaded?.(proj);
     setProjectName?.(proj.name || fallbackName);
+    currentProjectRef.current = proj;
   }
 
-  async function handleNew() {
+  async function handleNewConfirmed(name: string) {
     if (isDirty && !confirm("Start a new project? Unsaved changes in this tab will be lost.")) {
       return;
     }
     const current = getSessionProjectId();
-    if (current) {
+    if (current && projectStorage === "remote") {
       try { await deleteProject(current); } catch {}
     }
-    const proj = await createProject("Untitled Project");
+    const proj = await createLocalProject(name || "Untitled Project");
     setSessionProjectId(proj.id);
     setProjectId(proj.id);
-    onProjectCleared?.();        // clear your canvas/editor
-    onProjectLoaded?.(proj);     // seed with empty state if needed
-    setProjectName?.(proj.name || "Untitled Project");
+    currentProjectRef.current = proj;
+    onProjectCleared?.();
+    onProjectLoaded?.(proj);
+    setProjectName?.(proj.name || name || "Untitled Project");
+    setLibraryOpen(false);
+  }
+
+  function handleNew() {
+    setNameModal({ mode: "new" });
   }
 
   function handleOpen() {
@@ -65,7 +82,13 @@ export default function ProjectToolbar({
     if (!getCurrentState) return;
     try {
       const state = getCurrentState();
-      await updateProject(id, { state });
+      if (projectStorage === "local") {
+        const base = currentProjectRef.current || ({ id, name: currentProjectName || "Untitled Project", createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(), state } as any);
+        const saved = await saveLocalProject(id, { ...base, state } as any);
+        currentProjectRef.current = saved;
+      } else {
+        await updateProject(id, { state });
+      }
     } catch (e) {
       console.warn("updateProject(state) failed:", e);
     }
@@ -74,56 +97,16 @@ export default function ProjectToolbar({
   // Save (uses current name). Downloads JSON; name derived from server or local fallback.
   async function handleSave() {
     const id = projectId || getSessionProjectId();
-    if (!id) {
-      alert("No project in this tab. Create or open a project first.");
+    if (!id || projectStorage !== "local") {
+      setNameModal({ mode: "saveAs" });
       return;
     }
     await pushLatestState(id);
-
-    const proj = await exportProject(id); // includes the latest name/state
-    const filename = `${(proj.name || "Leonardo Project").replace(/[\\/:*?"<>|]+/g, "_")}.json`;
-
-    const blob = new Blob([JSON.stringify(proj, null, 2)], { type: "application/json" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = filename;
-    a.click();
-    URL.revokeObjectURL(url);
   }
 
   // Save As… (lets user provide a name, stores it, then downloads)
-  async function handleSaveAs() {
-    const id = projectId || getSessionProjectId();
-    if (!id) {
-      alert("No project in this tab. Create or open a project first.");
-      return;
-    }
-    const name = prompt("Project name:");
-    if (!name) return;
-
-    // 1) push name + state to server (so export reflects the new name)
-    try {
-      const patch: Partial<ProjectDTO> = { name };
-      if (getCurrentState) (patch as any).state = getCurrentState();
-      const updated = await updateProject(id, patch as any);
-      setProjectName?.(updated.name || name);
-    } catch (e) {
-      console.warn("updateProject(name/state) failed:", e);
-      // continue anyway; we'll still download with the chosen name
-    }
-
-    // 2) export and download with that name (even if server update failed)
-    const proj = await exportProject(id);
-    const fname = `${(name || proj.name || "Leonardo Project").replace(/[\\/:*?"<>|]+/g, "_")}.json`;
-
-    const blob = new Blob([JSON.stringify(proj, null, 2)], { type: "application/json" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = fname;
-    a.click();
-    URL.revokeObjectURL(url);
+  function handleSaveAs() {
+    setNameModal({ mode: "saveAs" });
   }
 
   async function handleRename() {
@@ -132,14 +115,7 @@ export default function ProjectToolbar({
       alert("No project in this tab. Create or open a project first.");
       return;
     }
-    const name = prompt("New project name:");
-    if (!name) return;
-    try {
-      const proj = await updateProject(id, { name });
-      setProjectName?.(proj.name || name);
-    } catch {
-      alert("Rename failed");
-    }
+    setNameModal({ mode: "rename" });
   }
 
   return (
@@ -187,12 +163,51 @@ export default function ProjectToolbar({
         Rename
       </button>
 
-      <ProjectLibraryModal
+      <LocalProjectsModal
         open={libraryOpen}
         onClose={() => setLibraryOpen(false)}
         onOpen={(proj) => {
-          applyLoadedProject(proj, proj.name || "Imported Project");
+          applyLoadedProject({ ...proj, storage: "local" }, proj.name || "Imported Project");
           setLibraryOpen(false);
+        }}
+      />
+      <ProjectNameModal
+        open={!!nameModal}
+        title={
+          nameModal?.mode === "new"
+            ? "Create new project"
+            : nameModal?.mode === "rename"
+              ? "Rename project"
+              : "Save project as"
+        }
+        defaultName={currentProjectName || "Untitled Project"}
+        confirmLabel={nameModal?.mode === "rename" ? "Rename" : "Save"}
+        onClose={() => setNameModal(null)}
+        onConfirm={async (name) => {
+          const id = projectId || getSessionProjectId();
+          if (nameModal?.mode === "new") {
+            await handleNewConfirmed(name);
+            setNameModal(null);
+            return;
+          }
+          if (nameModal?.mode === "saveAs") {
+            const base = await createLocalProject(name);
+            const state = getCurrentState ? getCurrentState() : base.state;
+            const saved = await saveLocalProject(base.id, { ...base, name, state } as any);
+            applyLoadedProject(saved, name);
+            setNameModal(null);
+            return;
+          }
+          if (nameModal?.mode === "rename" && id) {
+            if (projectStorage === "local") {
+              const renamed = await renameLocalProject(id, name);
+              applyLoadedProject(renamed, name);
+            } else {
+              const proj = await updateProject(id, { name });
+              applyLoadedProject(proj, name);
+            }
+            setNameModal(null);
+          }
         }}
       />
     </div>

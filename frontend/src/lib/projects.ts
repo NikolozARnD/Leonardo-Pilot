@@ -31,6 +31,8 @@ export type ProjectDTO = {
   updatedAt: string;
   state: ProjectStateV1;
   version?: number;
+  storage?: "remote" | "local";
+  filename?: string;
 };
 
 export type ProjectSummary = {

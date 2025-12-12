@@ -11,9 +11,12 @@ services:
       BACKEND_PORT: ${BACKEND_PORT:-10001}
       MCP_NETBOX_URL: ${MCP_NETBOX_URL}
       GENAI_API_BASE: ${GENAI_API_BASE}
+      LEONARDO_PROJECTS_DIR: ${LEONARDO_PROJECTS_DIR:-/projects}
     ports:
       - "10001:10001"
-    gpus: all  
+    gpus: all
+    volumes:
+      - /opt/Projects:/projects
     networks:
       - default
       - genai_local-genai-network

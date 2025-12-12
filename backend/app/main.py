@@ -9,6 +9,8 @@ import json
 import os
 
 from . import projects, users_api
+from .config.projects_store import ensure_projects_dir
+from .local_projects import router as local_projects_router
 
 from fastapi import Depends, FastAPI, Request
 from fastapi.responses import JSONResponse, Response
@@ -245,6 +247,7 @@ async def bom_endpoint(body: GraphValidateIn):
 
 # --- NetBox router we added earlier ---
 app.include_router(projects.router)
+app.include_router(local_projects_router)
 app.include_router(users_api.router)
 app.include_router(netbox_router)  # exposes /api/netbox/*
 
@@ -271,6 +274,7 @@ async def netbox_error_handler(request: Request, exc: NetBoxError):
 @app.on_event("startup")
 async def startup_warmup_model() -> None:  # pragma: no cover - startup hook
     try:
+        ensure_projects_dir()
         await warmup_model()
     except Exception:
         logger.exception(
