@@ -2,8 +2,6 @@ import React, { useEffect, useMemo, useState } from "react";
 import {
   ensureNetboxDeviceType,
   ensureNetboxManufacturer,
-  fetchNetboxDeviceTypes,
-  fetchNetboxManufacturers,
   type NetboxDeviceType,
   type NetboxManufacturer,
 } from "../../lib/api";
@@ -15,6 +13,7 @@ import {
   upsertDeviceTypeExtras,
 } from "../../lib/deviceTypeRegistry";
 import DeviceTypeBaysModal from "./DeviceTypeBaysModal";
+import { useNetboxRegistry } from "../../hooks/useNetboxRegistry";
 
 type Props = {
   open: boolean;
@@ -30,14 +29,15 @@ export default function DeviceTypeManagerModal({ open, onClose, onRefreshTypes }
 
   const [draft, setDraft] = useState<Partial<NetboxDeviceType & DeviceTypeExtras> | null>(null);
   const [baysOpen, setBaysOpen] = useState(false);
+  const { reloadManufacturers, reloadDeviceTypes } = useNetboxRegistry();
 
   useEffect(() => {
     if (!open) return;
     (async () => {
       try {
         const [mf, tp] = await Promise.all([
-          fetchNetboxManufacturers(500),
-          fetchNetboxDeviceTypes({}),
+          reloadManufacturers(),
+          reloadDeviceTypes(),
         ]);
         const extras = loadDeviceTypeExtrasMap();
         const merged = mergeExtras(tp || [], extras);
@@ -286,6 +286,8 @@ export default function DeviceTypeManagerModal({ open, onClose, onRefreshTypes }
                       try {
                         const createdMfg = await ensureNetboxManufacturer(manufacturerName as string, undefined);
                         ensuredMfg = createdMfg.name;
+                        const mfgList = await reloadManufacturers();
+                        setMfgs(mfgList || []);
                       } catch (e) {
                         console.warn("Failed ensuring manufacturer", e);
                       }
@@ -313,7 +315,7 @@ export default function DeviceTypeManagerModal({ open, onClose, onRefreshTypes }
                         };
                         upsertDeviceTypeExtras(extras);
                         const extrasMap = loadDeviceTypeExtrasMap();
-                        const merged = mergeExtras(await fetchNetboxDeviceTypes({}), extrasMap);
+                        const merged = mergeExtras(await reloadDeviceTypes(), extrasMap);
                         setTypes(merged);
                         setSelectedDeviceTypeId(String(ensured.id ?? deviceTypeKey(extras)));
                         onRefreshTypes?.(merged);

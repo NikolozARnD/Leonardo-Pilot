@@ -1,12 +1,7 @@
 import React, { useEffect, useState } from "react";
-import {
-  fetchNetboxSites,
-  fetchNetboxLocations,
-  ensureNetboxRack,
-  type NetboxSite,
-  type NetboxLocation,
-} from "../../lib/api";
+import { ensureNetboxRack } from "../../lib/api";
 import { useSafeAsync } from "../../hooks/useSafeAsync";
+import { useNetboxRegistry } from "../../hooks/useNetboxRegistry";
 
 type Props = {
   open: boolean;
@@ -16,10 +11,10 @@ type Props = {
 
 export default function RegistryRackModal({ open, onClose, onCreated }: Props) {
   const isAlive = useSafeAsync();
+  const { sites, locations, reloadSites, reloadLocations, reloadRacks, setNetboxLocations } =
+    useNetboxRegistry();
 
-  const [sites, setSites] = useState<NetboxSite[]>([]);
   const [siteSlug, setSiteSlug] = useState<string>("");
-  const [locations, setLocations] = useState<NetboxLocation[]>([]);
   const [locationId, setLocationId] = useState<string>("");
 
   const [rackName, setRackName] = useState<string>("");
@@ -28,38 +23,34 @@ export default function RegistryRackModal({ open, onClose, onCreated }: Props) {
 
   useEffect(() => {
     if (!open) return;
-    (async () => {
-      try {
-        const s = await fetchNetboxSites(500);
-        if (!isAlive()) return;
-        setSites(s || []);
-        if (s?.length) setSiteSlug(s[0].slug || s[0].name);
-      } catch {
-        if (isAlive()) setSites([]);
+    reloadSites().then((s) => {
+      if (!isAlive()) return;
+      if (!siteSlug && (s?.length ?? 0) > 0) {
+        setSiteSlug(s[0].slug || s[0].name);
       }
-    })();
+    });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
 
   useEffect(() => {
     if (!open) return;
     if (!siteSlug) {
-      setLocations([]);
+      setNetboxLocations([]);
       setLocationId("");
       return;
     }
-    (async () => {
-      try {
-        const locs = await fetchNetboxLocations(siteSlug, 500);
-        if (!isAlive()) return;
-        setLocations(locs || []);
-        if (locs?.length) setLocationId(String(locs[0].id));
-      } catch {
-        if (isAlive()) setLocations([]);
-      }
-    })();
+    reloadLocations(siteSlug).then((locs) => {
+      if (!isAlive()) return;
+      if (locs?.length && !locationId) setLocationId(String(locs[0].id));
+    });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, siteSlug]);
+
+  useEffect(() => {
+    if (!locationId && locations.length) {
+      setLocationId(String(locations[0].id));
+    }
+  }, [locationId, locations]);
 
   if (!open) return null;
 
@@ -188,6 +179,11 @@ export default function RegistryRackModal({ open, onClose, onCreated }: Props) {
                   slug: normalizedSlug,
                   location_id: locationId ? Number(locationId) : undefined,
                   status: (status || "active").toLowerCase(),
+                });
+                await reloadRacks({
+                  site: siteSlug,
+                  location_id: locationId ? Number(locationId) : undefined,
+                  limit: 500,
                 });
                 onCreated?.(rack);
                 onClose();

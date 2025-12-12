@@ -1,5 +1,6 @@
 import React, { useState } from "react";
 import { ensureNetboxManufacturer } from "../../lib/api";
+import { useNetboxRegistry } from "../../hooks/useNetboxRegistry";
 import { useSafeAsync } from "../../hooks/useSafeAsync";
 
 /* =========================================================
@@ -14,6 +15,7 @@ type Props = {
 
 export default function RegistryManufacturerModal({ open, onClose, onCreated }: Props) {
   const isAlive = useSafeAsync();
+  const { reloadManufacturers } = useNetboxRegistry();
 
   const [name, setName] = useState("");
   const [slug, setSlug] = useState("");
@@ -81,6 +83,7 @@ export default function RegistryManufacturerModal({ open, onClose, onCreated }: 
                   name.trim(),
                   slug.trim() || undefined
                 );
+                await reloadManufacturers();
                 onCreated?.(m);
                 onClose();
                 if (isAlive()) {

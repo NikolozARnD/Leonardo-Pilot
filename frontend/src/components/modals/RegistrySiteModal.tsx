@@ -1,5 +1,6 @@
 import React, { useState } from "react";
 import { ensureNetboxSite } from "../../lib/api";
+import { useNetboxRegistry } from "../../hooks/useNetboxRegistry";
 import { useSafeAsync } from "../../hooks/useSafeAsync";
 
 type Props = {
@@ -10,6 +11,7 @@ type Props = {
 
 export default function RegistrySiteModal({ open, onClose, onCreated }: Props) {
   const isAlive = useSafeAsync();
+  const { reloadSites } = useNetboxRegistry();
 
   const [name, setName] = useState("");
   const [slug, setSlug] = useState("");
@@ -79,6 +81,7 @@ export default function RegistrySiteModal({ open, onClose, onCreated }: Props) {
                   slug.trim() || undefined
                 );
                 if (!isAlive()) return;
+                await reloadSites();
                 onCreated?.(s);
                 onClose();
                 if (isAlive()) {

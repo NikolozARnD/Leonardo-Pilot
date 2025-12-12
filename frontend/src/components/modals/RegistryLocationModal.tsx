@@ -1,11 +1,7 @@
 import React, { useEffect, useState } from "react";
-import {
-  fetchNetboxSites,
-  ensureNetboxSite,
-  ensureNetboxLocation,
-  type NetboxSite,
-} from "../../lib/api";
+import { ensureNetboxSite, ensureNetboxLocation } from "../../lib/api";
 import { useSafeAsync } from "../../hooks/useSafeAsync";
+import { useNetboxRegistry } from "../../hooks/useNetboxRegistry";
 
 type Props = {
   open: boolean;
@@ -15,9 +11,9 @@ type Props = {
 
 export default function RegistryLocationModal({ open, onClose, onCreated }: Props) {
   const isAlive = useSafeAsync();
+  const { sites, reloadSites, reloadLocations } = useNetboxRegistry();
 
   const [mode, setMode] = useState<"select" | "custom">("select");
-  const [sites, setSites] = useState<NetboxSite[]>([]);
   const [siteSlug, setSiteSlug] = useState<string>("");
   const [customSiteName, setCustomSiteName] = useState<string>("");
 
@@ -26,18 +22,21 @@ export default function RegistryLocationModal({ open, onClose, onCreated }: Prop
 
   useEffect(() => {
     if (!open) return;
-    (async () => {
-      try {
-        const s = await fetchNetboxSites(500);
-        if (!isAlive()) return;
-        setSites(s || []);
-        if (s?.length) setSiteSlug(s[0].slug || s[0].name);
-      } catch {
-        if (isAlive()) setSites([]);
+    reloadSites().then((s) => {
+      if (!isAlive()) return;
+      if (!siteSlug && (s?.length ?? 0) > 0) {
+        setSiteSlug(s[0].slug || s[0].name);
       }
-    })();
+    });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
+
+  useEffect(() => {
+    if (!open) return;
+    if (!siteSlug && sites.length) {
+      setSiteSlug(sites[0].slug || sites[0].name || "");
+    }
+  }, [open, siteSlug, sites]);
 
   if (!open) return null;
   return (
@@ -164,6 +163,8 @@ export default function RegistryLocationModal({ open, onClose, onCreated }: Prop
                   locName.trim(),
                   locSlug.trim() || undefined
                 );
+                await reloadSites();
+                await reloadLocations(siteKey);
                 onCreated?.(loc);
                 onClose();
                 if (isAlive()) {
