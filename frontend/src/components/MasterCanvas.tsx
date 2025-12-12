@@ -95,6 +95,7 @@ const MasterCanvas: React.FC<Props> = ({
   const [selectedSiteId, setSelectedSiteId] = useState<string | null>(null);
   const [selectedLocationId, setSelectedLocationId] = useState<string | null>(null);
   const [selectedRackId, setSelectedRackId] = useState<string | null>(null);
+  const [activeRackId, setActiveRackId] = useState<string | null>(null);
   const [rackForm, setRackForm] = useState({
     name: "",
     site: "",
@@ -192,6 +193,21 @@ const MasterCanvas: React.FC<Props> = ({
     ? netboxRacks.find((r) => String(r.id) === selectedRackId)
     : undefined;
 
+  useEffect(() => {
+    if (!selectedNetboxRack) return;
+    const existing = rackLayout.racks.find(
+      (r) => r.netboxRackId != null && String(r.netboxRackId) === String(selectedNetboxRack.id),
+    );
+    if (existing) {
+      setActiveRackId(existing.id);
+    }
+  }, [rackLayout.racks, selectedNetboxRack]);
+
+  useEffect(() => {
+    if (activeRackId || !rackLayout.racks.length) return;
+    setActiveRackId(rackLayout.racks[0].id);
+  }, [activeRackId, rackLayout.racks]);
+
   const getDeviceRackHeight = (deviceId: string): number | undefined => {
     const device = devices.find((d) => d.id === deviceId);
     if (!device) return undefined;
@@ -255,24 +271,88 @@ const MasterCanvas: React.FC<Props> = ({
 
     const siteFromRack = chosenNetboxRack?.site?.id ?? chosenNetboxRack?.site_id;
     const locationFromRack = chosenNetboxRack?.location?.id ?? chosenNetboxRack?.location_id;
+    const siteSlugFromRack = chosenNetboxRack?.site?.slug ?? (chosenNetboxRack as any)?.site_slug ?? undefined;
     const siteName = chosenNetboxRack
       ? netboxSites.find((s) => s.id === siteFromRack)?.name || chosenNetboxRack.site?.name || rackForm.site.trim() || null
       : rackForm.site.trim() || null;
     const locationName = chosenNetboxRack
       ? netboxLocations.find((l) => l.id === locationFromRack)?.name || chosenNetboxRack.location?.name || rackForm.location.trim() || null
       : rackForm.location.trim() || null;
+    const netboxRackName = chosenNetboxRack?.name ?? (chosenNetboxRack?.display ?? String(chosenNetboxRack?.id ?? nextId));
+
+    const existingBoundRack = chosenNetboxRack
+      ? rackLayout.racks.find(
+          (r) => r.netboxRackId != null && String(r.netboxRackId) === String(chosenNetboxRack.id),
+        )
+      : undefined;
+
+    const activeRack = activeRackId
+      ? rackLayout.racks.find((r) => r.id === activeRackId)
+      : undefined;
+
+    if (chosenNetboxRack) {
+      if (existingBoundRack) {
+        setRackLayout({
+          ...rackLayout,
+          racks: rackLayout.racks.map((r) =>
+            r.id === existingBoundRack.id
+              ? {
+                  ...existingBoundRack,
+                  name: netboxRackName || existingBoundRack.name,
+                  site: siteName,
+                  location: locationName,
+                  uHeight: chosenNetboxRack.u_height || existingBoundRack.uHeight,
+                  netboxSiteId: siteFromRack,
+                  netboxSiteSlug: siteSlugFromRack,
+                  netboxLocationId: locationFromRack,
+                  netboxRackId: chosenNetboxRack.id,
+                  netboxRackName,
+                }
+              : r,
+          ),
+        });
+        setActiveRackId(existingBoundRack.id);
+        return;
+      }
+
+      if (activeRack && activeRack.devices.length === 0) {
+        setRackLayout({
+          ...rackLayout,
+          racks: rackLayout.racks.map((r) =>
+            r.id === activeRack.id
+              ? {
+                  ...activeRack,
+                  name: netboxRackName || activeRack.name,
+                  site: siteName,
+                  location: locationName,
+                  uHeight: chosenNetboxRack.u_height || activeRack.uHeight,
+                  netboxSiteId: siteFromRack,
+                  netboxSiteSlug: siteSlugFromRack,
+                  netboxLocationId: locationFromRack,
+                  netboxRackId: chosenNetboxRack.id,
+                  netboxRackName,
+                }
+              : r,
+          ),
+        });
+        setActiveRackId(activeRack.id);
+        return;
+      }
+    }
 
     const nextRack: Rack = chosenNetboxRack
       ? {
           id: nextId,
-          name: chosenNetboxRack.name || nextId,
+          name: netboxRackName || nextId,
           site: siteName,
           location: locationName,
           uHeight: chosenNetboxRack.u_height || rackForm.uHeight || 42,
           devices: [],
           netboxSiteId: siteFromRack,
+          netboxSiteSlug: siteSlugFromRack,
           netboxLocationId: locationFromRack,
           netboxRackId: chosenNetboxRack.id,
+          netboxRackName,
         }
       : {
           id: nextId,
@@ -287,6 +367,8 @@ const MasterCanvas: React.FC<Props> = ({
       ...rackLayout,
       racks: [...(rackLayout.racks || []), nextRack],
     });
+
+    setActiveRackId(nextRack.id);
 
     setRackForm({ name: "", site: "", location: "", uHeight: 42 });
     setSelectedRackId(null);
@@ -836,7 +918,18 @@ const MasterCanvas: React.FC<Props> = ({
                   <select
                     className="w-full rounded border border-slate-700 bg-slate-900 px-2 py-1 text-sm"
                     value={selectedRackId ?? ""}
-                    onChange={(e) => setSelectedRackId(e.target.value || null)}
+                    onChange={(e) => {
+                      const val = e.target.value || null;
+                      setSelectedRackId(val);
+                      if (val) {
+                        const existing = rackLayout.racks.find(
+                          (r) => r.netboxRackId != null && String(r.netboxRackId) === val,
+                        );
+                        if (existing) {
+                          setActiveRackId(existing.id);
+                        }
+                      }
+                    }}
                     disabled={!rackOptions.length}
                   >
                     <option value="">Select rack…</option>
@@ -917,13 +1010,21 @@ const MasterCanvas: React.FC<Props> = ({
                 const locationLabel = rack.netboxLocationId
                   ? netboxLocations.find((l) => String(l.id) === String(rack.netboxLocationId))?.name || rack.location
                   : rack.location;
+                const displayRackId = rack.netboxRackName ?? rack.netboxRackId ?? rack.id;
+                const isActiveRack = activeRackId === rack.id;
                 return (
-                  <div key={rack.id} className="rounded-lg bg-slate-800 p-4 shadow space-y-3">
+                  <div
+                    key={rack.id}
+                    className={`rounded-lg bg-slate-800 p-4 shadow space-y-3 ${
+                      isActiveRack ? "ring-2 ring-indigo-500" : ""
+                    }`}
+                    onClick={() => setActiveRackId(rack.id)}
+                  >
                     <div className="flex items-center justify-between">
                       <div>
                         <div className="text-lg font-semibold">{rack.name}</div>
                         <div className="text-xs text-slate-400">
-                          <span className="mr-3">ID: {rack.id}</span>
+                          <span className="mr-3">ID: {displayRackId}</span>
                           <span className="mr-3">U: {rack.uHeight}</span>
                           {siteLabel && <span className="mr-3">Site: {siteLabel}</span>}
                           {locationLabel && <span>Location: {locationLabel}</span>}
