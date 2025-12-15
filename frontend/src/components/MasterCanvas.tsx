@@ -4,6 +4,8 @@ import { removeDeviceEverywhere } from "../lib/editor";
 import type { Rack, RackId, RackLayoutState, RackFace, RackSlotDevice } from "../lib/racks";
 import {
   ensureNetboxRack,
+  createNetboxDevice,
+  rackNetboxDevice,
   syncNetboxRack,
   type NetboxLocation,
   type NetboxRack,
@@ -742,29 +744,27 @@ const MasterCanvas: React.FC<Props> = ({
       nameMap[deviceName] = device.id;
     }
 
-    if (!devicesPayload.length) {
-      showRackNotice("No devices assigned to this rack", "error");
-      return;
-    }
-
+    const hasDevices = devicesPayload.length > 0;
     setSyncingRackId(activeRackId);
     try {
-      const result = await syncNetboxRack({
+      const rackResult = await syncNetboxRack({
         site: siteSlug,
         location_id: locationId ?? undefined,
         rack: { id: rack.netboxRackId ?? selectedRackMeta?.id ?? null, name: rack.name, u_height: rack.uHeight },
-        devices: devicesPayload,
+        devices: [],
       });
 
-      if (result?.rack?.id) {
+      const rackId = rackResult?.rack?.id;
+
+      if (rackId) {
         setRackLayout((prev) => ({
           ...prev,
           racks: prev.racks.map((r) =>
             r.id === rack.id
               ? {
                   ...r,
-                  netboxRackId: result.rack.id,
-                  netboxRackName: result.rack.name || r.name,
+                  netboxRackId: rackResult.rack.id,
+                  netboxRackName: rackResult.rack.name || r.name,
                   netboxSiteId: r.netboxSiteId ?? (selectedSiteId ? Number(selectedSiteId) : undefined),
                   netboxLocationId: r.netboxLocationId ?? (locationId ?? undefined),
                 }
@@ -773,13 +773,41 @@ const MasterCanvas: React.FC<Props> = ({
         }));
       }
 
-      if (Array.isArray(result?.devices)) {
+      const ensuredDevices: any[] = [];
+
+      if (rackId && hasDevices) {
+        for (const devicePayload of devicesPayload) {
+          const ensurePayload = {
+            ...devicePayload,
+            site: siteSlug,
+            device_type: devicePayload.device_type || (devicePayload as any).deviceType,
+          } as any;
+
+          const ensured = await createNetboxDevice(ensurePayload);
+          const ensuredDevice = (ensured as any)?.device ?? ensured;
+          const deviceId = ensuredDevice?.id;
+
+          if (!deviceId) continue;
+
+          if (devicePayload.position != null) {
+            await rackNetboxDevice(deviceId, rackId, devicePayload.position, devicePayload.face || "front");
+          }
+
+          ensuredDevices.push({
+            ...(ensuredDevice || {}),
+            name: devicePayload.name,
+            created: Boolean((ensured as any)?.created),
+          });
+        }
+      }
+
+      if (ensuredDevices.length) {
         setGraphs((prev) => ({
           ...prev,
           master: {
             ...prev.master,
             devices: (prev.master.devices || []).map((d) => {
-              const match = result.devices.find((rd: any) => nameMap[rd.name] === d.id);
+              const match = ensuredDevices.find((rd: any) => nameMap[rd.name] === d.id);
               if (!match) return d;
               const next = { ...d, netboxDeviceId: match.id } as any;
               next.netbox = { ...(d as any).netbox, id: match.id };
@@ -789,9 +817,13 @@ const MasterCanvas: React.FC<Props> = ({
         }));
       }
 
-      const created = (result?.devices || []).filter((d: any) => d.created).length;
-      const updated = (result?.devices || []).filter((d: any) => d.updated).length;
-      showRackNotice(`Rack synced: ${created} created, ${updated} updated`);
+      if (hasDevices && ensuredDevices.length) {
+        const created = ensuredDevices.filter((d: any) => d.created).length;
+        const updated = ensuredDevices.length - created;
+        showRackNotice(`Rack synced: ${created} created, ${updated} updated`);
+      } else {
+        showRackNotice("Rack synced");
+      }
     } catch (err: any) {
       const msg = err?.message || "Failed to sync rack";
       showRackNotice(msg, "error");
