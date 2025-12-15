@@ -11,8 +11,14 @@ type Props = {
 
 export default function RegistryRackModal({ open, onClose, onCreated }: Props) {
   const isAlive = useSafeAsync();
-  const { sites, locations, reloadSites, reloadLocations, reloadRacks, setNetboxLocations } =
-    useNetboxRegistry();
+  const {
+    sites,
+    locations,
+    refreshSites,
+    refreshLocations,
+    refreshRacks,
+    setNetboxLocations,
+  } = useNetboxRegistry();
 
   const [siteSlug, setSiteSlug] = useState<string>("");
   const [locationId, setLocationId] = useState<string>("");
@@ -23,7 +29,7 @@ export default function RegistryRackModal({ open, onClose, onCreated }: Props) {
 
   useEffect(() => {
     if (!open) return;
-    reloadSites().then((s) => {
+    refreshSites().then((s) => {
       if (!isAlive()) return;
       if (!siteSlug && (s?.length ?? 0) > 0) {
         setSiteSlug(s[0].slug || s[0].name);
@@ -39,7 +45,7 @@ export default function RegistryRackModal({ open, onClose, onCreated }: Props) {
       setLocationId("");
       return;
     }
-    reloadLocations(siteSlug).then((locs) => {
+    refreshLocations(siteSlug).then((locs) => {
       if (!isAlive()) return;
       if (locs?.length && !locationId) setLocationId(String(locs[0].id));
     });
@@ -91,6 +97,8 @@ export default function RegistryRackModal({ open, onClose, onCreated }: Props) {
                 value={siteSlug}
                 onChange={(e) => setSiteSlug(e.target.value)}
                 className="w-full mt-1 bg-slate-800 border border-slate-700 rounded px-2 py-1"
+                onFocus={() => refreshSites()}
+                onMouseDown={() => refreshSites()}
               >
                 {sites.map((s) => (
                   <option key={s.id} value={s.slug || s.name}>
@@ -106,6 +114,8 @@ export default function RegistryRackModal({ open, onClose, onCreated }: Props) {
                 value={locationId}
                 onChange={(e) => setLocationId(e.target.value)}
                 className="w-full mt-1 bg-slate-800 border border-slate-700 rounded px-2 py-1"
+                onFocus={() => siteSlug && refreshLocations(siteSlug)}
+                onMouseDown={() => siteSlug && refreshLocations(siteSlug)}
               >
                 <option value="">—</option>
                 {locations.map((l) => (
@@ -180,10 +190,8 @@ export default function RegistryRackModal({ open, onClose, onCreated }: Props) {
                   location_id: locationId ? Number(locationId) : undefined,
                   status: (status || "active").toLowerCase(),
                 });
-                await reloadRacks({
-                  site: siteSlug,
-                  location_id: locationId ? Number(locationId) : undefined,
-                  limit: 500,
+                await refreshRacks(siteSlug, locationId ? Number(locationId) : undefined, {
+                  force: true,
                 });
                 onCreated?.(rack);
                 onClose();

@@ -94,8 +94,10 @@ const MasterCanvas: React.FC<Props> = ({
     locations: netboxLocations,
     racks: netboxRacks,
     roles: netboxRoles,
-    reloadLocations,
-    reloadRacks,
+    refreshSites,
+    refreshLocations,
+    refreshRacks,
+    refreshRoles,
     setNetboxLocations,
     setNetboxRacks,
   } = useNetboxRegistry();
@@ -153,6 +155,7 @@ const MasterCanvas: React.FC<Props> = ({
   );
   const [rackNotice, setRackNotice] = useState<{ message: string; kind: "success" | "error" } | null>(null);
   const rackNoticeTimeout = useRef<number | null>(null);
+  const didSetSiteFromListRef = useRef(false);
   const [rackForm, setRackForm] = useState({
     name: "",
     site: "",
@@ -232,6 +235,18 @@ const MasterCanvas: React.FC<Props> = ({
   }, [rackLayout.defaultSite, rackLayout.ui?.netboxSiteId, selectedSiteId]);
 
   useEffect(() => {
+    if (selectedSiteId) {
+      didSetSiteFromListRef.current = true;
+      return;
+    }
+    if (didSetSiteFromListRef.current) return;
+    if (netboxSites.length) {
+      setSelectedSiteId(String(netboxSites[0].id));
+      didSetSiteFromListRef.current = true;
+    }
+  }, [netboxSites, selectedSiteId]);
+
+  useEffect(() => {
     if (prevSiteSlugRef.current !== selectedSiteSlug) {
       setSelectedLocationId(null);
       setSelectedRackId(null);
@@ -241,8 +256,8 @@ const MasterCanvas: React.FC<Props> = ({
     }
     if (!selectedSiteSlug) return;
 
-    void reloadLocations(selectedSiteSlug);
-  }, [reloadLocations, selectedSiteSlug, setNetboxLocations, setNetboxRacks]);
+    void refreshLocations(selectedSiteSlug);
+  }, [refreshLocations, selectedSiteSlug, setNetboxLocations, setNetboxRacks]);
 
   useEffect(() => {
     if (!selectedSiteSlug || !selectedLocationId) {
@@ -261,12 +276,8 @@ const MasterCanvas: React.FC<Props> = ({
     const locationIdNum = Number(selectedLocationId);
     if (!Number.isFinite(locationIdNum)) return;
 
-    void reloadRacks({
-      site: selectedSiteSlug,
-      location_id: locationIdNum,
-      limit: 500,
-    });
-  }, [reloadRacks, selectedLocationId, selectedSiteSlug, setNetboxRacks]);
+    void refreshRacks(selectedSiteSlug, locationIdNum);
+  }, [refreshRacks, selectedLocationId, selectedSiteSlug, setNetboxRacks]);
 
   const siteOptions: NetboxSite[] = netboxSites ?? [];
   const locationOptions: NetboxLocation[] = selectedSiteId
@@ -836,6 +847,7 @@ const MasterCanvas: React.FC<Props> = ({
             : r,
         ),
       }));
+      await refreshRacks(siteSlug, locationId ? Number(locationId) : undefined, { force: true });
       showRackNotice("Registered in NetBox", "success");
     } catch (e: any) {
       showRackNotice(e?.message || "Failed to register in NetBox", "error");
@@ -1441,6 +1453,12 @@ const MasterCanvas: React.FC<Props> = ({
                         defaultLocation: null,
                       }));
                     }}
+                    onFocus={() => {
+                      void refreshSites();
+                    }}
+                    onMouseDown={() => {
+                      void refreshSites();
+                    }}
                   >
                     <option value="">Select site…</option>
                     {siteOptions.map((s) => (
@@ -1462,6 +1480,12 @@ const MasterCanvas: React.FC<Props> = ({
                       setRackLayout((prev) => ({ ...prev, defaultLocation: val }));
                     }}
                     disabled={!locationOptions.length}
+                    onFocus={() => {
+                      if (selectedSiteSlug) void refreshLocations(selectedSiteSlug);
+                    }}
+                    onMouseDown={() => {
+                      if (selectedSiteSlug) void refreshLocations(selectedSiteSlug);
+                    }}
                   >
                     <option value="">Select location…</option>
                     {locationOptions.map((l) => (
@@ -1489,6 +1513,16 @@ const MasterCanvas: React.FC<Props> = ({
                       }
                     }}
                     disabled={!rackOptions.length}
+                    onFocus={() => {
+                      if (selectedSiteSlug && selectedLocationId) {
+                        void refreshRacks(selectedSiteSlug, Number(selectedLocationId));
+                      }
+                    }}
+                    onMouseDown={() => {
+                      if (selectedSiteSlug && selectedLocationId) {
+                        void refreshRacks(selectedSiteSlug, Number(selectedLocationId));
+                      }
+                    }}
                   >
                     <option value="">Select rack…</option>
                     {rackOptions.map((r) => (
@@ -1711,6 +1745,9 @@ const MasterCanvas: React.FC<Props> = ({
                           }}
                           options={nbRoleOptions}
                           placeholder="Role"
+                          onOpen={() => {
+                            void refreshRoles();
+                          }}
                         />
                         <select
                           className="rounded bg-slate-900 px-2 py-1"

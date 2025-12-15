@@ -11,7 +11,7 @@ type Props = {
 
 export default function RegistryLocationModal({ open, onClose, onCreated }: Props) {
   const isAlive = useSafeAsync();
-  const { sites, reloadSites, reloadLocations } = useNetboxRegistry();
+  const { sites, refreshSites, refreshLocations } = useNetboxRegistry();
 
   const [mode, setMode] = useState<"select" | "custom">("select");
   const [siteSlug, setSiteSlug] = useState<string>("");
@@ -23,7 +23,7 @@ export default function RegistryLocationModal({ open, onClose, onCreated }: Prop
 
   useEffect(() => {
     if (!open) return;
-    reloadSites().then((s) => {
+    refreshSites().then((s) => {
       if (!isAlive()) return;
       if (!siteSlug && (s?.length ?? 0) > 0) {
         setSiteSlug(s[0].slug || s[0].name);
@@ -86,15 +86,17 @@ export default function RegistryLocationModal({ open, onClose, onCreated }: Prop
             {mode === "select" ? (
               <label className="block">
                 <div className="text-xs text-slate-400">Site</div>
-                <select
-                  value={siteSlug}
-                  onChange={(e) => setSiteSlug(e.target.value)}
-                  className="w-full mt-1 bg-slate-800 border border-slate-700 rounded px-2 py-1"
-                >
-                  {sites.map((s) => (
-                    <option key={s.id} value={s.slug || s.name}>
-                      {s.name} {s.slug ? `(${s.slug})` : ""}
-                    </option>
+              <select
+                value={siteSlug}
+                onChange={(e) => setSiteSlug(e.target.value)}
+                className="w-full mt-1 bg-slate-800 border border-slate-700 rounded px-2 py-1"
+                onFocus={() => refreshSites()}
+                onMouseDown={() => refreshSites()}
+              >
+                {sites.map((s) => (
+                  <option key={s.id} value={s.slug || s.name}>
+                    {s.name} {s.slug ? `(${s.slug})` : ""}
+                  </option>
                   ))}
                 </select>
               </label>
@@ -168,8 +170,11 @@ export default function RegistryLocationModal({ open, onClose, onCreated }: Prop
                   locName.trim(),
                   locSlug.trim() || undefined
                 );
-                await reloadSites();
-                await reloadLocations(resolvedSiteKey);
+                await refreshSites({ force: true });
+                const updatedLocations = await refreshLocations(resolvedSiteKey, { force: true });
+                if (loc?.id && Array.isArray(updatedLocations)) {
+                  setSiteSlug(resolvedSiteKey);
+                }
                 onCreated?.(loc);
                 onClose();
                 if (isAlive()) {
