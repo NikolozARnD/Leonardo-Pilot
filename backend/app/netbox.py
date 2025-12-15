@@ -2100,8 +2100,6 @@ async def prepare_device(body: Dict[str, Any]):
     payload: Dict[str, Any] = {
         "name": name,
         "site": site_id,
-        # include both keys for v3/v4 compatibility (some installs require one or the other)
-        "device_role": role_id,
         "role": role_id,
         "device_type": device_type_id,
         "status": (body.get("status") or "active").lower(),
@@ -2249,6 +2247,56 @@ async def create_device(body: Dict[str, Any]):
             raise HTTPException(status_code=status, detail={"detail": detail, "last_mcp_error": last_mcp_error})
         except Exception as rest_err:
             raise HTTPException(status_code=502, detail={"detail": str(rest_err), "last_mcp_error": last_mcp_error})
+
+
+class EnsureDeviceBody(BaseModel):
+    name: str
+    site: str | int
+    role: str | int
+    device_type: str = Field(alias="deviceType")
+    manufacturer: Optional[str] = None
+    status: Optional[str] = None
+    rack: Optional[int] = None
+    position: Optional[int] = None
+    face: Optional[str] = None
+    serial: Optional[str] = None
+
+    class Config:
+        allow_population_by_field_name = True
+
+
+@router.post("/devices/ensure")
+async def ensure_device(body: EnsureDeviceBody):
+    raw = body.model_dump(by_alias=True, exclude_none=True)
+    try:
+        prepared = await prepare_device(raw)
+    except HTTPException as exc:
+        detail_text = str(exc.detail)
+        logger.warning(
+            "Failed to prepare device for ensure",
+            extra={"event": "netbox.device.ensure.prepare_failed", "detail": detail_text},
+        )
+        lowered = detail_text.lower()
+        if "role" in lowered:
+            raise HTTPException(status_code=422, detail={"detail": "Unable to resolve device role", "error": exc.detail})
+        if "device type" in lowered or "device-types" in lowered:
+            raise HTTPException(status_code=422, detail={"detail": "Unable to resolve device type", "error": exc.detail})
+        raise
+
+    payload = prepared.get("payload") or {}
+    site_id = prepared.get("resolved", {}).get("site_id")
+    name = payload.get("name")
+    if not site_id or not name:
+        raise HTTPException(400, "Missing site or device name after preparation")
+
+    existing = await _nb_list_results(
+        "/api/dcim/devices/", {"site_id": site_id, "name": name, "limit": 1}
+    )
+    if existing:
+        return {"created": False, "device": existing[0]}
+
+    created = await create_device({"payload": payload})
+    return {"created": True, "device": created}
 
 # ---------------------------
 # Create ports & interfaces (export helpers)
@@ -2609,7 +2657,7 @@ async def sync_rack(body: RackSyncBody, _user: User = Depends(get_current_user))
         if location_id:
             payload["location"] = location_id
         if role_obj:
-            payload["device_role"] = role_obj.get("id")
+            payload["role"] = role_obj.get("id")
         if device_type_obj:
             payload["device_type"] = device_type_obj.get("id")
 
@@ -2624,7 +2672,7 @@ async def sync_rack(body: RackSyncBody, _user: User = Depends(get_current_user))
             await nb_patch(f"/api/dcim/devices/{nb_device_id}/", json=payload)
             devices_updated.append(nb_device_id)
         else:
-            if not payload.get("device_role") or not payload.get("device_type"):
+            if not payload.get("role") or not payload.get("device_type"):
                 warnings.append(f"Skipping create for {name}: missing role or device type")
                 continue
             created_device = await nb_post("/api/dcim/devices/", json=payload)
@@ -2699,162 +2747,18 @@ async def sync_rack_payload(body: SyncRackBody):
             rack_obj = await nb_patch(f"/api/dcim/racks/{nb_rack_id}/", json=payload)
         rack_updated = True
 
-    device_results: List[Dict[str, Any]] = []
-    warnings: List[str] = []
-    errors: List[str] = []
-
-    for dev in body.devices:
-        name = (dev.name or "").strip() or None
-        if not name:
-            warnings.append("Skipping device with empty name")
-            continue
-
-        role_obj = await _ensure_device_role(dev.role)
-        manufacturer_obj = await _ensure_manufacturer(dev.manufacturer)
-        device_type_obj = await _ensure_device_type(
-            manufacturer_obj.get("id") if manufacturer_obj else None,
-            manufacturer_obj.get("name") if manufacturer_obj else None,
-            dev.device_type,
-        )
-
-        payload: Dict[str, Any] = {
-            "name": name,
-            "site": site_id,
-            "rack": nb_rack_id,
-            "position": dev.position,
-            "face": dev.face or "front",
-            "status": dev.status or "active",
-        }
-        if body.location_id is not None:
-            payload["location"] = body.location_id
-        if dev.serial:
-            payload["serial"] = dev.serial
-        if role_obj:
-            payload["device_role"] = role_obj.get("id")
-        if device_type_obj:
-            payload["device_type"] = device_type_obj.get("id")
-
-        payload = {k: v for k, v in payload.items() if v is not None}
-
-        existing_device: Optional[Dict[str, Any]] = None
-        rows = await _nb_list_results(
-            "/api/dcim/devices/", {"site_id": site_id, "name": name, "limit": 1}
-        )
-        if rows:
-            existing_device = rows[0]
-
-        created_flag = False
-        dev_id: Optional[int] = existing_device.get("id") if existing_device else None
-
-        if dev_id:
-            try:
-                await _mcp_patch(f"/dcim/devices/{dev_id}/", payload)
-            except HTTPException:
-                await nb_patch(f"/api/dcim/devices/{dev_id}/", json=payload)
-        else:
-            if not payload.get("device_role") or not payload.get("device_type"):
-                warnings.append(f"Skipping create for {name}: missing role or device type")
-                continue
-            created = await create_device({"payload": payload})
-            dev_id = created.get("id") if isinstance(created, dict) else None
-            existing_device = created if isinstance(created, dict) else None
-            created_flag = True
-
-        if not dev_id:
-            errors.append(f"Failed to resolve NetBox device id for {name}")
-            continue
-
-        ports_created = 0
-        interfaces_created = 0
-
-        ints_existing, fps_existing, rps_existing = await _fetch_device_ports(dev_id)
-        existing_iface_names = {i.get("name", "").lower() for i in ints_existing or []}
-        existing_rear_names = {i.get("name", "").lower() for i in rps_existing or []}
-        existing_front_names = {i.get("name", "").lower() for i in fps_existing or []}
-
-        def _norm_name(val: Optional[str]) -> str:
-            return (val or "").strip().lower()
-
-        rear_to_create = [p for p in dev.rear_ports or [] if _norm_name(p.name) not in existing_rear_names]
-        front_to_create = [p for p in dev.front_ports or [] if _norm_name(p.name) not in existing_front_names]
-        iface_to_create = [p for p in dev.interfaces or [] if _norm_name(p.name) not in existing_iface_names]
-
-        if rear_to_create:
-            try:
-                await create_rear_ports(
-                    {
-                        "device_id": dev_id,
-                        "rear_ports": [
-                            {
-                                "name": p.name,
-                                "type": p.type or "8p8c",
-                                "positions": p.positions or 1,
-                                "description": p.description or "",
-                            }
-                            for p in rear_to_create
-                        ],
-                    }
-                )
-                ports_created += len(rear_to_create)
-            except HTTPException as exc:
-                raise HTTPException(status_code=exc.status_code, detail={"detail": exc.detail, "device": name})
-
-        if front_to_create:
-            try:
-                await create_front_ports(
-                    {
-                        "device_id": dev_id,
-                        "front_ports": [
-                            {
-                                "name": p.name,
-                                "type": p.type or "8p8c",
-                                "rear_port": p.rear_port,
-                                "rear_port_position": p.rear_port_position or 1,
-                                "description": p.description or "",
-                            }
-                            for p in front_to_create
-                        ],
-                    }
-                )
-                ports_created += len(front_to_create)
-            except HTTPException as exc:
-                raise HTTPException(status_code=exc.status_code, detail={"detail": exc.detail, "device": name})
-
-        if iface_to_create:
-            try:
-                await create_interfaces(
-                    {
-                        "device_id": dev_id,
-                        "interfaces": [
-                            {
-                                "name": p.name,
-                                "type": p.type or DEFAULT_INTERFACE_TYPES.get("CONTROL", "virtual"),
-                                "description": p.description or "",
-                            }
-                            for p in iface_to_create
-                        ],
-                    }
-                )
-                interfaces_created += len(iface_to_create)
-            except HTTPException as exc:
-                raise HTTPException(status_code=exc.status_code, detail={"detail": exc.detail, "device": name})
-
-        device_results.append(
-            {
-                "name": name,
-                "id": dev_id,
-                "created": created_flag,
-                "updated": not created_flag,
-                "ports_created": ports_created,
-                "interfaces_created": interfaces_created,
-            }
-        )
+    warnings: List[str] = [
+        "Device syncing has moved to dedicated endpoints: /api/netbox/devices/ensure and /api/netbox/devices/{id}/rack",
+    ]
 
     return {
-        "rack": {"id": nb_rack_id, "name": rack_obj.get("name") if rack_obj else rack_name, "u_height": rack_payload["u_height"], "updated": rack_updated},
-        "devices": device_results,
+        "rack": {
+            "id": nb_rack_id,
+            "name": rack_obj.get("name") if rack_obj else rack_name,
+            "u_height": rack_payload["u_height"],
+            "updated": rack_updated,
+        },
         "warnings": warnings,
-        "errors": errors,
     }
 
 
@@ -2865,6 +2769,15 @@ class RackDeviceAssignment(BaseModel):
     face: Optional[str] = None
     u_height: Optional[int] = Field(default=None, alias="uHeight")
     role: Optional[str | int] = None
+
+
+class DeviceRackPatch(BaseModel):
+    rack_id: int = Field(alias="rack_id")
+    position: int
+    face: str = "front"
+
+    class Config:
+        allow_population_by_field_name = True
 
 
 @router.post("/racks/{rack_id}/sync-devices")
@@ -2912,11 +2825,11 @@ async def sync_rack_devices(
 
         if row.role:
             if isinstance(row.role, int):
-                payload["device_role"] = row.role
+                payload["role"] = row.role
             else:
                 role_obj = await _ensure_device_role(row.role)
                 if role_obj:
-                    payload["device_role"] = role_obj.get("id")
+                    payload["role"] = role_obj.get("id")
 
         try:
             updated_dev = await _mcp_patch(f"/dcim/devices/{dev_obj['id']}/", payload)
@@ -2926,6 +2839,26 @@ async def sync_rack_devices(
         updated.append(updated_dev)
 
     return {"rack": rack, "updated": updated, "errors": errors}
+
+
+@router.patch("/devices/{device_id}/rack")
+async def update_device_rack(device_id: int, body: DeviceRackPatch):
+    payload = {
+        "rack": body.rack_id,
+        "position": body.position,
+        "face": body.face or "front",
+    }
+
+    try:
+        updated = await _mcp_patch(f"/dcim/devices/{device_id}/", payload)
+    except HTTPException as exc:
+        _log_rest_fallback("/api/netbox/devices/{device_id}/rack[PATCH]", str(getattr(exc, "detail", exc)))
+        try:
+            updated = await nb_patch(f"/api/dcim/devices/{device_id}/", json=payload)
+        except HTTPException as rest_exc:
+            raise HTTPException(status_code=rest_exc.status_code, detail=rest_exc.detail)
+
+    return {"device": updated}
 
 
 @router.patch("/devices/{device_id}")
