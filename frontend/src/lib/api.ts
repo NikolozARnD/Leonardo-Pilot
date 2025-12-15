@@ -182,17 +182,21 @@ export async function fetchNetboxManufacturers(limit = 200, name_ic?: string): P
   return data?.results ?? [];
 }
 
-export async function fetchNetboxRacks(params: {
-  site: string;
-  location_id?: number;
-  limit?: number;
-}): Promise<NetboxRack[]> {
+export async function fetchNetboxRacks(
+  params: {
+    site: string;
+    location_id?: number;
+    limit?: number;
+  },
+  opts?: { signal?: AbortSignal }
+): Promise<NetboxRack[]> {
   const limit = params.limit ?? 200;
   const siteKey = (params.site || "").split(":")[0].trim();
   const q = new URLSearchParams({ limit: String(limit), site: siteKey });
   if (params.location_id != null) q.set("location_id", String(params.location_id));
   const data = await http<{ count: number; results: NetboxRack[] } | NetboxRack[]>(
-    `/netbox/racks?${q.toString()}`
+    `/netbox/racks?${q.toString()}`,
+    { signal: opts?.signal }
   );
   if (Array.isArray(data)) return data;
   return data?.results ?? [];
@@ -413,11 +417,12 @@ const _norm = (v: string | undefined | null) =>
 
 export async function fetchNetboxLocations(
   siteSlugOrName: string,
-  limit = 500
+  limit = 500,
+  signal?: AbortSignal
 ): Promise<NetboxLocation[]> {
   const res = await fetch(
     `${API_ROOT}/netbox/locations?site=${encodeURIComponent(siteSlugOrName)}&limit=${limit}`,
-    { headers: authHeaders() }
+    { headers: authHeaders(), signal }
   );
   if (!res.ok) throw new Error(`fetchNetboxLocations failed: ${res.status}`);
   const data = await res.json();

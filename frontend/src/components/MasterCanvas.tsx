@@ -158,6 +158,8 @@ const MasterCanvas: React.FC<Props> = ({
   }, [netboxSites, rackLayout.defaultSite, rackLayout.ui?.netboxSiteId, selectedSiteId]);
 
   useEffect(() => {
+    // Only refetch locations when the site changes; tying this effect to the location value
+    // caused rapid reload loops because each selection update retriggered another fetch.
     if (!selectedSiteId) {
       setSelectedLocationId(null);
       setNetboxLocations([]);
@@ -180,16 +182,18 @@ const MasterCanvas: React.FC<Props> = ({
       }
     })();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [rackLayout.defaultLocation, selectedLocationId, selectedSiteId]);
+  }, [rackLayout.defaultLocation, selectedSiteId]);
 
   useEffect(() => {
-    if (!selectedSiteId) {
+    // Only fetch racks when both site + location are chosen; otherwise we churn requests
+    // and keep clearing rack state while the user is still making a selection.
+    if (!selectedSiteId || !selectedLocationId) {
       setNetboxRacks([]);
       return;
     }
     const site = netboxSites.find((s) => String(s.id) === selectedSiteId);
     if (!site) return;
-    const locationIdNum = selectedLocationId ? Number(selectedLocationId) : undefined;
+    const locationIdNum = Number(selectedLocationId);
     (async () => {
       try {
         const racks = await reloadRacks({

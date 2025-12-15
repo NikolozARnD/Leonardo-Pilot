@@ -1,4 +1,4 @@
-import { useCallback } from "react";
+import { useCallback, useRef } from "react";
 import {
   fetchNetboxDeviceTypes,
   fetchNetboxLocations,
@@ -20,6 +20,7 @@ async function safeFetch<T>(fn: () => Promise<T[]>): Promise<T[]> {
     const rows = await fn();
     return rows || [];
   } catch (e) {
+    if ((e as any)?.name === "AbortError") return [] as T[];
     console.warn("[NetBox] registry reload failed", e);
     return [] as T[];
   }
@@ -40,6 +41,10 @@ export function useNetboxRegistry() {
   const setNetboxManufacturers = useStore((s) => s.setNetboxManufacturers);
   const setNetboxDeviceTypes = useStore((s) => s.setNetboxDeviceTypes);
 
+  // Track in-flight NetBox queries so stale responses can't clobber state or spin reload loops.
+  const locationRequest = useRef<{ controller: AbortController; token: number } | null>(null);
+  const rackRequest = useRef<{ controller: AbortController; token: number } | null>(null);
+
   const reloadSites = useCallback(async (): Promise<NetboxSite[]> => {
     const rows = await safeFetch(() => fetchNetboxSites(500));
     setNetboxSites(rows);
@@ -52,7 +57,17 @@ export function useNetboxRegistry() {
         setNetboxLocations([]);
         return [];
       }
-      const rows = await safeFetch(() => fetchNetboxLocations(siteSlugOrName, 500));
+      const nextToken = (locationRequest.current?.token ?? 0) + 1;
+      locationRequest.current?.controller?.abort();
+      const controller = new AbortController();
+      locationRequest.current = { controller, token: nextToken };
+
+      const rows = await safeFetch(() =>
+        fetchNetboxLocations(siteSlugOrName, 500, controller.signal)
+      );
+
+      if (controller.signal.aborted || locationRequest.current?.token !== nextToken) return [];
+
       setNetboxLocations(rows);
       return rows;
     },
@@ -67,7 +82,15 @@ export function useNetboxRegistry() {
         setNetboxRacks([]);
         return [];
       }
-      const rows = await safeFetch(() => fetchNetboxRacks(params));
+      const nextToken = (rackRequest.current?.token ?? 0) + 1;
+      rackRequest.current?.controller?.abort();
+      const controller = new AbortController();
+      rackRequest.current = { controller, token: nextToken };
+
+      const rows = await safeFetch(() => fetchNetboxRacks(params, { signal: controller.signal }));
+
+      if (controller.signal.aborted || rackRequest.current?.token !== nextToken) return [];
+
       setNetboxRacks(rows);
       return rows;
     },
