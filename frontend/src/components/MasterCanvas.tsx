@@ -94,28 +94,57 @@ const MasterCanvas: React.FC<Props> = ({
     locations: netboxLocations,
     racks: netboxRacks,
     roles: netboxRoles,
-    reloadSites,
     reloadLocations,
     reloadRacks,
-    reloadRoles,
     setNetboxLocations,
     setNetboxRacks,
   } = useNetboxRegistry();
+
+  const selectionStorageKey = useMemo(
+    () => (projectId ? `master.netbox.selection.${projectId}` : null),
+    [projectId],
+  );
+  const persistedSelectionRef = useRef<{
+    siteId?: string | null;
+    siteSlug?: string | null;
+    locationId?: string | null;
+    rackId?: string | null;
+  } | null>(null);
+
+  if (!persistedSelectionRef.current) {
+    if (typeof window !== "undefined" && selectionStorageKey) {
+      try {
+        persistedSelectionRef.current = JSON.parse(
+          window.localStorage.getItem(selectionStorageKey) || "null",
+        );
+      } catch (e) {
+        console.warn("Failed to parse NetBox selection", e);
+        persistedSelectionRef.current = null;
+      }
+    }
+  }
+
+  const initialSelection = persistedSelectionRef.current;
+  const pendingSiteSlugRef = useRef<string | null>(initialSelection?.siteSlug ?? null);
+  const didInitNetboxSelection = useRef(false);
 
   const [viewMode, setViewMode] = useState<MasterViewMode>("layout");
   const [selectedAssignment, setSelectedAssignment] = useState<RackSelection>(null);
   const [focusedDeviceId, setFocusedDeviceId] = useState<string | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [selectedSiteId, setSelectedSiteId] = useState<string | null>(() => {
-    const initial = rackLayout.ui?.netboxSiteId ?? rackLayout.defaultSite ?? null;
+    const initial = initialSelection?.siteId ?? rackLayout.ui?.netboxSiteId ?? rackLayout.defaultSite ?? null;
     return initial != null ? String(initial) : null;
   });
   const [selectedLocationId, setSelectedLocationId] = useState<string | null>(() => {
-    const initial = rackLayout.ui?.netboxLocationId ?? rackLayout.defaultLocation ?? null;
+    const initial =
+      initialSelection?.locationId ?? rackLayout.ui?.netboxLocationId ?? rackLayout.defaultLocation ?? null;
     return initial != null ? String(initial) : null;
   });
-  const didInitSiteRef = useRef(false);
-  const [selectedRackId, setSelectedRackId] = useState<string | null>(null);
+  const [selectedRackId, setSelectedRackId] = useState<string | null>(() => {
+    const initial = initialSelection?.rackId ?? null;
+    return initial != null ? String(initial) : null;
+  });
   const [activeRackId, setActiveRackId] = useState<string | null>(
     rackLayout.ui?.activeRackId ?? rackLayout.selectedRackId ?? null,
   );
@@ -151,85 +180,56 @@ const MasterCanvas: React.FC<Props> = ({
   };
 
   useEffect(() => {
-    (async () => {
-      try {
-        if (!netboxSites.length) {
-          await reloadSites();
-        }
-        if (!netboxRoles.length) {
-          await reloadRoles();
-        }
-      } catch (e) {
-        console.error("Failed to load NetBox sites", e);
-        reloadSites();
-      }
-    })();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [netboxRoles.length, reloadRoles]);
-
-  useEffect(() => {
-    if (!netboxSites.length) return;
-    if (didInitSiteRef.current) return;
-    const preferredSite =
-      rackLayout.ui?.netboxSiteId ?? rackLayout.defaultSite ?? selectedSiteId ?? null;
-    if (!preferredSite) return;
-    if (preferredSite !== selectedSiteId) {
-      setSelectedSiteId(String(preferredSite));
-    }
-    didInitSiteRef.current = true;
-  }, [netboxSites, rackLayout.defaultSite, rackLayout.ui?.netboxSiteId]);
-
-  useEffect(() => {
-    // Only refetch locations when the site changes; tying this effect to the location value
-    // caused rapid reload loops because each selection update retriggered another fetch.
-    if (!selectedSiteId) {
-      setSelectedLocationId(null);
-      setNetboxLocations([]);
+    if (didInitNetboxSelection.current) return;
+    if (selectedSiteId) {
+      didInitNetboxSelection.current = true;
       return;
     }
-    const site = netboxSites.find((s) => String(s.id) === selectedSiteId);
-    if (!site) return;
-    (async () => {
-      try {
-        const locs = await reloadLocations(site.slug || site.name);
-        if (!selectedLocationId) {
-          const preferredLocation = rackLayout.ui?.netboxLocationId ?? rackLayout.defaultLocation;
-          if (preferredLocation) {
-            setSelectedLocationId(String(preferredLocation));
-          }
-        }
-      } catch (e) {
-        console.error("Failed to load NetBox locations", e);
-        setNetboxLocations([]);
-      }
-    })();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [rackLayout.defaultLocation, selectedSiteId]);
+    const pendingSlug = pendingSiteSlugRef.current;
+    if (!pendingSlug) {
+      didInitNetboxSelection.current = true;
+      return;
+    }
+    if (!netboxSites.length) return;
+    const match = netboxSites.find((s) => s.slug === pendingSlug || s.name === pendingSlug);
+    if (match) {
+      setSelectedSiteId(String(match.id));
+      didInitNetboxSelection.current = true;
+    }
+  }, [netboxSites, selectedSiteId]);
 
   useEffect(() => {
-    // Only fetch racks when both site + location are chosen; otherwise we churn requests
-    // and keep clearing rack state while the user is still making a selection.
-    if (!selectedSiteId || !selectedLocationId) {
+    if (!selectedSiteId) {
+      setSelectedLocationId(null);
+      setSelectedRackId(null);
+      setNetboxLocations([]);
       setNetboxRacks([]);
       return;
     }
     const site = netboxSites.find((s) => String(s.id) === selectedSiteId);
-    if (!site) return;
+    const siteKey = site?.slug || site?.name;
+    if (!siteKey) return;
+
+    void reloadLocations(siteKey);
+  }, [netboxSites, reloadLocations, selectedSiteId, setNetboxLocations, setNetboxRacks]);
+
+  useEffect(() => {
+    if (!selectedSiteId || !selectedLocationId) {
+      setSelectedRackId(null);
+      setNetboxRacks([]);
+      return;
+    }
+    const site = netboxSites.find((s) => String(s.id) === selectedSiteId);
+    const siteKey = site?.slug || site?.name;
+    if (!siteKey) return;
     const locationIdNum = Number(selectedLocationId);
-    (async () => {
-      try {
-        const racks = await reloadRacks({
-          site: site.slug || site.name,
-          location_id: locationIdNum,
-          limit: 500,
-        });
-      } catch (e) {
-        console.error("Failed to load NetBox racks", e);
-        setNetboxRacks([]);
-      }
-    })();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selectedSiteId, selectedLocationId]);
+
+    void reloadRacks({
+      site: siteKey,
+      location_id: locationIdNum,
+      limit: 500,
+    });
+  }, [netboxSites, reloadRacks, selectedLocationId, selectedSiteId, setNetboxRacks]);
 
   const siteOptions: NetboxSite[] = netboxSites ?? [];
   const locationOptions: NetboxLocation[] = selectedSiteId
@@ -241,6 +241,18 @@ const MasterCanvas: React.FC<Props> = ({
   const rackOptions: NetboxRack[] = selectedLocationId
     ? (netboxRacks ?? []).filter((rack) => String(rack.location?.id ?? rack.location_id ?? "") === selectedLocationId)
     : [];
+
+  useEffect(() => {
+    if (!selectionStorageKey || typeof window === "undefined") return;
+    const site = selectedSiteId ? netboxSites.find((s) => String(s.id) === selectedSiteId) : null;
+    const payload = {
+      siteSlug: site?.slug ?? null,
+      siteId: selectedSiteId ? Number(selectedSiteId) : null,
+      locationId: selectedLocationId ? Number(selectedLocationId) : null,
+      rackId: selectedRackId,
+    };
+    window.localStorage.setItem(selectionStorageKey, JSON.stringify(payload));
+  }, [netboxSites, selectedLocationId, selectedRackId, selectedSiteId, selectionStorageKey]);
 
   useEffect(() => {
     const site = selectedSiteId ? siteOptions.find((s) => String(s.id) === selectedSiteId) : null;
@@ -314,6 +326,16 @@ const MasterCanvas: React.FC<Props> = ({
       }
     }
     return map;
+  }, [rackLayout.racks]);
+
+  const rackedDeviceIds = useMemo(() => {
+    const ids = new Set<string>();
+    for (const rack of rackLayout.racks || []) {
+      for (const slot of rack.devices || []) {
+        ids.add(slot.deviceId);
+      }
+    }
+    return ids;
   }, [rackLayout.racks]);
 
   const nbRoleOptions = useMemo(
@@ -827,20 +849,28 @@ const MasterCanvas: React.FC<Props> = ({
   ) => {
     if (!deviceId || !rackId || !uStart) return;
     const unitHeight = height || getDeviceRackHeight(deviceId) || 1;
-    setRackLayout({
-      ...rackLayout,
-      racks: rackLayout.racks.map((rack) =>
-        rack.id === rackId
-          ? {
-              ...rack,
-              devices: [
-                ...rack.devices,
-                { deviceId, face, uStart, height: unitHeight, color: "#1f2937" },
-              ],
-            }
-          : rack
-      ),
+    let blocked = false;
+    setRackLayout((prev) => {
+      const racks = prev.racks.map((rack) => {
+        if (rack.id !== rackId) return rack;
+        if (rack.devices.some((d) => d.deviceId === deviceId)) {
+          blocked = true;
+          return rack;
+        }
+        return {
+          ...rack,
+          devices: [
+            ...rack.devices,
+            { deviceId, face, uStart, height: unitHeight, color: "#1f2937" },
+          ],
+        };
+      });
+      if (blocked) return prev;
+      return { ...prev, racks };
     });
+    if (blocked) {
+      showRackNotice("Device already in rack", "error");
+    }
   };
 
   const removeDeviceFromRack = (rackId: string, deviceId: string) => {
@@ -861,34 +891,45 @@ const MasterCanvas: React.FC<Props> = ({
   function handleDropDeviceOnRack(rackId: RackId, face: RackFace, dropU: number, deviceId: string) {
     const unitHeight = getDeviceRackHeight(deviceId) || 1;
 
-    const racks = (rackLayout.racks || []).map((r) => {
-      if (r.id !== rackId) return r;
-      const uStart = dropU - unitHeight + 1;
-      if (uStart < 1) return r;
+    let blocked = false;
+    setRackLayout((prev) => {
+      const racks = (prev.racks || []).map((r) => {
+        if (r.id !== rackId) return r;
+        if (r.devices.some((d) => d.deviceId === deviceId)) {
+          blocked = true;
+          return r;
+        }
+        const uStart = dropU - unitHeight + 1;
+        if (uStart < 1) return r;
 
-      const overlaps = r.devices.some((d) => {
-        if (d.face !== face) return false;
-        const aStart = d.uStart;
-        const aEnd = d.uStart + d.height - 1;
-        const bStart = uStart;
-        const bEnd = uStart + unitHeight - 1;
-        return aStart <= bEnd && bStart <= aEnd;
+        const overlaps = r.devices.some((d) => {
+          if (d.face !== face) return false;
+          const aStart = d.uStart;
+          const aEnd = d.uStart + d.height - 1;
+          const bStart = uStart;
+          const bEnd = uStart + unitHeight - 1;
+          return aStart <= bEnd && bStart <= aEnd;
+        });
+        if (overlaps) return r;
+
+        const assignment: RackSlotDevice = {
+          deviceId,
+          uStart,
+          height: unitHeight,
+          face,
+          color: "#1f2937",
+        };
+        return {
+          ...r,
+          devices: [...r.devices, assignment],
+        };
       });
-      if (overlaps) return r;
-
-      const assignment: RackSlotDevice = {
-        deviceId,
-        uStart,
-        height: unitHeight,
-        face,
-        color: "#1f2937",
-      };
-      return {
-        ...r,
-        devices: [...r.devices, assignment],
-      };
+      if (blocked) return prev;
+      return { ...prev, racks };
     });
-    setRackLayout({ ...rackLayout, racks });
+    if (blocked) {
+      showRackNotice("Device already in rack", "error");
+    }
   }
 
   function handleMoveAssignment(
@@ -1298,37 +1339,48 @@ const MasterCanvas: React.FC<Props> = ({
                   </tr>
                 </thead>
                 <tbody>
-                  {devices.map((device) => (
-                    <tr
-                      key={device.id}
-                      draggable
-                      onDragStart={(e) => {
-                        e.dataTransfer.setData("application/x-device-id", device.id);
-                      }}
-                      onClick={() => setFocusedDeviceId(device.id)}
-                      className={`border-t border-slate-700 cursor-move hover:bg-slate-800/60 ${
-                        focusedDeviceId === device.id ? "bg-slate-800/80" : ""
-                      }`}
-                    >
-                      <td className="py-1 pr-2">{device.id}</td>
-                      <td className="py-1 pr-2">{device.model || device.type || "Device"}</td>
-                      <td className="px-2 py-1 text-xs text-right align-middle">
-                        {getDeviceRuHeight(device.id) ?? 1}
-                      </td>
-                      <td className="py-1 text-slate-300">
-                        {deviceAssignments[device.id]?.join(", ") || "—"}
-                      </td>
-                      <td className="py-1 text-right">
-                        <button
-                          type="button"
-                          className="rounded bg-rose-600 px-2 py-1 text-xs font-semibold text-white hover:bg-rose-500"
-                          onClick={() => setConfirmDeleteId(device.id)}
-                        >
-                          Delete from project
-                        </button>
-                      </td>
-                    </tr>
-                  ))}
+                  {devices.map((device) => {
+                    const isRacked = rackedDeviceIds.has(device.id);
+                    return (
+                      <tr
+                        key={device.id}
+                        draggable
+                        onDragStart={(e) => {
+                          e.dataTransfer.setData("application/x-device-id", device.id);
+                        }}
+                        onClick={() => setFocusedDeviceId(device.id)}
+                        className={`border-t border-slate-700 cursor-move hover:bg-slate-800/60 ${
+                          focusedDeviceId === device.id ? "bg-slate-800/80" : ""
+                        }`}
+                      >
+                        <td className="py-1 pr-2">
+                          <span
+                            className={`mr-2 inline-block h-2 w-2 rounded-full ${
+                              isRacked ? "bg-emerald-400" : "bg-slate-600"
+                            }`}
+                            title={isRacked ? "Assigned to a rack" : "Not in a rack"}
+                          />
+                          {device.id}
+                        </td>
+                        <td className="py-1 pr-2">{device.model || device.type || "Device"}</td>
+                        <td className="px-2 py-1 text-xs text-right align-middle">
+                          {getDeviceRuHeight(device.id) ?? 1}
+                        </td>
+                        <td className="py-1 text-slate-300">
+                          {deviceAssignments[device.id]?.join(", ") || "—"}
+                        </td>
+                        <td className="py-1 text-right">
+                          <button
+                            type="button"
+                            className="rounded bg-rose-600 px-2 py-1 text-xs font-semibold text-white hover:bg-rose-500"
+                            onClick={() => setConfirmDeleteId(device.id)}
+                          >
+                            Delete from project
+                          </button>
+                        </td>
+                      </tr>
+                    );
+                  })}
                   {devices.length === 0 && (
                     <tr>
                       <td colSpan={5} className="py-4 text-center text-slate-400">
@@ -1548,6 +1600,9 @@ const MasterCanvas: React.FC<Props> = ({
                 const displayRackId = rack.netboxRackName ?? rack.id;
                 const isManualRack = (rack.source ?? "manual") === "manual" && !rack.netboxRackId;
                 const isActiveRack = activeRackId === rack.id;
+                const deviceAlreadyInRack = form.deviceId
+                  ? rack.devices.some((d) => d.deviceId === form.deviceId)
+                  : false;
                 return (
                   <div
                     key={rack.id}
@@ -1603,7 +1658,11 @@ const MasterCanvas: React.FC<Props> = ({
                         >
                           <option value="">Select device</option>
                           {devices.map((d) => (
-                            <option key={d.id} value={d.id}>
+                            <option
+                              key={d.id}
+                              value={d.id}
+                              disabled={rack.devices.some((slot) => slot.deviceId === d.id)}
+                            >
                               {d.customName || d.model || d.type || d.id}
                             </option>
                           ))}
@@ -1664,7 +1723,7 @@ const MasterCanvas: React.FC<Props> = ({
                       <div className="flex justify-end">
                         <button
                           type="button"
-                          className="rounded bg-indigo-600 hover:bg-indigo-500 px-3 py-1 text-sm font-semibold"
+                          className="rounded bg-indigo-600 hover:bg-indigo-500 px-3 py-1 text-sm font-semibold disabled:opacity-50"
                           onClick={() =>
                             assignDeviceToRack(
                               rack.id,
@@ -1674,6 +1733,7 @@ const MasterCanvas: React.FC<Props> = ({
                               parseInt(form.height, 10),
                             )
                           }
+                          disabled={!form.deviceId || !form.uStart || !form.height || deviceAlreadyInRack}
                         >
                           Add
                         </button>
