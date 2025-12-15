@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useState } from "react";
 import type { Device, MultiCanvasState } from "../lib/editor";
 import { removeDeviceEverywhere } from "../lib/editor";
 import type { Rack, RackId, RackLayoutState, RackFace, RackSlotDevice } from "../lib/racks";
-import { type NetboxLocation, type NetboxRack, type NetboxSite } from "../lib/api";
+import { ensureNetboxRack, type NetboxLocation, type NetboxRack, type NetboxSite } from "../lib/api";
 import { useStore } from "../store/useStore";
 import { LAYER_META, type LayerId } from "../state/editorSlice";
 import { useNetboxRegistry } from "../hooks/useNetboxRegistry";
@@ -96,6 +96,9 @@ const MasterCanvas: React.FC<Props> = ({
   const [selectedLocationId, setSelectedLocationId] = useState<string | null>(null);
   const [selectedRackId, setSelectedRackId] = useState<string | null>(null);
   const [activeRackId, setActiveRackId] = useState<string | null>(null);
+  const [rackIdInput, setRackIdInput] = useState<string>("");
+  const [rackNotice, setRackNotice] = useState<{ message: string; kind: "success" | "error" } | null>(null);
+  const rackNoticeTimeout = useRef<number | null>(null);
   const [rackForm, setRackForm] = useState({
     name: "",
     site: "",
@@ -106,6 +109,18 @@ const MasterCanvas: React.FC<Props> = ({
   const selectRack = (rackId: string | null) => {
     setActiveRackId(rackId);
     setRackLayout((prev) => ({ ...prev, selectedRackId: rackId }));
+  };
+
+  useEffect(() => {
+    return () => {
+      if (rackNoticeTimeout.current) window.clearTimeout(rackNoticeTimeout.current);
+    };
+  }, []);
+
+  const showRackNotice = (message: string, kind: "success" | "error" = "success") => {
+    if (rackNoticeTimeout.current) window.clearTimeout(rackNoticeTimeout.current);
+    setRackNotice({ message, kind });
+    rackNoticeTimeout.current = window.setTimeout(() => setRackNotice(null), 3000);
   };
 
   useEffect(() => {
@@ -166,9 +181,6 @@ const MasterCanvas: React.FC<Props> = ({
           location_id: locationIdNum,
           limit: 500,
         });
-        if (locationIdNum && racks?.length && !selectedRackId) {
-          setSelectedRackId(String(racks[0].id));
-        }
       } catch (e) {
         console.error("Failed to load NetBox racks", e);
         setNetboxRacks([]);
@@ -200,21 +212,17 @@ const MasterCanvas: React.FC<Props> = ({
     : undefined;
 
   useEffect(() => {
-    if (!selectedNetboxRack) return;
-    const existing = rackLayout.racks.find(
-      (r) => r.netboxRackId != null && String(r.netboxRackId) === String(selectedNetboxRack.id),
-    );
-    if (existing) {
-      selectRack(existing.id);
-    }
-  }, [rackLayout.racks, selectedNetboxRack]);
-
-  useEffect(() => {
     const preferred = rackLayout.selectedRackId ?? rackLayout.racks[0]?.id ?? null;
     if (preferred !== activeRackId) {
       setActiveRackId(preferred);
     }
   }, [activeRackId, rackLayout.racks, rackLayout.selectedRackId]);
+
+  const activeRack = useMemo(() => rackLayout.racks.find((r) => r.id === activeRackId) ?? null, [activeRackId, rackLayout.racks]);
+
+  useEffect(() => {
+    setRackIdInput(activeRack?.id ?? "");
+  }, [activeRack?.id]);
 
   const getDeviceRackHeight = (deviceId: string): number | undefined => {
     const device = devices.find((d) => d.id === deviceId);
@@ -271,8 +279,19 @@ const MasterCanvas: React.FC<Props> = ({
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [selectedDeviceId, onAssignDeviceToLayer]);
 
+  const generateRackId = () => {
+    const existing = new Set((rackLayout.racks || []).map((r) => r.id));
+    let idx = (rackLayout.racks?.length || 0) + 1;
+    let candidate = `RACK-${idx}`;
+    while (existing.has(candidate)) {
+      idx += 1;
+      candidate = `RACK-${idx}`;
+    }
+    return candidate;
+  };
+
   const addRack = () => {
-    const nextId = `RACK-${(rackLayout.racks?.length || 0) + 1}`;
+    const nextId = generateRackId();
     const chosenNetboxRack = selectedRackId
       ? netboxRacks.find((r) => String(r.id) === selectedRackId)
       : undefined;
@@ -295,72 +314,6 @@ const MasterCanvas: React.FC<Props> = ({
       ? netboxLocations.find((l) => l.id === locationFromRack)?.name || chosenNetboxRack.location?.name || fallbackLocation || null
       : fallbackLocation || null;
     const netboxRackName = chosenNetboxRack?.name ?? (chosenNetboxRack?.display ?? String(chosenNetboxRack?.id ?? nextId));
-
-    const existingBoundRack = chosenNetboxRack
-      ? rackLayout.racks.find(
-          (r) => r.netboxRackId != null && String(r.netboxRackId) === String(chosenNetboxRack.id),
-        )
-      : undefined;
-
-    const activeRack = activeRackId
-      ? rackLayout.racks.find((r) => r.id === activeRackId)
-      : undefined;
-
-    if (chosenNetboxRack) {
-      if (existingBoundRack) {
-        setRackLayout((prev) => ({
-          ...prev,
-          racks: prev.racks.map((r) =>
-            r.id === existingBoundRack.id
-              ? {
-                  ...existingBoundRack,
-                  name: netboxRackName || existingBoundRack.name,
-                  site: siteName,
-                  location: locationName,
-                  uHeight: chosenNetboxRack.u_height || existingBoundRack.uHeight,
-                  netboxSiteId: siteFromRack,
-                  netboxSiteSlug: siteSlugFromRack,
-                  netboxLocationId: locationFromRack,
-                  netboxRackId: chosenNetboxRack.id,
-                  netboxRackName,
-                }
-              : r,
-          ),
-          selectedRackId: existingBoundRack.id,
-          defaultSite: selectedSiteId ?? prev.defaultSite ?? null,
-          defaultLocation: selectedLocationId ?? prev.defaultLocation ?? null,
-        }));
-        setActiveRackId(existingBoundRack.id);
-        return;
-      }
-
-      if (activeRack && activeRack.devices.length === 0) {
-        setRackLayout((prev) => ({
-          ...prev,
-          racks: prev.racks.map((r) =>
-            r.id === activeRack.id
-              ? {
-                  ...activeRack,
-                  name: netboxRackName || activeRack.name,
-                  site: siteName,
-                  location: locationName,
-                  uHeight: chosenNetboxRack.u_height || activeRack.uHeight,
-                  netboxSiteId: siteFromRack,
-                  netboxSiteSlug: siteSlugFromRack,
-                  netboxLocationId: locationFromRack,
-                  netboxRackId: chosenNetboxRack.id,
-                  netboxRackName,
-                }
-              : r,
-          ),
-          selectedRackId: activeRack.id,
-          defaultSite: selectedSiteId ?? prev.defaultSite ?? null,
-          defaultLocation: selectedLocationId ?? prev.defaultLocation ?? null,
-        }));
-        setActiveRackId(activeRack.id);
-        return;
-      }
-    }
 
     const nextRack: Rack = chosenNetboxRack
       ? {
@@ -397,6 +350,70 @@ const MasterCanvas: React.FC<Props> = ({
 
     setRackForm({ name: "", site: "", location: "", uHeight: 42 });
     setSelectedRackId(null);
+  };
+
+  const handleUpdateRackId = () => {
+    if (!activeRack) return;
+    const nextId = rackIdInput.trim();
+    if (!nextId) {
+      showRackNotice("Rack ID cannot be empty", "error");
+      return;
+    }
+    if (rackLayout.racks.some((r) => r.id === nextId && r.id !== activeRack.id)) {
+      showRackNotice("Rack ID must be unique", "error");
+      return;
+    }
+
+    setRackLayout((prev) => ({
+      ...prev,
+      racks: prev.racks.map((r) =>
+        r.id === activeRack.id ? { ...r, id: nextId, name: r.name === activeRack.id ? nextId : r.name } : r,
+      ),
+      selectedRackId: prev.selectedRackId === activeRack.id ? nextId : prev.selectedRackId,
+    }));
+    setActiveRackId(nextId);
+    setAssignmentForms((prev) => {
+      const { [activeRack.id]: currentForm, ...rest } = prev;
+      return currentForm ? { ...rest, [nextId]: currentForm } : rest;
+    });
+    setSelectedAssignment((prev) => (prev && prev.rackId === activeRack.id ? { ...prev, rackId: nextId } : prev));
+    showRackNotice("Rack ID updated", "success");
+  };
+
+  const handleRegisterActiveRack = async () => {
+    if (!activeRack) return;
+    const siteSlug = activeRack.netboxSiteSlug || activeRack.site;
+    if (!siteSlug) {
+      showRackNotice("Set a site before registering in NetBox", "error");
+      return;
+    }
+
+    try {
+      const nbRack = await ensureNetboxRack({
+        site: siteSlug,
+        name: activeRack.name || activeRack.id,
+        location_id: activeRack.netboxLocationId ? Number(activeRack.netboxLocationId) : undefined,
+        slug: activeRack.id,
+      });
+      setRackLayout((prev) => ({
+        ...prev,
+        racks: prev.racks.map((r) =>
+          r.id === activeRack.id
+            ? {
+                ...r,
+                netboxRackId: nbRack.id,
+                netboxRackName: nbRack.name,
+                netboxSiteId: nbRack.site?.id ?? r.netboxSiteId,
+                netboxSiteSlug: nbRack.site?.slug ?? siteSlug,
+                netboxLocationId: nbRack.location?.id ?? r.netboxLocationId,
+              }
+            : r,
+        ),
+      }));
+      showRackNotice("Registered in NetBox", "success");
+    } catch (e: any) {
+      showRackNotice(e?.message || "Failed to register in NetBox", "error");
+    }
   };
 
   const removeRack = () => {
@@ -775,6 +792,7 @@ const MasterCanvas: React.FC<Props> = ({
 
   const currentAssignment = getAssignmentBySelection(selectedAssignment);
   const currentAssignmentHeight = currentAssignment?.height ?? 1;
+  const racksToRender = activeRack ? [activeRack] : rackLayout.racks;
 
   return (
     <div className="flex h-full w-full flex-col gap-4 bg-slate-900 p-6 text-slate-100 overflow-auto">
@@ -800,6 +818,16 @@ const MasterCanvas: React.FC<Props> = ({
           Rack elevations
         </button>
       </div>
+
+      {rackNotice ? (
+        <div
+          className={`fixed right-6 top-24 z-40 rounded px-3 py-2 text-xs shadow-lg ${
+            rackNotice.kind === "error" ? "bg-red-700 text-white" : "bg-emerald-700 text-white"
+          }`}
+        >
+          {rackNotice.message}
+        </div>
+      ) : null}
 
       {selectedDeviceId && (
         <div className="mb-2 flex flex-wrap items-center gap-2 text-xs">
@@ -1089,7 +1117,7 @@ const MasterCanvas: React.FC<Props> = ({
               <div className="rounded-lg bg-slate-800 p-4 text-slate-300">No racks yet. Add one to begin.</div>
             )}
             <div className="space-y-4">
-              {rackLayout.racks.map((rack) => {
+              {racksToRender.map((rack) => {
                 const form = assignmentForms[rack.id] || { deviceId: "", face: "front" as RackFace, uStart: "", height: "" };
                 const siteLabel = rack.netboxSiteId
                   ? netboxSites.find((s) => String(s.id) === String(rack.netboxSiteId))?.name || rack.site
@@ -1118,6 +1146,31 @@ const MasterCanvas: React.FC<Props> = ({
                         </div>
                       </div>
                     </div>
+
+                    {isActiveRack && (
+                      <div className="mt-2 flex flex-wrap items-center gap-2 text-sm">
+                        <label className="text-xs uppercase tracking-wide text-slate-400">Rack ID</label>
+                        <input
+                          className="rounded border border-slate-700 bg-slate-900 px-2 py-1 text-sm"
+                          value={rackIdInput}
+                          onChange={(e) => setRackIdInput(e.target.value)}
+                        />
+                        <button
+                          type="button"
+                          className="rounded bg-slate-700 px-2 py-1 text-xs font-semibold hover:bg-slate-600"
+                          onClick={handleUpdateRackId}
+                        >
+                          Save ID
+                        </button>
+                        <button
+                          type="button"
+                          className="rounded bg-emerald-700 px-2 py-1 text-xs font-semibold text-white hover:bg-emerald-600"
+                          onClick={handleRegisterActiveRack}
+                        >
+                          Register in NetBox
+                        </button>
+                      </div>
+                    )}
 
                     <div className="rounded border border-slate-700 p-3 space-y-2 text-sm">
                       <div className="font-semibold">Assign device</div>
@@ -1244,7 +1297,7 @@ const MasterCanvas: React.FC<Props> = ({
       {viewMode === "elevations" && (
         <div className="flex-1 rounded border border-slate-700 bg-slate-900/80 p-4 overflow-x-auto">
           <div className="flex gap-6">
-            {rackLayout.racks.map((rack) => (
+            {racksToRender.map((rack) => (
               <div key={rack.id} className="min-w-[220px]">
                 <div className="text-xs font-semibold mb-2">
                   {rack.name}
