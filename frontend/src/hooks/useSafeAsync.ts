@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useCallback, useEffect, useRef } from "react";
 
 /**
  * Returns a function `isAlive()` that stays true until the component unmounts.
@@ -19,5 +19,7 @@ export function useSafeAsync() {
       alive.current = false;
     };
   }, []);
-  return () => alive.current;
+
+  // stable identity across renders
+  return useCallback(() => alive.current, []);
 }
