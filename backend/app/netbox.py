@@ -734,6 +734,22 @@ async def mcp_health():
         "sample": names[:10],           # show first few
     }
 
+
+async def _pick_mcp_tool(*names: str) -> str | None:
+    try:
+        tools = await mcp_tools()
+        available = {
+            t.get("name") for t in tools.get("tools", []) if isinstance(t, dict) and t.get("name")
+        }
+        for name in names:
+            if name in available:
+                return name
+    except Exception as exc:  # pragma: no cover - defensive
+        logger.info(
+            "Unable to inspect MCP tools", extra={"event": "netbox.mcp_tool_probe_failed", "error": str(exc)}
+        )
+    return None
+
 @router.get("/sites")
 async def list_sites(limit: int = 200, name_ic: Optional[str] = None):
     """
@@ -1043,12 +1059,19 @@ async def list_devices_by_site(site: str, limit: int = 200, include_ports: bool 
     return container
 
 @router.get("/locations")
-async def list_locations(site: str, limit: int = 500):
+async def list_locations(site: str = Query(..., description="Site slug or name"), limit: int = 500):
     """
     List locations for a given site (site can be slug or name).
     Returns a flat list to match the frontend expectation.
     """
-    site_id = await _nb_resolve_site_id(site)
+    site_key = (site or "").strip()
+    if not site_key:
+        logger.warning(
+            "Missing site param for NetBox locations", extra={"event": "netbox.locations_missing_site", "site": site}
+        )
+        raise HTTPException(status_code=422, detail="site (slug) query param is required")
+
+    site_id = await _nb_resolve_site_id(site_key)
     rows = await _nb_list_results("/api/dcim/locations/", {"site_id": site_id, "limit": limit})
     return rows
 
@@ -1093,16 +1116,22 @@ async def create_location(body: Dict[str, Any]):
     site_id = await _nb_resolve_site_id(site_key)
 
     # MCP first (if you have a tool; safe to fail)
-    try:
-        created = await mcp_call_tool("netbox_create_location", {
-            "site_id": site_id,
-            "name": name,
-            "slug": slug,
-            "parent": parent_id,
-        })
-        return unwrap_result(created)
-    except HTTPException:
-        pass
+    mcp_tool = await _pick_mcp_tool("netbox_create_location", "create_location")
+    if mcp_tool:
+        try:
+            created = await mcp_call_tool(
+                mcp_tool,
+                {
+                    "site_id": site_id,
+                    "name": name,
+                    "slug": slug,
+                    "parent": parent_id,
+                },
+            )
+            _log_mcp_used("/api/netbox/locations[POST]", mcp_tool)
+            return unwrap_result(created)
+        except HTTPException as exc:
+            _log_rest_fallback("/api/netbox/locations[POST]", str(exc))
 
     # REST fallback + ensure behavior
     payload = {"site": site_id, "name": name, "slug": slug}

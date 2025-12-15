@@ -58,6 +58,7 @@ export function useNetboxRegistry() {
   // Track in-flight NetBox queries so stale responses can't clobber state or spin reload loops.
   const locationRequest = useRef<{ controller: AbortController; token: number } | null>(null);
   const rackRequest = useRef<{ controller: AbortController; token: number } | null>(null);
+  const invalidSiteLoggedRef = useRef(false);
 
   const ensureRegistryLoaded = useCallback(
     async (force = false) => {
@@ -102,11 +103,18 @@ export function useNetboxRegistry() {
 
   const reloadLocations = useCallback(
     async (siteSlugOrName: string): Promise<NetboxLocation[]> => {
-      const siteKey = siteSlugOrName?.trim();
       const currentState = useStore.getState().netbox;
-      if (!siteKey || siteKey.length < 2) {
+
+      if (typeof siteSlugOrName !== "string" || !siteSlugOrName.trim()) {
+        if (!invalidSiteLoggedRef.current) {
+          console.warn("[NetBox] reloadLocations requires a site slug string", siteSlugOrName);
+          invalidSiteLoggedRef.current = true;
+        }
         return currentState.locations;
       }
+
+      const siteKey = siteSlugOrName.trim();
+      if (!siteKey || siteKey.length < 2) return currentState.locations;
       if (currentState.locationsLoadedForSiteSlug === siteKey) {
         return currentState.locations;
       }

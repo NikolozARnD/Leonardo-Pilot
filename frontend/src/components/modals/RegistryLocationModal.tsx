@@ -19,6 +19,7 @@ export default function RegistryLocationModal({ open, onClose, onCreated }: Prop
 
   const [locName, setLocName] = useState("");
   const [locSlug, setLocSlug] = useState("");
+  const siteMissing = typeof siteSlug !== "string" || !siteSlug.trim();
 
   useEffect(() => {
     if (!open) return;
@@ -109,6 +110,9 @@ export default function RegistryLocationModal({ open, onClose, onCreated }: Prop
               </label>
             )}
           </div>
+          {mode === "select" && siteMissing && (
+            <div className="text-xs text-amber-400 mt-2">Select site first.</div>
+          )}
         </div>
 
         <div className="rounded border border-slate-700 p-2 mt-3">
@@ -149,29 +153,30 @@ export default function RegistryLocationModal({ open, onClose, onCreated }: Prop
               try {
                 const siteSel =
                   mode === "select" ? siteSlug || "" : customSiteName || "";
-                if (!siteSel.trim()) return alert("Pick or enter a site.");
+                const siteKey = typeof siteSel === "string" ? siteSel.trim() : "";
+                if (!siteKey) return alert("Pick or enter a site.");
 
                 // Ensure site (custom mode) then ensure location
                 const siteEnsured =
                   mode === "select"
-                    ? { slug: siteSel, name: siteSel }
+                    ? { slug: siteKey, name: siteKey }
                     : await ensureNetboxSite(siteSel.trim(), undefined);
 
-                const siteKey = siteEnsured.slug || siteEnsured.name;
+                const resolvedSiteKey = siteEnsured.slug || siteEnsured.name;
                 const loc = await ensureNetboxLocation(
-                  siteKey,
+                  resolvedSiteKey,
                   locName.trim(),
                   locSlug.trim() || undefined
                 );
                 await reloadSites();
-                await reloadLocations(siteKey);
+                await reloadLocations(resolvedSiteKey);
                 onCreated?.(loc);
                 onClose();
                 if (isAlive()) {
                   alert(
                     `Location ready: ${loc.name}${
                       loc.slug ? ` (${loc.slug})` : ""
-                    } @ ${siteKey}`
+                    } @ ${resolvedSiteKey}`
                   );
                 }
               } catch (e) {
