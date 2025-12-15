@@ -13,7 +13,7 @@ import {
 import { useStore } from "../store/useStore";
 import { LAYER_META, type LayerId } from "../state/editorSlice";
 import { useNetboxRegistry } from "../hooks/useNetboxRegistry";
-import SearchableSelect from "./SearchableSelect";
+import { SearchableSelect } from "./common/SearchableSelect";
 
 type Props = {
   graphs: MultiCanvasState;
