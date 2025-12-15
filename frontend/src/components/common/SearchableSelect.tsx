@@ -13,6 +13,7 @@ interface SearchableSelectProps {
   options: SearchableOption[];
   placeholder?: string;
   disabled?: boolean;
+  onOpen?: () => void;
 }
 
 export const SearchableSelect: React.FC<SearchableSelectProps> = ({
@@ -22,6 +23,7 @@ export const SearchableSelect: React.FC<SearchableSelectProps> = ({
   options,
   placeholder = "Search…",
   disabled,
+  onOpen,
 }) => {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
@@ -76,7 +78,14 @@ export const SearchableSelect: React.FC<SearchableSelectProps> = ({
         <button
           type="button"
           disabled={disabled}
-          onClick={() => !disabled && setOpen((v) => !v)}
+          onClick={() => {
+            if (disabled) return;
+            setOpen((v) => {
+              const next = !v;
+              if (!v && next) onOpen?.();
+              return next;
+            });
+          }}
           className="flex w-full items-center justify-between rounded border border-slate-700 bg-slate-900 px-2 py-1 text-left text-[11px] text-slate-100 hover:border-slate-500 disabled:opacity-60"
         >
           <span className="truncate">

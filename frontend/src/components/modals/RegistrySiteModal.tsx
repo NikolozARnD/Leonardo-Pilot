@@ -11,7 +11,7 @@ type Props = {
 
 export default function RegistrySiteModal({ open, onClose, onCreated }: Props) {
   const isAlive = useSafeAsync();
-  const { reloadSites } = useNetboxRegistry();
+  const { refreshSites } = useNetboxRegistry();
 
   const [name, setName] = useState("");
   const [slug, setSlug] = useState("");
@@ -81,7 +81,7 @@ export default function RegistrySiteModal({ open, onClose, onCreated }: Props) {
                   slug.trim() || undefined
                 );
                 if (!isAlive()) return;
-                await reloadSites();
+                await refreshSites({ force: true });
                 onCreated?.(s);
                 onClose();
                 if (isAlive()) {

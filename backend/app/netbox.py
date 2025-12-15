@@ -1059,7 +1059,10 @@ async def list_devices_by_site(site: str, limit: int = 200, include_ports: bool 
     return container
 
 @router.get("/locations")
-async def list_locations(site: str = Query(..., description="Site slug or name"), limit: int = 500):
+async def list_locations(
+    site: Optional[str] = Query(None, description="Site slug or name"),
+    limit: Optional[int] = Query(None, ge=1, le=1000),
+):
     """
     List locations for a given site (site can be slug or name).
     Returns a flat list to match the frontend expectation.
@@ -1067,12 +1070,14 @@ async def list_locations(site: str = Query(..., description="Site slug or name")
     site_key = (site or "").strip()
     if not site_key:
         logger.warning(
-            "Missing site param for NetBox locations", extra={"event": "netbox.locations_missing_site", "site": site}
+            "Missing site param for NetBox locations",
+            extra={"event": "netbox.locations_missing_site", "site": site},
         )
-        raise HTTPException(status_code=422, detail="site (slug) query param is required")
+        raise HTTPException(status_code=400, detail="site is required")
 
     site_id = await _nb_resolve_site_id(site_key)
-    rows = await _nb_list_results("/api/dcim/locations/", {"site_id": site_id, "limit": limit})
+    resolved_limit = limit or 500
+    rows = await _nb_list_results("/api/dcim/locations/", {"site_id": site_id, "limit": resolved_limit})
     return rows
 
 

@@ -12,7 +12,7 @@ type Props = {
 };
 
 export default function RegistryManufacturerModal({ open, onClose }: Props) {
-  const { reloadManufacturers } = useNetboxRegistry();
+  const { refreshManufacturers } = useNetboxRegistry();
   const [name, setName] = useState("");
   const [slug, setSlug] = useState("");
 
@@ -78,7 +78,7 @@ export default function RegistryManufacturerModal({ open, onClose }: Props) {
                   name.trim(),
                   slug.trim() || undefined
                 );
-                await reloadManufacturers();
+                await refreshManufacturers({ force: true });
                 onClose();
                 alert(
                   `Manufacturer ready: ${m.name}${

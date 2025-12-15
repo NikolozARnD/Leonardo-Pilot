@@ -11,7 +11,7 @@ type Props = {
 
 export default function RegistryRoleModal({ open, onClose, onCreated }: Props) {
   const isAlive = useSafeAsync();
-  const { reloadRoles } = useNetboxRegistry();
+  const { refreshRoles } = useNetboxRegistry();
 
   const [name, setName] = useState("");
   const [slug, setSlug] = useState("");
@@ -78,7 +78,7 @@ export default function RegistryRoleModal({ open, onClose, onCreated }: Props) {
                   name.trim(),
                   slug.trim() || undefined
                 );
-                await reloadRoles();
+                await refreshRoles({ force: true });
                 onCreated?.(role);
                 onClose();
                 if (isAlive()) {

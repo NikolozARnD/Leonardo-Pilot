@@ -15,7 +15,7 @@ type Props = {
 
 export default function RegistryManufacturerModal({ open, onClose, onCreated }: Props) {
   const isAlive = useSafeAsync();
-  const { reloadManufacturers } = useNetboxRegistry();
+  const { refreshManufacturers } = useNetboxRegistry();
 
   const [name, setName] = useState("");
   const [slug, setSlug] = useState("");
@@ -83,7 +83,7 @@ export default function RegistryManufacturerModal({ open, onClose, onCreated }: 
                   name.trim(),
                   slug.trim() || undefined
                 );
-                await reloadManufacturers();
+                await refreshManufacturers({ force: true });
                 onCreated?.(m);
                 onClose();
                 if (isAlive()) {
