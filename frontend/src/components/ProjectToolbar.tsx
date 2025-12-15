@@ -1,5 +1,6 @@
 // frontend/src/components/ProjectToolbar.tsx
 import React, { useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { createProject, updateProject, type ProjectDTO } from "../lib/projects";
 import { getSessionProjectId, setSessionProjectId } from "../lib/projectSession";
 import LocalProjectsModal from "./modals/LocalProjectsModal";
@@ -212,13 +213,16 @@ export default function ProjectToolbar({
         }}
       />
 
-      {toast ? (
-        <div
-          className={`fixed right-4 top-4 z-50 px-3 py-2 rounded text-xs shadow-lg ${toast.kind === "error" ? "bg-red-700 text-white" : "bg-emerald-700 text-white"}`}
-        >
-          {toast.message}
-        </div>
-      ) : null}
+      {toast
+        ? createPortal(
+            <div
+              className={`fixed right-4 top-4 z-50 px-3 py-2 rounded text-xs shadow-lg ${toast.kind === "error" ? "bg-red-700 text-white" : "bg-emerald-700 text-white"}`}
+            >
+              {toast.message}
+            </div>,
+            document.body,
+          )
+        : null}
     </div>
   );
 }
