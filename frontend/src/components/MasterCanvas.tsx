@@ -600,20 +600,17 @@ const MasterCanvas: React.FC<Props> = ({
         if (device.id !== deviceId) return device;
         if (!device.netbox) return device;
 
-        const nextPosition = device.netbox.position
-          ? {
-              ...device.netbox.position,
-              rackId: null,
-              rackName: null,
-              face: null,
-              uStart: null,
-              uEnd: null,
-            }
-          : null;
-
         return {
           ...device,
-          netbox: { ...device.netbox, rack: null, position: nextPosition },
+          netbox: {
+            ...device.netbox,
+            rack: null,
+            placement: null,
+            rackId: null,
+            rackName: null,
+            position: null,
+            face: null,
+          },
         } as Device;
       }),
     });

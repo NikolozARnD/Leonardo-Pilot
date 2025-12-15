@@ -47,6 +47,34 @@ export interface Port {
   commentOut?: string | null;
 }
 
+export type DeviceNetboxMeta = {
+  siteSlug?: string;
+  siteId?: number | string | null;
+  locationId?: number | null;
+  rackId?: number | string | null;
+  rackName?: string | null;
+  position?: number | null;
+  face?: "front" | "rear" | null;
+
+  manufacturerId?: number | null;
+  deviceTypeId?: number | null;
+  deviceRoleId?: number | null;
+
+  // Legacy snapshots preserved for display/back-compat
+  site?: { id?: number | string; name?: string; slug?: string | null } | null;
+  role?: { id?: number | string; name?: string; slug?: string | null } | null;
+  manufacturer?: { id?: number | string; name?: string; slug?: string | null } | null;
+  deviceType?: { id?: number | string; name?: string | null; model?: string | null; slug?: string | null } | null;
+  rack?: { id?: number | string; name?: string | null } | null;
+  placement?: {
+    rackId?: string | number | null;
+    rackName?: string | null;
+    face?: "front" | "rear" | string | null;
+    uStart?: number | null;
+    uEnd?: number | null;
+  } | null;
+};
+
 export interface Device {
   id: string;
   type: string;
@@ -65,20 +93,7 @@ export interface Device {
   installedIn?: DeviceParenting;
   ports: Port[];
   // Optional NetBox metadata snapshot preserved across canvases
-  netbox?: {
-    site?: { id?: number | string; name?: string; slug?: string | null } | null;
-    role?: { id?: number | string; name?: string; slug?: string | null } | null;
-    manufacturer?: { id?: number | string; name?: string; slug?: string | null } | null;
-    deviceType?: { id?: number | string; name?: string | null; model?: string | null; slug?: string | null } | null;
-    rack?: { id?: number | string; name?: string | null } | null;
-    position?: {
-      rackId?: string | number | null;
-      rackName?: string | null;
-      face?: "front" | "rear" | string | null;
-      uStart?: number | null;
-      uEnd?: number | null;
-    } | null;
-  };
+  netbox?: DeviceNetboxMeta;
 }
 
 export interface ConnectionEnd {
@@ -416,6 +431,7 @@ export function addDevice(
     uHeight?: number | null;
     deviceBays?: DeviceBay[];
     installedIn?: DeviceParenting;
+    netbox?: DeviceNetboxMeta;
   }
 ): GraphState {
   const {
@@ -435,6 +451,7 @@ export function addDevice(
     uHeight,
     deviceBays,
     installedIn,
+    netbox,
   } = payload;
 
   const portsNorm = normalizePorts(defaultPorts);
@@ -486,6 +503,7 @@ export function addDevice(
           deviceBays: deviceBays?.map((b) => ({ ...b })),
           installedIn,
           ports: portsNorm,
+          netbox: netbox ? { ...netbox } : undefined,
         },
       ],
     };

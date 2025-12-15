@@ -1538,7 +1538,10 @@ export default function App() {
   const nbRoleOptions = useMemo(
     () => [
       { value: "", label: "— select —" },
-      ...nbRolesList.map((r) => ({ value: r.slug || r.name || "", label: r.name || r.slug || "" })),
+      ...nbRolesList.map((r) => ({
+        value: String(r.id ?? r.slug ?? r.name ?? ""),
+        label: r.name || r.slug || "",
+      })),
     ],
     [nbRolesList]
   );
@@ -1546,7 +1549,7 @@ export default function App() {
   const nbManufacturerOptions = useMemo(
     () => [
       { value: "", label: "— select —" },
-      ...nbMfgsList.map((m) => ({ value: m.name, label: m.name })),
+      ...nbMfgsList.map((m) => ({ value: String(m.id ?? m.name ?? ""), label: m.name })),
       { value: "__custom__", label: "Custom …" },
     ],
     [nbMfgsList]
@@ -1555,7 +1558,7 @@ export default function App() {
   const nbDeviceTypeOptions = useMemo(
     () => [
       { value: "", label: "— select —" },
-      ...nbTypesList.map((t) => ({ value: t.slug || t.model || "", label: t.model || t.slug || "" })),
+      ...nbTypesList.map((t) => ({ value: String(t.id ?? t.slug ?? t.model ?? ""), label: t.model || t.slug || "" })),
       { value: "__custom__", label: "Custom …" },
     ],
     [nbTypesList]
@@ -1567,11 +1570,27 @@ export default function App() {
     if (!dev) {
       return { siteSlug: "", rackValue: "", rackLabel: "" };
     }
-    const siteSlug = (dev as any).siteMode === "custom"
-      ? ""
-      : ((dev as any).siteSlug || (dev as any).site || "");
-    const rackValue = ((dev as any).__nb_rack || "") as string;
-    const rackLabel = ((dev as any).__nb_rack_name || rackValue || "") as string;
+    const netboxMeta = dev.netbox || {};
+    const siteSlug =
+      netboxMeta.siteSlug ||
+      netboxMeta.site?.slug ||
+      (dev as any).siteSlug ||
+      (dev as any).site ||
+      "";
+    const rackValueRaw =
+      netboxMeta.rackId ??
+      netboxMeta.rack?.id ??
+      netboxMeta.placement?.rackId ??
+      (dev as any).__nb_rack ??
+      null;
+    const rackValue = rackValueRaw != null ? String(rackValueRaw) : "";
+    const rackLabel =
+      netboxMeta.rackName ||
+      netboxMeta.rack?.name ||
+      netboxMeta.placement?.rackName ||
+      (dev as any).__nb_rack_name ||
+      rackValue ||
+      "";
     return { siteSlug, rackValue, rackLabel };
   }, [graph.devices, selectedIds]);
 
@@ -1586,7 +1605,7 @@ export default function App() {
     const opts: { value: string; label: string }[] = [
       { value: "", label: "— select —" },
       ...selectedDeviceRacks.map((r) => ({
-        value: r.slug || r.name || String(r.id),
+        value: String(r.id ?? r.slug ?? r.name ?? ""),
         label: r.name || r.slug || `Rack ${r.id}`,
       })),
     ];
@@ -1602,6 +1621,21 @@ export default function App() {
     }
     return opts;
   }, [selectedDeviceRackMeta.rackLabel, selectedDeviceRackMeta.rackValue, selectedDeviceRacks]);
+
+  const updateDeviceNetboxMeta = useCallback(
+    (deviceId: string, patch: Partial<Device["netbox"]>) => {
+      updateGraph((g) => {
+        const idx = g.devices.findIndex((d) => d.id === deviceId);
+        if (idx < 0) return g;
+        const target = g.devices[idx];
+        const mergedNetbox = { ...(target.netbox ?? {}), ...patch } as Device["netbox"];
+        const devices = g.devices.slice();
+        devices[idx] = { ...target, netbox: mergedNetbox };
+        return { ...g, devices };
+      });
+    },
+    [updateGraph],
+  );
 
   // Load Device Types when Control tab is shown (unfiltered list)
   useEffect(() => {
@@ -1972,6 +2006,11 @@ export default function App() {
               : undefined,
           defaultPorts: visualPorts,   // what Leonardo renders
           site: p.site || undefined,
+          netbox: {
+            siteSlug: p.site || undefined,
+            manufacturerId: p.manufacturerId ?? undefined,
+            deviceTypeId: p.deviceTypeId ? Number(p.deviceTypeId) : undefined,
+          },
         };
 
         const before = next.devices.length;
@@ -3154,6 +3193,7 @@ export default function App() {
                   const devIdx = graph.devices.findIndex((d) => d.id === id);
                   if (devIdx < 0) return <div className="text-slate-500 text-sm">No device selected.</div>;
                   const dev = graph.devices[devIdx];
+                  const devNetbox = dev.netbox || {};
                   const ports = dev.ports || [];
 
                   const applyIdentityPatch = (nextPatch: Record<string, any>) => {
@@ -3223,13 +3263,17 @@ export default function App() {
                           <label className="block">
                             <div className="text-xs text-slate-400">Site</div>
                             <select
-                              value={(dev as any).siteMode === "custom" ? "__custom__" : ((dev as any).siteSlug || "")}
+                              value={(dev as any).siteMode === "custom"
+                                ? "__custom__"
+                                : (devNetbox.siteSlug || devNetbox.site?.slug || (dev as any).siteSlug || "")}
                               onChange={(e) => {
                                 const v = e.target.value;
                                 if (v === "__custom__") {
                                   patchSelectedDevice({ siteMode: "custom", siteSlug: "", customSiteName: (dev as any).customSiteName || "", customLocationName: (dev as any).customLocationName || "" });
+                                  updateDeviceNetboxMeta(dev.id, { siteSlug: undefined, rackId: undefined, rackName: undefined, position: null });
                                 } else {
                                   patchSelectedDevice({ siteMode: "select", siteSlug: v, customSiteName: "", customLocationName: "" });
+                                  updateDeviceNetboxMeta(dev.id, { siteSlug: v || undefined, rackId: undefined, rackName: undefined, position: null });
                                 }
                               }}
                               className="w-full mt-1 bg-slate-800 border border-slate-700 rounded px-2 py-1"
@@ -3271,8 +3315,16 @@ export default function App() {
                         <div className="block mt-2">
                           <SearchableSelect
                             label="Role"
-                            value={(dev as any).role || ""}
-                            onChange={(v) => patchSelectedDevice({ role: v || "" })}
+                            value={devNetbox.deviceRoleId != null
+                              ? String(devNetbox.deviceRoleId)
+                              : (devNetbox.role?.id != null ? String(devNetbox.role?.id) : "")}
+                            onChange={(v) => {
+                              const parsed = v ? Number(v) : NaN;
+                              updateDeviceNetboxMeta(dev.id, {
+                                deviceRoleId: Number.isFinite(parsed) ? parsed : undefined,
+                              });
+                              patchSelectedDevice({ role: v || "" });
+                            }}
                             options={nbRoleOptions}
                             placeholder="Search roles…"
                           />
@@ -3286,7 +3338,9 @@ export default function App() {
                               label="Manufacturer"
                               value={(dev as any).devTypeMode === "custom"
                                 ? "__custom__"
-                                : ((dev as any).manufacturer || "")}
+                                : (devNetbox.manufacturerId != null
+                                  ? String(devNetbox.manufacturerId)
+                                  : "")}
                               onChange={(v) => {
                                 const selected = v ?? "";
                                 if (selected === "__custom__") {
@@ -3298,12 +3352,18 @@ export default function App() {
                                     customManufacturerName: (dev as any).customManufacturerName || "",
                                     customDeviceModel: (dev as any).customDeviceModel || "",
                                   });
+                                  updateDeviceNetboxMeta(dev.id, { manufacturerId: undefined });
                                 } else {
+                                  const selectedId = selected ? Number(selected) : NaN;
+                                  const mfg = nbMfgsList.find((m) => String(m.id ?? m.name ?? "") === selected);
                                   applyIdentityPatch({
                                     devTypeMode: "select",
-                                    manufacturer: selected,
+                                    manufacturer: mfg?.name || "",
                                     customManufacturerName: "",
                                     customDeviceModel: "",
+                                  });
+                                  updateDeviceNetboxMeta(dev.id, {
+                                    manufacturerId: Number.isFinite(selectedId) ? selectedId : undefined,
                                   });
                                 }
                               }}
@@ -3318,7 +3378,9 @@ export default function App() {
                               label="Device Type"
                               value={(dev as any).devTypeMode === "custom"
                                 ? "__custom__"
-                                : ((dev as any).deviceTypeSlug || "")}
+                                : (devNetbox.deviceTypeId != null
+                                  ? String(devNetbox.deviceTypeId)
+                                  : "")}
                               onChange={(v) => {
                                 const selected = v ?? "";
                                 if (selected === "__custom__") {
@@ -3331,17 +3393,22 @@ export default function App() {
                                     customDeviceModel: (dev as any).customDeviceModel || (dev as any).model || "",
                                     customDeviceTypeSlug: (dev as any).customDeviceTypeSlug || "",
                                   });
+                                  updateDeviceNetboxMeta(dev.id, { deviceTypeId: undefined });
                                 } else {
-                                  const t = nbTypesList.find((x) => (x.slug || x.model) === selected);
+                                  const t = nbTypesList.find((x) => String(x.id ?? x.slug ?? x.model ?? "") === selected);
                                   const mName = t?.manufacturer?.name || (dev as any).manufacturer || "";
                                   applyIdentityPatch({
                                     devTypeMode: "select",
-                                    deviceTypeSlug: selected,
+                                    deviceTypeSlug: t?.slug || t?.model || selected,
                                     model: t?.model || selected,
                                     manufacturer: mName,
                                     customManufacturerName: "",
                                     customDeviceModel: "",
                                     customDeviceTypeSlug: "",
+                                  });
+                                  const parsed = selected ? Number(selected) : NaN;
+                                  updateDeviceNetboxMeta(dev.id, {
+                                    deviceTypeId: Number.isFinite(parsed) ? parsed : undefined,
                                   });
                                 }
                               }}
@@ -3389,15 +3456,17 @@ export default function App() {
                         <div className="col-span-2">
                           <SearchableSelect
                             label="Rack"
-                            value={((dev as any).__nb_rack || "") as string}
+                            value={devNetbox.rackId != null ? String(devNetbox.rackId) : ""}
                             onChange={(v) => {
                               const val = v || "";
                               const match = selectedDeviceRacks.find(
-                                (r) => (r.slug || r.name || String(r.id)) === val
+                                (r) => String(r.id ?? r.slug ?? r.name ?? "") === val
                               );
-                              patchSelectedDevice({
-                                __nb_rack: val,
-                                __nb_rack_name: match?.name || val,
+                              const parsed = val ? Number(val) : NaN;
+                              updateDeviceNetboxMeta(dev.id, {
+                                rackId: Number.isFinite(parsed) ? parsed : val || undefined,
+                                rackName: match?.name,
+                                siteSlug: devNetbox.siteSlug || selectedDeviceRackMeta.siteSlug || undefined,
                               });
                             }}
                             options={nbRackOptions}
@@ -3416,10 +3485,10 @@ export default function App() {
                           <div className="text-xs text-slate-400">Position</div>
                           <input
                             type="number"
-                            value={(dev as any).__nb_position ?? ""}
+                            value={devNetbox.position ?? ""}
                             onChange={(e) => {
                               const val = e.target.value;
-                              patchSelectedDevice({ __nb_position: val === "" ? "" : Number(val) });
+                              updateDeviceNetboxMeta(dev.id, { position: val === "" ? null : Number(val) });
                             }}
                             className="w-full mt-1 bg-slate-800 border border-slate-700 rounded px-2 py-1"
                           />
