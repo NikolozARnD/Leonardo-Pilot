@@ -15,14 +15,14 @@ import {
 } from "../lib/api";
 import { useStore } from "../store/useStore";
 
-async function safeFetch<T>(fn: () => Promise<T[]>): Promise<T[]> {
+async function safeFetch<T>(fn: () => Promise<T[]>, fallback: T[] = []): Promise<T[]> {
   try {
     const rows = await fn();
-    return rows || [];
+    return rows || fallback;
   } catch (e) {
-    if ((e as any)?.name === "AbortError") return [] as T[];
+    if ((e as any)?.name === "AbortError") return fallback;
     console.warn("[NetBox] registry reload failed", e);
-    return [] as T[];
+    return fallback;
   }
 }
 
@@ -46,24 +46,25 @@ export function useNetboxRegistry() {
   const rackRequest = useRef<{ controller: AbortController; token: number } | null>(null);
 
   const reloadSites = useCallback(async (): Promise<NetboxSite[]> => {
-    const rows = await safeFetch(() => fetchNetboxSites(500));
+    const rows = await safeFetch(() => fetchNetboxSites(500), sites);
     setNetboxSites(rows);
     return rows;
-  }, [setNetboxSites]);
+  }, [setNetboxSites, sites]);
 
   const reloadLocations = useCallback(
     async (siteSlugOrName: string): Promise<NetboxLocation[]> => {
-      if (!siteSlugOrName) {
-        setNetboxLocations([]);
-        return [];
+      const siteKey = siteSlugOrName?.trim();
+      if (!siteKey || siteKey.length < 2) {
+        return netboxLocations;
       }
       const nextToken = (locationRequest.current?.token ?? 0) + 1;
       locationRequest.current?.controller?.abort();
       const controller = new AbortController();
       locationRequest.current = { controller, token: nextToken };
 
-      const rows = await safeFetch(() =>
-        fetchNetboxLocations(siteSlugOrName, 500, controller.signal)
+      const rows = await safeFetch(
+        () => fetchNetboxLocations(siteKey, 500, controller.signal),
+        netboxLocations,
       );
 
       if (controller.signal.aborted || locationRequest.current?.token !== nextToken) return [];
@@ -71,49 +72,52 @@ export function useNetboxRegistry() {
       setNetboxLocations(rows);
       return rows;
     },
-    [setNetboxLocations]
+    [netboxLocations, setNetboxLocations]
   );
 
   const reloadRacks = useCallback(
     async (
       params: { site: string; location_id?: number | undefined; limit?: number }
     ): Promise<NetboxRack[]> => {
-      if (!params?.site) {
-        setNetboxRacks([]);
-        return [];
+      const siteKey = params?.site?.trim();
+      if (!siteKey || siteKey.length < 2 || /\s|\./.test(siteKey)) {
+        return netboxRacks;
       }
       const nextToken = (rackRequest.current?.token ?? 0) + 1;
       rackRequest.current?.controller?.abort();
       const controller = new AbortController();
       rackRequest.current = { controller, token: nextToken };
 
-      const rows = await safeFetch(() => fetchNetboxRacks(params, { signal: controller.signal }));
+      const rows = await safeFetch(
+        () => fetchNetboxRacks({ ...params, site: siteKey }, { signal: controller.signal }),
+        netboxRacks,
+      );
 
       if (controller.signal.aborted || rackRequest.current?.token !== nextToken) return [];
 
       setNetboxRacks(rows);
       return rows;
     },
-    [setNetboxRacks]
+    [netboxRacks, setNetboxRacks]
   );
 
   const reloadRoles = useCallback(async (): Promise<NetboxRole[]> => {
-    const rows = await safeFetch(() => fetchNetboxRoles(500));
+    const rows = await safeFetch(() => fetchNetboxRoles(500), roles);
     setNetboxRoles(rows);
     return rows;
-  }, [setNetboxRoles]);
+  }, [roles, setNetboxRoles]);
 
   const reloadManufacturers = useCallback(async (): Promise<NetboxManufacturer[]> => {
-    const rows = await safeFetch(() => fetchNetboxManufacturers(500));
+    const rows = await safeFetch(() => fetchNetboxManufacturers(500), manufacturers);
     setNetboxManufacturers(rows);
     return rows;
-  }, [setNetboxManufacturers]);
+  }, [manufacturers, setNetboxManufacturers]);
 
   const reloadDeviceTypes = useCallback(async (): Promise<NetboxDeviceType[]> => {
-    const rows = await safeFetch(() => fetchNetboxDeviceTypes({}));
+    const rows = await safeFetch(() => fetchNetboxDeviceTypes({}), deviceTypes);
     setNetboxDeviceTypes(rows as NetboxDeviceType[]);
     return rows as NetboxDeviceType[];
-  }, [setNetboxDeviceTypes]);
+  }, [deviceTypes, setNetboxDeviceTypes]);
 
   return {
     sites,

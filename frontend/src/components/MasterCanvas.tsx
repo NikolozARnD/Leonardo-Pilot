@@ -346,6 +346,26 @@ const MasterCanvas: React.FC<Props> = ({
   }, [onDeviceSelected, selectedDeviceId]);
 
   useEffect(() => {
+    if (!selectedAssignment) return;
+    const rack = rackLayout.racks.find((r) => r.id === selectedAssignment.rackId);
+    if (!rack) return;
+
+    const rackSiteSlug = rack.netboxSiteSlug || (rack.site ?? undefined);
+    if (!rackSiteSlug) return;
+
+    const siteMatch = netboxSites.find(
+      (s) => s.slug === rackSiteSlug || s.name === rackSiteSlug || String(s.id) === String(rack.netboxSiteId),
+    );
+
+    if (siteMatch) {
+      const id = String(siteMatch.id);
+      if (selectedSiteId !== id) {
+        setSelectedSiteId(id);
+      }
+    }
+  }, [netboxSites, rackLayout.racks, selectedAssignment, selectedSiteId]);
+
+  useEffect(() => {
     if (!selectedDeviceId) return;
     function onKeyDown(e: KeyboardEvent) {
       const target = e.target as HTMLElement | null;
