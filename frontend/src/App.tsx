@@ -1162,6 +1162,15 @@ export default function App() {
     setFocusedPorts([]);
   }, []);
 
+  const handleMasterDeviceSelected = useCallback(
+    (deviceId: string | null) => {
+      deselectConnections();
+      deselectVertex();
+      setSelectedIds(deviceId ? new Set([deviceId]) : new Set());
+    },
+    [deselectConnections, deselectVertex],
+  );
+
   const onCanvasChange = (
     next: GraphState,
     opts?: { skipHistory?: boolean; markDirty?: boolean }
@@ -2909,6 +2918,8 @@ export default function App() {
                 rackLayout={rackLayout}
                 setRackLayout={handleRackLayoutChange}
                 onAssignDeviceToLayer={assignDeviceToLayerFromMaster}
+                projectId={currentProjectId}
+                onDeviceSelected={handleMasterDeviceSelected}
               />
             ) : (
               <>
