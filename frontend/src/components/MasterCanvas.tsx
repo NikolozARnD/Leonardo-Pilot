@@ -100,6 +100,7 @@ const MasterCanvas: React.FC<Props> = ({
     const initial = rackLayout.ui?.netboxLocationId ?? rackLayout.defaultLocation ?? null;
     return initial != null ? String(initial) : null;
   });
+  const didInitSiteRef = useRef(false);
   const [selectedRackId, setSelectedRackId] = useState<string | null>(null);
   const [activeRackId, setActiveRackId] = useState<string | null>(
     rackLayout.ui?.activeRackId ?? rackLayout.selectedRackId ?? null,
@@ -150,12 +151,15 @@ const MasterCanvas: React.FC<Props> = ({
 
   useEffect(() => {
     if (!netboxSites.length) return;
+    if (didInitSiteRef.current) return;
     const preferredSite =
       rackLayout.ui?.netboxSiteId ?? rackLayout.defaultSite ?? selectedSiteId ?? null;
-    if (preferredSite && preferredSite !== selectedSiteId) {
+    if (!preferredSite) return;
+    if (preferredSite !== selectedSiteId) {
       setSelectedSiteId(String(preferredSite));
     }
-  }, [netboxSites, rackLayout.defaultSite, rackLayout.ui?.netboxSiteId, selectedSiteId]);
+    didInitSiteRef.current = true;
+  }, [netboxSites, rackLayout.defaultSite, rackLayout.ui?.netboxSiteId]);
 
   useEffect(() => {
     // Only refetch locations when the site changes; tying this effect to the location value
