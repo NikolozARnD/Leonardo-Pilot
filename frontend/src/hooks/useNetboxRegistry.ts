@@ -15,6 +15,8 @@ import {
 } from "../lib/api";
 import { useStore } from "../store/useStore";
 
+const inflight: Record<string, Promise<any> | null> = {};
+
 async function safeFetch<T>(fn: () => Promise<T[]>, fallback: T[] = []): Promise<T[]> {
   try {
     const rows = await fn();
@@ -41,15 +43,29 @@ export function useNetboxRegistry() {
   const setNetboxManufacturers = useStore((s) => s.setNetboxManufacturers);
   const setNetboxDeviceTypes = useStore((s) => s.setNetboxDeviceTypes);
 
+  const loadedKeyRef = useRef<Record<string, string | null>>({});
+
   // Track in-flight NetBox queries so stale responses can't clobber state or spin reload loops.
   const locationRequest = useRef<{ controller: AbortController; token: number } | null>(null);
   const rackRequest = useRef<{ controller: AbortController; token: number } | null>(null);
 
-  const reloadSites = useCallback(async (): Promise<NetboxSite[]> => {
-    const rows = await safeFetch(() => fetchNetboxSites(500), sites);
-    setNetboxSites(rows);
-    return rows;
-  }, [setNetboxSites, sites]);
+  const reloadSites = useCallback(async (force = false): Promise<NetboxSite[]> => {
+    const cacheKey = "registry:sites";
+    const current = useStore.getState().netbox.sites;
+    if (!force && loadedKeyRef.current[cacheKey] && current.length) return current;
+    if (inflight[cacheKey]) return inflight[cacheKey] as Promise<NetboxSite[]>;
+
+    inflight[cacheKey] = (async () => {
+      const rows = await safeFetch(() => fetchNetboxSites(500), current);
+      setNetboxSites(rows);
+      loadedKeyRef.current[cacheKey] = cacheKey;
+      return rows;
+    })().finally(() => {
+      inflight[cacheKey] = null;
+    });
+
+    return inflight[cacheKey] as Promise<NetboxSite[]>;
+  }, [setNetboxSites]);
 
   const reloadLocations = useCallback(
     async (siteSlugOrName: string): Promise<NetboxLocation[]> => {
@@ -101,23 +117,62 @@ export function useNetboxRegistry() {
     [racks, setNetboxRacks]
   );
 
-  const reloadRoles = useCallback(async (): Promise<NetboxRole[]> => {
-    const rows = await safeFetch(() => fetchNetboxRoles(500), roles);
-    setNetboxRoles(rows);
-    return rows;
-  }, [roles, setNetboxRoles]);
+  const reloadRoles = useCallback(async (force = false): Promise<NetboxRole[]> => {
+    const cacheKey = "registry:roles";
+    const current = useStore.getState().netbox.roles;
+    if (!force && loadedKeyRef.current[cacheKey] && current.length) return current;
+    if (inflight[cacheKey]) return inflight[cacheKey] as Promise<NetboxRole[]>;
 
-  const reloadManufacturers = useCallback(async (): Promise<NetboxManufacturer[]> => {
-    const rows = await safeFetch(() => fetchNetboxManufacturers(500), manufacturers);
-    setNetboxManufacturers(rows);
-    return rows;
-  }, [manufacturers, setNetboxManufacturers]);
+    inflight[cacheKey] = (async () => {
+      const rows = await safeFetch(() => fetchNetboxRoles(500), current);
+      setNetboxRoles(rows);
+      loadedKeyRef.current[cacheKey] = cacheKey;
+      return rows;
+    })().finally(() => {
+      inflight[cacheKey] = null;
+    });
 
-  const reloadDeviceTypes = useCallback(async (): Promise<NetboxDeviceType[]> => {
-    const rows = await safeFetch(() => fetchNetboxDeviceTypes({}), deviceTypes);
-    setNetboxDeviceTypes(rows as NetboxDeviceType[]);
-    return rows as NetboxDeviceType[];
-  }, [deviceTypes, setNetboxDeviceTypes]);
+    return inflight[cacheKey] as Promise<NetboxRole[]>;
+  }, [setNetboxRoles]);
+
+  const reloadManufacturers = useCallback(
+    async (force = false): Promise<NetboxManufacturer[]> => {
+      const cacheKey = "registry:manufacturers";
+      const current = useStore.getState().netbox.manufacturers;
+      if (!force && loadedKeyRef.current[cacheKey] && current.length) return current;
+      if (inflight[cacheKey]) return inflight[cacheKey] as Promise<NetboxManufacturer[]>;
+
+      inflight[cacheKey] = (async () => {
+        const rows = await safeFetch(() => fetchNetboxManufacturers(500), current);
+        setNetboxManufacturers(rows);
+        loadedKeyRef.current[cacheKey] = cacheKey;
+        return rows;
+      })().finally(() => {
+        inflight[cacheKey] = null;
+      });
+
+      return inflight[cacheKey] as Promise<NetboxManufacturer[]>;
+    },
+    [setNetboxManufacturers]
+  );
+
+  const reloadDeviceTypes = useCallback(async (force = false): Promise<NetboxDeviceType[]> => {
+    const cacheKey = "registry:device-types";
+    const current = useStore.getState().netbox.deviceTypes;
+    if (!force && loadedKeyRef.current[cacheKey] && current.length) return current as NetboxDeviceType[];
+    if (inflight[cacheKey]) return inflight[cacheKey] as Promise<NetboxDeviceType[]>;
+
+    inflight[cacheKey] = (async () => {
+      const rows = await safeFetch(() => fetchNetboxDeviceTypes({}), current as NetboxDeviceType[]);
+      setNetboxDeviceTypes(rows as NetboxDeviceType[]);
+      loadedKeyRef.current[cacheKey] = cacheKey;
+      return rows as NetboxDeviceType[];
+    })().finally(() => {
+      inflight[cacheKey] = null;
+    });
+
+    return inflight[cacheKey] as Promise<NetboxDeviceType[]>;
+  }, [setNetboxDeviceTypes]);
 
   return {
     sites,
