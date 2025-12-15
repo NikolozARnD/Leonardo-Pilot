@@ -50,6 +50,9 @@ def _log_rest_fallback(route: str, reason: str = "") -> None:
 
 router = APIRouter(prefix="/api/netbox", tags=["netbox"])
 
+_SITE_ID_CACHE: Dict[str, Tuple[int, float]] = {}
+_SITE_ID_TTL_SEC = 300
+
 # ---- MCP bridge (preferred) ----
 MCP_NETBOX_URL = os.getenv("MCP_NETBOX_URL", "http://mcp-netbox:8090/mcp")
 
@@ -590,14 +593,22 @@ class ExportPlannerClient:
 
 async def _nb_resolve_site_id(site_key: str) -> int:
     """Resolve Site by slug or name to id."""
-    # slug
-    rows = await _nb_list_results("/api/dcim/sites/", {"slug": site_key, "limit": 1})
+    key = site_key.strip()
+    now = time.time()
+    cached = _SITE_ID_CACHE.get(key)
+    if cached and now - cached[1] < _SITE_ID_TTL_SEC:
+        return cached[0]
+
+    rows = await _nb_list_results("/api/dcim/sites/", {"slug": key, "limit": 1})
     if rows:
+        _SITE_ID_CACHE[key] = (rows[0]["id"], now)
         return rows[0]["id"]
-    # name
-    rows = await _nb_list_results("/api/dcim/sites/", {"name": site_key, "limit": 1})
+
+    rows = await _nb_list_results("/api/dcim/sites/", {"name": key, "limit": 1})
     if rows:
+        _SITE_ID_CACHE[key] = (rows[0]["id"], now)
         return rows[0]["id"]
+
     raise HTTPException(404, f"Site not found: {site_key}")
 
 async def _nb_resolve_manufacturer_id(key: str) -> Optional[int]:

@@ -38,6 +38,8 @@ export function useNetboxRegistry() {
   const sites = useStore((s) => s.netbox.sites);
   const locations = useStore((s) => s.netbox.locations);
   const racks = useStore((s) => s.netbox.racks);
+  const locationsLoadedForSiteSlug = useStore((s) => s.netbox.locationsLoadedForSiteSlug);
+  const racksLoadedForKey = useStore((s) => s.netbox.racksLoadedForKey);
   const roles = useStore((s) => s.netbox.roles);
   const manufacturers = useStore((s) => s.netbox.manufacturers);
   const deviceTypes = useStore((s) => s.netbox.deviceTypes);
@@ -48,6 +50,10 @@ export function useNetboxRegistry() {
   const setNetboxRoles = useStore((s) => s.setNetboxRoles);
   const setNetboxManufacturers = useStore((s) => s.setNetboxManufacturers);
   const setNetboxDeviceTypes = useStore((s) => s.setNetboxDeviceTypes);
+  const setNetboxLocationsLoadedForSiteSlug = useStore(
+    (s) => s.setNetboxLocationsLoadedForSiteSlug,
+  );
+  const setNetboxRacksLoadedForKey = useStore((s) => s.setNetboxRacksLoadedForKey);
 
   // Track in-flight NetBox queries so stale responses can't clobber state or spin reload loops.
   const locationRequest = useRef<{ controller: AbortController; token: number } | null>(null);
@@ -97,8 +103,12 @@ export function useNetboxRegistry() {
   const reloadLocations = useCallback(
     async (siteSlugOrName: string): Promise<NetboxLocation[]> => {
       const siteKey = siteSlugOrName?.trim();
+      const currentState = useStore.getState().netbox;
       if (!siteKey || siteKey.length < 2) {
-        return locations;
+        return currentState.locations;
+      }
+      if (currentState.locationsLoadedForSiteSlug === siteKey) {
+        return currentState.locations;
       }
       const nextToken = (locationRequest.current?.token ?? 0) + 1;
       locationRequest.current?.controller?.abort();
@@ -107,15 +117,18 @@ export function useNetboxRegistry() {
 
       const rows = await safeFetch(
         () => fetchNetboxLocations(siteKey, 500, controller.signal),
-        locations,
+        currentState.locations,
       );
 
       if (controller.signal.aborted || locationRequest.current?.token !== nextToken) return [];
 
       setNetboxLocations(rows);
+      setNetboxLocationsLoadedForSiteSlug(siteKey);
+      setNetboxRacks([]);
+      setNetboxRacksLoadedForKey(null);
       return rows;
     },
-    [locations, setNetboxLocations]
+    [setNetboxLocations, setNetboxLocationsLoadedForSiteSlug, setNetboxRacks, setNetboxRacksLoadedForKey]
   );
 
   const reloadRacks = useCallback(
@@ -123,25 +136,32 @@ export function useNetboxRegistry() {
       params: { site: string; location_id?: number | undefined; limit?: number }
     ): Promise<NetboxRack[]> => {
       const siteKey = params?.site?.trim();
+      const currentState = useStore.getState().netbox;
       if (!siteKey || siteKey.length < 2 || /\s|\./.test(siteKey)) {
-        return racks;
+        return currentState.racks;
       }
       const nextToken = (rackRequest.current?.token ?? 0) + 1;
       rackRequest.current?.controller?.abort();
       const controller = new AbortController();
       rackRequest.current = { controller, token: nextToken };
 
+      const key = `${siteKey}:${params.location_id ?? ""}`;
+      if (currentState.racksLoadedForKey === key) {
+        return currentState.racks;
+      }
+
       const rows = await safeFetch(
         () => fetchNetboxRacks({ ...params, site: siteKey }, { signal: controller.signal }),
-        racks,
+        currentState.racks,
       );
 
       if (controller.signal.aborted || rackRequest.current?.token !== nextToken) return [];
 
       setNetboxRacks(rows);
+      setNetboxRacksLoadedForKey(key);
       return rows;
     },
-    [racks, setNetboxRacks]
+    [setNetboxRacks, setNetboxRacksLoadedForKey]
   );
 
   const reloadRoles = useCallback(async (force = false): Promise<NetboxRole[]> => {

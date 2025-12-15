@@ -127,6 +127,9 @@ const MasterCanvas: React.FC<Props> = ({
   const initialSelection = persistedSelectionRef.current;
   const pendingSiteSlugRef = useRef<string | null>(initialSelection?.siteSlug ?? null);
   const didInitNetboxSelection = useRef(false);
+  const didApplyDefaultSite = useRef(false);
+  const prevSiteSlugRef = useRef<string | null>(null);
+  const prevLocationIdRef = useRef<string | null>(null);
 
   const [viewMode, setViewMode] = useState<MasterViewMode>("layout");
   const [selectedAssignment, setSelectedAssignment] = useState<RackSelection>(null);
@@ -157,6 +160,24 @@ const MasterCanvas: React.FC<Props> = ({
     uHeight: 42,
   });
   const [syncingRackId, setSyncingRackId] = useState<string | null>(null);
+
+  const selectedSite = useMemo(
+    () => netboxSites.find((s) => String(s.id) === selectedSiteId) ?? null,
+    [netboxSites, selectedSiteId],
+  );
+  const selectedSiteSlug = useMemo(
+    () => selectedSite?.slug || selectedSite?.name || null,
+    [selectedSite],
+  );
+  const selectedSiteName = useMemo(() => selectedSite?.name ?? null, [selectedSite]);
+  const selectedLocation = useMemo(
+    () => netboxLocations.find((l) => String(l.id) === selectedLocationId) ?? null,
+    [netboxLocations, selectedLocationId],
+  );
+  const selectedLocationName = useMemo(
+    () => selectedLocation?.name ?? null,
+    [selectedLocation],
+  );
 
   const selectRack = (rackId: string | null) => {
     setActiveRackId(rackId);
@@ -199,37 +220,53 @@ const MasterCanvas: React.FC<Props> = ({
   }, [netboxSites, selectedSiteId]);
 
   useEffect(() => {
-    if (!selectedSiteId) {
+    if (didApplyDefaultSite.current) return;
+    if (selectedSiteId) {
+      didApplyDefaultSite.current = true;
+      return;
+    }
+    const defaultSite = rackLayout.defaultSite ?? rackLayout.ui?.netboxSiteId ?? null;
+    if (!defaultSite) return;
+    setSelectedSiteId(String(defaultSite));
+    didApplyDefaultSite.current = true;
+  }, [rackLayout.defaultSite, rackLayout.ui?.netboxSiteId, selectedSiteId]);
+
+  useEffect(() => {
+    if (prevSiteSlugRef.current !== selectedSiteSlug) {
       setSelectedLocationId(null);
       setSelectedRackId(null);
       setNetboxLocations([]);
       setNetboxRacks([]);
-      return;
+      prevSiteSlugRef.current = selectedSiteSlug ?? null;
     }
-    const site = netboxSites.find((s) => String(s.id) === selectedSiteId);
-    const siteKey = site?.slug || site?.name;
-    if (!siteKey) return;
+    if (!selectedSiteSlug) return;
 
-    void reloadLocations(siteKey);
-  }, [netboxSites, reloadLocations, selectedSiteId, setNetboxLocations, setNetboxRacks]);
+    void reloadLocations(selectedSiteSlug);
+  }, [reloadLocations, selectedSiteSlug, setNetboxLocations, setNetboxRacks]);
 
   useEffect(() => {
-    if (!selectedSiteId || !selectedLocationId) {
+    if (!selectedSiteSlug || !selectedLocationId) {
       setSelectedRackId(null);
       setNetboxRacks([]);
+      prevLocationIdRef.current = selectedLocationId ?? null;
       return;
     }
-    const site = netboxSites.find((s) => String(s.id) === selectedSiteId);
-    const siteKey = site?.slug || site?.name;
-    if (!siteKey) return;
+
+    if (prevLocationIdRef.current !== selectedLocationId) {
+      setSelectedRackId(null);
+      setNetboxRacks([]);
+      prevLocationIdRef.current = selectedLocationId;
+    }
+
     const locationIdNum = Number(selectedLocationId);
+    if (!Number.isFinite(locationIdNum)) return;
 
     void reloadRacks({
-      site: siteKey,
+      site: selectedSiteSlug,
       location_id: locationIdNum,
       limit: 500,
     });
-  }, [netboxSites, reloadRacks, selectedLocationId, selectedSiteId, setNetboxRacks]);
+  }, [reloadRacks, selectedLocationId, selectedSiteSlug, setNetboxRacks]);
 
   const siteOptions: NetboxSite[] = netboxSites ?? [];
   const locationOptions: NetboxLocation[] = selectedSiteId
@@ -244,27 +281,23 @@ const MasterCanvas: React.FC<Props> = ({
 
   useEffect(() => {
     if (!selectionStorageKey || typeof window === "undefined") return;
-    const site = selectedSiteId ? netboxSites.find((s) => String(s.id) === selectedSiteId) : null;
     const payload = {
-      siteSlug: site?.slug ?? null,
+      siteSlug: selectedSiteSlug ?? null,
       siteId: selectedSiteId ? Number(selectedSiteId) : null,
       locationId: selectedLocationId ? Number(selectedLocationId) : null,
       rackId: selectedRackId,
     };
     window.localStorage.setItem(selectionStorageKey, JSON.stringify(payload));
-  }, [netboxSites, selectedLocationId, selectedRackId, selectedSiteId, selectionStorageKey]);
+  }, [selectedLocationId, selectedRackId, selectedSiteId, selectedSiteSlug, selectionStorageKey]);
 
   useEffect(() => {
-    const site = selectedSiteId ? siteOptions.find((s) => String(s.id) === selectedSiteId) : null;
-    const location = selectedLocationId ? locationOptions.find((l) => String(l.id) === selectedLocationId) : null;
-
     setRackLayout((prev) => {
       const nextUi = {
         ...prev.ui,
         netboxSiteId: selectedSiteId,
-        netboxSiteName: site?.name ?? null,
+        netboxSiteName: selectedSiteName,
         netboxLocationId: selectedLocationId,
-        netboxLocationName: location?.name ?? null,
+        netboxLocationName: selectedLocationName,
         activeRackId: prev.ui?.activeRackId ?? prev.selectedRackId ?? prev.racks[0]?.id ?? null,
       };
 
@@ -283,7 +316,7 @@ const MasterCanvas: React.FC<Props> = ({
         defaultLocation: selectedLocationId ?? prev.defaultLocation ?? null,
       };
     });
-  }, [locationOptions, selectedLocationId, selectedSiteId, setRackLayout, siteOptions]);
+  }, [selectedLocationId, selectedLocationName, selectedSiteId, selectedSiteName, setRackLayout]);
 
   const [assignmentForms, setAssignmentForms] = useState<Record<string, {
     deviceId: string;
