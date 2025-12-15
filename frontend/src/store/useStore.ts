@@ -86,6 +86,8 @@ interface State {
     roles: NetboxRole[];
     manufacturers: NetboxManufacturer[];
     deviceTypes: NetboxDeviceType[];
+    locationsLoadedForSiteSlug: string | null;
+    racksLoadedForKey: string | null;
   };
   setNetboxSites: (sites: NetboxSite[]) => void;
   setNetboxLocations: (locations: NetboxLocation[]) => void;
@@ -93,6 +95,8 @@ interface State {
   setNetboxRoles: (roles: NetboxRole[]) => void;
   setNetboxManufacturers: (rows: NetboxManufacturer[]) => void;
   setNetboxDeviceTypes: (rows: NetboxDeviceType[]) => void;
+  setNetboxLocationsLoadedForSiteSlug: (siteSlug: string | null) => void;
+  setNetboxRacksLoadedForKey: (key: string | null) => void;
 }
 
 const persistedUi = typeof window !== "undefined" ? loadUiState() : null;
@@ -119,7 +123,16 @@ export const useStore = create<State>((set) => ({
     set((state) => ({ ui: { ...state.ui, showModelOutput: show } })),
   setHideVertexLines: (hide) =>
     set((state) => ({ ui: { ...state.ui, hideVertexLines: hide } })),
-  netbox: { sites: [], locations: [], racks: [], roles: [], manufacturers: [], deviceTypes: [] },
+  netbox: {
+    sites: [],
+    locations: [],
+    racks: [],
+    roles: [],
+    manufacturers: [],
+    deviceTypes: [],
+    locationsLoadedForSiteSlug: null,
+    racksLoadedForKey: null,
+  },
   setNetboxSites: (sites) => set((state) => ({ netbox: { ...state.netbox, sites } })),
   setNetboxLocations: (locations) =>
     set((state) => ({ netbox: { ...state.netbox, locations } })),
@@ -129,6 +142,10 @@ export const useStore = create<State>((set) => ({
     set((state) => ({ netbox: { ...state.netbox, manufacturers: rows } })),
   setNetboxDeviceTypes: (rows) =>
     set((state) => ({ netbox: { ...state.netbox, deviceTypes: rows } })),
+  setNetboxLocationsLoadedForSiteSlug: (siteSlug) =>
+    set((state) => ({ netbox: { ...state.netbox, locationsLoadedForSiteSlug: siteSlug } })),
+  setNetboxRacksLoadedForKey: (key) =>
+    set((state) => ({ netbox: { ...state.netbox, racksLoadedForKey: key } })),
 }));
 
 if (typeof window !== "undefined") {
