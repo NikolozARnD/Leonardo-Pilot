@@ -511,8 +511,39 @@ export async function ensureNetboxRack(input: {
   });
 }
 
-export async function syncNetboxRack(input: { projectId: string; rackLocalId: string }) {
-  const res = await fetch(`${API_ROOT}/netbox/racks/sync`, {
+export type SyncRackDevicePayload = {
+  name: string;
+  role?: string | null;
+  manufacturer?: string | null;
+  device_type?: string | null;
+  status?: string | null;
+  serial?: string | null;
+  position?: number | null;
+  face?: string | null;
+  u_height?: number | null;
+  interfaces?: { name: string; type?: string | null; description?: string | null }[];
+  rear_ports?: {
+    name: string;
+    type?: string | null;
+    positions?: number | null;
+    description?: string | null;
+  }[];
+  front_ports?: {
+    name: string;
+    type?: string | null;
+    rear_port?: string | null;
+    rear_port_position?: number | null;
+    description?: string | null;
+  }[];
+};
+
+export async function syncNetboxRack(input: {
+  site: string;
+  location_id?: number | null;
+  rack: { id?: number | null; name?: string | null; u_height?: number | null };
+  devices: SyncRackDevicePayload[];
+}) {
+  const res = await fetch(`${API_ROOT}/netbox/sync-rack`, {
     method: "POST",
     headers: authHeaders({ "Content-Type": "application/json" }),
     body: JSON.stringify(input),

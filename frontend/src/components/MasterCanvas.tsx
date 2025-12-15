@@ -2,10 +2,18 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import type { Device, MultiCanvasState } from "../lib/editor";
 import { removeDeviceEverywhere } from "../lib/editor";
 import type { Rack, RackId, RackLayoutState, RackFace, RackSlotDevice } from "../lib/racks";
-import { ensureNetboxRack, syncNetboxRack, type NetboxLocation, type NetboxRack, type NetboxSite } from "../lib/api";
+import {
+  ensureNetboxRack,
+  syncNetboxRack,
+  type NetboxLocation,
+  type NetboxRack,
+  type NetboxSite,
+  type SyncRackDevicePayload,
+} from "../lib/api";
 import { useStore } from "../store/useStore";
 import { LAYER_META, type LayerId } from "../state/editorSlice";
 import { useNetboxRegistry } from "../hooks/useNetboxRegistry";
+import SearchableSelect from "./SearchableSelect";
 
 type Props = {
   graphs: MultiCanvasState;
@@ -85,9 +93,11 @@ const MasterCanvas: React.FC<Props> = ({
     sites: netboxSites,
     locations: netboxLocations,
     racks: netboxRacks,
+    roles: netboxRoles,
     reloadSites,
     reloadLocations,
     reloadRacks,
+    reloadRoles,
     setNetboxLocations,
     setNetboxRacks,
   } = useNetboxRegistry();
@@ -146,13 +156,16 @@ const MasterCanvas: React.FC<Props> = ({
         if (!netboxSites.length) {
           await reloadSites();
         }
+        if (!netboxRoles.length) {
+          await reloadRoles();
+        }
       } catch (e) {
         console.error("Failed to load NetBox sites", e);
         reloadSites();
       }
     })();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [netboxRoles.length, reloadRoles]);
 
   useEffect(() => {
     if (!netboxSites.length) return;
@@ -265,6 +278,7 @@ const MasterCanvas: React.FC<Props> = ({
     face: RackFace;
     uStart: string;
     height: string;
+    role: string;
   }>>({});
 
   const selectedNetboxRack = selectedRackId
@@ -301,6 +315,15 @@ const MasterCanvas: React.FC<Props> = ({
     }
     return map;
   }, [rackLayout.racks]);
+
+  const nbRoleOptions = useMemo(
+    () =>
+      (netboxRoles || []).map((r) => ({
+        value: (r.slug || r.name || "").toString(),
+        label: r.name || r.slug || (r as any).display || "",
+      })),
+    [netboxRoles],
+  );
 
   function getDeviceRuHeight(deviceId: string): number | null {
     let maxHeight: number | null = null;
@@ -485,11 +508,17 @@ const MasterCanvas: React.FC<Props> = ({
     }));
   };
 
+  const applyDeviceRole = (deviceId: string, role: string) => {
+    setGraphs((prev) => ({
+      ...prev,
+      master: {
+        ...prev.master,
+        devices: (prev.master.devices || []).map((d) => (d.id === deviceId ? ({ ...d, role } as Device) : d)),
+      },
+    }));
+  };
+
   const handleSyncActiveRack = async () => {
-    if (!projectId) {
-      showRackNotice("Save the project before syncing", "error");
-      return;
-    }
     if (!activeRackId) {
       showRackNotice("Select a rack to sync", "error");
       return;
@@ -499,25 +528,152 @@ const MasterCanvas: React.FC<Props> = ({
       showRackNotice("Rack not found", "error");
       return;
     }
+
+    const selectedRackMeta = selectedNetboxRack ?? null;
+    const siteSlug =
+      selectedRackMeta?.site?.slug ||
+      selectedRackMeta?.site_slug ||
+      netboxSites.find((s) => String(s.id) === selectedSiteId)?.slug ||
+      rack.netboxSiteSlug ||
+      rack.netboxSiteName ||
+      rack.site ||
+      rackForm.site;
+
+    if (!siteSlug) {
+      showRackNotice("Set a NetBox site before syncing", "error");
+      return;
+    }
+
+    const locationId =
+      selectedRackMeta?.location?.id ??
+      selectedRackMeta?.location_id ??
+      (selectedLocationId ? Number(selectedLocationId) : undefined) ??
+      rack.netboxLocationId ??
+      rack.locationId ??
+      null;
+
+    const devicesPayload: SyncRackDevicePayload[] = [];
+    const nameMap: Record<string, string> = {};
+    for (const slot of rack.devices) {
+      const device = devices.find((d) => d.id === slot.deviceId);
+      if (!device) continue;
+
+      const deviceName =
+        (device as any).netbox?.name ||
+        (device as any).customName ||
+        (device as any).id ||
+        slot.deviceId;
+
+      const role =
+        (device as any).role ||
+        (device as any).__nb_role ||
+        (device as any).netbox?.role?.slug ||
+        (device as any).netbox?.role?.name ||
+        "";
+
+      const { manufacturerName, modelName } = getDeviceDisplayMeta(device);
+      const deviceType =
+        (device as any).deviceTypeSlug ||
+        (device as any).customDeviceModel ||
+        (device as any).model ||
+        modelName ||
+        (device as any).device_type?.model ||
+        (device as any).__nb_device_type?.model ||
+        "";
+
+      const interfaces = (((device as any).__nb_interfaces || []) as any[])
+        .map((p) => ({
+          name: p.name || p.id,
+          type: p.type || p.interface_type || p.value,
+          description: p.description || "",
+        }))
+        .filter((p) => p.name);
+
+      const rearPorts = (((device as any).__nb_rear_ports || []) as any[])
+        .map((p) => ({
+          name: p.name || p.id,
+          type: p.type || p.value,
+          positions: p.positions || p.position || p.rear_port_position || p.rear_port_positions,
+          description: p.description || "",
+        }))
+        .filter((p) => p.name);
+
+      const frontPorts = (((device as any).__nb_front_ports || []) as any[])
+        .map((p) => ({
+          name: p.name || p.id,
+          type: p.type || p.value,
+          rear_port: p.rear_port || p.rearPort,
+          rear_port_position: p.rear_port_position || p.rearPortPosition,
+          description: p.description || "",
+        }))
+        .filter((p) => p.name);
+
+      devicesPayload.push({
+        name: deviceName,
+        role: role || undefined,
+        manufacturer: manufacturerName || (device as any).manufacturer || (device as any).customManufacturerName || "",
+        device_type: deviceType || undefined,
+        status: (device as any).status || "active",
+        serial: (device as any).serial || undefined,
+        position: slot.uStart,
+        face: slot.face,
+        u_height: slot.height || getDeviceUnitHeight(device) || undefined,
+        interfaces,
+        rear_ports: rearPorts,
+        front_ports: frontPorts,
+      });
+      nameMap[deviceName] = device.id;
+    }
+
+    if (!devicesPayload.length) {
+      showRackNotice("No devices assigned to this rack", "error");
+      return;
+    }
+
     setSyncingRackId(activeRackId);
     try {
-      const result = await syncNetboxRack({ projectId, rackLocalId: rack.id });
-      if (result?.updatedRack?.id) {
+      const result = await syncNetboxRack({
+        site: siteSlug,
+        location_id: locationId ?? undefined,
+        rack: { id: rack.netboxRackId ?? selectedRackMeta?.id ?? null, name: rack.name, u_height: rack.uHeight },
+        devices: devicesPayload,
+      });
+
+      if (result?.rack?.id) {
         setRackLayout((prev) => ({
           ...prev,
           racks: prev.racks.map((r) =>
             r.id === rack.id
               ? {
                   ...r,
-                  netboxRackId: result.updatedRack.id,
-                  netboxRackName: result.updatedRack.name || r.name,
+                  netboxRackId: result.rack.id,
+                  netboxRackName: result.rack.name || r.name,
+                  netboxSiteId: r.netboxSiteId ?? (selectedSiteId ? Number(selectedSiteId) : undefined),
+                  netboxLocationId: r.netboxLocationId ?? (locationId ?? undefined),
                 }
               : r
           ),
         }));
       }
-      const created = (result?.devicesCreated || []).length;
-      const updated = (result?.devicesUpdated || []).length;
+
+      if (Array.isArray(result?.devices)) {
+        setGraphs((prev) => ({
+          ...prev,
+          master: {
+            ...prev.master,
+            devices: (prev.master.devices || []).map((d) => {
+              const match = result.devices.find((rd: any) => nameMap[rd.name] === d.id);
+              if (!match) return d;
+              const next = { ...d, netboxDeviceId: match.id } as any;
+              next.netbox = { ...(d as any).netbox, id: match.id };
+              return next as Device;
+            }),
+          },
+        }));
+      }
+
+      const created = (result?.devices || []).filter((d: any) => d.created).length;
+      const updated = (result?.devices || []).filter((d: any) => d.updated).length;
       showRackNotice(`Rack synced: ${created} created, ${updated} updated`);
     } catch (err: any) {
       const msg = err?.message || "Failed to sync rack";
@@ -1301,7 +1457,9 @@ const MasterCanvas: React.FC<Props> = ({
             )}
             <div className="space-y-4">
               {racksToRender.map((rack) => {
-                const form = assignmentForms[rack.id] || { deviceId: "", face: "front" as RackFace, uStart: "", height: "" };
+                const form =
+                  assignmentForms[rack.id] ||
+                  { deviceId: "", face: "front" as RackFace, uStart: "", height: "", role: "" };
                 const siteLabel =
                   (rack.netboxSiteId != null
                     ? netboxSites.find((s) => String(s.id) === String(rack.netboxSiteId))?.name
@@ -1361,16 +1519,18 @@ const MasterCanvas: React.FC<Props> = ({
 
                     <div className="rounded border border-slate-700 p-3 space-y-2 text-sm">
                       <div className="font-semibold">Assign device</div>
-                      <div className="grid grid-cols-5 gap-2">
+                      <div className="grid grid-cols-6 gap-2">
                         <select
                           className="col-span-2 rounded bg-slate-900 px-2 py-1"
                           value={form.deviceId}
-                          onChange={(e) =>
+                          onChange={(e) => {
+                            const roleDefault =
+                              (devices.find((d) => d.id === e.target.value)?.role as string) || form.role;
                             setAssignmentForms({
                               ...assignmentForms,
-                              [rack.id]: { ...form, deviceId: e.target.value },
-                            })
-                          }
+                              [rack.id]: { ...form, deviceId: e.target.value, role: roleDefault },
+                            });
+                          }}
                         >
                           <option value="">Select device</option>
                           {devices.map((d) => (
@@ -1379,6 +1539,21 @@ const MasterCanvas: React.FC<Props> = ({
                             </option>
                           ))}
                         </select>
+                        <SearchableSelect
+                          label="Role"
+                          value={form.role}
+                          onChange={(val) => {
+                            setAssignmentForms({
+                              ...assignmentForms,
+                              [rack.id]: { ...form, role: val || "" },
+                            });
+                            if (form.deviceId && val) {
+                              applyDeviceRole(form.deviceId, val);
+                            }
+                          }}
+                          options={nbRoleOptions}
+                          placeholder="Role"
+                        />
                         <select
                           className="rounded bg-slate-900 px-2 py-1"
                           value={form.face}
