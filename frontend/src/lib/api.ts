@@ -282,7 +282,7 @@ export async function ensureNetboxRole(name: string, slug?: string): Promise<Net
 }
 
 export async function createNetboxDevice(body: Json) {
-  return http("/netbox/create-device", {
+  return http("/netbox/devices/ensure", {
     method: "POST",
     body: JSON.stringify(body),
   });
@@ -372,6 +372,8 @@ export const api = {
 
   prepareNetboxDevice,
   createNetboxDevice,
+  rackNetboxDevice,
+  unrackNetboxDevice,
   createNetboxDeviceFromPayload,
   createInterfaces,
   createRearPorts,
@@ -604,6 +606,19 @@ export async function patchNetboxDevice(deviceId: number, payload: Partial<{ rac
     throw new Error(`patchNetboxDevice failed: ${res.status} ${text}`);
   }
   return res.json();
+}
+
+export async function rackNetboxDevice(deviceId: number, rackId: number, position: number, face?: string) {
+  return http(`/netbox/devices/${deviceId}/rack`, {
+    method: "PATCH",
+    body: JSON.stringify({ rackId, position, face }),
+  });
+}
+
+export async function unrackNetboxDevice(deviceId: number) {
+  return http(`/netbox/devices/${deviceId}/unrack`, {
+    method: "PATCH",
+  });
 }
 
 // ---------- Manufacturer / Device Type ensure/create ----------

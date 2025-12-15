@@ -13,7 +13,7 @@ from uuid import uuid4
 
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, root_validator
 
 from . import graph_engine
 from .audit import AuditEntry, now_iso, write_audit
@@ -2041,6 +2041,13 @@ async def apply_export(body: ApplyExportIn, user: User = Depends(get_current_use
     return {"ok": True, "plan": final_plan.dict()}
 
 
+def _pick_first(body: Dict[str, Any], *keys: str) -> Any:
+    for key in keys:
+        if key in body and body[key] is not None:
+            return body[key]
+    return None
+
+
 @router.post("/prepare-device")
 async def prepare_device(body: Dict[str, Any]):
     """
@@ -2051,23 +2058,66 @@ async def prepare_device(body: Dict[str, Any]):
       manufacturer: slug OR name (optional)
       device_type: model OR slug
     """
+    normalized = dict(body or {})
+    device_role_requested = any(k in normalized for k in ("device_role", "deviceRole"))
+
+    # Normalize aliases / camelCase inputs
+    site_input = _pick_first(normalized, "site")
+    role_input = _pick_first(normalized, "role", "device_role", "deviceRole")
+    dtype_input = _pick_first(normalized, "device_type", "deviceType")
+
+    normalized["site"] = site_input
+    normalized["role"] = role_input
+    normalized["device_type"] = dtype_input
+
     required = ["name", "site", "role", "device_type"]
-    missing = [k for k in required if not body.get(k)]
+    missing = [k for k in required if not normalized.get(k)]
     if missing:
         raise HTTPException(400, f"Missing fields: {', '.join(missing)}")
 
     # normalize to lower-case strings where appropriate
-    name = str(body["name"]).strip()
-    site_in = str(body["site"]).strip()
-    role_in = str(body["role"]).strip()
-    dtype_in = str(body["device_type"]).strip()
+    name = str(normalized["name"]).strip()
+    role_in = str(normalized["role"]).strip()
+    dtype_in = str(normalized["device_type"]).strip()
+
+    # Site (accept id, slug, or name)
+    site_raw = normalized.get("site")
+    site_obj: Dict[str, Any]
+    site_id: int
+    if isinstance(site_raw, int) or (isinstance(site_raw, str) and site_raw.isdigit()):
+        site_id_int = int(site_raw)
+        try:
+            data = await mcp_call_tool("netbox_get_sites", {"id": site_id_int, "limit": 1})
+            lst = (unwrap_result(data) or {}).get("results") or []
+            if lst:
+                site_obj = lst[0]
+            else:
+                raise HTTPException(404, "Site not found via MCP by id")
+        except Exception as e:
+            if NETBOX_DIRECT_BASE and NETBOX_TOKEN:
+                try:
+                    site_obj = await nb_get(f"/api/dcim/sites/{site_id_int}/")
+                except Exception:
+                    site_obj = None  # fallback to slug/name resolution
+            else:
+                site_obj = None
+        if site_obj is None:
+            # fallback to slug/name resolution with the string form
+            site_in = str(site_raw).strip()
+        else:
+            site_id = site_obj["id"]
+            site_in = str(site_obj.get("slug") or site_obj.get("name") or site_id)
+    else:
+        site_in = str(site_raw).strip()
+        site_obj = None
 
     # Site
-    site_obj = await resolve_one_mcp_or_rest(
-        mcp_tool="netbox_get_sites",
-        rest_path="/api/dcim/sites/",
-        try_filters=({"name": site_in}, {"slug": site_in}),
-    )
+    if not site_obj:
+        site_obj = await resolve_one_mcp_or_rest(
+            mcp_tool="netbox_get_sites",
+            rest_path="/api/dcim/sites/",
+            try_filters=({"name": site_in}, {"slug": site_in}),
+        )
     site_id = site_obj["id"]
 
     # Role (robust: MCP list match, then REST /api/dcim/device-roles/)
@@ -2076,8 +2126,8 @@ async def prepare_device(body: Dict[str, Any]):
 
     # Manufacturer (optional)
     manufacturer_id = None
-    if body.get("manufacturer"):
-        manu_in = str(body["manufacturer"]).strip()
+    if normalized.get("manufacturer"):
+        manu_in = str(normalized["manufacturer"]).strip()
         manu_obj = await resolve_one_mcp_or_rest(
             mcp_tool="netbox_get_manufacturers",
             rest_path="/api/dcim/manufacturers/",
@@ -2102,21 +2152,23 @@ async def prepare_device(body: Dict[str, Any]):
         "site": site_id,
         "role": role_id,
         "device_type": device_type_id,
-        "status": (body.get("status") or "active").lower(),
+        "status": (normalized.get("status") or "active").lower(),
     }
+    if device_role_requested:
+        payload["device_role"] = role_id
 
     # Optional passthroughs
     for key in ("serial",):
-        if body.get(key) is not None:
-            payload[key] = body[key]
+        if normalized.get(key) is not None:
+            payload[key] = normalized[key]
 
     # Optional rack placement (NetBox will validate)
-    if body.get("rack"):
-        payload["rack"] = body["rack"]
-    if body.get("position") is not None:
-        payload["position"] = body["position"]
-    if body.get("face"):
-        payload["face"] = body["face"]
+    if normalized.get("rack"):
+        payload["rack"] = normalized["rack"]
+    if normalized.get("position") is not None:
+        payload["position"] = normalized["position"]
+    if normalized.get("face"):
+        payload["face"] = normalized["face"]
 
     return {
         "ready_to_post": True,
@@ -2166,6 +2218,26 @@ async def resolve_role_safely(role_in: str) -> Dict[str, Any]:
       2) REST /api/dcim/device-roles/ full list (and vm_role toggles)
       3) REST /api/dcim/roles/ full list (v4)
     """
+    numeric_role = str(role_in).strip()
+    if numeric_role.isdigit():
+        role_id = int(numeric_role)
+        if NETBOX_DIRECT_BASE and NETBOX_TOKEN:
+            try:
+                return await nb_get(f"/api/dcim/roles/{role_id}/")
+            except HTTPException:
+                pass
+            try:
+                return await nb_get(f"/api/dcim/device-roles/{role_id}/")
+            except HTTPException:
+                pass
+        try:
+            data = await mcp_call_tool("netbox_get_device_roles", {"id": role_id, "limit": 1})
+            lst = (unwrap_result(data) or {}).get("results") or []
+            if lst:
+                return lst[0]
+        except Exception:
+            pass
+
     target = (role_in or "").strip().lower()
     attempts: list[str] = []
 
@@ -2264,10 +2336,24 @@ class EnsureDeviceBody(BaseModel):
     class Config:
         allow_population_by_field_name = True
 
+    @root_validator(pre=True)
+    def _normalize_keys(cls, values: Dict[str, Any]):
+        data = dict(values or {})
+        if "device_type" not in data and "deviceType" in data:
+            data["device_type"] = data.get("deviceType")
+        if "role" not in data:
+            if "deviceRole" in data:
+                data["role"] = data.get("deviceRole")
+            elif "device_role" in data:
+                data["role"] = data.get("device_role")
+        if "deviceType" not in data and "device_type" in data:
+            data["deviceType"] = data.get("device_type")
+        return data
+
 
 @router.post("/devices/ensure")
 async def ensure_device(body: EnsureDeviceBody):
-    raw = body.model_dump(by_alias=True, exclude_none=True)
+    raw = body.model_dump(exclude_none=True)
     try:
         prepared = await prepare_device(raw)
     except HTTPException as exc:
@@ -2771,13 +2857,20 @@ class RackDeviceAssignment(BaseModel):
     role: Optional[str | int] = None
 
 
-class DeviceRackPatch(BaseModel):
-    rack_id: int = Field(alias="rack_id")
+class DeviceRackUpdate(BaseModel):
+    rack_id: int = Field(alias="rackId")
     position: int
-    face: str = "front"
+    face: Optional[str] = "front"
 
     class Config:
         allow_population_by_field_name = True
+
+    @root_validator(pre=True)
+    def _normalize_rack(cls, values: Dict[str, Any]):
+        data = dict(values or {})
+        if "rackId" not in data and "rack_id" in data:
+            data["rackId"] = data.get("rack_id")
+        return data
 
 
 @router.post("/racks/{rack_id}/sync-devices")
@@ -2842,7 +2935,7 @@ async def sync_rack_devices(
 
 
 @router.patch("/devices/{device_id}/rack")
-async def update_device_rack(device_id: int, body: DeviceRackPatch):
+async def update_device_rack(device_id: int, body: DeviceRackUpdate):
     payload = {
         "rack": body.rack_id,
         "position": body.position,
@@ -2853,6 +2946,22 @@ async def update_device_rack(device_id: int, body: DeviceRackPatch):
         updated = await _mcp_patch(f"/dcim/devices/{device_id}/", payload)
     except HTTPException as exc:
         _log_rest_fallback("/api/netbox/devices/{device_id}/rack[PATCH]", str(getattr(exc, "detail", exc)))
+        try:
+            updated = await nb_patch(f"/api/dcim/devices/{device_id}/", json=payload)
+        except HTTPException as rest_exc:
+            raise HTTPException(status_code=rest_exc.status_code, detail=rest_exc.detail)
+
+    return {"device": updated}
+
+
+@router.patch("/devices/{device_id}/unrack")
+async def unrack_device(device_id: int):
+    payload = {"rack": None, "position": None, "face": None}
+
+    try:
+        updated = await _mcp_patch(f"/dcim/devices/{device_id}/", payload)
+    except HTTPException as exc:
+        _log_rest_fallback("/api/netbox/devices/{device_id}/unrack[PATCH]", str(getattr(exc, "detail", exc)))
         try:
             updated = await nb_patch(f"/api/dcim/devices/{device_id}/", json=payload)
         except HTTPException as rest_exc:
