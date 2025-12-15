@@ -3565,8 +3565,17 @@ export function Canvas({
           else if (manufacturerLabel) subtitle = manufacturerLabel;
           else if (modelLabel) subtitle = modelLabel;
 
-          const rackName = ((d as any).__nb_rack_name || (d as any).__nb_rack || "").toString();
-          const rackPosRaw = (d as any).__nb_position;
+          const netboxMeta = (d as any).netbox || {};
+          const rackName = (
+            netboxMeta.rackName ||
+            netboxMeta.rack?.name ||
+            netboxMeta.placement?.rackName ||
+            netboxMeta.rackId ||
+            (d as any).__nb_rack_name ||
+            (d as any).__nb_rack ||
+            ""
+          ).toString();
+          const rackPosRaw = netboxMeta.position ?? netboxMeta.placement?.uStart ?? (d as any).__nb_position;
           const rackPosText =
             rackPosRaw === undefined || rackPosRaw === null || rackPosRaw === ""
               ? ""

@@ -67,7 +67,7 @@ export default function PropertiesTab({
             <div className="px-3 py-2 flex justify-between">
               <span className="text-slate-400">Site</span>
               <span className="text-slate-100">
-                {netboxMeta.site?.name || netboxMeta.site?.slug || "—"}
+                {netboxMeta.site?.name || netboxMeta.site?.slug || netboxMeta.siteSlug || "—"}
               </span>
             </div>
             <div className="px-3 py-2 flex justify-between">
@@ -91,16 +91,16 @@ export default function PropertiesTab({
             <div className="px-3 py-2 flex justify-between">
               <span className="text-slate-400">Rack</span>
               <span className="text-slate-100">
-                {netboxMeta.rack?.name || netboxMeta.position?.rackName || netboxMeta.position?.rackId || "—"}
+                {netboxMeta.rackName || netboxMeta.rack?.name || netboxMeta.placement?.rackName || netboxMeta.placement?.rackId || netboxMeta.rackId || "—"}
               </span>
             </div>
             <div className="px-3 py-2 flex justify-between">
               <span className="text-slate-400">Position</span>
               <span className="text-slate-100">
-                {netboxMeta.position
-                  ? `${netboxMeta.position.face || ""} U${netboxMeta.position.uStart || "?"}${
-                      netboxMeta.position.uEnd ? `-${netboxMeta.position.uEnd}` : ""
-                    }`
+                {netboxMeta.face || netboxMeta.position || netboxMeta.placement
+                  ? `${netboxMeta.face || netboxMeta.placement?.face || ""} U${
+                      netboxMeta.position ?? netboxMeta.placement?.uStart ?? "?"
+                    }${netboxMeta.placement?.uEnd ? `-${netboxMeta.placement.uEnd}` : ""}`
                   : "—"}
               </span>
             </div>

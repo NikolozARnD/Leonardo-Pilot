@@ -15,6 +15,7 @@ export type AddEquipmentPayload = {
   deviceIdOverride?: string;       // force the first device id (optional)
 
   deviceTypeId?: number;           // NetBox device type id
+  manufacturerId?: number;         // NetBox manufacturer id
 
   // Device identity (local only; we tag the device with selected site slug)
   site?: string;                   // site slug or name
@@ -201,6 +202,7 @@ export default function AddEquipmentModal({ open, onClose, onSubmit }: Props) {
       customNameBase: customNameBase || undefined,
       deviceIdOverride: deviceIdOverride || undefined,
       deviceTypeId: isLibrary && selectedTypeId ? Number(selectedTypeId) : undefined,
+      manufacturerId: isLibrary && selectedMfgId ? Number(selectedMfgId) : undefined,
 
       site: site || undefined,
       type: type || "Device",

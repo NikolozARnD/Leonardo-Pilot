@@ -97,12 +97,13 @@ export default function NetboxExportDeviceModal({
     setName(sourceDevice?.id?.toString() || "");
     setManufacturer(sourceDevice?.manufacturer || "");
     setDeviceType(sourceDevice?.model || ""); // ← only model; do NOT fall back to device "type"
-    setSite(((sourceDevice as any)?.site || "").toString());
+    const netboxMeta = (sourceDevice as any)?.netbox || {};
+    setSite((netboxMeta.siteSlug || netboxMeta.site?.slug || (sourceDevice as any)?.site || "").toString());
     setRole("");
     const rackName =
-      ((sourceDevice as any)?.__nb_rack_name || (sourceDevice as any)?.__nb_rack || "") as string;
-    const posRaw = (sourceDevice as any)?.__nb_position;
-    const faceRaw = (sourceDevice as any)?.__nb_face;
+      (netboxMeta.rackName || netboxMeta.rack?.name || netboxMeta.placement?.rackName || netboxMeta.rackId || "") as string;
+    const posRaw = netboxMeta.position ?? (sourceDevice as any)?.__nb_position;
+    const faceRaw = netboxMeta.face ?? (sourceDevice as any)?.__nb_face;
 
     setRack(rackName || "");
     const numericPos =

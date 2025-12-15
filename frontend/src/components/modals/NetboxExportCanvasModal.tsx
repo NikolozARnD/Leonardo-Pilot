@@ -294,16 +294,26 @@ export default function NetboxExportCanvasModal({
         const finalName = await uniqueDeviceName(siteSlugFinal, desiredName, locNameFinal);
         const siteSlugForDevice = siteSlugFinal;
 
-        const rackRaw = (d as any).__nb_rack || (d as any).__nb_rack_name || "";
+        const netboxMeta = (d as any).netbox || {};
+        const rackRaw =
+          netboxMeta.rackId ||
+          netboxMeta.rackName ||
+          netboxMeta.rack?.id ||
+          netboxMeta.rack?.name ||
+          netboxMeta.placement?.rackId ||
+          netboxMeta.placement?.rackName ||
+          (d as any).__nb_rack ||
+          (d as any).__nb_rack_name ||
+          "";
         const rackSlug = rackRaw ? String(rackRaw).trim().toLowerCase() : undefined;
-        const rawPosition = (d as any).__nb_position;
+        const rawPosition = netboxMeta.position ?? (d as any).__nb_position;
         const positionValue =
           rawPosition === "" || rawPosition === undefined || rawPosition === null
             ? undefined
             : Number(rawPosition);
         const faceValue =
-          typeof (d as any).__nb_face === "string" && (d as any).__nb_face
-            ? String((d as any).__nb_face).toLowerCase() as "front" | "rear"
+          typeof (netboxMeta.face || (d as any).__nb_face) === "string" && (netboxMeta.face || (d as any).__nb_face)
+            ? String(netboxMeta.face || (d as any).__nb_face).toLowerCase() as "front" | "rear"
             : undefined;
 
         push(`Creating device "${finalName}"...`);
