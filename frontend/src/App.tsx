@@ -546,9 +546,9 @@ export default function App() {
     [graph.devices]
   );
 
-  const refreshNbSites = useCallback(async () => {
+  const refreshNbSites = useCallback(async (force = false) => {
     try {
-      const sites = await reloadRegistrySites();
+      const sites = await reloadRegistrySites(force);
       setNbSites(sites || []);
       setNbSitesList(sites || []);
       return sites;
@@ -559,9 +559,9 @@ export default function App() {
     }
   }, [reloadRegistrySites]);
 
-  const refreshNbRoles = useCallback(async () => {
+  const refreshNbRoles = useCallback(async (force = false) => {
     try {
-      const roles = await reloadRegistryRoles();
+      const roles = await reloadRegistryRoles(force);
       setNbRoles(roles || []);
       setNbRolesList(roles || []);
       return roles;
@@ -572,9 +572,9 @@ export default function App() {
     }
   }, [reloadRegistryRoles]);
 
-  const refreshNbManufacturers = useCallback(async () => {
+  const refreshNbManufacturers = useCallback(async (force = false) => {
     try {
-      const mfgs = await reloadRegistryManufacturers();
+      const mfgs = await reloadRegistryManufacturers(force);
       setNbManufacturers(mfgs || []);
       setNbMfgsList(mfgs || []);
       return mfgs;
@@ -585,11 +585,11 @@ export default function App() {
     }
   }, [reloadRegistryManufacturers]);
 
-  const refreshNbTypes = useCallback(async () => {
+  const refreshNbTypes = useCallback(async (force = false) => {
     try {
       const extras = loadDeviceTypeExtrasMap();
       setDeviceTypeExtras(extras);
-      const types = await reloadRegistryDeviceTypes();
+      const types = await reloadRegistryDeviceTypes(force);
       const merged = mergeExtras(types || [], extras);
       setNbTypes(merged as NetboxDeviceType[]);
       setNbTypesList(merged as NetboxDeviceType[]);
@@ -4323,7 +4323,7 @@ export default function App() {
         open={registrySiteOpen}
         onClose={() => setRegistrySiteOpen(false)}
         onCreated={() => {
-          refreshNbSites();
+          refreshNbSites(true);
         }}
       />
 
@@ -4331,7 +4331,7 @@ export default function App() {
         open={registryLocationOpen}
         onClose={() => setRegistryLocationOpen(false)}
         onCreated={() => {
-          refreshNbSites();
+          refreshNbSites(true);
         }}
       />
 
@@ -4339,7 +4339,7 @@ export default function App() {
         open={registryRackOpen}
         onClose={() => setRegistryRackOpen(false)}
         onCreated={() => {
-          refreshNbSites();
+          refreshNbSites(true);
         }}
       />
 
@@ -4390,7 +4390,7 @@ export default function App() {
         open={registryMfgOpen}
         onClose={() => setRegistryMfgOpen(false)}
         onCreated={() => {
-          refreshNbManufacturers();
+          refreshNbManufacturers(true);
         }}
       />
 
@@ -4408,8 +4408,8 @@ export default function App() {
         open={registryTypeOpen}
         onClose={() => setRegistryTypeOpen(false)}
         onCreated={() => {
-          refreshNbManufacturers();
-          refreshNbTypes();
+          refreshNbManufacturers(true);
+          refreshNbTypes(true);
         }}
       />
 
@@ -4417,7 +4417,7 @@ export default function App() {
         open={registryRoleOpen}
         onClose={() => setRegistryRoleOpen(false)}
         onCreated={() => {
-          refreshNbRoles();
+          refreshNbRoles(true);
         }}
       />
 
