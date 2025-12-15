@@ -55,7 +55,7 @@ export function useNetboxRegistry() {
     async (siteSlugOrName: string): Promise<NetboxLocation[]> => {
       const siteKey = siteSlugOrName?.trim();
       if (!siteKey || siteKey.length < 2) {
-        return netboxLocations;
+        return locations;
       }
       const nextToken = (locationRequest.current?.token ?? 0) + 1;
       locationRequest.current?.controller?.abort();
@@ -64,7 +64,7 @@ export function useNetboxRegistry() {
 
       const rows = await safeFetch(
         () => fetchNetboxLocations(siteKey, 500, controller.signal),
-        netboxLocations,
+        locations,
       );
 
       if (controller.signal.aborted || locationRequest.current?.token !== nextToken) return [];
@@ -72,7 +72,7 @@ export function useNetboxRegistry() {
       setNetboxLocations(rows);
       return rows;
     },
-    [netboxLocations, setNetboxLocations]
+    [locations, setNetboxLocations]
   );
 
   const reloadRacks = useCallback(
@@ -81,7 +81,7 @@ export function useNetboxRegistry() {
     ): Promise<NetboxRack[]> => {
       const siteKey = params?.site?.trim();
       if (!siteKey || siteKey.length < 2 || /\s|\./.test(siteKey)) {
-        return netboxRacks;
+        return racks;
       }
       const nextToken = (rackRequest.current?.token ?? 0) + 1;
       rackRequest.current?.controller?.abort();
@@ -90,7 +90,7 @@ export function useNetboxRegistry() {
 
       const rows = await safeFetch(
         () => fetchNetboxRacks({ ...params, site: siteKey }, { signal: controller.signal }),
-        netboxRacks,
+        racks,
       );
 
       if (controller.signal.aborted || rackRequest.current?.token !== nextToken) return [];
@@ -98,7 +98,7 @@ export function useNetboxRegistry() {
       setNetboxRacks(rows);
       return rows;
     },
-    [netboxRacks, setNetboxRacks]
+    [racks, setNetboxRacks]
   );
 
   const reloadRoles = useCallback(async (): Promise<NetboxRole[]> => {

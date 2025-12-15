@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import type { Device, MultiCanvasState } from "../lib/editor";
+import type { Device, GraphState, MultiCanvasState } from "../lib/editor";
 import { removeDeviceEverywhere } from "../lib/editor";
 import type { Rack, RackId, RackLayoutState, RackFace, RackSlotDevice } from "../lib/racks";
 import {
@@ -538,6 +538,40 @@ const MasterCanvas: React.FC<Props> = ({
     }));
   };
 
+  const clearDeviceRackPlacement = (deviceId: string) => {
+    const resetGraphPlacement = (graph: GraphState): GraphState => ({
+      ...graph,
+      devices: (graph.devices || []).map((device) => {
+        if (device.id !== deviceId) return device;
+        if (!device.netbox) return device;
+
+        const nextPosition = device.netbox.position
+          ? {
+              ...device.netbox.position,
+              rackId: null,
+              rackName: null,
+              face: null,
+              uStart: null,
+              uEnd: null,
+            }
+          : null;
+
+        return {
+          ...device,
+          netbox: { ...device.netbox, rack: null, position: nextPosition },
+        } as Device;
+      }),
+    });
+
+    setGraphs((prev) => ({
+      ...prev,
+      master: resetGraphPlacement(prev.master),
+      layers: Object.fromEntries(
+        Object.entries(prev.layers).map(([key, graph]) => [key, resetGraphPlacement(graph as GraphState)]),
+      ) as MultiCanvasState["layers"],
+    }));
+  };
+
   const handleSyncActiveRack = async () => {
     if (!activeRackId) {
       showRackNotice("Select a rack to sync", "error");
@@ -813,14 +847,15 @@ const MasterCanvas: React.FC<Props> = ({
     if (selectedAssignment?.rackId === rackId && selectedAssignment.deviceId === deviceId) {
       setSelectedAssignment(null);
     }
-    setRackLayout({
-      ...rackLayout,
-      racks: rackLayout.racks.map((rack) =>
-        rack.id === rackId
-          ? { ...rack, devices: rack.devices.filter((d) => d.deviceId !== deviceId) }
-          : rack
+
+    setRackLayout((prev) => ({
+      ...prev,
+      racks: prev.racks.map((rack) =>
+        rack.id === rackId ? { ...rack, devices: rack.devices.filter((d) => d.deviceId !== deviceId) } : rack,
       ),
-    });
+    }));
+
+    clearDeviceRackPlacement(deviceId);
   };
 
   function handleDropDeviceOnRack(rackId: RackId, face: RackFace, dropU: number, deviceId: string) {
@@ -1012,6 +1047,20 @@ const MasterCanvas: React.FC<Props> = ({
                 {top && metaLine && (
                   <div className="truncate text-[10px] font-normal">
                     {metaLine}
+                  </div>
+                )}
+                {top && isSelected && (
+                  <div className="mt-1 flex justify-end">
+                    <button
+                      type="button"
+                      className="rounded bg-slate-800/70 px-2 py-0.5 text-[10px] font-semibold text-red-200 hover:bg-slate-700"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        removeDeviceFromRack(rack.id, top.deviceId);
+                      }}
+                    >
+                      Remove
+                    </button>
                   </div>
                 )}
               </div>
