@@ -555,6 +555,57 @@ export async function syncNetboxRack(input: {
   return res.json();
 }
 
+export async function patchNetboxRack(
+  rackId: number,
+  payload: Partial<{ name: string; site: string | number; location: number | null; u_height: number; status: string }>,
+) {
+  const res = await fetch(`${API_ROOT}/netbox/racks/${rackId}`, {
+    method: "PATCH",
+    headers: authHeaders({ "Content-Type": "application/json" }),
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) {
+    const text = await res.text();
+    throw new Error(`patchNetboxRack failed: ${res.status} ${text}`);
+  }
+  return res.json();
+}
+
+export type RackDeviceAssignment = {
+  device_id?: number;
+  device_name?: string;
+  position?: number | null;
+  face?: string | null;
+  u_height?: number | null;
+  role?: string | number | null;
+};
+
+export async function syncRackDevices(rackId: number, assignments: RackDeviceAssignment[]) {
+  const res = await fetch(`${API_ROOT}/netbox/racks/${rackId}/sync-devices`, {
+    method: "POST",
+    headers: authHeaders({ "Content-Type": "application/json" }),
+    body: JSON.stringify(assignments),
+  });
+  if (!res.ok) {
+    const text = await res.text();
+    throw new Error(`syncRackDevices failed: ${res.status} ${text}`);
+  }
+  return res.json();
+}
+
+export async function patchNetboxDevice(deviceId: number, payload: Partial<{ rack: null; position: null; face: null }>) {
+  const res = await fetch(`${API_ROOT}/netbox/devices/${deviceId}`, {
+    method: "PATCH",
+    headers: authHeaders({ "Content-Type": "application/json" }),
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) {
+    const text = await res.text();
+    throw new Error(`patchNetboxDevice failed: ${res.status} ${text}`);
+  }
+  return res.json();
+}
+
 // ---------- Manufacturer / Device Type ensure/create ----------
 // MCP health + tools (proxied by backend)
 export async function fetchMcpHealth(): Promise<any> {

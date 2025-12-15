@@ -13,7 +13,7 @@ from uuid import uuid4
 
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from . import graph_engine
 from .audit import AuditEntry, now_iso, write_audit
@@ -1075,7 +1075,13 @@ async def list_locations(
         )
         raise HTTPException(status_code=400, detail="site is required")
 
-    site_id = await _nb_resolve_site_id(site_key)
+    try:
+        site_id = await _nb_resolve_site_id(site_key)
+    except HTTPException as exc:
+        if getattr(exc, "status_code", 400) == 404:
+            return []
+        raise
+
     resolved_limit = limit or 500
     rows = await _nb_list_results("/api/dcim/locations/", {"site_id": site_id, "limit": resolved_limit})
     return rows
@@ -1091,7 +1097,13 @@ async def list_racks(
     List racks for a site (optionally filtered by location).
     This is used by frontend fetchNetboxRacks.
     """
-    site_id = await _nb_resolve_site_id(site)
+    try:
+        site_id = await _nb_resolve_site_id(site)
+    except HTTPException as exc:
+        if getattr(exc, "status_code", 400) == 404:
+            return []
+        raise
+
     params: Dict[str, Any] = {"site_id": site_id, "limit": limit}
     if location_id is not None:
         params["location_id"] = location_id
@@ -1188,6 +1200,39 @@ async def create_rack(body: RackCreateBody):
         pass
 
     return await nb_post("/api/dcim/racks/", json=payload)
+
+
+@router.patch("/racks/{rack_id}")
+async def patch_rack(rack_id: int, body: Dict[str, Any]):
+    """Update rack metadata only (no device validation)."""
+
+    payload: Dict[str, Any] = {}
+    if "name" in body:
+        payload["name"] = (body.get("name") or "").strip() or None
+    if "status" in body and body.get("status"):
+        payload["status"] = body.get("status")
+    if "u_height" in body:
+        u_height = body.get("u_height")
+        if u_height is None:
+            raise HTTPException(400, "u_height is required when updating height")
+        payload["u_height"] = u_height
+    if "site" in body and body.get("site"):
+        site_val = body.get("site")
+        if isinstance(site_val, int):
+            payload["site"] = site_val
+        else:
+            payload["site"] = await _nb_resolve_site_id(str(site_val))
+    if "location" in body:
+        payload["location"] = body.get("location")
+
+    if not payload:
+        return await nb_get(f"/api/dcim/racks/{rack_id}/")
+
+    try:
+        updated = await _mcp_patch(f"/dcim/racks/{rack_id}/", payload)
+    except HTTPException:
+        updated = await nb_patch(f"/api/dcim/racks/{rack_id}/", json=payload)
+    return updated
 
 @router.post("/manufacturers")
 async def create_manufacturer(body: Dict[str, Any]):
@@ -2811,3 +2856,89 @@ async def sync_rack_payload(body: SyncRackBody):
         "warnings": warnings,
         "errors": errors,
     }
+
+
+class RackDeviceAssignment(BaseModel):
+    device_id: Optional[int] = Field(default=None, alias="deviceId")
+    device_name: Optional[str] = Field(default=None, alias="deviceName")
+    position: Optional[int] = None
+    face: Optional[str] = None
+    u_height: Optional[int] = Field(default=None, alias="uHeight")
+    role: Optional[str | int] = None
+
+
+@router.post("/racks/{rack_id}/sync-devices")
+async def sync_rack_devices(
+    rack_id: int, assignments: List[RackDeviceAssignment]
+) -> Dict[str, Any]:
+    rack = await nb_get(f"/api/dcim/racks/{rack_id}/")
+    site = rack.get("site") or {}
+    site_id = site.get("id")
+    rack_height = rack.get("u_height")
+
+    updated: List[Dict[str, Any]] = []
+    errors: List[str] = []
+
+    for row in assignments or []:
+        dev_obj: Optional[Dict[str, Any]] = None
+        if row.device_id:
+            try:
+                dev_obj = await nb_get(f"/api/dcim/devices/{row.device_id}/")
+            except HTTPException:
+                errors.append(f"Device not found: {row.device_id}")
+                continue
+        else:
+            name = (row.device_name or "").strip()
+            if not name:
+                errors.append("Missing device identifier")
+                continue
+            params = {"site_id": site_id, "name": name, "limit": 1}
+            matches = await _nb_list_results("/api/dcim/devices/", params)
+            if matches:
+                dev_obj = matches[0]
+            else:
+                errors.append(f"Device not found in site: {name}")
+                continue
+
+        if rack_height and row.position and row.position > rack_height:
+            errors.append(f"Position {row.position} exceeds rack height {rack_height}")
+            continue
+
+        payload: Dict[str, Any] = {
+            "rack": rack_id,
+            "position": row.position,
+            "face": row.face or "front",
+        }
+
+        if row.role:
+            if isinstance(row.role, int):
+                payload["device_role"] = row.role
+            else:
+                role_obj = await _ensure_device_role(row.role)
+                if role_obj:
+                    payload["device_role"] = role_obj.get("id")
+
+        try:
+            updated_dev = await _mcp_patch(f"/dcim/devices/{dev_obj['id']}/", payload)
+        except HTTPException:
+            updated_dev = await nb_patch(f"/api/dcim/devices/{dev_obj['id']}/", json=payload)
+
+        updated.append(updated_dev)
+
+    return {"rack": rack, "updated": updated, "errors": errors}
+
+
+@router.patch("/devices/{device_id}")
+async def patch_device(device_id: int, body: Dict[str, Any]):
+    payload: Dict[str, Any] = {}
+    for key in ("rack", "position", "face"):
+        if key in body:
+            payload[key] = body.get(key)
+
+    if not payload:
+        raise HTTPException(400, "No fields to update")
+
+    try:
+        return await _mcp_patch(f"/dcim/devices/{device_id}/", payload)
+    except HTTPException:
+        return await nb_patch(f"/api/dcim/devices/{device_id}/", json=payload)
