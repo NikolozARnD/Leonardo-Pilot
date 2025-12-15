@@ -68,7 +68,7 @@ import {
   removeDeviceEverywhere,
 } from "./lib/editor";
 import { DEFAULT_ROUTE_STYLE, RouteAnchor, RoutePoint, RouteShape, RouteStyle } from "./lib/routes";
-import { createEmptyRackLayout, type RackLayoutState } from "./lib/racks";
+import { createEmptyRackLayout, type Rack, type RackLayoutState } from "./lib/racks";
 
 import {
   fetchNetboxSites,
@@ -949,11 +949,27 @@ export default function App() {
   function buildRackLayoutFromState(state: any): RackLayoutState {
     const incoming = state?.rackLayout;
     if (incoming && Array.isArray(incoming.racks)) {
+      const normalizedRacks: Rack[] = (incoming.racks as Rack[]).map((r) => ({
+        ...r,
+        source: r.source ?? (r.netboxRackId ? "netbox" : "manual"),
+        siteId: r.siteId ?? (r.netboxSiteId as any) ?? null,
+        locationId: r.locationId ?? (r.netboxLocationId as any) ?? null,
+      }));
+
+      const uiState = incoming.ui ?? {
+        netboxSiteId: incoming.defaultSite ?? null,
+        netboxSiteName: incoming.ui?.netboxSiteName ?? null,
+        netboxLocationId: incoming.defaultLocation ?? null,
+        netboxLocationName: incoming.ui?.netboxLocationName ?? null,
+        activeRackId: incoming.selectedRackId ?? null,
+      };
+
       return {
-        racks: incoming.racks,
+        racks: normalizedRacks,
         selectedRackId: incoming.selectedRackId ?? null,
         defaultSite: incoming.defaultSite ?? null,
         defaultLocation: incoming.defaultLocation ?? null,
+        ui: uiState,
       };
     }
     return createEmptyRackLayout();

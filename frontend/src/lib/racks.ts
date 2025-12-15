@@ -13,6 +13,9 @@ export interface RackSlotDevice {
 export interface Rack {
   id: RackId;
   name: string;
+  source?: "netbox" | "manual";
+  siteId?: string | number | null;
+  locationId?: string | number | null;
   site?: string | null;
   location?: string | null;
   uHeight: number;
@@ -30,8 +33,27 @@ export interface RackLayoutState {
   selectedRackId?: RackId | null;
   defaultSite?: string | null;
   defaultLocation?: string | null;
+  ui?: {
+    netboxSiteId?: string | number | null;
+    netboxSiteName?: string | null;
+    netboxLocationId?: string | number | null;
+    netboxLocationName?: string | null;
+    activeRackId?: RackId | null;
+  };
 }
 
 export function createEmptyRackLayout(): RackLayoutState {
-  return { racks: [], selectedRackId: null, defaultSite: null, defaultLocation: null };
+  return {
+    racks: [],
+    selectedRackId: null,
+    defaultSite: null,
+    defaultLocation: null,
+    ui: {
+      netboxSiteId: null,
+      netboxSiteName: null,
+      netboxLocationId: null,
+      netboxLocationName: null,
+      activeRackId: null,
+    },
+  };
 }
