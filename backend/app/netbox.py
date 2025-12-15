@@ -20,6 +20,7 @@ from .audit import AuditEntry, now_iso, write_audit
 from .auth import get_current_user
 from .metrics import EXPORT_ATTEMPTS, NETBOX_FAILURES, observe_graph
 from .netbox_export import DEFAULT_INTERFACE_TYPES, ExportPlan, PlannedPort, build_export_plan
+from .projects import load_project, save_project
 from .users import User
 
 
@@ -254,6 +255,76 @@ async def nb_post(path: str, json: Dict[str, Any]) -> Any:
                 status_code=502,
                 detail=f"NetBox POST failed (upstream): {exc}",
                 context={"method": "POST", "url": url},
+            ) from exc
+
+async def nb_patch(path: str, json: Dict[str, Any]) -> Any:
+    base = os.environ.get("NETBOX_DIRECT_BASE", "").rstrip("/")
+    token = os.environ.get("NETBOX_TOKEN", "")
+    if not base or not token:
+        raise NetBoxError(
+            status_code=502,
+            detail="NetBox direct not configured (NETBOX_DIRECT_BASE/TOKEN)",
+            context={"path": path, "method": "PATCH"},
+        )
+
+    url = f"{base}{path}"
+    headers = {
+        "Authorization": f"Token {token}",
+        "Accept": "application/json",
+        "Content-Type": "application/json",
+    }
+    for attempt in range(_NETBOX_RETRY + 1):
+        try:
+            async with httpx.AsyncClient(timeout=_NETBOX_TIMEOUT, verify=False) as client:
+                res = await client.patch(url, json=json, headers=headers)
+
+            if res.status_code >= 400:
+                text = res.text
+                try:
+                    body = res.json()
+                    text = str(body)
+                except Exception:
+                    pass
+                snippet = (text or "")[:1200]
+                logger.warning(
+                    "NetBox PATCH returned error",
+                    extra={
+                        "event": "netbox.upstream_error",
+                        "method": "PATCH",
+                        "url": url,
+                        "status_code": res.status_code,
+                        "detail": snippet,
+                    },
+                )
+                raise NetBoxError(
+                    status_code=res.status_code,
+                    detail=f"NetBox PATCH {path} -> {res.status_code} :: {snippet}",
+                    context={
+                        "method": "PATCH",
+                        "url": url,
+                        "upstream_status": res.status_code,
+                    },
+                )
+            return res.json()
+
+        except (httpx.ConnectError, httpx.ReadTimeout, httpx.RemoteProtocolError) as exc:
+            logger.warning(
+                "NetBox PATCH attempt failed",
+                extra={
+                    "event": "netbox.retry",
+                    "method": "PATCH",
+                    "url": url,
+                    "attempt": attempt + 1,
+                    "error": str(exc),
+                },
+            )
+            if attempt < _NETBOX_RETRY:
+                time.sleep(0.25 * (attempt + 1))
+                continue
+            raise NetBoxError(
+                status_code=502,
+                detail=f"NetBox PATCH failed (upstream): {exc}",
+                context={"method": "PATCH", "url": url},
             ) from exc
 
 async def nb_options(path: str) -> Dict[str, Any]:
@@ -2189,3 +2260,255 @@ async def create_front_ports(body: Dict[str, Any]):
     if errors and not created:
         raise HTTPException(502, {"detail": "All front-port creates failed", "errors": errors})
     return {"ok": True, "created": created, "errors": errors}
+
+
+def _clean_str(val: Any) -> Optional[str]:
+    if val is None:
+        return None
+    text = str(val).strip()
+    return text or None
+
+
+async def _ensure_site(name_or_slug: str) -> Dict[str, Any]:
+    key = _clean_str(name_or_slug)
+    if not key:
+        raise HTTPException(400, "site is required")
+
+    rows = await _nb_list_results("/api/dcim/sites/", {"slug": key, "limit": 1})
+    if rows:
+        return rows[0]
+    rows = await _nb_list_results("/api/dcim/sites/", {"name": key, "limit": 1})
+    if rows:
+        return rows[0]
+    created = await create_site({"name": key, "slug": _nb_slugify(key)})
+    return created
+
+
+async def _ensure_location(
+    site_id: int, name_or_slug: Optional[str], site_slug: Optional[str] = None
+) -> Optional[Dict[str, Any]]:
+    key = _clean_str(name_or_slug)
+    if not key:
+        return None
+    rows = await _nb_list_results("/api/dcim/locations/", {"site_id": site_id, "slug": key, "limit": 1})
+    if rows:
+        return rows[0]
+    rows = await _nb_list_results("/api/dcim/locations/", {"site_id": site_id, "name": key, "limit": 1})
+    if rows:
+        return rows[0]
+    created = await create_location({"site": site_slug or key, "name": key, "slug": _nb_slugify(key)})
+    return created
+
+
+async def _ensure_device_role(name: Optional[str]) -> Optional[Dict[str, Any]]:
+    role = _clean_str(name)
+    if not role:
+        return None
+    rows = await _nb_list_results("/api/dcim/device-roles/", {"slug": _nb_slugify(role), "limit": 1})
+    if rows:
+        return rows[0]
+    rows = await _nb_list_results("/api/dcim/device-roles/", {"name": role, "limit": 1})
+    if rows:
+        return rows[0]
+    return await create_device_role({"name": role, "slug": _nb_slugify(role)})
+
+
+async def _ensure_manufacturer(name: Optional[str]) -> Optional[Dict[str, Any]]:
+    manufacturer = _clean_str(name)
+    if not manufacturer:
+        return None
+    rows = await _nb_list_results("/api/dcim/manufacturers/", {"slug": _nb_slugify(manufacturer), "limit": 1})
+    if rows:
+        return rows[0]
+    rows = await _nb_list_results("/api/dcim/manufacturers/", {"name": manufacturer, "limit": 1})
+    if rows:
+        return rows[0]
+    return await create_manufacturer({"name": manufacturer, "slug": _nb_slugify(manufacturer)})
+
+
+async def _ensure_device_type(manufacturer_id: Optional[int], manufacturer_name: Optional[str], model: Optional[str]):
+    model_name = _clean_str(model)
+    if not model_name:
+        return None
+    params: Dict[str, Any] = {"model": model_name, "limit": 1}
+    if manufacturer_id:
+        params["manufacturer_id"] = manufacturer_id
+    rows = await _nb_list_results("/api/dcim/device-types/", params)
+    if rows:
+        return rows[0]
+
+    if not manufacturer_name and manufacturer_id is None:
+        return None
+    payload: Dict[str, Any] = {"model": model_name, "slug": _nb_slugify(model_name)}
+    if manufacturer_id:
+        payload["manufacturer"] = manufacturer_id
+    elif manufacturer_name:
+        payload["manufacturer"] = manufacturer_name
+    return await create_device_type(payload)
+
+
+class RackSyncBody(BaseModel):
+    projectId: str
+    rackLocalId: str
+
+
+@router.post("/racks/sync")
+async def sync_rack(body: RackSyncBody, _user: User = Depends(get_current_user)):
+    project = load_project(body.projectId)
+    if not project:
+        raise HTTPException(404, "Project not found")
+
+    state = project.get("state") or {}
+    rack_layout = state.get("rackLayout") or {}
+    racks = rack_layout.get("racks") or []
+    rack = next((r for r in racks if str(r.get("id")) == body.rackLocalId), None)
+    if not rack:
+        raise HTTPException(404, "Rack not found in project")
+
+    master_devices = ((state.get("graphsByCanvas") or {}).get("master") or {}).get("devices") or []
+    fallback_devices = state.get("devices") or []
+
+    def _find_device(dev_id: str) -> Optional[Dict[str, Any]]:
+        for dev in master_devices:
+            if str(dev.get("id")) == dev_id:
+                return dev
+        for dev in fallback_devices:
+            if str(dev.get("id")) == dev_id:
+                return dev
+        return None
+
+    site_key = _clean_str(
+        rack.get("netboxSiteSlug")
+        or rack.get("netboxSiteName")
+        or rack.get("site")
+        or rack.get("siteId")
+        or rack.get("site_id")
+    )
+    site_obj = await _ensure_site(site_key or rack.get("name"))
+    site_id = site_obj.get("id")
+
+    location_obj = None
+    if rack.get("netboxLocationId"):
+        try:
+            location_obj = await nb_get(f"/api/dcim/locations/{rack['netboxLocationId']}/")
+        except Exception:
+            location_obj = None
+    if location_obj is None:
+        location_obj = await _ensure_location(
+            site_id,
+            rack.get("location") or rack.get("netboxLocationName"),
+            site_obj.get("slug") or site_obj.get("name"),
+        )
+    location_id = location_obj.get("id") if location_obj else None
+
+    rack_payload = {
+        "name": rack.get("name") or "Rack",
+        "site": site_id,
+        "u_height": rack.get("uHeight") or rack.get("u_height") or 42,
+    }
+    if location_id:
+        rack_payload["location"] = location_id
+
+    nb_rack_id = rack.get("netboxRackId") or rack.get("netbox_rack_id")
+    updated_rack: Optional[Dict[str, Any]] = None
+    if nb_rack_id:
+        updated_rack = await nb_patch(f"/api/dcim/racks/{nb_rack_id}/", json=rack_payload)
+    else:
+        existing = await _nb_list_results(
+            "/api/dcim/racks/",
+            {"site_id": site_id, "location_id": location_id, "name": rack_payload["name"], "limit": 1},
+        )
+        if existing:
+            nb_rack_id = existing[0].get("id")
+            updated_rack = existing[0]
+        else:
+            created = await nb_post("/api/dcim/racks/", json=rack_payload)
+            nb_rack_id = created.get("id")
+            updated_rack = created
+
+    if nb_rack_id:
+        rack["netboxRackId"] = nb_rack_id
+        rack["netboxRackName"] = updated_rack.get("name") if updated_rack else rack.get("name")
+        rack["netboxSiteId"] = site_id
+        if location_id:
+            rack["netboxLocationId"] = location_id
+
+    devices_created: List[int] = []
+    devices_updated: List[int] = []
+    placements_updated = 0
+    warnings: List[str] = []
+
+    for slot in rack.get("devices") or []:
+        device = _find_device(slot.get("deviceId"))
+        if not device:
+            warnings.append(f"Device not found locally: {slot.get('deviceId')}")
+            continue
+
+        name = _clean_str(device.get("customName") or device.get("id")) or f"device-{slot.get('deviceId')}"
+        role_obj = await _ensure_device_role(device.get("role") or (device.get("netbox") or {}).get("role", {}).get("name"))
+        manufacturer_obj = await _ensure_manufacturer(
+            device.get("manufacturer")
+            or device.get("customManufacturerName")
+            or (device.get("netbox") or {}).get("manufacturer", {}).get("name")
+        )
+        device_type_obj = await _ensure_device_type(
+            manufacturer_obj.get("id") if manufacturer_obj else None,
+            manufacturer_obj.get("name") if manufacturer_obj else None,
+            device.get("deviceTypeSlug")
+            or device.get("customDeviceModel")
+            or device.get("model")
+            or (device.get("netbox") or {}).get("deviceType", {}).get("model"),
+        )
+
+        payload: Dict[str, Any] = {
+            "name": name,
+            "site": site_id,
+            "rack": nb_rack_id,
+            "position": slot.get("uStart"),
+            "face": slot.get("face") or "front",
+            "status": device.get("status") or "active",
+        }
+        if location_id:
+            payload["location"] = location_id
+        if role_obj:
+            payload["device_role"] = role_obj.get("id")
+        if device_type_obj:
+            payload["device_type"] = device_type_obj.get("id")
+
+        nb_device_id = (
+            device.get("netboxDeviceId")
+            or device.get("netbox_device_id")
+            or device.get("__nb_device_id")
+            or (device.get("netbox") or {}).get("id")
+        )
+
+        if nb_device_id:
+            await nb_patch(f"/api/dcim/devices/{nb_device_id}/", json=payload)
+            devices_updated.append(nb_device_id)
+        else:
+            if not payload.get("device_role") or not payload.get("device_type"):
+                warnings.append(f"Skipping create for {name}: missing role or device type")
+                continue
+            created_device = await nb_post("/api/dcim/devices/", json=payload)
+            nb_device_id = created_device.get("id")
+            devices_created.append(nb_device_id)
+
+        placements_updated += 1
+        device["netboxDeviceId"] = nb_device_id
+        device.setdefault("netbox", {})["id"] = nb_device_id
+        device.setdefault("netbox", {})["rack"] = {"id": nb_rack_id, "name": rack_payload.get("name")}
+        device.setdefault("netbox", {})["position"] = {
+            "rackId": nb_rack_id,
+            "face": payload["face"],
+            "uStart": payload.get("position"),
+        }
+
+    save_project(project)
+
+    return {
+        "updatedRack": updated_rack,
+        "devicesCreated": devices_created,
+        "devicesUpdated": devices_updated,
+        "placementsUpdated": placements_updated,
+        "warnings": warnings,
+    }

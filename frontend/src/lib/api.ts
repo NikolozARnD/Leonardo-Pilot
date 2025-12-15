@@ -511,6 +511,19 @@ export async function ensureNetboxRack(input: {
   });
 }
 
+export async function syncNetboxRack(input: { projectId: string; rackLocalId: string }) {
+  const res = await fetch(`${API_ROOT}/netbox/racks/sync`, {
+    method: "POST",
+    headers: authHeaders({ "Content-Type": "application/json" }),
+    body: JSON.stringify(input),
+  });
+  if (!res.ok) {
+    const text = await res.text();
+    throw new Error(`syncNetboxRack failed: ${res.status} ${text}`);
+  }
+  return res.json();
+}
+
 // ---------- Manufacturer / Device Type ensure/create ----------
 // MCP health + tools (proxied by backend)
 export async function fetchMcpHealth(): Promise<any> {

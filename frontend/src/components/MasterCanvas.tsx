@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import type { Device, MultiCanvasState } from "../lib/editor";
 import { removeDeviceEverywhere } from "../lib/editor";
 import type { Rack, RackId, RackLayoutState, RackFace, RackSlotDevice } from "../lib/racks";
-import { ensureNetboxRack, type NetboxLocation, type NetboxRack, type NetboxSite } from "../lib/api";
+import { ensureNetboxRack, syncNetboxRack, type NetboxLocation, type NetboxRack, type NetboxSite } from "../lib/api";
 import { useStore } from "../store/useStore";
 import { LAYER_META, type LayerId } from "../state/editorSlice";
 import { useNetboxRegistry } from "../hooks/useNetboxRegistry";
@@ -13,6 +13,8 @@ type Props = {
   rackLayout: RackLayoutState;
   setRackLayout: React.Dispatch<React.SetStateAction<RackLayoutState>>;
   onAssignDeviceToLayer?: (deviceId: string, layer: LayerId) => void;
+  projectId?: string | null;
+  onDeviceSelected?: (deviceId: string | null) => void;
 };
 
 type MasterViewMode = "layout" | "elevations";
@@ -75,6 +77,8 @@ const MasterCanvas: React.FC<Props> = ({
   rackLayout,
   setRackLayout,
   onAssignDeviceToLayer,
+  projectId,
+  onDeviceSelected,
 }) => {
   const devices = graphs.master.devices || [];
   const {
@@ -113,6 +117,7 @@ const MasterCanvas: React.FC<Props> = ({
     location: "",
     uHeight: 42,
   });
+  const [syncingRackId, setSyncingRackId] = useState<string | null>(null);
 
   const selectRack = (rackId: string | null) => {
     setActiveRackId(rackId);
@@ -314,6 +319,10 @@ const MasterCanvas: React.FC<Props> = ({
   const selectedDeviceId = focusedDeviceId || selectedAssignment?.deviceId || null;
 
   useEffect(() => {
+    onDeviceSelected?.(selectedDeviceId);
+  }, [onDeviceSelected, selectedDeviceId]);
+
+  useEffect(() => {
     if (!selectedDeviceId) return;
     function onKeyDown(e: KeyboardEvent) {
       const target = e.target as HTMLElement | null;
@@ -467,6 +476,55 @@ const MasterCanvas: React.FC<Props> = ({
 
     setRackForm({ name: "", site: "", location: "", uHeight: 42 });
     setSelectedRackId(null);
+  };
+
+  const handleRackHeightChange = (rackId: RackId, value: number) => {
+    setRackLayout((prev) => ({
+      ...prev,
+      racks: prev.racks.map((r) => (r.id === rackId ? { ...r, uHeight: value } : r)),
+    }));
+  };
+
+  const handleSyncActiveRack = async () => {
+    if (!projectId) {
+      showRackNotice("Save the project before syncing", "error");
+      return;
+    }
+    if (!activeRackId) {
+      showRackNotice("Select a rack to sync", "error");
+      return;
+    }
+    const rack = rackLayout.racks.find((r) => r.id === activeRackId);
+    if (!rack) {
+      showRackNotice("Rack not found", "error");
+      return;
+    }
+    setSyncingRackId(activeRackId);
+    try {
+      const result = await syncNetboxRack({ projectId, rackLocalId: rack.id });
+      if (result?.updatedRack?.id) {
+        setRackLayout((prev) => ({
+          ...prev,
+          racks: prev.racks.map((r) =>
+            r.id === rack.id
+              ? {
+                  ...r,
+                  netboxRackId: result.updatedRack.id,
+                  netboxRackName: result.updatedRack.name || r.name,
+                }
+              : r
+          ),
+        }));
+      }
+      const created = (result?.devicesCreated || []).length;
+      const updated = (result?.devicesUpdated || []).length;
+      showRackNotice(`Rack synced: ${created} created, ${updated} updated`);
+    } catch (err: any) {
+      const msg = err?.message || "Failed to sync rack";
+      showRackNotice(msg, "error");
+    } finally {
+      setSyncingRackId(null);
+    }
   };
 
   const handleRegisterActiveRack = async () => {
@@ -1193,7 +1251,7 @@ const MasterCanvas: React.FC<Props> = ({
             <div className="flex items-center justify-between">
               <h2 className="text-xl font-semibold">Racks</h2>
               {rackLayout.racks.length > 0 && (
-                <div className="flex items-center gap-2 text-sm">
+                <div className="flex items-center gap-2 text-sm flex-wrap justify-end">
                   <label className="text-slate-300">Choose Rack</label>
                   <select
                     className="rounded border border-slate-700 bg-slate-900 px-2 py-1"
@@ -1209,6 +1267,24 @@ const MasterCanvas: React.FC<Props> = ({
                       </option>
                     ))}
                   </select>
+                  {activeRack && (
+                    <input
+                      type="number"
+                      min={1}
+                      className="w-20 rounded border border-slate-700 bg-slate-900 px-2 py-1"
+                      value={activeRack.uHeight}
+                      onChange={(e) => handleRackHeightChange(activeRack.id, Number(e.target.value) || 1)}
+                      title="Rack height (U)"
+                    />
+                  )}
+                  <button
+                    type="button"
+                    className="rounded bg-amber-600 px-2 py-1 text-white hover:bg-amber-500 disabled:opacity-60"
+                    onClick={handleSyncActiveRack}
+                    disabled={!activeRackId || syncingRackId === activeRackId}
+                  >
+                    {syncingRackId === activeRackId ? "Syncing…" : "Update Rack"}
+                  </button>
                   <button
                     type="button"
                     className="rounded bg-rose-700 px-2 py-1 text-white hover:bg-rose-600 disabled:opacity-60"
