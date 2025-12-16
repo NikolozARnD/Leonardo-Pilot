@@ -16,7 +16,8 @@ services:
       POSTGRES_USER: ${POSTGRES_USER:-leonardo}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-leonardo}
       POSTGRES_DB: ${POSTGRES_DB:-leonardo}
-      DATABASE_URL: postgresql+psycopg2://${POSTGRES_USER:-leonardo}:${POSTGRES_PASSWORD:-leonardo}@postgres:5432/${POSTGRES_DB:-leonardo}
+      # IMPORTANT: use the DB-only network alias, not "postgres"
+      DATABASE_URL: postgresql+psycopg2://${POSTGRES_USER:-leonardo}:${POSTGRES_PASSWORD:-leonardo}@leonardo-postgres:5432/${POSTGRES_DB:-leonardo}
     ports:
       - "10001:10001"
     gpus: all
@@ -28,6 +29,7 @@ services:
     networks:
       - default
       - genai_local-genai-network
+      - leonardo-db-network
 
   leonardo-frontend:
     build:
@@ -66,11 +68,18 @@ services:
       retries: 5
       start_period: 5s
     networks:
-      - default
+      default: {}
+      leonardo-db-network:
+        aliases:
+          - leonardo-postgres
 
 networks:
   genai_local-genai-network:
     external: true
+
+  # NEW: private network for Leonardo DB traffic only
+  leonardo-db-network:
+    driver: bridge
 
 volumes:
   leonardo-db:
