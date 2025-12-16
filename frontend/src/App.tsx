@@ -236,6 +236,10 @@ export default function App() {
   }, [graphs]);
   const currentProjectRef = useRef<any>(null);
   const [rackLayout, setRackLayout] = useState<RackLayoutState>(() => createEmptyRackLayout());
+  const [focusedRack, setFocusedRack] = useState<{ rackId: string | null; deviceId: string | null }>({
+    rackId: null,
+    deviceId: null,
+  });
   const initialRackLoadRef = useRef(false);
   const [canvasKind, setCanvasKind] = useState<CanvasKind>("layer");
   const activeLayer = useStore((s) => s.ui.activeLayer);
@@ -294,9 +298,31 @@ export default function App() {
     []
   );
 
+  useEffect(() => {
+    updateGraphsWithHistory(
+      (prev) => syncNetboxPlacementFromRackLayout(prev, rackLayout),
+      { skipHistory: true, markDirty: true },
+    );
+  }, [rackLayout, syncNetboxPlacementFromRackLayout, updateGraphsWithHistory]);
+
   const handleOpenMasterCanvas = useCallback(() => {
     setCanvasView("master", activeLayerRef.current ?? activeLayer);
   }, [activeLayer, setCanvasView]);
+
+  const focusDeviceInMasterRack = useCallback(
+    (deviceId: string) => {
+      const rackMatch = rackLayout.racks.find((r) => r.devices.some((d) => d.deviceId === deviceId));
+      if (!rackMatch) return;
+      setFocusedRack({ rackId: rackMatch.id, deviceId });
+      setCanvasView("master", activeLayerRef.current ?? activeLayer);
+      handleMasterDeviceSelected(deviceId);
+    },
+    [activeLayer, handleMasterDeviceSelected, rackLayout.racks, setCanvasView],
+  );
+
+  const handleRackFocusConsumed = useCallback(() => {
+    setFocusedRack({ rackId: null, deviceId: null });
+  }, []);
   const handleLayerSelect = useCallback(
     (layerId: LayerId) => {
       setCanvasView("layer", layerId);
@@ -322,31 +348,77 @@ export default function App() {
               slug: typeof sourceDevice.type === "string" ? sourceDevice.type : undefined,
             }
           : undefined),
-      rack: clone(base.rack),
-      position: base.position ? { ...base.position } : undefined,
+      siteSlug: base.siteSlug,
+      siteId: base.siteId,
+      locationId: base.locationId,
+      manufacturerId: base.manufacturerId,
+      deviceTypeId: base.deviceTypeId,
+      deviceRoleId: base.deviceRoleId,
+      rack: undefined,
+      rackId: undefined,
+      rackName: undefined,
+      position: undefined,
+      placement: null,
+      face: null,
     };
 
     const rackMatch = rackLayout.racks.find((r) => r.devices.some((d) => d.deviceId === sourceDevice.id));
     const rackDevice = rackMatch?.devices.find((d) => d.deviceId === sourceDevice.id) ?? null;
     if (rackMatch && rackDevice) {
-      snapshot.rack = snapshot.rack ?? { id: rackMatch.netboxRackId ?? rackMatch.id, name: rackMatch.name };
-      snapshot.site =
-        snapshot.site ??
-        (rackMatch.netboxSiteId || rackMatch.site
-          ? { id: rackMatch.netboxSiteId, name: rackMatch.site ?? undefined, slug: rackMatch.site ?? undefined }
-          : undefined);
-      snapshot.position = snapshot.position ?? {
+      const placement = {
         rackId: rackMatch.netboxRackId ?? rackMatch.id,
         rackName: rackMatch.name,
         face: rackDevice.face,
         uStart: rackDevice.uStart,
         uEnd: rackDevice.uStart + (rackDevice.height ?? 1) - 1,
       };
+
+      snapshot.rack = { id: placement.rackId, name: placement.rackName };
+      snapshot.rackId = placement.rackId;
+      snapshot.rackName = placement.rackName;
+      snapshot.position = placement;
+      snapshot.placement = placement;
+      snapshot.face = placement.face as any;
+      snapshot.site =
+        snapshot.site ??
+        (rackMatch.netboxSiteId || rackMatch.site
+          ? { id: rackMatch.netboxSiteId ?? rackMatch.site, name: rackMatch.site ?? undefined, slug: rackMatch.site ?? undefined }
+          : undefined);
     }
 
     const hasData = Object.values(snapshot).some((v) => v !== undefined && v !== null);
     return hasData ? snapshot : undefined;
   }
+
+  const syncNetboxPlacementFromRackLayout = useCallback(
+    (mc: MultiCanvasState, _layout: RackLayoutState): MultiCanvasState => {
+      const syncGraph = (graph: GraphState): GraphState => {
+        let changed = false;
+        const devices = graph.devices.map((device) => {
+          const nextNetbox = buildNetboxSnapshot(device);
+          const prevNetbox = device.netbox;
+          const identical = JSON.stringify(prevNetbox ?? null) === JSON.stringify(nextNetbox ?? null);
+          if (identical) return device;
+          changed = true;
+          return { ...device, netbox: nextNetbox } as Device;
+        });
+        return changed ? { ...graph, devices } : graph;
+      };
+
+      let changed = false;
+      const nextMaster = syncGraph(mc.master);
+      if (nextMaster !== mc.master) changed = true;
+      const nextLayersEntries = Object.entries(mc.layers).map(([layerId, graph]) => {
+        const synced = syncGraph(graph);
+        if (synced !== graph) changed = true;
+        return [layerId, synced];
+      });
+      const nextLayers = Object.fromEntries(nextLayersEntries) as MultiCanvasState["layers"];
+
+      return changed ? { ...mc, master: nextMaster, layers: nextLayers } : mc;
+    },
+    [buildNetboxSnapshot],
+  );
 
   function assignDeviceToLayerFromMaster(deviceId: string, layer: LayerId) {
     console.log("[assignDeviceToLayerFromMaster] request", { deviceId, layer });
@@ -1580,6 +1652,7 @@ export default function App() {
     const rackValueRaw =
       netboxMeta.rackId ??
       netboxMeta.rack?.id ??
+      (typeof netboxMeta.position === "object" && netboxMeta.position ? netboxMeta.position.rackId : undefined) ??
       netboxMeta.placement?.rackId ??
       (dev as any).__nb_rack ??
       null;
@@ -1587,6 +1660,7 @@ export default function App() {
     const rackLabel =
       netboxMeta.rackName ||
       netboxMeta.rack?.name ||
+      (typeof netboxMeta.position === "object" && netboxMeta.position ? netboxMeta.position.rackName : undefined) ||
       netboxMeta.placement?.rackName ||
       (dev as any).__nb_rack_name ||
       rackValue ||
@@ -1621,6 +1695,22 @@ export default function App() {
     }
     return opts;
   }, [selectedDeviceRackMeta.rackLabel, selectedDeviceRackMeta.rackValue, selectedDeviceRacks]);
+
+  const selectedDevicePlacement = useMemo(() => {
+    const id = selectedIds.size ? Array.from(selectedIds)[0] : null;
+    if (!id) return null;
+    const rack = rackLayout.racks.find((r) => r.devices.some((d) => d.deviceId === id));
+    if (!rack) return null;
+    const placement = rack.devices.find((d) => d.deviceId === id);
+    if (!placement) return null;
+    return {
+      rackId: rack.netboxRackId ?? rack.id,
+      rackName: rack.name,
+      face: placement.face,
+      uStart: placement.uStart,
+      uEnd: placement.uStart + (placement.height ?? 1) - 1,
+    };
+  }, [rackLayout.racks, selectedIds]);
 
   const updateDeviceNetboxMeta = useCallback(
     (deviceId: string, patch: Partial<Device["netbox"]>) => {
@@ -2986,6 +3076,9 @@ export default function App() {
                 setGraphs={(updater) => updateGraphsWithHistory((prev) => updater(prev))}
                 rackLayout={rackLayout}
                 setRackLayout={handleRackLayoutChange}
+                focusedRackId={focusedRack.rackId}
+                focusedRackDeviceId={focusedRack.deviceId}
+                onRackFocusConsumed={handleRackFocusConsumed}
                 onAssignDeviceToLayer={assignDeviceToLayerFromMaster}
                 projectId={currentProjectId}
                 onDeviceSelected={handleMasterDeviceSelected}
@@ -3225,6 +3318,30 @@ export default function App() {
                   const dev = graph.devices[devIdx];
                   const devNetbox = dev.netbox || {};
                   const ports = dev.ports || [];
+                  const placementFromNetbox =
+                    typeof devNetbox.position === "object" && devNetbox.position
+                      ? (devNetbox.position as any)
+                      : devNetbox.placement;
+                  const rackValueFromPlacement = placementFromNetbox?.rackId;
+                  const rackNameFromPlacement = placementFromNetbox?.rackName;
+                  const netboxPositionValue =
+                    typeof devNetbox.position === "number"
+                      ? devNetbox.position
+                      : placementFromNetbox?.uStart ?? null;
+                  const netboxFace =
+                    devNetbox.face ??
+                    (typeof placementFromNetbox?.face === "string"
+                      ? (placementFromNetbox.face as "front" | "rear")
+                      : null);
+                  const rackValueForControl =
+                    (devNetbox.rackId ?? rackValueFromPlacement ?? selectedDevicePlacement?.rackId) ?? "";
+                  const rackLabelForControl =
+                    rackNameFromPlacement ??
+                    devNetbox.rackName ??
+                    selectedDevicePlacement?.rackName ??
+                    selectedDeviceRackMeta.rackLabel;
+                  const positionValue = selectedDevicePlacement?.uStart ?? netboxPositionValue ?? "";
+                  const rackControlsDisabled = canvasKind !== "master";
 
                   const applyIdentityPatch = (nextPatch: Record<string, any>) => {
                     const merged = { ...(dev as any), ...nextPatch };
@@ -3486,42 +3603,60 @@ export default function App() {
                         <div className="col-span-2">
                           <SearchableSelect
                             label="Rack"
-                            value={devNetbox.rackId != null ? String(devNetbox.rackId) : ""}
+                            value={rackValueForControl ? String(rackValueForControl) : ""}
                             onChange={(v) => {
                               const val = v || "";
                               const match = selectedDeviceRacks.find(
                                 (r) => String(r.id ?? r.slug ?? r.name ?? "") === val
                               );
                               const parsed = val ? Number(val) : NaN;
-                              updateDeviceNetboxMeta(dev.id, {
-                                rackId: Number.isFinite(parsed) ? parsed : val || undefined,
-                                rackName: match?.name,
-                                siteSlug: devNetbox.siteSlug || selectedDeviceRackMeta.siteSlug || undefined,
-                              });
+                              if (!rackControlsDisabled) {
+                                updateDeviceNetboxMeta(dev.id, {
+                                  rackId: Number.isFinite(parsed) ? parsed : val || undefined,
+                                  rackName: match?.name,
+                                  siteSlug: devNetbox.siteSlug || selectedDeviceRackMeta.siteSlug || undefined,
+                                });
+                              }
                             }}
                             options={nbRackOptions}
                             placeholder={selectedDeviceRackMeta.siteSlug ? "Search racks…" : "Select a site first"}
                             disabled={
-                              !selectedDeviceRackMeta.siteSlug &&
-                              selectedDeviceRacks.length === 0 &&
-                              !selectedDeviceRackMeta.rackValue
+                              rackControlsDisabled ||
+                              (!selectedDeviceRackMeta.siteSlug &&
+                                selectedDeviceRacks.length === 0 &&
+                                !selectedDeviceRackMeta.rackValue)
                             }
                           />
                           {!selectedDeviceRackMeta.siteSlug && (
                             <div className="text-[10px] text-slate-400 mt-1">Choose a site to load racks.</div>
                           )}
+                          {selectedDevicePlacement ? (
+                            <div className="mt-2 flex items-center gap-2">
+                              <button
+                                type="button"
+                                className="rounded bg-indigo-600 px-2 py-1 text-[11px] font-semibold text-white hover:bg-indigo-500"
+                                onClick={() => focusDeviceInMasterRack(dev.id)}
+                              >
+                                Open in Rack
+                              </button>
+                              <span className="text-[11px] text-slate-400">
+                                Placement managed on the Master Canvas.
+                              </span>
+                            </div>
+                          ) : null}
                         </div>
                         <label className="block">
                           <div className="text-xs text-slate-400">Position</div>
                           <input
                             type="number"
-                            value={devNetbox.position ?? ""}
-                            onChange={(e) => {
-                              const val = e.target.value;
-                              updateDeviceNetboxMeta(dev.id, { position: val === "" ? null : Number(val) });
-                            }}
-                            className="w-full mt-1 bg-slate-800 border border-slate-700 rounded px-2 py-1"
+                            value={positionValue}
+                            readOnly
+                            disabled={rackControlsDisabled}
+                            className="w-full mt-1 bg-slate-800 border border-slate-700 rounded px-2 py-1 disabled:opacity-60"
                           />
+                          {netboxFace ? (
+                            <div className="text-[11px] text-slate-400 mt-1">Face: {netboxFace}</div>
+                          ) : null}
                         </label>
                       </div>
 

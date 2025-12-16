@@ -21,6 +21,9 @@ type Props = {
   setGraphs: (updater: (mc: MultiCanvasState) => MultiCanvasState) => void;
   rackLayout: RackLayoutState;
   setRackLayout: React.Dispatch<React.SetStateAction<RackLayoutState>>;
+  focusedRackId?: string | null;
+  focusedRackDeviceId?: string | null;
+  onRackFocusConsumed?: () => void;
   onAssignDeviceToLayer?: (deviceId: string, layer: LayerId) => void;
   projectId?: string | null;
   onDeviceSelected?: (deviceId: string | null) => void;
@@ -85,6 +88,9 @@ const MasterCanvas: React.FC<Props> = ({
   setGraphs,
   rackLayout,
   setRackLayout,
+  focusedRackId,
+  focusedRackDeviceId,
+  onRackFocusConsumed,
   onAssignDeviceToLayer,
   projectId,
   onDeviceSelected,
@@ -133,6 +139,7 @@ const MasterCanvas: React.FC<Props> = ({
   const didApplyDefaultSite = useRef(false);
   const prevSiteSlugRef = useRef<string | null>(null);
   const prevLocationIdRef = useRef<string | null>(null);
+  const rackRefs = useRef<Record<string, HTMLDivElement | null>>({});
 
   const [viewMode, setViewMode] = useState<MasterViewMode>("layout");
   const [selectedAssignment, setSelectedAssignment] = useState<RackSelection>(null);
@@ -197,6 +204,39 @@ const MasterCanvas: React.FC<Props> = ({
       if (rackNoticeTimeout.current) window.clearTimeout(rackNoticeTimeout.current);
     };
   }, []);
+
+  useEffect(() => {
+    if (!focusedRackId && !focusedRackDeviceId) return;
+
+    const rackById = focusedRackId
+      ? rackLayout.racks.find(
+          (r) => r.id === focusedRackId || (r.netboxRackId != null && String(r.netboxRackId) === focusedRackId),
+        )
+      : null;
+    const rackByDevice = focusedRackDeviceId
+      ? rackLayout.racks.find((r) => r.devices.some((d) => d.deviceId === focusedRackDeviceId))
+      : null;
+    const rack = rackById ?? rackByDevice;
+    if (rack) {
+      selectRack(rack.id);
+      const placement = rack.devices.find((d) => d.deviceId === (focusedRackDeviceId ?? d.deviceId));
+      if (placement) {
+        setSelectedAssignment({
+          rackId: rack.id,
+          face: placement.face,
+          deviceId: placement.deviceId,
+          uStart: placement.uStart,
+        });
+        setFocusedDeviceId(placement.deviceId);
+      }
+      const rackEl = rackRefs.current[rack.id];
+      if (rackEl?.scrollIntoView) {
+        rackEl.scrollIntoView({ behavior: "smooth", block: "center" });
+      }
+    }
+
+    if (onRackFocusConsumed) onRackFocusConsumed();
+  }, [focusedRackDeviceId, focusedRackId, onRackFocusConsumed, rackLayout.racks, selectRack]);
 
   const showRackNotice = (message: string, kind: "success" | "error" = "success") => {
     if (rackNoticeTimeout.current) window.clearTimeout(rackNoticeTimeout.current);
@@ -1713,6 +1753,9 @@ const MasterCanvas: React.FC<Props> = ({
                     className={`rounded-lg bg-slate-800 p-4 shadow space-y-3 ${
                       isActiveRack ? "ring-2 ring-indigo-500" : ""
                     }`}
+                    ref={(el) => {
+                      rackRefs.current[rack.id] = el;
+                    }}
                     onClick={() => selectRack(rack.id)}
                   >
                     <div className="flex items-center justify-between">
