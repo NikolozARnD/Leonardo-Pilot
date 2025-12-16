@@ -12,15 +12,16 @@ services:
       MCP_NETBOX_URL: ${MCP_NETBOX_URL}
       GENAI_API_BASE: ${GENAI_API_BASE}
       PROJECTS_DIR: ${PROJECTS_DIR:-/projects}
-      USE_DB: ${USE_DB:-1}
-      DATABASE_URL: ${DATABASE_URL:-postgresql+psycopg2://leonardo:leonardo@postgres:5432/leonardo}
+      USE_DB: 1
+      DATABASE_URL: postgresql+psycopg2://leonardo:leonardo@postgres:5432/leonardo
     ports:
       - "10001:10001"
     gpus: all
     volumes:
       - /opt/Projects:/projects
     depends_on:
-      - postgres
+      postgres:
+        condition: service_healthy
     networks:
       - default
       - genai_local-genai-network
@@ -54,7 +55,13 @@ services:
     volumes:
       - leonardo-db:/var/lib/postgresql/data
     ports:
-      - "5432:5432"
+      - "12345:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 5s
     networks:
       - default
 
