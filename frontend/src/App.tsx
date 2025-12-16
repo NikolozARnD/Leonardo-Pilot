@@ -298,13 +298,6 @@ export default function App() {
     []
   );
 
-  useEffect(() => {
-    updateGraphsWithHistory(
-      (prev) => syncNetboxPlacementFromRackLayout(prev, rackLayout),
-      { skipHistory: true, markDirty: true },
-    );
-  }, [rackLayout, syncNetboxPlacementFromRackLayout, updateGraphsWithHistory]);
-
   const handleOpenMasterCanvas = useCallback(() => {
     setCanvasView("master", activeLayerRef.current ?? activeLayer);
   }, [activeLayer, setCanvasView]);
@@ -419,6 +412,14 @@ export default function App() {
     },
     [buildNetboxSnapshot],
   );
+
+  // Keep this effect after syncNetboxPlacementFromRackLayout is defined to avoid TDZ errors.
+  useEffect(() => {
+    updateGraphsWithHistory(
+      (prev) => syncNetboxPlacementFromRackLayout(prev, rackLayout),
+      { skipHistory: true, markDirty: true },
+    );
+  }, [rackLayout, syncNetboxPlacementFromRackLayout, updateGraphsWithHistory]);
 
   function assignDeviceToLayerFromMaster(deviceId: string, layer: LayerId) {
     console.log("[assignDeviceToLayerFromMaster] request", { deviceId, layer });
