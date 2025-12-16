@@ -15,6 +15,7 @@ import {
   type NetboxRole,
   type NetboxManufacturer,
   type NetboxDeviceType,
+  type NetboxRack,
   type InterfaceInput,
   type RearPortInput,
   type FrontPortInput,
@@ -89,6 +90,7 @@ export default function NetboxExportDeviceModal({
   const [position, setPosition] = useState<number | "">("");
   const [face, setFace] = useState<"" | "front" | "rear">("");
   const [submitting, setSubmitting] = useState(false);
+  const [rackOptions, setRackOptions] = useState<NetboxRack[]>([]);
 
   // Options pulled from NetBox
   const [sites, setSites] = useState<NetboxSite[]>([]);
@@ -140,19 +142,28 @@ export default function NetboxExportDeviceModal({
         "",
     ); // ← only model; do NOT fall back to device "type"
 
-    const rackName = ([
-      netboxMeta.rackId ?? netboxMeta.rack?.id,
-      netboxMeta.rackName,
-      netboxMeta.rack?.name,
-      netboxMeta.placement?.rackName,
-      (sourceDevice as any)?.__nb_rack_name,
-      (sourceDevice as any)?.__nb_rack,
-      netboxMeta.rackId,
-    ].find((v) => v != null && v !== "") || "") as string;
-    const posRaw = netboxMeta.position ?? netboxMeta.placement?.uStart ?? (sourceDevice as any)?.__nb_position;
-    const faceRaw = netboxMeta.face ?? netboxMeta.placement?.face ?? (sourceDevice as any)?.__nb_face;
+    const positionMeta =
+      (typeof netboxMeta.position === "object" && netboxMeta.position
+        ? netboxMeta.position
+        : undefined) ?? netboxMeta.placement;
+    const rackId =
+      netboxMeta.rackId ??
+      positionMeta?.rackId ??
+      netboxMeta.rack?.id ??
+      (sourceDevice as any)?.__nb_rack;
+    const rackName =
+      positionMeta?.rackName ||
+      netboxMeta.rackName ||
+      netboxMeta.rack?.name ||
+      (sourceDevice as any)?.__nb_rack_name ||
+      "";
+    const posRaw =
+      positionMeta?.uStart ??
+      (typeof netboxMeta.position === "number" ? netboxMeta.position : undefined) ??
+      (sourceDevice as any)?.__nb_position;
+    const faceRaw = netboxMeta.face ?? positionMeta?.face ?? (sourceDevice as any)?.__nb_face;
 
-    setRack(rackName || "");
+    setRack(rackId != null ? String(rackId) : rackName || "");
     const numericPos =
       posRaw === undefined || posRaw === null || posRaw === ""
         ? ""
@@ -198,6 +209,17 @@ export default function NetboxExportDeviceModal({
       }
     })();
   }, [open, preferredRoleId]);
+
+  useEffect(() => {
+    if (!open) return;
+    if (!site.trim()) {
+      setRackOptions([]);
+      return;
+    }
+    fetchNetboxRacks({ site: site.trim(), limit: 500 })
+      .then((rows: NetboxRack[]) => setRackOptions(rows || []))
+      .catch(() => setRackOptions([]));
+  }, [open, site]);
 
   // Load device types (optionally by manufacturer)
   useEffect(() => {
@@ -268,16 +290,21 @@ export default function NetboxExportDeviceModal({
       }
 
       // 2) Optional rack placement
-      const rackName = rack.trim();
+      const rackValue = rack.trim();
       const positionValue = typeof position === "number" ? position : undefined;
       let rackPlacementOk = true;
-      if (rackName && positionValue != null) {
-        const racks = await fetchNetboxRacks({ site: site.trim(), limit: 500 });
-        const match = racks.find((r) => (r.name || "").toLowerCase() === rackName.toLowerCase());
+      if (rackValue) {
+        const match =
+          rackOptions.find(
+            (r) => String(r.id) === rackValue || (r.name || "").toLowerCase() === rackValue.toLowerCase(),
+          ) ||
+          (await fetchNetboxRacks({ site: site.trim(), limit: 500 })).find(
+            (r) => String(r.id) === rackValue || (r.name || "").toLowerCase() === rackValue.toLowerCase(),
+          );
         if (!match) {
           alert(`Rack not found in NetBox for site ${site.trim()}`);
           rackPlacementOk = false;
-        } else {
+        } else if (positionValue != null) {
           try {
             await updateNetboxDeviceRack(deviceId, {
               rackId: match.id,
@@ -292,7 +319,7 @@ export default function NetboxExportDeviceModal({
         }
       }
 
-      const canCreatePorts = !rackName || positionValue == null || rackPlacementOk;
+        const canCreatePorts = !rackValue || positionValue == null || rackPlacementOk;
 
       // 3) If the canvas device has local port plans, push them now
       if (!canCreatePorts) {
@@ -473,11 +500,21 @@ export default function NetboxExportDeviceModal({
           {/* Rack / Position / Face */}
           <label>
             <div style={{ fontSize: 12, color: "#cbd5e1" }}>Rack (optional)</div>
-            <input
+            <select
               value={rack}
               onChange={(e) => setRack(e.target.value)}
               style={{ width: "100%", marginTop: 6, background: "#0f172a", color: "white", border: "1px solid #334155", borderRadius: 8, padding: "8px 10px" }}
-            />
+            >
+              <option value="">—</option>
+              {rackOptions.map((r) => (
+                <option key={r.id} value={String(r.id)}>
+                  {r.name || r.display_name || r.id}
+                </option>
+              ))}
+              {rack && !rackOptions.some((r) => String(r.id) === rack) ? (
+                <option value={rack}>{rack}</option>
+              ) : null}
+            </select>
           </label>
           <label>
             <div style={{ fontSize: 12, color: "#cbd5e1" }}>Position (optional)</div>

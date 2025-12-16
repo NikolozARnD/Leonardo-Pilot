@@ -97,11 +97,25 @@ export default function PropertiesTab({
             <div className="px-3 py-2 flex justify-between">
               <span className="text-slate-400">Position</span>
               <span className="text-slate-100">
-                {netboxMeta.face || netboxMeta.position || netboxMeta.placement
-                  ? `${netboxMeta.face || netboxMeta.placement?.face || ""} U${
-                      netboxMeta.position ?? netboxMeta.placement?.uStart ?? "?"
-                    }${netboxMeta.placement?.uEnd ? `-${netboxMeta.placement.uEnd}` : ""}`
-                  : "—"}
+                {(() => {
+                  const posValue =
+                    typeof netboxMeta.position === "number"
+                      ? netboxMeta.position
+                      : netboxMeta.position?.uStart ?? netboxMeta.placement?.uStart;
+                  const endValue =
+                    (typeof netboxMeta.position === "object" && netboxMeta.position
+                      ? netboxMeta.position.uEnd
+                      : undefined) ?? netboxMeta.placement?.uEnd;
+                  const faceValue =
+                    netboxMeta.face ??
+                    (typeof netboxMeta.position === "object" && netboxMeta.position
+                      ? netboxMeta.position.face
+                      : undefined) ??
+                    netboxMeta.placement?.face;
+                  if (posValue == null && !faceValue) return "—";
+                  const rangeText = endValue ? `${posValue ?? "?"}-${endValue}` : posValue ?? "?";
+                  return `${faceValue ?? ""} U${rangeText}`.trim();
+                })()}
               </span>
             </div>
           </div>

@@ -3569,13 +3569,17 @@ export function Canvas({
           const rackName = (
             netboxMeta.rackName ||
             netboxMeta.rack?.name ||
+            (typeof netboxMeta.position === "object" && netboxMeta.position ? netboxMeta.position.rackName : undefined) ||
             netboxMeta.placement?.rackName ||
             netboxMeta.rackId ||
             (d as any).__nb_rack_name ||
             (d as any).__nb_rack ||
             ""
           ).toString();
-          const rackPosRaw = netboxMeta.position ?? netboxMeta.placement?.uStart ?? (d as any).__nb_position;
+          const rackPosRaw =
+            (typeof netboxMeta.position === "object" && netboxMeta.position
+              ? netboxMeta.position.uStart
+              : netboxMeta.position) ?? netboxMeta.placement?.uStart ?? (d as any).__nb_position;
           const rackPosText =
             rackPosRaw === undefined || rackPosRaw === null || rackPosRaw === ""
               ? ""

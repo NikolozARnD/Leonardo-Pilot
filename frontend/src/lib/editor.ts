@@ -47,13 +47,24 @@ export interface Port {
   commentOut?: string | null;
 }
 
+export type DeviceNetboxPosition =
+  | number
+  | null
+  | {
+      rackId?: string | number | null;
+      rackName?: string | null;
+      face?: "front" | "rear" | string | null;
+      uStart?: number | null;
+      uEnd?: number | null;
+    };
+
 export type DeviceNetboxMeta = {
   siteSlug?: string;
   siteId?: number | string | null;
   locationId?: number | null;
   rackId?: number | string | null;
   rackName?: string | null;
-  position?: number | null;
+  position?: DeviceNetboxPosition;
   face?: "front" | "rear" | null;
 
   manufacturerId?: number | null;

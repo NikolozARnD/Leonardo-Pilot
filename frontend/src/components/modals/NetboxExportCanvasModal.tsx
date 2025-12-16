@@ -306,7 +306,10 @@ export default function NetboxExportCanvasModal({
           (d as any).__nb_rack_name ||
           "";
         const rackSlug = rackRaw ? String(rackRaw).trim().toLowerCase() : undefined;
-        const rawPosition = netboxMeta.position ?? (d as any).__nb_position;
+        const rawPosition =
+          (typeof netboxMeta.position === "object" && netboxMeta.position
+            ? netboxMeta.position.uStart
+            : netboxMeta.position) ?? (d as any).__nb_position;
         const positionValue =
           rawPosition === "" || rawPosition === undefined || rawPosition === null
             ? undefined
