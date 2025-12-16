@@ -4,13 +4,12 @@ import { removeDeviceEverywhere } from "../lib/editor";
 import type { Rack, RackId, RackLayoutState, RackFace, RackSlotDevice } from "../lib/racks";
 import {
   ensureNetboxRack,
-  createNetboxDevice,
-  rackNetboxDevice,
-  syncNetboxRack,
+  ensureNetboxDevice,
+  patchNetboxRack,
+  updateNetboxDeviceRack,
   type NetboxLocation,
   type NetboxRack,
   type NetboxSite,
-  type SyncRackDevicePayload,
 } from "../lib/api";
 import { useStore } from "../store/useStore";
 import { LAYER_META, type LayerId } from "../state/editorSlice";
@@ -671,133 +670,143 @@ const MasterCanvas: React.FC<Props> = ({
       rack.locationId ??
       null;
 
-    const devicesPayload: SyncRackDevicePayload[] = [];
+    const ensureErrors: string[] = [];
+    const placementErrors: string[] = [];
     const nameMap: Record<string, string> = {};
-    for (const slot of rack.devices) {
-      const device = devices.find((d) => d.id === slot.deviceId);
-      if (!device) continue;
+    let createdCount = 0;
+    let updatedCount = 0;
 
-      const deviceName =
-        (device as any).netbox?.name ||
-        (device as any).customName ||
-        (device as any).id ||
-        slot.deviceId;
-
-      const role =
-        (device as any).role ||
-        (device as any).__nb_role ||
-        (device as any).netbox?.role?.slug ||
-        (device as any).netbox?.role?.name ||
-        "";
-
-      const { manufacturerName, modelName } = getDeviceDisplayMeta(device);
-      const deviceType =
-        (device as any).deviceTypeSlug ||
-        (device as any).customDeviceModel ||
-        (device as any).model ||
-        modelName ||
-        (device as any).device_type?.model ||
-        (device as any).__nb_device_type?.model ||
-        "";
-
-      const interfaces = (((device as any).__nb_interfaces || []) as any[])
-        .map((p) => ({
-          name: p.name || p.id,
-          type: p.type || p.interface_type || p.value,
-          description: p.description || "",
-        }))
-        .filter((p) => p.name);
-
-      const rearPorts = (((device as any).__nb_rear_ports || []) as any[])
-        .map((p) => ({
-          name: p.name || p.id,
-          type: p.type || p.value,
-          positions: p.positions || p.position || p.rear_port_position || p.rear_port_positions,
-          description: p.description || "",
-        }))
-        .filter((p) => p.name);
-
-      const frontPorts = (((device as any).__nb_front_ports || []) as any[])
-        .map((p) => ({
-          name: p.name || p.id,
-          type: p.type || p.value,
-          rear_port: p.rear_port || p.rearPort,
-          rear_port_position: p.rear_port_position || p.rearPortPosition,
-          description: p.description || "",
-        }))
-        .filter((p) => p.name);
-
-      devicesPayload.push({
-        name: deviceName,
-        role: role || undefined,
-        manufacturer: manufacturerName || (device as any).manufacturer || (device as any).customManufacturerName || "",
-        device_type: deviceType || undefined,
-        status: (device as any).status || "active",
-        serial: (device as any).serial || undefined,
-        position: slot.uStart,
-        face: slot.face,
-        u_height: slot.height || getDeviceUnitHeight(device) || undefined,
-        interfaces,
-        rear_ports: rearPorts,
-        front_ports: frontPorts,
-      });
-      nameMap[deviceName] = device.id;
-    }
-
-    const hasDevices = devicesPayload.length > 0;
     setSyncingRackId(activeRackId);
     try {
-      const rackResult = await syncNetboxRack({
-        site: siteSlug,
-        location_id: locationId ?? undefined,
-        rack: { id: rack.netboxRackId ?? selectedRackMeta?.id ?? null, name: rack.name, u_height: rack.uHeight },
-        devices: [],
-      });
-
-      const rackId = rackResult?.rack?.id;
-
-      if (rackId) {
-        setRackLayout((prev) => ({
-          ...prev,
-          racks: prev.racks.map((r) =>
-            r.id === rack.id
-              ? {
-                  ...r,
-                  netboxRackId: rackResult.rack.id,
-                  netboxRackName: rackResult.rack.name || r.name,
-                  netboxSiteId: r.netboxSiteId ?? (selectedSiteId ? Number(selectedSiteId) : undefined),
-                  netboxLocationId: r.netboxLocationId ?? (locationId ?? undefined),
-                }
-              : r
-          ),
-        }));
+      let rackRecord: NetboxRack | null = selectedRackMeta ?? null;
+      if (!rackRecord && rack.netboxRackId) {
+        rackRecord = { id: rack.netboxRackId, name: rack.name } as any;
       }
+
+      if (!rackRecord || !rackRecord.id) {
+        rackRecord = await ensureNetboxRack({
+          site: siteSlug,
+          name: rack.name || rack.id,
+          location_id: locationId ?? undefined,
+          slug: rack.id,
+        });
+      }
+
+      const rackId = rackRecord?.id;
+      if (!rackId) {
+        throw new Error("Unable to resolve NetBox rack id");
+      }
+
+      const patchPayload: Partial<{ name: string; location: number | null; u_height: number | null }> = {};
+      if (rack.name && rackRecord.name && rack.name !== rackRecord.name) {
+        patchPayload.name = rack.name;
+      }
+      if (rack.uHeight && rackRecord.u_height && rack.uHeight !== rackRecord.u_height) {
+        patchPayload.u_height = rack.uHeight;
+      }
+      if (locationId != null && rackRecord.location?.id !== Number(locationId)) {
+        patchPayload.location = Number(locationId);
+      }
+
+      let patchedRack: NetboxRack | null = rackRecord;
+      if (Object.keys(patchPayload).length) {
+        try {
+          patchedRack = (await patchNetboxRack(rackId, patchPayload)) as NetboxRack;
+        } catch (err: any) {
+          console.warn(err);
+          ensureErrors.push(`Rack update failed: ${err?.message || String(err)}`);
+        }
+      }
+
+      setRackLayout((prev) => ({
+        ...prev,
+        racks: prev.racks.map((r) =>
+          r.id === rack.id
+            ? {
+                ...r,
+                netboxRackId: rackId,
+                netboxRackName: patchedRack?.name || rackRecord?.name || r.name,
+                netboxSiteId: r.netboxSiteId ?? (selectedSiteId ? Number(selectedSiteId) : undefined),
+                netboxSiteSlug: patchedRack?.site?.slug || rackRecord?.site?.slug || siteSlug,
+                netboxLocationId:
+                  r.netboxLocationId ?? patchedRack?.location?.id ?? rackRecord?.location?.id ?? (locationId ?? undefined),
+              }
+            : r
+        ),
+      }));
 
       const ensuredDevices: any[] = [];
 
-      if (rackId && hasDevices) {
-        for (const devicePayload of devicesPayload) {
-          const ensurePayload = {
-            ...devicePayload,
-            site: siteSlug,
-            device_type: devicePayload.device_type || (devicePayload as any).deviceType,
-          } as any;
+      for (const slot of rack.devices) {
+        const device = devices.find((d) => d.id === slot.deviceId);
+        if (!device) continue;
 
-          const ensured = await createNetboxDevice(ensurePayload);
+        const deviceName =
+          (device as any).netbox?.name || (device as any).customName || (device as any).id || slot.deviceId;
+
+        const role =
+          (device as any).role ||
+          (device as any).__nb_role ||
+          (device as any).netbox?.role?.slug ||
+          (device as any).netbox?.role?.name ||
+          "device";
+
+        const { manufacturerName, modelName } = getDeviceDisplayMeta(device);
+        const deviceType =
+          (device as any).deviceTypeSlug ||
+          (device as any).customDeviceModel ||
+          (device as any).model ||
+          modelName ||
+          (device as any).device_type?.model ||
+          (device as any).__nb_device_type?.model ||
+          "";
+
+        if (!deviceType) {
+          ensureErrors.push(`${deviceName}: Missing device type`);
+          continue;
+        }
+
+        try {
+          const ensured = await ensureNetboxDevice({
+            name: deviceName,
+            site: siteSlug,
+            role: role || "device",
+            deviceType,
+            manufacturer: manufacturerName || (device as any).manufacturer || (device as any).customManufacturerName,
+            status: (device as any).status || "active",
+            serial: (device as any).serial,
+          });
+
           const ensuredDevice = (ensured as any)?.device ?? ensured;
           const deviceId = ensuredDevice?.id;
 
-          if (!deviceId) continue;
-
-          if (devicePayload.position != null) {
-            await rackNetboxDevice(deviceId, rackId, devicePayload.position, devicePayload.face || "front");
+          if (!deviceId) {
+            ensureErrors.push(`${deviceName}: Missing device id after ensure`);
+            continue;
           }
 
+          createdCount += (ensured as any)?.created ? 1 : 0;
+          updatedCount += (ensured as any)?.created ? 0 : 1;
           ensuredDevices.push({
             ...(ensuredDevice || {}),
-            name: devicePayload.name,
+            name: deviceName,
             created: Boolean((ensured as any)?.created),
           });
+          nameMap[deviceName] = device.id;
+
+          if (slot.uStart != null) {
+            try {
+              await updateNetboxDeviceRack(deviceId, {
+                rackId,
+                position: slot.uStart,
+                face: slot.face || "front",
+              });
+            } catch (err: any) {
+              placementErrors.push(`${deviceName}: ${err?.message || String(err)}`);
+            }
+          }
+        } catch (err: any) {
+          ensureErrors.push(`${deviceName}: ${err?.message || String(err)}`);
         }
       }
 
@@ -817,12 +826,11 @@ const MasterCanvas: React.FC<Props> = ({
         }));
       }
 
-      if (hasDevices && ensuredDevices.length) {
-        const created = ensuredDevices.filter((d: any) => d.created).length;
-        const updated = ensuredDevices.length - created;
-        showRackNotice(`Rack synced: ${created} created, ${updated} updated`);
+      const totalErrors = [...ensureErrors, ...placementErrors];
+      if (totalErrors.length) {
+        showRackNotice(`Rack synced with errors: ${totalErrors.join("; ")}`, "error");
       } else {
-        showRackNotice("Rack synced");
+        showRackNotice(`Rack synced: ${createdCount} created, ${updatedCount} updated`);
       }
     } catch (err: any) {
       const msg = err?.message || "Failed to sync rack";

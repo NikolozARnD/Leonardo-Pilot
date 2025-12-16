@@ -206,7 +206,7 @@ export default function NetboxExportDeviceModal({
         } else {
           try {
             await updateNetboxDeviceRack(deviceId, {
-              rack_id: match.id,
+              rackId: match.id,
               position: positionValue,
               face: face || undefined,
             });
