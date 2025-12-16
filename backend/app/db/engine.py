@@ -21,7 +21,7 @@ def get_engine() -> Engine:
         raise RuntimeError("Database requested but USE_DB is not enabled")
 
     database_url = os.getenv("DATABASE_URL", DEFAULT_DATABASE_URL)
-    engine = create_engine(database_url, future=True)
+    engine = create_engine(database_url, future=True, pool_pre_ping=True)
     logger.info("Using PostgreSQL backend via %s", database_url)
     return engine
 

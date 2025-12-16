@@ -39,11 +39,12 @@ The dev server proxies API calls to the backend.
 Docker Compose brings up the frontend and backend together (plus any configured NetBox dependencies).
 
 ```bash
+docker compose down -v  # use this if you change database credentials to reset volumes
 docker compose up --build
 ```
 - Frontend: http://localhost:10201
 - Backend: http://localhost:10001
-- PostgreSQL: http://localhost:5432 (exposed for local tools)
+- PostgreSQL: http://localhost:12345 (exposed for local tools)
 
 The backend now defaults to PostgreSQL when `USE_DB=1` (set in `docker-compose.yml`).
 You can point at any Postgres 14+ instance by overriding `DATABASE_URL`.
