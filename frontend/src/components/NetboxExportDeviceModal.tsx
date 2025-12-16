@@ -5,12 +5,9 @@ import {
   fetchNetboxManufacturers,
   fetchNetboxDeviceTypes,
   fetchNetboxRacks,
-  fetchNetboxDeviceWithPorts,
-  createRearPorts,
-  createFrontPorts,
-  createInterfaces,
   ensureNetboxDevice,
   updateNetboxDeviceRack,
+  syncDevicePorts,
   type NetboxSite,
   type NetboxRole,
   type NetboxManufacturer,
@@ -327,7 +324,6 @@ export default function NetboxExportDeviceModal({
       }
       const d = sourceDevice as any;
 
-      // rear ports
       const rearsAll: RearPortInput[] = (d.__nb_rear_ports || []) as RearPortInput[];
       const rearsWithComments = rearsAll.map((rear: any) => {
         const rawDir = (rear?.__direction as string | undefined)?.toLowerCase();
@@ -340,7 +336,7 @@ export default function NetboxExportDeviceModal({
         const dirTag = dir ? `dir=${dir.toLowerCase()}` : undefined;
         return { ...rear, description: mergeDescription(comment, rear?.description, dirTag) } as RearPortInput;
       });
-      // fronts carry rear_port_name in local plan
+
       const frontsAll = ((d.__nb_front_ports || []) as (FrontPortInput & { rear_port_name?: string })[]);
       const frontsWithComments = frontsAll.map((fp: any) => {
         const rawDir = (fp?.__direction as string | undefined)?.toLowerCase();
@@ -353,7 +349,7 @@ export default function NetboxExportDeviceModal({
         const dirTag = dir ? `dir=${dir.toLowerCase()}` : undefined;
         return { ...fp, description: mergeDescription(comment, fp?.description, dirTag) } as FrontPortInput;
       });
-      // interfaces (sanitize types like "1000base-t (1ge)" -> "1000base-t")
+
       const ifacesAll: InterfaceInput[] = ((d.__nb_interfaces || []) as any[]).map((port: any) => {
         const toNbSlug = (raw: string) => {
           const s = String(raw || "gen").trim();
@@ -374,26 +370,12 @@ export default function NetboxExportDeviceModal({
         return { name: port.name, type: toNbSlug(port.type), description } as InterfaceInput;
       });
 
-      // Create rears first, then map front's rear name -> id
-      const rearMap = new Map<string, number>();
-      if (rearsWithComments.length) {
-        await createRearPorts(deviceId, rearsWithComments);
-        const refreshed = await fetchNetboxDeviceWithPorts(String(deviceId));
-        (refreshed.rear_ports || []).forEach((rp: any) => {
-          if (rp?.name && rp?.id != null) rearMap.set(String(rp.name), Number(rp.id));
-        });
-      }
-
-      const frontsMapped = frontsWithComments.map((fp) => ({
-        name: fp.name,
-        type: fp.type,
-        rear_port_id: rearMap.get(String(fp.rear_port_name || ""))!,
-        rear_port_position: (fp as any).rear_port_position ?? 1,
-        description: fp.description,
-      })) as FrontPortInput[];
-
-      if (frontsMapped.length) await createFrontPorts(deviceId, frontsMapped);
-      if (ifacesAll.length) await createInterfaces(deviceId, ifacesAll);
+      await syncDevicePorts(deviceId, {
+        device_local_id: d.id ? String(d.id) : undefined,
+        rear_ports: rearsWithComments,
+        front_ports: frontsWithComments.map((fp) => ({ ...fp, rear_port_name: (fp as any).rear_port_name })),
+        interfaces: ifacesAll,
+      });
 
       onClose();
     } catch (e: any) {

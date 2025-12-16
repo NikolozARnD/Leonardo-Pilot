@@ -1,5 +1,5 @@
-import React, { useState } from "react";
-import { ensureNetboxRole } from "../../lib/api";
+import React, { useEffect, useState } from "react";
+import { ensureNetboxRole, fetchNetboxRoleColors } from "../../lib/api";
 import { useNetboxRegistry } from "../../hooks/useNetboxRegistry";
 import { useSafeAsync } from "../../hooks/useSafeAsync";
 
@@ -15,6 +15,18 @@ export default function RegistryRoleModal({ open, onClose, onCreated }: Props) {
 
   const [name, setName] = useState("");
   const [slug, setSlug] = useState("");
+  const [color, setColor] = useState("");
+  const [colorChoices, setColorChoices] = useState<string[]>([]);
+
+  useEffect(() => {
+    if (!open) return;
+    fetchNetboxRoleColors()
+      .then((colors) => {
+        setColorChoices(colors || []);
+        if (!color && colors?.length) setColor(colors[0]);
+      })
+      .catch((err) => console.warn("Failed to load role colors", err));
+  }, [open]);
 
   if (!open) return null;
   return (
@@ -63,6 +75,21 @@ export default function RegistryRoleModal({ open, onClose, onCreated }: Props) {
           />
         </label>
 
+        <label className="block mt-2">
+          <div className="text-xs text-slate-400">Color</div>
+          <select
+            value={color}
+            onChange={(e) => setColor(e.target.value)}
+            className="w-full mt-1 bg-slate-800 border border-slate-700 rounded px-2 py-1"
+          >
+            {colorChoices.map((c) => (
+              <option key={c} value={c}>
+                {c}
+              </option>
+            ))}
+          </select>
+        </label>
+
         <div className="flex justify-end gap-2 mt-4">
           <button
             onClick={onClose}
@@ -76,7 +103,8 @@ export default function RegistryRoleModal({ open, onClose, onCreated }: Props) {
               try {
                 const role = await ensureNetboxRole(
                   name.trim(),
-                  slug.trim() || undefined
+                  slug.trim() || undefined,
+                  color || undefined,
                 );
                 await refreshRoles({ force: true });
                 onCreated?.(role);

@@ -26,6 +26,8 @@ from .users import User
 
 logger = logging.getLogger("leonardo.netbox")
 
+LEONARDO_PORT_MARKER = "[LEONARDO]"
+
 
 class NetBoxError(HTTPException):
     """Consistent wrapper for NetBox-related upstream errors."""
@@ -47,6 +49,22 @@ def _log_rest_fallback(route: str, reason: str = "") -> None:
         "NetBox request falling back to REST",
         extra={"event": "netbox.rest_fallback", "route": route, "reason": reason},
     )
+
+
+def _mark_description(text: Optional[str]) -> str:
+    """Prefix descriptions so we can track Leonardo-managed records."""
+
+    cleaned = (text or "").strip()
+    if cleaned.startswith(LEONARDO_PORT_MARKER):
+        return cleaned
+    if cleaned:
+        return f"{LEONARDO_PORT_MARKER} {cleaned}"
+    return LEONARDO_PORT_MARKER
+
+
+def _is_leonardo_managed(obj: Dict[str, Any]) -> bool:
+    desc = str((obj or {}).get("description") or "")
+    return LEONARDO_PORT_MARKER in desc
 
 router = APIRouter(prefix="/api/netbox", tags=["netbox"])
 
@@ -339,6 +357,52 @@ async def nb_patch(path: str, json: Dict[str, Any]) -> Any:
                 status_code=502,
                 detail=f"NetBox PATCH failed (upstream): {exc}",
                 context={"method": "PATCH", "url": url},
+            ) from exc
+
+
+async def nb_delete(path: str) -> None:
+    base = os.environ.get("NETBOX_DIRECT_BASE", "").rstrip("/")
+    token = os.environ.get("NETBOX_TOKEN", "")
+    if not base or not token:
+        raise NetBoxError(
+            status_code=502,
+            detail="NetBox direct not configured (NETBOX_DIRECT_BASE/TOKEN)",
+            context={"path": path, "method": "DELETE"},
+        )
+
+    url = f"{base}{path}"
+    headers = {"Authorization": f"Token {token}", "Accept": "application/json"}
+    for attempt in range(_NETBOX_RETRY + 1):
+        try:
+            async with httpx.AsyncClient(timeout=_NETBOX_TIMEOUT, verify=False) as client:
+                res = await client.delete(url, headers=headers)
+
+            if res.status_code >= 400:
+                snippet = (res.text or "")[:1200]
+                raise NetBoxError(
+                    status_code=res.status_code,
+                    detail=f"NetBox DELETE failed: {snippet}",
+                    context={"method": "DELETE", "url": url},
+                )
+            return
+        except (httpx.ConnectError, httpx.ReadTimeout, httpx.RemoteProtocolError) as exc:
+            logger.warning(
+                "NetBox DELETE attempt failed",
+                extra={
+                    "event": "netbox.retry",
+                    "method": "DELETE",
+                    "url": url,
+                    "attempt": attempt + 1,
+                    "error": str(exc),
+                },
+            )
+            if attempt < _NETBOX_RETRY:
+                time.sleep(0.25 * (attempt + 1))
+                continue
+            raise NetBoxError(
+                status_code=502,
+                detail=f"NetBox DELETE failed (upstream): {exc}",
+                context={"method": "DELETE", "url": url},
             ) from exc
 
 async def nb_options(path: str) -> Dict[str, Any]:
@@ -836,7 +900,6 @@ async def create_site(body: Dict[str, Any]):
 
 @router.get("/roles")
 async def list_device_roles(limit: int = 200, name_ic: Optional[str] = None):
-    # NetBox v3 uses /device-roles/, v4 may use /roles/
     params = _page_params(limit, {"name__ic": name_ic})
     cache_key = _metadata_cache_key("device_roles", params)
     cached = _metadata_cache_get(cache_key)
@@ -846,17 +909,50 @@ async def list_device_roles(limit: int = 200, name_ic: Optional[str] = None):
         data = await mcp_call_tool("netbox_get_device_roles", params)
         result = unwrap_result(data)
     except HTTPException as e:
-        # try REST primary path
         try:
             result = await nb_get("/api/dcim/device-roles/", params=params)
         except Exception:
-            # try REST alt path
-            try:
-                result = await nb_get("/api/dcim/roles/", params=params)
-            except Exception:
-                raise e
+            raise e
     _metadata_cache_set(cache_key, result)
     return result
+
+
+@router.get("/device-role-colors")
+async def list_device_role_colors():
+    """Return allowed color choices for device roles."""
+
+    try:
+        opts = await nb_options("/api/dcim/device-roles/")
+        actions = (opts or {}).get("actions") or {}
+        post = actions.get("POST") or {}
+        color_field = post.get("color") or {}
+        choices = color_field.get("choices") or []
+        values = [c.get("value") for c in choices if c.get("value")]
+        if values:
+            return values
+    except Exception as exc:
+        logger.warning(
+            "Falling back to hardcoded device-role colors", extra={"event": "netbox.colors.fallback", "error": str(exc)}
+        )
+
+    # Fallback palette copied from NetBox ColorChoices (v4.x)
+    return [
+        "9e9e9e",
+        "607d8b",
+        "3f51b5",
+        "2196f3",
+        "4caf50",
+        "009688",
+        "00bcd4",
+        "e91e63",
+        "9c27b0",
+        "673ab7",
+        "795548",
+        "f44336",
+        "ff9800",
+        "ffc107",
+        "ffeb3b",
+    ]
 
 @router.get("/manufacturers")
 async def list_manufacturers(limit: int = 200, name_ic: Optional[str] = None):
@@ -1275,6 +1371,7 @@ async def create_device_type(body: Dict[str, Any]):
     manufacturer = body.get("manufacturer")
     model = (body.get("model") or "").strip()
     slug = (body.get("slug") or "").strip()
+    u_height = body.get("u_height")
 
     if not manufacturer:
         raise HTTPException(400, "manufacturer is required")
@@ -1296,21 +1393,20 @@ async def create_device_type(body: Dict[str, Any]):
 
     # MCP first
     try:
-        created = await mcp_call_tool("netbox_create_device_type", {
-            "manufacturer": mfr_id,
-            "model": model,
-            "slug": slug,
-        })
+        created = await mcp_call_tool(
+            "netbox_create_device_type",
+            {"manufacturer": mfr_id, "model": model, "slug": slug, "u_height": u_height},
+        )
         return unwrap_result(created)
     except HTTPException:
         pass
 
+    payload = {"manufacturer": mfr_id, "model": model, "slug": slug}
+    if u_height:
+        payload["u_height"] = u_height
+
     try:
-        return await nb_post("/api/dcim/device-types/", json={
-            "manufacturer": mfr_id,
-            "model": model,
-            "slug": slug,
-        })
+        return await nb_post("/api/dcim/device-types/", json=payload)
     except HTTPException as e:
         if getattr(e, "status_code", 400) in (400, 409):
             rows = await _nb_list_results("/api/dcim/device-types/", {
@@ -1346,7 +1442,6 @@ async def create_device_role(body: Dict[str, Any]):
     if color:
         payload["color"] = color
 
-    # REST v3 path
     try:
         return await nb_post("/api/dcim/device-roles/", json=payload)
     except HTTPException as e_v3:
@@ -1358,18 +1453,7 @@ async def create_device_role(body: Dict[str, Any]):
             rows = await _nb_list_results("/api/dcim/device-roles/", {"name": name, "limit": 1})
             if rows:
                 return rows[0]
-        # Try v4 path if v3 not available
-        try:
-            return await nb_post("/api/dcim/roles/", json=payload)
-        except HTTPException as e_v4:
-            if getattr(e_v4, "status_code", 400) in (400, 409):
-                rows = await _nb_list_results("/api/dcim/roles/", {"slug": slug, "limit": 1})
-                if rows:
-                    return rows[0]
-                rows = await _nb_list_results("/api/dcim/roles/", {"name": name, "limit": 1})
-                if rows:
-                    return rows[0]
-            raise
+        raise
 
 @router.post("/cables")
 async def create_cable(body: Dict[str, Any]):
@@ -1689,6 +1773,7 @@ class SyncRackPort(BaseModel):
     description: Optional[str] = None
     positions: Optional[int] = None
     rear_port: Optional[str] = None
+    rear_port_name: Optional[str] = Field(default=None, alias="rear_port_name")
     rear_port_position: Optional[int] = None
 
 
@@ -1718,6 +1803,13 @@ class SyncRackBody(BaseModel):
     location_id: Optional[int] = None
     rack: SyncRackInfo
     devices: List[SyncRackDevice] = []
+
+
+class DevicePortsPlan(BaseModel):
+    device_local_id: Optional[str] = None
+    interfaces: List[SyncRackPort] = []
+    rear_ports: List[SyncRackPort] = []
+    front_ports: List[SyncRackPort] = []
 
 
 @router.post("/export-plan")
@@ -2212,20 +2304,15 @@ async def resolve_one_mcp_or_rest(*, mcp_tool: str, rest_path: str, try_filters:
 
 async def resolve_role_safely(role_in: str) -> Dict[str, Any]:
     """
-    Resolve a Device Role by slug or name across NetBox v3/v4.
+    Resolve a Device Role by slug or name across NetBox.
     Strategy:
       1) MCP list and local match
       2) REST /api/dcim/device-roles/ full list (and vm_role toggles)
-      3) REST /api/dcim/roles/ full list (v4)
     """
     numeric_role = str(role_in).strip()
     if numeric_role.isdigit():
         role_id = int(numeric_role)
         if NETBOX_DIRECT_BASE and NETBOX_TOKEN:
-            try:
-                return await nb_get(f"/api/dcim/roles/{role_id}/")
-            except HTTPException:
-                pass
             try:
                 return await nb_get(f"/api/dcim/device-roles/{role_id}/")
             except HTTPException:
@@ -2275,16 +2362,6 @@ async def resolve_role_safely(role_in: str) -> Dict[str, Any]:
         attempts.append("REST /device-roles/: no match")
     except HTTPException as e:
         attempts.append(f"REST /device-roles/ error: {getattr(e, 'detail', e)}")
-
-    # 3) REST v4 path: unfiltered list
-    try:
-        res = await nb_get("/api/dcim/roles/", params={"limit": 2000})
-        m = pick(res.get("results"))
-        if m:
-            return m
-        attempts.append("REST /roles/: no match")
-    except HTTPException as e:
-        attempts.append(f"REST /roles/ error: {getattr(e, 'detail', e)}")
 
     raise HTTPException(404, {"detail": "Device role not found", "input": role_in, "attempts": attempts})
 
@@ -2384,6 +2461,155 @@ async def ensure_device(body: EnsureDeviceBody):
     created = await create_device({"payload": payload})
     return {"created": True, "device": created}
 
+
+async def _persist_port_refs(device_local_id: Optional[str], refs: List[Tuple[str, str, Optional[int]]]):
+    try:
+        from .db.engine import get_sessionmaker, is_db_enabled
+        from .db.models import Port
+    except Exception:
+        return
+
+    if not device_local_id or not is_db_enabled() or not refs:
+        return
+
+    SessionLocal = get_sessionmaker()
+    session = SessionLocal()
+    try:
+        for name, obj_type, obj_id in refs:
+            row = session.query(Port).filter(Port.device_id == device_local_id, Port.name == name).first()
+            if not row:
+                continue
+            row.netbox_object_type = obj_type
+            row.netbox_object_id = obj_id
+            session.add(row)
+        session.commit()
+    except Exception as exc:
+        session.rollback()
+        logger.warning(
+            "Failed to persist NetBox port references",
+            extra={"event": "netbox.ports.persist_failed", "error": str(exc)},
+        )
+    finally:
+        session.close()
+
+
+async def _sync_device_ports_exact(device_id: int, plan: DevicePortsPlan):
+    existing_ifaces = await _nb_list_results(
+        "/api/dcim/interfaces/", {"device_id": device_id, "limit": 2000}
+    )
+    existing_rears = await _nb_list_results(
+        "/api/dcim/rear-ports/", {"device_id": device_id, "limit": 2000}
+    )
+    existing_fronts = await _nb_list_results(
+        "/api/dcim/front-ports/", {"device_id": device_id, "limit": 2000}
+    )
+
+    iface_by_name = {i.get("name"): i for i in existing_ifaces if i.get("name")}
+    rear_by_name = {r.get("name"): r for r in existing_rears if r.get("name")}
+    front_by_name = {f.get("name"): f for f in existing_fronts if f.get("name")}
+
+    created_refs: List[Tuple[str, str, Optional[int]]] = []
+    created_counts = {"interfaces": 0, "rear_ports": 0, "front_ports": 0}
+    deleted_counts = {"interfaces": 0, "rear_ports": 0, "front_ports": 0}
+
+    # Create missing interfaces
+    for iface in plan.interfaces or []:
+        name = (iface.name or "").strip()
+        if not name or name in iface_by_name:
+            continue
+        payload = {
+            "device": device_id,
+            "name": name,
+            "type": str(iface.type or "virtual").lower(),
+            "description": _mark_description(iface.description),
+        }
+        created = await nb_post("/api/dcim/interfaces/", json=payload)
+        iface_by_name[name] = created
+        created_counts["interfaces"] += 1
+        created_refs.append((name, "interface", created.get("id")))
+
+    # Create missing rear ports
+    for rp in plan.rear_ports or []:
+        name = (rp.name or "").strip()
+        if not name or name in rear_by_name:
+            continue
+        payload = {
+            "device": device_id,
+            "name": name,
+            "type": str(rp.type or "other").lower(),
+            "positions": int(rp.positions or 1),
+            "description": _mark_description(rp.description),
+        }
+        created = await nb_post("/api/dcim/rear-ports/", json=payload)
+        rear_by_name[name] = created
+        created_counts["rear_ports"] += 1
+        created_refs.append((name, "rear_port", created.get("id")))
+
+    # Create missing front ports (map by rear name)
+    rear_id_by_name = {name: rp.get("id") for name, rp in rear_by_name.items() if rp.get("id") is not None}
+    for fp in plan.front_ports or []:
+        name = (fp.name or "").strip()
+        rear_name = (getattr(fp, "rear_port", None) or getattr(fp, "rear_port_name", None) or "").strip()
+        if not name or name in front_by_name:
+            continue
+        rear_id = rear_id_by_name.get(rear_name)
+        if rear_id is None:
+            if rear_name:
+                logger.warning(
+                    "Rear port for front-port create not found",
+                    extra={"event": "netbox.front_port.rear_missing", "rear": rear_name, "device_id": device_id},
+                )
+            else:
+                logger.warning(
+                    "Skipping front-port create without rear reference",
+                    extra={"event": "netbox.front_port.rear_missing", "device_id": device_id},
+                )
+            continue
+        payload = {
+            "device": device_id,
+            "name": name,
+            "type": str(fp.type or "other").lower(),
+            "rear_port": rear_id,
+            "rear_port_position": int(fp.rear_port_position or 1),
+            "description": _mark_description(fp.description),
+        }
+        created = await nb_post("/api/dcim/front-ports/", json=payload)
+        front_by_name[name] = created
+        created_counts["front_ports"] += 1
+        created_refs.append((name, "front_port", created.get("id")))
+
+    # Delete extras created by Leonardo
+    plan_iface_names = {i.name for i in plan.interfaces or [] if i.name}
+    plan_rear_names = {r.name for r in plan.rear_ports or [] if r.name}
+    plan_front_names = {f.name for f in plan.front_ports or [] if f.name}
+
+    for fp in existing_fronts:
+        name = fp.get("name")
+        if name and name not in plan_front_names and _is_leonardo_managed(fp):
+            await nb_delete(f"/api/dcim/front-ports/{fp.get('id')}/")
+            deleted_counts["front_ports"] += 1
+
+    for rp in existing_rears:
+        name = rp.get("name")
+        if name and name not in plan_rear_names and _is_leonardo_managed(rp):
+            await nb_delete(f"/api/dcim/rear-ports/{rp.get('id')}/")
+            deleted_counts["rear_ports"] += 1
+
+    for iface in existing_ifaces:
+        name = iface.get("name")
+        if name and name not in plan_iface_names and _is_leonardo_managed(iface):
+            await nb_delete(f"/api/dcim/interfaces/{iface.get('id')}/")
+            deleted_counts["interfaces"] += 1
+
+    await _persist_port_refs(plan.device_local_id, created_refs)
+
+    return {"created": created_counts, "deleted": deleted_counts}
+
+
+@router.post("/devices/{device_id}/sync-ports")
+async def sync_device_ports(device_id: int, body: DevicePortsPlan):
+    return await _sync_device_ports_exact(device_id, body)
+
 # ---------------------------
 # Create ports & interfaces (export helpers)
 # ---------------------------
@@ -2401,6 +2627,9 @@ async def create_interfaces(body: Dict[str, Any]):
     interfaces = body.get("interfaces") or []
     if not device_id or not isinstance(interfaces, list) or not interfaces:
         raise HTTPException(400, "device_id and interfaces[] are required")
+
+    for it in interfaces:
+        it["description"] = _mark_description(it.get("description"))
 
     # Try batch via MCP
     try:
@@ -2449,6 +2678,9 @@ async def create_rear_ports(body: Dict[str, Any]):
     if not device_id or not isinstance(rear_ports, list) or not rear_ports:
         raise HTTPException(400, "device_id and rear_ports[] are required")
 
+    for rp in rear_ports:
+        rp["description"] = _mark_description(rp.get("description"))
+
     try:
         resp = await mcp_call_tool("netbox_create_rear_ports", {"device_id": device_id, "rear_ports": rear_ports})
         return unwrap_result(resp)
@@ -2496,6 +2728,9 @@ async def create_front_ports(body: Dict[str, Any]):
     front_ports = body.get("front_ports") or []
     if not isinstance(front_ports, list) or not front_ports:
         raise HTTPException(400, "front_ports[] is required")
+
+    for fp in front_ports:
+        fp["description"] = _mark_description(fp.get("description"))
 
     try:
         resp = await mcp_call_tool("netbox_create_front_ports", {"device_id": device_id, "front_ports": front_ports})
@@ -2774,6 +3009,42 @@ async def sync_rack(body: RackSyncBody, _user: User = Depends(get_current_user))
             "face": payload["face"],
             "uStart": payload.get("position"),
         }
+
+        try:
+            plan = DevicePortsPlan(
+                device_local_id=str(device.get("id")) if device.get("id") else None,
+                interfaces=[
+                    SyncRackPort(name=i.get("name"), type=i.get("type"), description=i.get("description"))
+                    for i in (device.get("__nb_interfaces") or [])
+                ],
+                rear_ports=[
+                    SyncRackPort(
+                        name=r.get("name"),
+                        type=r.get("type"),
+                        positions=r.get("positions"),
+                        description=r.get("description"),
+                    )
+                    for r in (device.get("__nb_rear_ports") or [])
+                ],
+                front_ports=[
+                    SyncRackPort(
+                        name=f.get("name"),
+                        type=f.get("type"),
+                        rear_port=f.get("rear_port_name") or f.get("rear_port"),
+                        rear_port_name=f.get("rear_port_name") or f.get("rear_port"),
+                        rear_port_position=f.get("rear_port_position"),
+                        description=f.get("description"),
+                    )
+                    for f in (device.get("__nb_front_ports") or [])
+                ],
+            )
+            if nb_device_id and (plan.interfaces or plan.rear_ports or plan.front_ports):
+                await _sync_device_ports_exact(nb_device_id, plan)
+        except Exception as exc:
+            logger.warning(
+                "Skipping port sync for device",
+                extra={"event": "netbox.device.sync_ports_skipped", "device_id": nb_device_id, "error": str(exc)},
+            )
 
     save_project(project)
 

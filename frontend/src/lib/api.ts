@@ -257,6 +257,10 @@ export async function prepareNetboxDevice(body: {
 }
 
 // ---- Device Roles ----
+export async function fetchNetboxRoleColors(): Promise<string[]> {
+  return http("/netbox/device-role-colors");
+}
+
 export async function createNetboxRole(input: { name: string; slug?: string; color?: string }) {
   const res = await fetch(`${API_ROOT}/netbox/roles`, {
     method: "POST",
@@ -267,7 +271,7 @@ export async function createNetboxRole(input: { name: string; slug?: string; col
   return res.json();
 }
 
-export async function ensureNetboxRole(name: string, slug?: string): Promise<NetboxRole> {
+export async function ensureNetboxRole(name: string, slug?: string, color?: string): Promise<NetboxRole> {
   const roles = await fetchNetboxRoles(500);
   const wantSlug = _norm(slug);
   const wantName = _norm(name);
@@ -278,7 +282,7 @@ export async function ensureNetboxRole(name: string, slug?: string): Promise<Net
 
   if (hit) return hit as NetboxRole;
 
-  return await createNetboxRole({ name, slug });
+  return await createNetboxRole({ name, slug, color });
 }
 
 export async function ensureNetboxDevice(input: {
@@ -383,6 +387,31 @@ export async function createFrontPorts(device_id: number, front_ports: FrontPort
   return http("/netbox/create-front-ports", {
     method: "POST",
     body: JSON.stringify({ device_id, front_ports }),
+  });
+}
+
+export async function syncDevicePorts(
+  device_id: number,
+  plan: {
+    device_local_id?: string | null;
+    interfaces?: InterfaceInput[];
+    rear_ports?: RearPortInput[];
+    front_ports?: (FrontPortInput & { rear_port_name?: string })[];
+  },
+) {
+  const front_ports = (plan.front_ports || []).map((fp) => ({
+    ...fp,
+    rear_port: (fp as any).rear_port ?? (fp as any).rear_port_name,
+  }));
+
+  return http(`/netbox/devices/${device_id}/sync-ports`, {
+    method: "POST",
+    body: JSON.stringify({
+      device_local_id: plan.device_local_id ?? undefined,
+      interfaces: plan.interfaces || [],
+      rear_ports: plan.rear_ports || [],
+      front_ports,
+    }),
   });
 }
 
