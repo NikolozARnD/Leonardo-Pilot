@@ -302,17 +302,6 @@ export default function App() {
     setCanvasView("master", activeLayerRef.current ?? activeLayer);
   }, [activeLayer, setCanvasView]);
 
-  const focusDeviceInMasterRack = useCallback(
-    (deviceId: string) => {
-      const rackMatch = rackLayout.racks.find((r) => r.devices.some((d) => d.deviceId === deviceId));
-      if (!rackMatch) return;
-      setFocusedRack({ rackId: rackMatch.id, deviceId });
-      setCanvasView("master", activeLayerRef.current ?? activeLayer);
-      handleMasterDeviceSelected(deviceId);
-    },
-    [activeLayer, handleMasterDeviceSelected, rackLayout.racks, setCanvasView],
-  );
-
   const handleRackFocusConsumed = useCallback(() => {
     setFocusedRack({ rackId: null, deviceId: null });
   }, []);
@@ -1230,19 +1219,30 @@ export default function App() {
 
   const deselectVertex = useCallback(() => setSelectedVertexIds(new Set()), []);
 
-  const deselectConnections = useCallback(() => {
-    setSelectedCableIds(new Set());
-    setFocusedPorts([]);
-  }, []);
+    const deselectConnections = useCallback(() => {
+      setSelectedCableIds(new Set());
+      setFocusedPorts([]);
+    }, []);
 
-  const handleMasterDeviceSelected = useCallback(
-    (deviceId: string | null) => {
-      deselectConnections();
-      deselectVertex();
-      setSelectedIds(deviceId ? new Set([deviceId]) : new Set());
-    },
-    [deselectConnections, deselectVertex],
-  );
+    const handleMasterDeviceSelected = useCallback(
+      (deviceId: string | null) => {
+        deselectConnections();
+        deselectVertex();
+        setSelectedIds(deviceId ? new Set([deviceId]) : new Set());
+      },
+      [deselectConnections, deselectVertex],
+    );
+
+    const focusDeviceInMasterRack = useCallback(
+      (deviceId: string) => {
+        const rackMatch = rackLayout.racks.find((r) => r.devices.some((d) => d.deviceId === deviceId));
+        if (!rackMatch) return;
+        setFocusedRack({ rackId: rackMatch.id, deviceId });
+        setCanvasView("master", activeLayerRef.current ?? activeLayer);
+        handleMasterDeviceSelected(deviceId);
+      },
+      [activeLayer, handleMasterDeviceSelected, rackLayout.racks, setCanvasView],
+    );
 
   const onCanvasChange = (
     next: GraphState,
