@@ -413,14 +413,6 @@ export default function App() {
     [buildNetboxSnapshot],
   );
 
-  // Keep this effect after syncNetboxPlacementFromRackLayout is defined to avoid TDZ errors.
-  useEffect(() => {
-    updateGraphsWithHistory(
-      (prev) => syncNetboxPlacementFromRackLayout(prev, rackLayout),
-      { skipHistory: true, markDirty: true },
-    );
-  }, [rackLayout, syncNetboxPlacementFromRackLayout, updateGraphsWithHistory]);
-
   function assignDeviceToLayerFromMaster(deviceId: string, layer: LayerId) {
     console.log("[assignDeviceToLayerFromMaster] request", { deviceId, layer });
     updateGraphsWithHistory((prev) => {
@@ -1158,6 +1150,14 @@ export default function App() {
     },
     [pushHistory]
   );
+
+  // Keep this effect after syncNetboxPlacementFromRackLayout is defined to avoid TDZ errors.
+  useEffect(() => {
+    updateGraphsWithHistory(
+      (prev) => syncNetboxPlacementFromRackLayout(prev, rackLayout),
+      { skipHistory: true, markDirty: true },
+    );
+  }, [rackLayout, syncNetboxPlacementFromRackLayout, updateGraphsWithHistory]);
 
   function updateGraph(
     next: GraphState | ((prev: GraphState) => GraphState),
