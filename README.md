@@ -1,62 +1,54 @@
 # Leonardo
 
-Leonardo is a full‑stack platform for designing, validating, and exporting broadcast‑engineering signal‑flow diagrams. It integrates a React + TypeScript UI, a FastAPI backend, and optional deep NetBox integration (via MCP tools or REST fallback). This document is a public‑facing overview suitable for general users or engineering stakeholders.
+Leonardo is a full‑stack platform for designing, validating, and exporting broadcast‑engineering signal‑flow diagrams. It combines a TypeScript/React frontend with a FastAPI backend so teams can model devices, ports, and cabling, generate topologies from prompts, and export results to NetBox when available.
 
-## Key Features
+## What problems it solves
+- **Visual authoring for broadcast signal chains**: Canvas tools to place devices, define ports, and describe signal paths.
+- **Generation and validation**: Backend services check diagram structure and can stub in model‑generated JSON for rapid iteration.
+- **NetBox connectivity (optional)**: Synchronize devices, ports, and cables with an existing NetBox instance using MCP tools first, then REST as a fallback.
 
-### Visual Broadcast Designer
-- Canvas-based editor for devices, ports, and signal paths.
-- Drag‑and‑drop device catalog.
-- Real‑time layout updates.
+## Architecture (high level)
+Leonardo is a two‑service system (React frontend + FastAPI backend) with an optional model runner and NetBox adapter. The frontend communicates with the backend over REST (`/api/*`). The backend orchestrates catalog data, project storage, model execution, and NetBox operations. See [ARCHITECTURE.md](./ARCHITECTURE.md) for diagrams and deeper component relationships.
 
-### Automated Structure Generation
-- Prompt-driven JSON generation (LLM‑ready backend stub included).
-- Mechanism for future fine‑tuned model integration.
+## Project structure
+- `frontend/`: Vite + React + TypeScript UI (React Flow canvas, catalog, chat/generator, BOM editors) with Zustand for state.
+- `backend/`: FastAPI application exposing catalog, generation, project, and NetBox routes.
+- `backend/Leonardo/` and `Test.py`: Model runner stub used by the backend to execute Leonardo model logic or future fine‑tuned replacements.
+- `docker-compose.yml`: Multi‑service stack for frontend, backend, and supporting services.
 
-### NetBox Integration (Optional)
-- Create/read/update assets directly in NetBox.
-- MCP-first approach with REST fallback.
+## Running locally (non‑Docker)
+Requirements: Python 3.11+, Node.js 18+, and optionally a NetBox instance if you want integration testing.
 
-### Frontend
-- React + Vite + Tailwind.
-- Lightweight, fast development workflow.
-
-### Backend
-- FastAPI service exposing catalog, generation, and NetBox export routes.
-- Extensible model runner.
-
-## Getting Started
-
-### Requirements
-- Python 3.11+
-- Node.js 18+
-- Optional: Docker & NetBox instance
-
-### Installation
+1) **Backend**
 ```bash
-# Backend
 python -m venv .venv
 source .venv/bin/activate
 pip install -r backend/requirements.txt
+uvicorn backend.app.main:app --host 0.0.0.0 --port 10001
+```
 
-# Frontend
+2) **Frontend** (in a new shell)
+```bash
 cd frontend
 npm install
 npm run dev
 ```
+The dev server proxies API calls to the backend.
 
-### Running Backend
+## Running locally (Docker)
+Docker Compose brings up the frontend and backend together (plus any configured NetBox dependencies).
+
 ```bash
-uvicorn backend.app.main:app --host 0.0.0.0 --port 10001
+docker compose up --build
 ```
+- Frontend: http://localhost:10201
+- Backend: http://localhost:10001
 
-## Docker Deployment
-```
-docker-compose up --build
-```
-- Frontend on port 10201
-- Backend on port 10001
+## How the pieces fit together
+- **Frontend**: React application that renders the canvas editor, catalog browser, and chat/generator UI. State is centralized in a Zustand store and synced with backend responses.
+- **Backend**: FastAPI service that serves catalog data, manages project JSON, validates/generates diagrams, and exposes `/api/netbox/*` endpoints for external sync.
+- **NetBox**: Optional destination/source of truth. The backend prefers invoking MCP NetBox tools and falls back to direct NetBox REST calls when configured.
+- **Leonardo (model)**: The backend’s model runner stub (`Test.py` and `backend/Leonardo/`) executes or proxies generation logic. Teams can swap in a fine‑tuned model as long as it returns the expected JSON schema consumed by the backend and frontend.
 
-## License
+## Licensing
 MIT
-
