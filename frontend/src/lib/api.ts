@@ -281,11 +281,40 @@ export async function ensureNetboxRole(name: string, slug?: string): Promise<Net
   return await createNetboxRole({ name, slug });
 }
 
-export async function createNetboxDevice(body: Json) {
+export async function ensureNetboxDevice(input: {
+  name: string;
+  site: string | number;
+  role: string | number;
+  deviceType?: string;
+  device_type?: string;
+  manufacturer?: string;
+  status?: string;
+  rack?: number;
+  position?: number;
+  face?: string;
+  serial?: string;
+}) {
+  const payload = {
+    name: input.name,
+    site: input.site,
+    role: input.role,
+    deviceType: input.deviceType ?? input.device_type,
+    manufacturer: input.manufacturer,
+    status: input.status,
+    rack: input.rack,
+    position: input.position,
+    face: input.face,
+    serial: input.serial,
+  };
+
   return http("/netbox/devices/ensure", {
     method: "POST",
-    body: JSON.stringify(body),
+    body: JSON.stringify(payload),
   });
+}
+
+export async function createNetboxDevice(body: Json) {
+  return ensureNetboxDevice(body as any);
 }
 
 export async function createNetboxDeviceFromPayload(payload: Record<string, any>) {
@@ -293,13 +322,6 @@ export async function createNetboxDeviceFromPayload(payload: Record<string, any>
   return http("/netbox/create-device", {
     method: "POST",
     body: JSON.stringify({ payload }),
-  });
-}
-
-export async function ensureNetboxDevice(body: Json) {
-  return http("/netbox/devices/ensure", {
-    method: "POST",
-    body: JSON.stringify(body),
   });
 }
 
@@ -621,19 +643,22 @@ export async function patchNetboxDevice(deviceId: number, payload: Partial<{ rac
 }
 
 export async function rackNetboxDevice(deviceId: number, rackId: number, position: number, face?: string) {
-  return http(`/netbox/devices/${deviceId}/rack`, {
-    method: "PATCH",
-    body: JSON.stringify({ rackId, position, face }),
-  });
+  return updateNetboxDeviceRack(deviceId, { rackId, position, face: face as any });
 }
 
 export async function updateNetboxDeviceRack(
   deviceId: number,
-  payload: { rack_id: number; position: number; face?: "front" | "rear" }
+  payload: { rackId?: number; rack_id?: number; position: number; face?: "front" | "rear" }
 ) {
+  const body = {
+    rack_id: payload.rack_id ?? payload.rackId,
+    position: payload.position,
+    face: payload.face,
+  };
+
   return http(`/netbox/devices/${deviceId}/rack`, {
     method: "PATCH",
-    body: JSON.stringify(payload),
+    body: JSON.stringify(body),
   });
 }
 
