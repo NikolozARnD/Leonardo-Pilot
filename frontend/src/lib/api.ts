@@ -290,7 +290,17 @@ export async function createNetboxDevice(body: Json) {
 
 export async function createNetboxDeviceFromPayload(payload: Record<string, any>) {
   // backend accepts { payload } or full body (it calls prepare if payload missing)
-  return createNetboxDevice({ payload });
+  return http("/netbox/create-device", {
+    method: "POST",
+    body: JSON.stringify({ payload }),
+  });
+}
+
+export async function ensureNetboxDevice(body: Json) {
+  return http("/netbox/devices/ensure", {
+    method: "POST",
+    body: JSON.stringify(body),
+  });
 }
 
 export async function fetchNetboxDeviceWithPorts(
@@ -372,7 +382,9 @@ export const api = {
 
   prepareNetboxDevice,
   createNetboxDevice,
+  ensureNetboxDevice,
   rackNetboxDevice,
+  updateNetboxDeviceRack,
   unrackNetboxDevice,
   createNetboxDeviceFromPayload,
   createInterfaces,
@@ -612,6 +624,16 @@ export async function rackNetboxDevice(deviceId: number, rackId: number, positio
   return http(`/netbox/devices/${deviceId}/rack`, {
     method: "PATCH",
     body: JSON.stringify({ rackId, position, face }),
+  });
+}
+
+export async function updateNetboxDeviceRack(
+  deviceId: number,
+  payload: { rack_id: number; position: number; face?: "front" | "rear" }
+) {
+  return http(`/netbox/devices/${deviceId}/rack`, {
+    method: "PATCH",
+    body: JSON.stringify(payload),
   });
 }
 
