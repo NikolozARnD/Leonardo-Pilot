@@ -2063,22 +2063,52 @@ export default function App() {
   }
 
   function renameDeviceIdSafe(oldId: string, newIdRaw: string) {
-    const newId = (newIdRaw || "").trim();
-    if (!newId || newId === oldId) return;
+    const newId = (newIdRaw ?? "").trim();
+    if (newId === oldId) return;
 
-    // reject duplicates
-    if (graph.devices.some((d) => d.id === newId)) {
+    // reject duplicates (but allow blank IDs in the UI)
+    if (
+      newId &&
+      [
+        ...graphs.master.devices,
+        ...Object.values(graphs.layers).flatMap((g) => g.devices),
+      ].some((d) => d.id === newId)
+    ) {
       alert(`Device id "${newId}" already exists.`);
       return;
     }
 
-    updateGraph((g) => ({
+    const renameGraph = (g: GraphState): GraphState => ({
       ...g,
       devices: g.devices.map((d) => (d.id === oldId ? { ...d, id: newId } : d)),
       connections: g.connections.map((c) => ({
         ...c,
         from: { ...c.from, deviceId: c.from.deviceId === oldId ? newId : c.from.deviceId },
         to: { ...c.to, deviceId: c.to.deviceId === oldId ? newId : c.to.deviceId },
+      })),
+      deviceVertices: (g.deviceVertices ?? []).map((v) =>
+        v.deviceId === oldId ? { ...v, deviceId: newId } : v
+      ),
+    });
+
+    updateGraphsWithHistory(
+      (prev) => ({
+        ...prev,
+        master: renameGraph(prev.master),
+        layers: Object.fromEntries(
+          Object.entries(prev.layers).map(([key, g]) => [key, renameGraph(g as GraphState)])
+        ) as MultiCanvasState["layers"],
+      }),
+      { markDirty: true }
+    );
+
+    handleRackLayoutChange((prev) => ({
+      ...prev,
+      racks: prev.racks.map((rack) => ({
+        ...rack,
+        devices: rack.devices.map((slot) =>
+          slot.deviceId === oldId ? { ...slot, deviceId: newId } : slot
+        ),
       })),
     }));
 
