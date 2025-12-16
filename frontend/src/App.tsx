@@ -110,6 +110,7 @@ import { viewportCssTransform } from "./lib/viewport";
 import { loadUiView, saveUiView } from "./lib/uiPersistence";
 import { useNetboxRegistry } from "./hooks/useNetboxRegistry";
 import { loadLastProject, saveLastProject } from "./lib/lastProject";
+import { usePollingLoop } from "./hooks/usePollingLoop";
 
 type Mode =
   | "selectAll"
@@ -819,33 +820,35 @@ export default function App() {
     return () => clearTimeout(id);
   }, [graph]);
 
+  const presencePollingEnabled = Boolean(currentProjectId && user && projectStorage === "remote");
+
   useEffect(() => {
-    if (!currentProjectId || !user || projectStorage === "local") {
+    if (!presencePollingEnabled) {
       setPresentUsers(user?.id ? [user.id] : []);
-      return;
     }
+  }, [presencePollingEnabled, user?.id]);
 
-    let cancelled = false;
-
-    async function tick() {
+  const handlePresencePoll = useCallback(
+    async (shouldContinue: () => boolean) => {
+      if (!currentProjectId || !user) return;
       try {
         await heartbeatPresence(currentProjectId);
         const list = await fetchPresence(currentProjectId);
-        if (!cancelled) {
+        if (shouldContinue()) {
           setPresentUsers(list.map((p) => p.userId));
         }
       } catch {
         /* ignore presence errors */
       }
-    }
+    },
+    [currentProjectId, user?.id],
+  );
 
-    tick();
-    const handle = window.setInterval(tick, 10000);
-    return () => {
-      cancelled = true;
-      window.clearInterval(handle);
-    };
-  }, [currentProjectId, user, projectStorage]);
+  usePollingLoop({
+    enabled: presencePollingEnabled,
+    intervalMs: 10000,
+    callback: handlePresencePoll,
+  });
 
   useEffect(() => {
     if (!currentProjectId) return;
@@ -867,41 +870,41 @@ export default function App() {
     };
   }, [graphs, rackLayout, routes, routeStyle, currentProjectId, isDirty, projectName]);
 
-  useEffect(() => {
-    if (!currentProjectId) return;
-    if (projectStorage === "local") return;
+  const projectPollingEnabled = Boolean(currentProjectId && projectStorage === "remote");
 
-    let cancelled = false;
+  const handleProjectPoll = useCallback(
+    async (shouldContinue: () => boolean) => {
+      if (!currentProjectId) return;
 
-    function applyIncomingState(state: any) {
-      const nextGraphs = buildGraphsFromState(state);
-      const nextRackLayout = buildRackLayoutFromState(state);
+      function applyIncomingState(state: any) {
+        const nextGraphs = buildGraphsFromState(state);
+        const nextRackLayout = buildRackLayoutFromState(state);
 
-      setRackLayout(nextRackLayout);
-      if (!initialRackLoadRef.current) {
-        const persistedView = currentProjectId ? loadUiView(currentProjectId) : null;
-        const inferredCanvasKind =
-          persistedView?.canvasKind ?? (nextRackLayout.racks.length > 0 ? "master" : "layer");
-        const inferredActiveLayer = persistedView?.activeLayer ?? activeLayerRef.current ?? "video";
+        setRackLayout(nextRackLayout);
+        if (!initialRackLoadRef.current) {
+          const persistedView = currentProjectId ? loadUiView(currentProjectId) : null;
+          const inferredCanvasKind =
+            persistedView?.canvasKind ?? (nextRackLayout.racks.length > 0 ? "master" : "layer");
+          const inferredActiveLayer = persistedView?.activeLayer ?? activeLayerRef.current ?? "video";
 
-        setCanvasView(inferredCanvasKind, inferredActiveLayer);
-        initialRackLoadRef.current = true;
+          setCanvasView(inferredCanvasKind, inferredActiveLayer);
+          initialRackLoadRef.current = true;
+        }
+        applyGraphsState(nextGraphs);
       }
-      applyGraphsState(nextGraphs);
-    }
 
-    async function pollOnce() {
       try {
         const proj = await getProject(currentProjectId);
+        if (!shouldContinue()) return;
         setCurrentProjectVersion((prev) => {
           const incomingVersion = proj.version ?? prev ?? 1;
           if (prev == null) {
-            if (!cancelled) applyIncomingState(proj.state);
+            if (shouldContinue()) applyIncomingState(proj.state);
             setIsDirty(false);
             return incomingVersion;
           }
           if (incomingVersion > prev) {
-            if (!cancelled) {
+            if (shouldContinue()) {
               applyIncomingState(proj.state);
               setIsDirty(false);
             }
@@ -911,6 +914,7 @@ export default function App() {
         });
       } catch (e: any) {
         console.warn("poll getProject failed:", e);
+        if (!shouldContinue()) return;
         const message = e?.message || "";
         if (message.includes("404") || message.includes("Not Found")) {
           // Stop polling a project that no longer exists
@@ -919,16 +923,15 @@ export default function App() {
           setIsDirty(false);
         }
       }
-    }
+    },
+    [currentProjectId, setCanvasView],
+  );
 
-    const interval = window.setInterval(pollOnce, 2000);
-    pollOnce();
-
-    return () => {
-      cancelled = true;
-      window.clearInterval(interval);
-    };
-  }, [currentProjectId, setCanvasView, projectStorage]);
+  usePollingLoop({
+    enabled: projectPollingEnabled,
+    intervalMs: 2000,
+    callback: handleProjectPoll,
+  });
 
   useEffect(() => {
     // Reset the flag when switching projects so initial rack layout sets the canvas
