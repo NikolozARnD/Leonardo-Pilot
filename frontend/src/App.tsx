@@ -870,10 +870,11 @@ export default function App() {
     };
   }, [graphs, rackLayout, routes, routeStyle, currentProjectId, isDirty, projectName]);
 
-  const projectPollingEnabled = Boolean(currentProjectId && projectStorage === "remote");
+  const projectPollingEnabled = Boolean(currentProjectId && projectStorage === "remote" && !isDirty);
 
   const handleProjectPoll = useCallback(
     async (shouldContinue: () => boolean) => {
+      if (document.visibilityState !== "visible") return;
       if (!currentProjectId) return;
 
       function applyIncomingState(state: any) {
@@ -890,7 +891,7 @@ export default function App() {
           setCanvasView(inferredCanvasKind, inferredActiveLayer);
           initialRackLoadRef.current = true;
         }
-        applyGraphsState(nextGraphs);
+        applyGraphsState(nextGraphs, { source: "remote" });
       }
 
       try {
@@ -929,7 +930,7 @@ export default function App() {
 
   usePollingLoop({
     enabled: projectPollingEnabled,
-    intervalMs: 2000,
+    intervalMs: 5000,
     callback: handleProjectPoll,
   });
 
@@ -938,13 +939,39 @@ export default function App() {
     initialRackLoadRef.current = false;
   }, [currentProjectId]);
 
-  function applyGraphsState(next: MultiCanvasState) {
-    setGraphs(next);
+  function applyGraphsState(next: MultiCanvasState, opts?: { source?: "remote" | "local" }) {
+    const source = opts?.source ?? "local";
+    const prevSelectedIds = new Set(selectedIds);
+    const prevSelectedCableIds = new Set(selectedCableIds);
+    const prevSelectedVertexIds = new Set(selectedVertexIds);
+    const prevSelectedRouteId = selectedRouteId;
+    const prevSelectedAnchor = selectedAnchor;
+
     const nextCurrent = getGraphForCanvas(next, canvasKind, activeLayer);
+    const nextDeviceIds = new Set(nextCurrent.devices.map((d) => d.id));
+    const nextCableIds = new Set((nextCurrent.connections ?? []).map((c) => c.id));
+    const nextVertexIds = new Set((nextCurrent.deviceVertices ?? []).map((v) => v.id));
+    const nextRouteIds = new Set((nextCurrent.routes ?? []).map((r) => r.id));
+
+    setGraphs(next);
     setRoutes(nextCurrent.routes ?? []);
     setRouteStyle(nextCurrent.routeStyle ?? DEFAULT_ROUTE_STYLE);
+
+    if (source === "remote") {
+      setSelectedIds(() => new Set(Array.from(prevSelectedIds).filter((id) => nextDeviceIds.has(id))));
+      setSelectedCableIds(() => new Set(Array.from(prevSelectedCableIds).filter((id) => nextCableIds.has(id))));
+      setSelectedVertexIds(() => new Set(Array.from(prevSelectedVertexIds).filter((id) => nextVertexIds.has(id))));
+      setSelectedRouteId(prevSelectedRouteId && nextRouteIds.has(prevSelectedRouteId) ? prevSelectedRouteId : null);
+      setSelectedAnchor(() =>
+        prevSelectedAnchor && nextRouteIds.has(prevSelectedAnchor.routeId) ? prevSelectedAnchor : null,
+      );
+      setIsDirty(false);
+      return;
+    }
+
     setSelectedIds(new Set());
     setSelectedCableIds(new Set());
+    setSelectedVertexIds(new Set());
     setSelectedRouteId(null);
     setSelectedAnchor(null);
     setIsDirty(true);
@@ -1061,7 +1088,7 @@ export default function App() {
     undoStack.current = [];
     redoStack.current = [];
     initialRackLoadRef.current = false;
-    applyGraphsState(buildGraphsFromState(state));
+    applyGraphsState(buildGraphsFromState(state), { source: "remote" });
     const nextRackLayout = buildRackLayoutFromState(state);
     setRackLayout(nextRackLayout);
     const persistedView = proj.id ? loadUiView(proj.id) : null;
@@ -1145,10 +1172,16 @@ export default function App() {
 
   // Keep this effect after syncNetboxPlacementFromRackLayout is defined to avoid TDZ errors.
   useEffect(() => {
+    let changed = false;
     updateGraphsWithHistory(
-      (prev) => syncNetboxPlacementFromRackLayout(prev, rackLayout),
-      { skipHistory: true, markDirty: true },
+      (prev) => {
+        const next = syncNetboxPlacementFromRackLayout(prev, rackLayout);
+        changed = changed || next !== prev;
+        return next;
+      },
+      { skipHistory: true, markDirty: false },
     );
+    if (changed) setIsDirty(true);
   }, [rackLayout, syncNetboxPlacementFromRackLayout, updateGraphsWithHistory]);
 
   function updateGraph(
@@ -1601,16 +1634,6 @@ export default function App() {
 
   const handleSaveFile = () => saveProject(graph, "project.json");
 
-  // Load Sites, Roles, Manufacturers once when the Control tab is shown
-  useEffect(() => {
-    if (!(rightTab === "control" && showRightPanel)) return;
-    if (nbLoaded) return;
-    (async () => {
-      await Promise.all([refreshNbSites(), refreshNbRoles(), refreshNbManufacturers()]);
-      setNbLoaded(true);
-    })();
-  }, [rightTab, showRightPanel, nbLoaded, refreshNbSites, refreshNbRoles, refreshNbManufacturers]);
-
   const nbRoleOptions = useMemo(
     () => [
       { value: "", label: "— select —" },
@@ -1731,16 +1754,9 @@ export default function App() {
     [updateGraph],
   );
 
-  // Load Device Types when Control tab is shown (unfiltered list)
   useEffect(() => {
     if (!(rightTab === "control" && showRightPanel)) return;
-    (async () => {
-      await refreshNbTypes();
-    })();
-  }, [rightTab, showRightPanel, refreshNbTypes]);
-
-  useEffect(() => {
-    if (rightTab !== "control") return;
+    if (nbLoaded) return;
     (async () => {
       await Promise.all([
         refreshNbSites(),
@@ -1748,8 +1764,9 @@ export default function App() {
         refreshNbManufacturers(),
         refreshNbTypes(),
       ]);
+      setNbLoaded(true);
     })();
-  }, [rightTab, selectedIds, refreshNbSites, refreshNbRoles, refreshNbManufacturers, refreshNbTypes]);
+  }, [rightTab, showRightPanel, nbLoaded, refreshNbSites, refreshNbRoles, refreshNbManufacturers, refreshNbTypes]);
 
   // Load racks for the selected device's site when Control tab is active
   useEffect(() => {
