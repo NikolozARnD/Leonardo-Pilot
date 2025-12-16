@@ -19,6 +19,8 @@ from .auth import get_current_user
 from .config.projects_store import PROJECTS_DIR, ensure_projects_dir
 from .users import User
 
+logger = logging.getLogger("leonardo.projects")
+
 USE_DB = os.getenv("USE_DB", "0") == "1"
 
 if USE_DB:
@@ -40,8 +42,6 @@ else:  # pragma: no cover - environment switch
     PROJECT_REPO = None
     PRESENCE_REPO = None
     logger.info("Using JSON project backend")
-
-logger = logging.getLogger("leonardo.projects")
 
 HISTORY_DIR = PROJECTS_DIR / "history"
 
