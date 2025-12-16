@@ -12,11 +12,15 @@ services:
       MCP_NETBOX_URL: ${MCP_NETBOX_URL}
       GENAI_API_BASE: ${GENAI_API_BASE}
       PROJECTS_DIR: ${PROJECTS_DIR:-/projects}
+      USE_DB: ${USE_DB:-1}
+      DATABASE_URL: ${DATABASE_URL:-postgresql+psycopg2://leonardo:leonardo@postgres:5432/leonardo}
     ports:
       - "10001:10001"
     gpus: all
     volumes:
       - /opt/Projects:/projects
+    depends_on:
+      - postgres
     networks:
       - default
       - genai_local-genai-network
@@ -41,6 +45,22 @@ services:
       - default
       - genai_local-genai-network
 
+  postgres:
+    image: postgres:14
+    environment:
+      POSTGRES_USER: leonardo
+      POSTGRES_PASSWORD: leonardo
+      POSTGRES_DB: leonardo
+    volumes:
+      - leonardo-db:/var/lib/postgresql/data
+    ports:
+      - "5432:5432"
+    networks:
+      - default
+
 networks:
   genai_local-genai-network:
     external: true
+
+volumes:
+  leonardo-db:

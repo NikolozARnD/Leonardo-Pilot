@@ -7,6 +7,8 @@ httpx>=0.27
 prometheus_client
 sentry-sdk
 openai>=1.40.0
+SQLAlchemy>=2.0
+psycopg2-binary
 passlib[bcrypt]
 
 # HF / model stack

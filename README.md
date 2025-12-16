@@ -43,6 +43,16 @@ docker compose up --build
 ```
 - Frontend: http://localhost:10201
 - Backend: http://localhost:10001
+- PostgreSQL: http://localhost:5432 (exposed for local tools)
+
+The backend now defaults to PostgreSQL when `USE_DB=1` (set in `docker-compose.yml`).
+You can point at any Postgres 14+ instance by overriding `DATABASE_URL`.
+To migrate existing on-disk projects into the database, run:
+
+```bash
+USE_DB=1 DATABASE_URL=postgresql+psycopg2://leonardo:leonardo@localhost:5432/leonardo \\
+  python -m backend.app.scripts.migrate_json_to_db
+```
 
 ## How the pieces fit together
 - **Frontend**: React application that renders the canvas editor, catalog browser, and chat/generator UI. State is centralized in a Zustand store and synced with backend responses.

@@ -2,6 +2,7 @@
 from __future__ import annotations
 import json
 import logging
+import os
 import re
 from copy import deepcopy
 from datetime import datetime, timedelta, timezone
@@ -17,6 +18,28 @@ from pydantic import BaseModel, Field
 from .auth import get_current_user
 from .config.projects_store import PROJECTS_DIR, ensure_projects_dir
 from .users import User
+
+USE_DB = os.getenv("USE_DB", "0") == "1"
+
+if USE_DB:
+    from .db.engine import get_sessionmaker
+    from .db.repositories.projects_repo import (
+        PresenceRepository,
+        ProjectsRepository,
+        RevisionConflict,
+    )
+    from .db.setup import init_db
+
+    SessionLocal = get_sessionmaker()
+    PROJECT_REPO = ProjectsRepository()
+    PRESENCE_REPO = PresenceRepository()
+    init_db()
+    logger.info("Using PostgreSQL project backend")
+else:  # pragma: no cover - environment switch
+    SessionLocal = None
+    PROJECT_REPO = None
+    PRESENCE_REPO = None
+    logger.info("Using JSON project backend")
 
 logger = logging.getLogger("leonardo.projects")
 
@@ -232,6 +255,13 @@ def _require_project_access(user: User, project: Dict[str, Any], access: str = "
 
 
 def _touch_presence(project_id: str, user: User) -> None:
+    if USE_DB and PRESENCE_REPO and SessionLocal:
+        with SessionLocal() as session:
+            PRESENCE_REPO.heartbeat(session, project_id, user.id, cursor=user.cursor if hasattr(user, "cursor") else None)
+            cutoff_dt = datetime.now(timezone.utc) - PRESENCE_TTL
+            PRESENCE_REPO.prune(session, project_id, cutoff_dt)
+        return
+
     now = datetime.now(timezone.utc).isoformat()
     bucket = PROJECT_PRESENCE.setdefault(project_id, {})
     bucket[user.id] = now
@@ -252,6 +282,11 @@ def _touch_presence(project_id: str, user: User) -> None:
 
 def load_all_projects() -> Dict[str, Dict[str, Any]]:
     """Scan the project storage directory and load every project file."""
+    if USE_DB and PROJECT_REPO and SessionLocal:
+        with SessionLocal() as session:
+            rows = PROJECT_REPO.list_projects(session)
+        return {row["id"]: row for row in rows}
+
     _ensure_storage_dirs()
     projects: Dict[str, Dict[str, Any]] = {}
     files = list(PROJECTS_DIR.glob("*.leonardo.json"))
@@ -334,6 +369,15 @@ def load_project(project_id: str) -> Optional[Dict[str, Any]]:
     if project:
         return project
 
+    if USE_DB and PROJECT_REPO and SessionLocal:
+        with SessionLocal() as session:
+            payload = PROJECT_REPO.get_project(session, project_id)
+        if not payload:
+            return None
+        PROJECTS[project_id] = payload
+        _ensure_history_initialized(payload)
+        return payload
+
     _ensure_storage_dirs()
     path = _project_file(project_id)
     legacy_path = PROJECTS_DIR / f"{project_id}.json"
@@ -361,6 +405,17 @@ def load_project(project_id: str) -> Optional[Dict[str, Any]]:
 
 
 def save_project(project: Dict[str, Any]) -> None:
+    if USE_DB and PROJECT_REPO and SessionLocal:
+        project = _normalize_project(project)
+        try:
+            with SessionLocal() as session:
+                saved = PROJECT_REPO.upsert_project(session, project)
+            PROJECTS[saved["id"]] = saved
+            project.update(saved)
+        except RevisionConflict:
+            raise HTTPException(status_code=409, detail="Project was updated by someone else")
+        return
+
     _ensure_storage_dirs()
     project = _normalize_project(project)
     project_id = project["id"]
@@ -383,6 +438,13 @@ def save_project(project: Dict[str, Any]) -> None:
 
 
 def delete_project_file(project_id: str) -> None:
+    if USE_DB and PROJECT_REPO and SessionLocal:
+        with SessionLocal() as session:
+            PROJECT_REPO.delete_project(session, project_id)
+        PROJECTS.pop(project_id, None)
+        PROJECT_HISTORY.pop(project_id, None)
+        return
+
     _ensure_storage_dirs()
     lock = _get_project_lock(project_id)
     with lock:
@@ -643,6 +705,12 @@ def get_presence(project_id: str, user: User = Depends(get_current_user)):
         raise HTTPException(404, "Project not found")
     _require_project_access(user, project, "read")
     _touch_presence(project_id, user)
+    if USE_DB and PRESENCE_REPO and SessionLocal:
+        cutoff_dt = datetime.now(timezone.utc) - PRESENCE_TTL
+        with SessionLocal() as session:
+            entries = PRESENCE_REPO.list_recent(session, project_id, cutoff_dt)
+        return [PresenceEntry(**entry) for entry in entries]
+
     bucket = PROJECT_PRESENCE.get(project_id) or {}
     return [PresenceEntry(userId=uid, lastSeen=ts) for uid, ts in bucket.items()]
 
