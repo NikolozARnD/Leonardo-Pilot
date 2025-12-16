@@ -30,6 +30,11 @@ function extractId(v: any): number | null {
   return null;
 }
 
+function toFiniteNumber(value: any): number | null {
+  const num = Number(value);
+  return Number.isFinite(num) ? num : null;
+}
+
 function directionFromText(name?: string, desc?: string): "IN" | "OUT" {
   const s = `${name || ""} ${desc || ""}`.toLowerCase();
   const m = s.match(/\bdir\s*[:=]\s*(in|out)\b/);
@@ -91,20 +96,61 @@ export default function NetboxExportDeviceModal({
   const [mfgs, setMfgs] = useState<NetboxManufacturer[]>([]);
   const [types, setTypes] = useState<NetboxDeviceType[]>([]);
   const [selectedMfgId, setSelectedMfgId] = useState<number | undefined>(undefined);
+  const [preferredRoleId, setPreferredRoleId] = useState<number | null>(null);
+  const [preferredDeviceTypeId, setPreferredDeviceTypeId] = useState<number | null>(null);
 
   // When the modal opens (or device changes), prefill fields from the device
   useEffect(() => {
     if (!open) return;
     setName(sourceDevice?.id?.toString() || "");
-    setManufacturer(sourceDevice?.manufacturer || "");
-    setDeviceType(sourceDevice?.model || ""); // ← only model; do NOT fall back to device "type"
     const netboxMeta = (sourceDevice as any)?.netbox || {};
-    setSite((netboxMeta.siteSlug || netboxMeta.site?.slug || (sourceDevice as any)?.site || "").toString());
-    setRole("");
-    const rackName =
-      (netboxMeta.rackName || netboxMeta.rack?.name || netboxMeta.placement?.rackName || netboxMeta.rackId || "") as string;
-    const posRaw = netboxMeta.position ?? (sourceDevice as any)?.__nb_position;
-    const faceRaw = netboxMeta.face ?? (sourceDevice as any)?.__nb_face;
+    const siteValue =
+      netboxMeta.siteSlug ||
+      netboxMeta.site?.slug ||
+      netboxMeta.site?.name ||
+      (sourceDevice as any)?.siteSlug ||
+      (sourceDevice as any)?.site ||
+      "";
+    setSite(siteValue ? siteValue.toString() : "");
+    const roleId = toFiniteNumber(netboxMeta.deviceRoleId ?? netboxMeta.role?.id);
+    setPreferredRoleId(roleId);
+    const roleText =
+      netboxMeta.role?.slug ||
+      netboxMeta.role?.name ||
+      (sourceDevice as any)?.role ||
+      "";
+    setRole(roleText || "");
+
+    const manufacturerId = toFiniteNumber(netboxMeta.manufacturerId ?? netboxMeta.manufacturer?.id);
+    setSelectedMfgId(manufacturerId != null ? manufacturerId : undefined);
+    setManufacturer(
+      (sourceDevice as any)?.manufacturer ||
+        netboxMeta.manufacturer?.name ||
+        (sourceDevice as any)?.customManufacturerName ||
+        "",
+    );
+    const deviceTypeId = toFiniteNumber(netboxMeta.deviceTypeId ?? netboxMeta.deviceType?.id);
+    setPreferredDeviceTypeId(deviceTypeId);
+    setDeviceType(
+      netboxMeta.deviceType?.model ||
+        netboxMeta.deviceType?.name ||
+        (sourceDevice as any)?.__nb_device_type?.model ||
+        (sourceDevice as any)?.deviceTypeSlug ||
+        (sourceDevice as any)?.model ||
+        "",
+    ); // ← only model; do NOT fall back to device "type"
+
+    const rackName = ([
+      netboxMeta.rackId ?? netboxMeta.rack?.id,
+      netboxMeta.rackName,
+      netboxMeta.rack?.name,
+      netboxMeta.placement?.rackName,
+      (sourceDevice as any)?.__nb_rack_name,
+      (sourceDevice as any)?.__nb_rack,
+      netboxMeta.rackId,
+    ].find((v) => v != null && v !== "") || "") as string;
+    const posRaw = netboxMeta.position ?? netboxMeta.placement?.uStart ?? (sourceDevice as any)?.__nb_position;
+    const faceRaw = netboxMeta.face ?? netboxMeta.placement?.face ?? (sourceDevice as any)?.__nb_face;
 
     setRack(rackName || "");
     const numericPos =
@@ -138,17 +184,20 @@ export default function NetboxExportDeviceModal({
         }
 
         if (r?.length) {
-          const rmatch = role
+          const matchById = preferredRoleId != null
+            ? r.find((x) => Number(x.id) === Number(preferredRoleId))
+            : null;
+          const matchBySlug = role
             ? r.find((x) => asSlug(x.slug || x.name) === asSlug(role))
             : null;
-          // If canvas “type” (e.g., "Device") doesn’t exist in NetBox, fall back to first role
-          setRole((rmatch ? (rmatch.slug || rmatch.name) : (r[0].slug || r[0].name)) || "");
+          const fallbackRole = matchById || matchBySlug || r[0];
+          setRole((fallbackRole?.slug || fallbackRole?.name || ""));
         }
       } catch {
         setSites([]); setRoles([]); setMfgs([]);
       }
     })();
-  }, [open]);
+  }, [open, preferredRoleId]);
 
   // Load device types (optionally by manufacturer)
   useEffect(() => {
@@ -158,6 +207,31 @@ export default function NetboxExportDeviceModal({
       .then((rows: any[]) => setTypes(rows || []))
       .catch(() => setTypes([]));
   }, [selectedMfgId]);
+
+  // Align device type selection once types are loaded
+  useEffect(() => {
+    if (!open) return;
+    const toSlug = (v?: string) => v?.toLowerCase().replace(/\s+/g, "-");
+    if (preferredDeviceTypeId != null && types.length) {
+      const match = types.find((t) => Number(t.id) === Number(preferredDeviceTypeId));
+      if (match) {
+        setDeviceType(match.model || match.slug || "");
+        return;
+      }
+    }
+
+    if (types.length && deviceType) {
+      const matchBySlug = types.find((t) => toSlug(t.model || t.slug || "") === toSlug(deviceType));
+      if (matchBySlug) {
+        setDeviceType(matchBySlug.model || matchBySlug.slug || deviceType);
+        return;
+      }
+    }
+
+    if (!deviceType && types.length) {
+      setDeviceType(types[0].model || types[0].slug || "");
+    }
+  }, [deviceType, open, preferredDeviceTypeId, types]);
 
   // Derived "selected manufacturer name" from the id list
   const selectedMfgName = useMemo(() => {
