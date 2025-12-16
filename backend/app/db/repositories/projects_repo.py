@@ -169,6 +169,8 @@ class ProjectsRepository:
             row.comment_in = port.get("commentIn")
             row.comment_out = port.get("commentOut")
             row.source = (port.get("source") or "leonardo").lower()
+            row.netbox_object_type = port.get("netboxObjectType") or port.get("netbox_object_type")
+            row.netbox_object_id = port.get("netboxObjectId") or port.get("netbox_object_id")
             session.add(row)
 
         stale_query = session.query(Port).filter(Port.device_id == device.id)

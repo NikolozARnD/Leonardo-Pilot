@@ -106,6 +106,8 @@ class Port(Base):
     source: Mapped[str] = mapped_column(
         Enum("leonardo", "netbox", name="port_source"), nullable=False, default="leonardo"
     )
+    netbox_object_type: Mapped[str | None] = mapped_column(String, nullable=True)
+    netbox_object_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
 
     device: Mapped[Device] = relationship(back_populates="ports")
 
