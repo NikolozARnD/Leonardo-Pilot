@@ -4,12 +4,13 @@ import {
   fetchNetboxRoles,
   fetchNetboxManufacturers,
   fetchNetboxDeviceTypes,
-  prepareNetboxDevice,
-  createNetboxDeviceFromPayload,
+  fetchNetboxRacks,
   fetchNetboxDeviceWithPorts,
   createRearPorts,
   createFrontPorts,
   createInterfaces,
+  ensureNetboxDevice,
+  updateNetboxDeviceRack,
   type NetboxSite,
   type NetboxRole,
   type NetboxManufacturer,
@@ -174,32 +175,55 @@ export default function NetboxExportDeviceModal({
 
     setSubmitting(true);
     try {
-      // 1) Prepare device payload
-      const rackSlug = rack.trim() ? rack.trim().toLowerCase() : undefined;
-      const positionValue = typeof position === "number" ? position : undefined;
-      const prep = await prepareNetboxDevice({
+      // 1) Ensure device exists
+      const created = await ensureNetboxDevice({
         name: name.trim(),
         site: site.trim(),
         role: role.trim(),
-        device_type: deviceType.trim(), // model or slug
+        deviceType: deviceType.trim(), // model or slug
         manufacturer: manufacturer.trim() || selectedMfgName || undefined,
         status: "active",
         serial: serial.trim() || undefined,
-        rack: rackSlug,
-        position: positionValue,
-        face: face || undefined,
       });
-
-      // 2) Create the device
-      const created = await createNetboxDeviceFromPayload(prep.payload);
-      const deviceId = extractId((created as any)?.id);
+      const ensuredDevice = (created as any)?.device ?? created;
+      const deviceId = extractId((ensuredDevice as any)?.id);
       if (!deviceId) {
         alert("Created device id missing; cannot add ports.");
         onClose();
         return;
       }
 
+      // 2) Optional rack placement
+      const rackName = rack.trim();
+      const positionValue = typeof position === "number" ? position : undefined;
+      let rackPlacementOk = true;
+      if (rackName && positionValue != null) {
+        const racks = await fetchNetboxRacks({ site: site.trim(), limit: 500 });
+        const match = racks.find((r) => (r.name || "").toLowerCase() === rackName.toLowerCase());
+        if (!match) {
+          alert(`Rack not found in NetBox for site ${site.trim()}`);
+          rackPlacementOk = false;
+        } else {
+          try {
+            await updateNetboxDeviceRack(deviceId, {
+              rack_id: match.id,
+              position: positionValue,
+              face: face || undefined,
+            });
+          } catch (err) {
+            console.error(err);
+            alert("Failed to place device in rack. Check console for details.");
+            rackPlacementOk = false;
+          }
+        }
+      }
+
+      const canCreatePorts = !rackName || positionValue == null || rackPlacementOk;
+
       // 3) If the canvas device has local port plans, push them now
+      if (!canCreatePorts) {
+        return;
+      }
       const d = sourceDevice as any;
 
       // rear ports
