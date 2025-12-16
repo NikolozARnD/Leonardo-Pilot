@@ -48,6 +48,9 @@ docker compose up --build
 
 The backend now defaults to PostgreSQL when `USE_DB=1` (set in `docker-compose.yml`).
 You can point at any Postgres 14+ instance by overriding `DATABASE_URL`.
+To keep credentials in sync, set `POSTGRES_USER`, `POSTGRES_PASSWORD`, and `POSTGRES_DB` in `.env`
+—`docker-compose.yml` now expands those values for both the database container and the backend
+connection string.
 To migrate existing on-disk projects into the database, run:
 
 ```bash
