@@ -106,6 +106,7 @@ export interface Device {
   w: number;     // BODY width
   h: number;     // BODY height
   color?: string;
+  netboxRoleColor?: string | null;
   customName?: string;
   role?: string;
   manufacturer?: string;

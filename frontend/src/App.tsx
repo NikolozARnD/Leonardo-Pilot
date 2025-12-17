@@ -107,6 +107,7 @@ import { fetchPresence, getProject, heartbeatPresence, updateProject } from "./l
 import { API_ROOT, AuthUser, authHeaders, loadAuthUser, setCurrentUser } from "./components/lib/auth";
 import { getSessionProjectId, setSessionProjectId } from "./lib/projectSession";
 import { viewportCssTransform } from "./lib/viewport";
+import { safeJsonStringify } from "./lib/assertSerializable";
 import { loadUiView, saveUiView } from "./lib/uiPersistence";
 import { useNetboxRegistry } from "./hooks/useNetboxRegistry";
 import { loadLastProject, saveLastProject } from "./lib/lastProject";
@@ -380,7 +381,9 @@ export default function App() {
         const devices = graph.devices.map((device) => {
           const nextNetbox = buildNetboxSnapshot(device);
           const prevNetbox = device.netbox;
-          const identical = JSON.stringify(prevNetbox ?? null) === JSON.stringify(nextNetbox ?? null);
+          const prevSerialized = safeJsonStringify(prevNetbox ?? null, "netbox.prev");
+          const nextSerialized = safeJsonStringify(nextNetbox ?? null, "netbox.next");
+          const identical = prevSerialized === nextSerialized;
           if (identical) return device;
           changed = true;
           return { ...device, netbox: nextNetbox } as Device;
@@ -814,7 +817,7 @@ export default function App() {
   useEffect(() => {
     const id = window.setTimeout(() => {
       try {
-        localStorage.setItem(LS_KEY, JSON.stringify(graph));
+        localStorage.setItem(LS_KEY, safeJsonStringify(graph, "graph.autosave"));
       } catch { }
     }, 250);
     return () => clearTimeout(id);
@@ -1728,7 +1731,9 @@ export default function App() {
     if (!id) return null;
     const rack = rackLayout.racks.find((r) => r.devices.some((d) => d.deviceId === id));
     if (!rack) return null;
-    const placement = rack.devices.find((d) => d.deviceId === id);
+    const placement =
+      rack.devices.find((d) => d.deviceId === id && !(d as any).isGhost) ||
+      rack.devices.find((d) => d.deviceId === id);
     if (!placement) return null;
     return {
       rackId: rack.netboxRackId ?? rack.id,
@@ -1752,6 +1757,95 @@ export default function App() {
       });
     },
     [updateGraph],
+  );
+
+  const readDeviceUnitHeight = useCallback((device: any): number | null => {
+    if (!device) return null;
+    const explicit = device.uHeight ?? device.unitHeight ?? device.unit_height ?? device.u_height;
+    const nbDeviceTypeHeight = device.__nb_device_type?.u_height ?? device.__nb_device_type?.unit_height;
+    const deviceTypeHeight = device.device_type?.u_height ?? device.device_type?.unit_height ?? device.u_height;
+    const height = explicit ?? nbDeviceTypeHeight ?? deviceTypeHeight;
+    if (typeof height === "number") return height;
+    if (height != null && !Number.isNaN(Number(height))) return Number(height);
+    return null;
+  }, []);
+
+  const updateDeviceUnitHeight = useCallback(
+    (deviceId: string, rawHeight: number) => {
+      const nextHeight = Number.isFinite(rawHeight) && rawHeight > 0 ? Math.round(rawHeight) : 1;
+
+      let rackChangeApplied = false;
+      let rackHasPlacement = false;
+      handleRackLayoutChange((prev) => {
+        let changed = false;
+        const nextRacks = (prev.racks || []).map((rack) => {
+          if (!rack.devices?.some((d) => d.deviceId === deviceId)) return rack;
+          rackHasPlacement = true;
+          const realSlots = (rack.devices || []).filter((d) => !(d as any).isGhost);
+          let rackChanged = false;
+          const updatedDevices = (rack.devices || []).map((slot) => {
+            if (slot.deviceId !== deviceId) return slot;
+            const newEnd = slot.uStart + nextHeight - 1;
+            if (rack.uHeight && newEnd > rack.uHeight) return slot;
+            const overlaps = realSlots.some((other) => {
+              if (other.deviceId === slot.deviceId) return false;
+              if (other.face !== slot.face) return false;
+              const aStart = other.uStart;
+              const aEnd = other.uStart + other.height - 1;
+              const bStart = slot.uStart;
+              const bEnd = newEnd;
+              return aStart <= bEnd && bStart <= aEnd;
+            });
+            if (overlaps) return slot;
+            rackChanged = true;
+            return { ...slot, height: nextHeight };
+          });
+
+          if (!rackChanged) return rack;
+          changed = true;
+          return { ...rack, devices: updatedDevices };
+        });
+
+        if (changed) {
+          rackChangeApplied = true;
+          return { ...prev, racks: nextRacks };
+        }
+        return prev;
+      });
+
+      // If the device is racked and the height change could not be applied (overlap/overflow), keep graphs unchanged.
+      const shouldUpdateGraphHeight = !rackHasPlacement || rackChangeApplied;
+      if (!shouldUpdateGraphHeight) return;
+
+      updateGraphsWithHistory((prev) => {
+        const updateGraphHeights = (graph: GraphState): GraphState => {
+          let changed = false;
+          const devices = graph.devices.map((d) => {
+            if (d.id !== deviceId) return d;
+            const prevHeight = (d as any).uHeight ?? (d as any).u_height;
+            if (prevHeight === nextHeight) return d;
+            changed = true;
+            return { ...d, uHeight: nextHeight };
+          });
+          return changed ? { ...graph, devices } : graph;
+        };
+
+        const nextMaster = updateGraphHeights(prev.master);
+        let layersChanged = false;
+        const nextLayersEntries = Object.entries(prev.layers).map(([key, graph]) => {
+          const updated = updateGraphHeights(graph);
+          if (updated !== graph) layersChanged = true;
+          return [key, updated];
+        });
+        const nextLayers = layersChanged
+          ? (Object.fromEntries(nextLayersEntries) as MultiCanvasState["layers"])
+          : prev.layers;
+
+        if (nextMaster === prev.master && !layersChanged) return prev;
+        return { ...prev, master: nextMaster, layers: nextLayers };
+      });
+    },
+    [handleRackLayoutChange, updateGraphsWithHistory],
   );
 
   useEffect(() => {
@@ -3442,6 +3536,7 @@ export default function App() {
                     selectedDeviceRackMeta.rackLabel;
                   const positionValue = selectedDevicePlacement?.uStart ?? netboxPositionValue ?? "";
                   const rackControlsDisabled = canvasKind !== "master";
+                  const resolvedUnitHeight = readDeviceUnitHeight(dev);
 
                   const applyIdentityPatch = (nextPatch: Record<string, any>) => {
                     const merged = { ...(dev as any), ...nextPatch };
@@ -3697,6 +3792,27 @@ export default function App() {
                             </>
                           )}
                         </div>
+                      </div>
+
+                      <div className="mt-2">
+                        <label className="block">
+                          <div className="text-xs text-slate-400">Height (U)</div>
+                          <input
+                            type="number"
+                            min={1}
+                            value={resolvedUnitHeight ?? ""}
+                            onChange={(e) => {
+                              const parsed = parseInt(e.target.value, 10);
+                              if (Number.isFinite(parsed) && parsed > 0) {
+                                updateDeviceUnitHeight(dev.id, parsed);
+                              }
+                            }}
+                            className="w-full mt-1 bg-slate-800 border border-slate-700 rounded px-2 py-1"
+                          />
+                          <div className="text-[11px] text-slate-500 mt-1">
+                            NetBox device type height is updated before placement.
+                          </div>
+                        </label>
                       </div>
 
                       <div className="grid grid-cols-3 gap-2 mt-3">
