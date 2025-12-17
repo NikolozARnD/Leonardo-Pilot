@@ -1505,36 +1505,9 @@ async def list_rack_devices(rack_id: int):
     List devices mounted in a rack (including placement metadata).
     Used by the frontend to import a rack layout from NetBox.
     """
-    async def _mcp_or_rest_rack(rack: int) -> Dict[str, Any]:
-        try:
-            data = await mcp_call_tool("netbox_get_rack", {"id": rack})
-            _log_mcp_used(f"/api/netbox/racks/{rack}/devices[GET]", "netbox_get_rack")
-            payload = unwrap_result(data)
-            if isinstance(payload, dict):
-                return payload
-        except Exception as exc:
-            _log_rest_fallback(f"/api/netbox/racks/{rack}/devices[GET]", str(exc))
-        return await nb_get(f"/api/dcim/racks/{rack}/")
-
-    async def _mcp_or_rest_devices(rack: int) -> List[Dict[str, Any]]:
-        params = {"rack_id": rack, "limit": 2000}
-        try:
-            data = await mcp_call_tool("netbox_get_devices", params)
-            _log_mcp_used(f"/api/netbox/racks/{rack}/devices[GET]", "netbox_get_devices")
-            return ExportPlannerClient._extract_results(unwrap_result(data))
-        except Exception as exc:
-            _log_rest_fallback(f"/api/netbox/racks/{rack}/devices[GET]", str(exc))
-        return await _nb_list_results("/api/dcim/devices/", params)
-
     async def _fetch_device_components(dev_id: int) -> Dict[str, List[Dict[str, Any]]]:
         async def _fetch_list(tool: str, rest_path: str) -> List[Dict[str, Any]]:
             params = {"device_id": dev_id, "limit": 2000, "all": True}
-            try:
-                data = await mcp_call_tool(tool, params)
-                _log_mcp_used(f"/api/netbox/devices/{dev_id}/{tool}", tool)
-                return ExportPlannerClient._extract_results(unwrap_result(data))
-            except Exception:
-                pass
             try:
                 return await _nb_list_results(rest_path, params)
             except HTTPException as exc:
@@ -1560,8 +1533,10 @@ async def list_rack_devices(rack_id: int):
             "cables": [],  # TODO: add cable fetch when available
         }
 
-    rack_obj = await _mcp_or_rest_rack(rack_id)
-    devices = await _mcp_or_rest_devices(rack_id)
+    # The MCP NetBox tools are currently unreliable (missing tools/buggy responses),
+    # so rely on the NetBox REST API directly for rack metadata and device listing.
+    rack_obj = await nb_get(f"/api/dcim/racks/{rack_id}/")
+    devices = await _nb_list_results("/api/dcim/devices/", {"rack_id": rack_id, "limit": 2000})
 
     async def _enrich_device(dev: Dict[str, Any]) -> Dict[str, Any]:
         device_type = dev.get("device_type") or {}
