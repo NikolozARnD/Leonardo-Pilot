@@ -585,12 +585,15 @@ export async function ensureNetboxRack(input: {
   });
 }
 
-export type NetboxRackDevice = {
+export type NetboxRackDeviceCore = {
   id: number;
   name: string;
   role?: any;
+  site?: any;
+  location?: any;
   device_type?: any;
   manufacturer?: any;
+  rack?: any;
   position?: number | null;
   face?: string | null;
   u_height?: number | null;
@@ -600,7 +603,17 @@ export type NetboxRackDevice = {
   custom_fields?: Record<string, any> | null;
 };
 
+export type NetboxRackDevice = {
+  device: NetboxRackDeviceCore;
+  interfaces: any[];
+  front_ports: any[];
+  rear_ports: any[];
+  power_ports: any[];
+  cables?: any[];
+};
+
 export type NetboxRackDevicesResponse = {
+  rack_id?: number | string | null;
   rack: any;
   devices: NetboxRackDevice[];
   version?: string;
