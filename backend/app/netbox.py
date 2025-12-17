@@ -1,6 +1,7 @@
 # backend/app/netbox.py
 from __future__ import annotations
 
+import asyncio
 import copy
 import hashlib
 import functools
@@ -1492,33 +1493,105 @@ async def list_rack_devices(rack_id: int):
     List devices mounted in a rack (including placement metadata).
     Used by the frontend to import a rack layout from NetBox.
     """
-    rack_obj = await nb_get(f"/api/dcim/racks/{rack_id}/")
-    devices = await _nb_list_results("/api/dcim/devices/", {"rack_id": rack_id, "limit": 2000})
+    async def _mcp_or_rest_rack(rack: int) -> Dict[str, Any]:
+        try:
+            data = await mcp_call_tool("netbox_get_rack", {"id": rack})
+            _log_mcp_used(f"/api/netbox/racks/{rack}/devices[GET]", "netbox_get_rack")
+            payload = unwrap_result(data)
+            if isinstance(payload, dict):
+                return payload
+        except Exception as exc:
+            _log_rest_fallback(f"/api/netbox/racks/{rack}/devices[GET]", str(exc))
+        return await nb_get(f"/api/dcim/racks/{rack}/")
 
-    mapped: List[Dict[str, Any]] = []
-    for dev in devices:
+    async def _mcp_or_rest_devices(rack: int) -> List[Dict[str, Any]]:
+        params = {"rack_id": rack, "limit": 2000}
+        try:
+            data = await mcp_call_tool("netbox_get_devices", params)
+            _log_mcp_used(f"/api/netbox/racks/{rack}/devices[GET]", "netbox_get_devices")
+            return ExportPlannerClient._extract_results(unwrap_result(data))
+        except Exception as exc:
+            _log_rest_fallback(f"/api/netbox/racks/{rack}/devices[GET]", str(exc))
+        return await _nb_list_results("/api/dcim/devices/", params)
+
+    async def _fetch_device_components(dev_id: int) -> Dict[str, List[Dict[str, Any]]]:
+        async def _fetch_list(tool: str, rest_path: str) -> List[Dict[str, Any]]:
+            params = {"device_id": dev_id, "limit": 2000, "all": True}
+            try:
+                data = await mcp_call_tool(tool, params)
+                _log_mcp_used(f"/api/netbox/devices/{dev_id}/{tool}", tool)
+                return ExportPlannerClient._extract_results(unwrap_result(data))
+            except Exception:
+                pass
+            try:
+                return await _nb_list_results(rest_path, params)
+            except HTTPException as exc:
+                status = getattr(exc, "status_code", None)
+                if status in (400, 404):
+                    return []
+                raise
+            except Exception:
+                return []
+
+        interfaces, front_ports, rear_ports, power_ports = await asyncio.gather(
+            _fetch_list("netbox_get_interfaces", "/api/dcim/interfaces/"),
+            _fetch_list("netbox_get_front_ports", "/api/dcim/front-ports/"),
+            _fetch_list("netbox_get_rear_ports", "/api/dcim/rear-ports/"),
+            _fetch_list("netbox_get_power_ports", "/api/dcim/power-ports/"),
+        )
+
+        return {
+            "interfaces": interfaces or [],
+            "front_ports": front_ports or [],
+            "rear_ports": rear_ports or [],
+            "power_ports": power_ports or [],
+            "cables": [],  # TODO: add cable fetch when available
+        }
+
+    rack_obj = await _mcp_or_rest_rack(rack_id)
+    devices = await _mcp_or_rest_devices(rack_id)
+
+    async def _enrich_device(dev: Dict[str, Any]) -> Dict[str, Any]:
         device_type = dev.get("device_type") or {}
         manufacturer = dev.get("manufacturer") or device_type.get("manufacturer") or {}
-        mapped.append(
-            {
-                "id": dev.get("id"),
-                "name": dev.get("name"),
-                "role": dev.get("role"),
-                "device_type": device_type,
-                "manufacturer": manufacturer,
-                "position": dev.get("position"),
-                "face": dev.get("face"),
-                "u_height": device_type.get("u_height") or dev.get("u_height"),
-                "tenant": dev.get("tenant"),
-                "status": dev.get("status"),
-                "tags": dev.get("tags"),
-                "custom_fields": dev.get("custom_fields"),
+        site = dev.get("site") or rack_obj.get("site")
+        location = dev.get("location") or rack_obj.get("location")
+        rack_ref = dev.get("rack") or {"id": rack_obj.get("id"), "name": rack_obj.get("name")}
+        u_height = device_type.get("u_height") or dev.get("u_height")
+
+        base_device = {
+            **dev,
+            "site": site,
+            "location": location,
+            "rack": rack_ref,
+            "device_type": device_type,
+            "manufacturer": manufacturer,
+            "u_height": u_height,
+        }
+
+        dev_id = dev.get("id")
+        if not isinstance(dev_id, int):
+            return {
+                "device": base_device,
+                "interfaces": [],
+                "front_ports": [],
+                "rear_ports": [],
+                "power_ports": [],
+                "cables": [],
             }
-        )
+
+        components = await _fetch_device_components(dev_id)
+        return {
+            "device": base_device,
+            **components,
+        }
+
+    enriched_devices = await asyncio.gather(*[_enrich_device(dev) for dev in devices])
 
     version = _compute_rack_version(rack_obj, devices)
 
     return {
+        "rack_id": rack_obj.get("id", rack_id),
         "rack": {
             "id": rack_obj.get("id"),
             "name": rack_obj.get("name"),
@@ -1528,7 +1601,7 @@ async def list_rack_devices(rack_id: int):
             "location": rack_obj.get("location"),
             "version": version,
         },
-        "devices": mapped,
+        "devices": enriched_devices,
         "version": version,
     }
 
