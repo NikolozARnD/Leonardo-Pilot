@@ -1,17 +1,23 @@
 from __future__ import annotations
 
 import logging
+import os
+import socket
 import time
 from pathlib import Path
 
+import psycopg2
 from alembic import command
 from alembic.config import Config
 from sqlalchemy import inspect
 
 from sqlalchemy.engine import Engine
 from sqlalchemy.exc import OperationalError, SQLAlchemyError
+from sqlalchemy.engine.url import make_url
 
-from .engine import get_engine, is_db_enabled
+from psycopg2 import OperationalError as PsycopgOperationalError
+
+from .engine import DEFAULT_DATABASE_URL, get_engine, is_db_enabled
 from .models import Base
 
 logger = logging.getLogger("leonardo.db")
@@ -33,7 +39,7 @@ def init_db() -> None:
         try:
             run_db_migrations()
             break
-        except OperationalError as exc:
+        except (OperationalError, PsycopgOperationalError) as exc:
             if attempt == attempts:
                 logger.error(
                     "Failed to initialize database after %s attempts: %s", attempts, exc
@@ -58,6 +64,7 @@ def run_db_migrations() -> None:
     if not is_db_enabled():
         raise RuntimeError("USE_DB must be enabled to run database migrations")
 
+    _run_db_preflight()
     engine = get_engine()
     _ensure_base_schema(engine)
     _run_migrations(engine)
@@ -87,3 +94,64 @@ def _run_migrations(engine: Engine) -> None:
     with engine.begin() as connection:
         alembic_cfg.attributes["connection"] = connection
         command.upgrade(alembic_cfg, "head")
+
+
+def _run_db_preflight() -> None:
+    database_url = os.getenv("DATABASE_URL", DEFAULT_DATABASE_URL)
+    url = make_url(database_url)
+    password = url.password or ""
+    redacted_url = url.set(password="***")
+
+    logger.info("DB preflight: DATABASE_URL=%s", redacted_url)
+    logger.info(
+        "DB preflight: host=%s port=%s db=%s user=%s",
+        url.host,
+        url.port,
+        url.database,
+        url.username,
+    )
+    logger.info("DB preflight: password length=%s", len(password))
+
+    try:
+        addr_info = socket.getaddrinfo(
+            url.host, url.port or 5432, proto=socket.IPPROTO_TCP
+        )
+        logger.info(
+            "DB preflight: socket.getaddrinfo(%s, %s) -> %s",
+            url.host,
+            url.port or 5432,
+            addr_info,
+        )
+    except socket.gaierror as exc:
+        logger.warning(
+            "DB preflight: socket.getaddrinfo(%s, %s) failed: %s",
+            url.host,
+            url.port or 5432,
+            exc,
+        )
+
+    conn = None
+
+    try:
+        conn = psycopg2.connect(
+            host=url.host,
+            port=url.port or 5432,
+            user=url.username,
+            password=password,
+            dbname=url.database,
+            connect_timeout=5,
+        )
+        with conn:
+            with conn.cursor() as cursor:
+                cursor.execute("SELECT 1")
+                cursor.fetchone()
+        logger.info("DB preflight: direct psycopg2 connect + SELECT 1 succeeded")
+    except Exception as exc:  # pragma: no cover - startup diagnostics only
+        logger.error("DB preflight: direct psycopg2 connect failed: %s", exc)
+        raise
+    finally:
+        if conn is not None:
+            try:
+                conn.close()
+            except Exception:
+                pass
