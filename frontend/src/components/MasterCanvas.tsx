@@ -13,7 +13,6 @@ import {
   type NetboxRack,
   type NetboxSite,
 } from "../lib/api";
-import { useStore } from "../store/useStore";
 import { LAYER_META, type LayerId } from "../state/editorSlice";
 import { useNetboxRegistry } from "../hooks/useNetboxRegistry";
 import { SearchableSelect } from "./common/SearchableSelect";
@@ -85,7 +84,95 @@ function getDeviceDisplayMeta(device?: Device | null) {
   };
 }
 
-const MasterCanvas: React.FC<Props> = ({
+const safeUpper = (s?: string | null) => (s ?? "").toUpperCase();
+
+const normalizeNetboxRole = (role: any) => {
+  if (!role) return null;
+  if (typeof role === "string") return { name: role, slug: role };
+  if (typeof role === "object") {
+    const name = role.name ?? role.slug ?? role.display ?? role.label ?? null;
+    const slug = role.slug ?? role.name ?? null;
+    return { ...role, name, slug } as { id?: number | string; name?: string | null; slug?: string | null };
+  }
+  return null;
+};
+
+const normalizeNetboxManufacturer = (manufacturer: any) => {
+  if (!manufacturer) return null;
+  if (typeof manufacturer === "string") return { name: manufacturer, slug: manufacturer };
+  if (typeof manufacturer === "object") {
+    const name = manufacturer.name ?? manufacturer.slug ?? manufacturer.display ?? null;
+    const slug = manufacturer.slug ?? manufacturer.name ?? null;
+    return { ...manufacturer, name, slug } as { id?: number | string; name?: string | null; slug?: string | null };
+  }
+  return null;
+};
+
+const normalizeNetboxDeviceType = (deviceType: any) => {
+  if (!deviceType) return null;
+  if (typeof deviceType === "string") return { model: deviceType, name: deviceType, slug: deviceType };
+  if (typeof deviceType === "object") {
+    const model = deviceType.model ?? deviceType.name ?? deviceType.slug ?? deviceType.display ?? null;
+    const slug = deviceType.slug ?? deviceType.model ?? deviceType.name ?? null;
+    return { ...deviceType, model, slug, name: deviceType.name ?? model ?? slug ?? null } as {
+      id?: number | string;
+      name?: string | null;
+      model?: string | null;
+      slug?: string | null;
+    };
+  }
+  return null;
+};
+
+const normalizeRackFace = (face: any): RackFace => {
+  const normalized = typeof face === "string" ? face.toLowerCase() : face;
+  if (normalized === "rear") return "rear";
+  return "front";
+};
+
+class RackViewErrorBoundary extends React.Component<
+  { children: React.ReactNode; debug?: { rackLayout: RackLayoutState; devices: Device[] } },
+  { hasError: boolean; error: Error | null }
+> {
+  constructor(props: { children: React.ReactNode; debug?: { rackLayout: RackLayoutState; devices: Device[] } }) {
+    super(props);
+    this.state = { hasError: false, error: null };
+  }
+
+  static getDerivedStateFromError(error: Error) {
+    return { hasError: true, error };
+  }
+
+  componentDidCatch(error: Error, errorInfo: React.ErrorInfo) {
+    console.error("Render error in rack view", error, errorInfo, {
+      rackLayout: this.props.debug?.rackLayout,
+      devices: this.props.debug?.devices,
+    });
+  }
+
+  render() {
+    if (this.state.hasError) {
+      return (
+        <div className="rounded-lg border border-red-700 bg-red-950/80 p-4 text-sm text-red-100">
+          <div className="text-base font-semibold mb-2">Render error in rack view</div>
+          <div className="mb-3 break-words text-red-200">
+            {this.state.error?.message || "An unexpected error occurred while rendering the rack view."}
+          </div>
+          <button
+            type="button"
+            className="rounded bg-red-700 px-3 py-1.5 font-semibold text-white hover:bg-red-600"
+            onClick={() => window.location.reload()}
+          >
+            Reload project
+          </button>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
+}
+
+const MasterCanvasInner: React.FC<Props> = ({
   graphs,
   setGraphs,
   rackLayout,
@@ -410,7 +497,9 @@ const MasterCanvas: React.FC<Props> = ({
     for (const rack of rackLayout.racks || []) {
       for (const slot of rack.devices || []) {
         const range = `${slot.uStart}-${slot.uStart + slot.height - 1}`;
-        const label = `${rack.id} ${slot.face[0].toUpperCase()}:${range}`;
+        const faceInitial = (slot.face ?? "front").toString().charAt(0) || "?";
+        const label = `${rack.id} ${safeUpper(faceInitial) || "?"}:${range}`;
+        // slot.face was sometimes missing from NetBox payloads, causing slot.face[0] to be undefined.
         map[slot.deviceId] = [...(map[slot.deviceId] || []), label];
       }
     }
@@ -544,15 +633,19 @@ const MasterCanvas: React.FC<Props> = ({
 
       let deviceId = matched?.id;
       const slotHeight = nbDevice.u_height ?? (nbDevice.device_type as any)?.u_height ?? 1;
-      const face = (nbDevice.face as RackFace) ?? "front";
+      const face = normalizeRackFace(nbDevice.face ?? matched?.netbox?.face ?? matched?.netbox?.placement?.face);
       const placementEnd = nbDevice.position != null ? nbDevice.position + slotHeight - 1 : null;
+      const normalizedRole = normalizeNetboxRole(nbDevice.role ?? matched?.netbox?.role);
+      const normalizedManufacturer = normalizeNetboxManufacturer(nbDevice.manufacturer ?? matched?.netbox?.manufacturer);
+      const normalizedDeviceType = normalizeNetboxDeviceType(nbDevice.device_type ?? matched?.netbox?.deviceType);
+      const deviceName = nbDevice.name || (nbDevice as any)?.display || (nbDevice as any)?.label || null;
       const nextNetboxMeta = {
         ...(matched?.netbox || {}),
         id: nbDevice.id,
         rackId: netboxRackId ?? matched?.netbox?.rackId ?? rackId,
         rackName: netboxRackName ?? matched?.netbox?.rackName ?? rackId,
         position: nbDevice.position ?? matched?.netbox?.position,
-        face: nbDevice.face ?? matched?.netbox?.face,
+        face,
         siteId: netboxSiteId ?? matched?.netbox?.siteId,
         siteSlug: (rackMeta.site || {}).slug ?? matched?.netbox?.siteSlug,
         locationId: netboxLocationId ?? matched?.netbox?.locationId,
@@ -565,13 +658,13 @@ const MasterCanvas: React.FC<Props> = ({
           uEnd: placementEnd ?? matched?.netbox?.placement?.uEnd ?? null,
         },
         lastImportedRackVersion: rackVersion ?? matched?.netbox?.lastImportedRackVersion ?? null,
-        role: nbDevice.role ?? matched?.netbox?.role,
-        manufacturer: nbDevice.manufacturer ?? matched?.netbox?.manufacturer,
-        deviceType: nbDevice.device_type ?? matched?.netbox?.deviceType,
+        role: normalizedRole,
+        manufacturer: normalizedManufacturer,
+        deviceType: normalizedDeviceType,
       };
 
       if (!deviceId) {
-        deviceId = ensureUniqueDeviceId(nbDevice.name || `netbox-${nbDevice.id ?? Date.now()}`);
+        deviceId = ensureUniqueDeviceId(nbDevice.name || deviceName || `netbox-${nbDevice.id ?? Date.now()}`);
         const newDevice: Device = {
           id: deviceId,
           type: "device",
@@ -580,10 +673,10 @@ const MasterCanvas: React.FC<Props> = ({
           w: 160,
           h: 80,
           color: "#1f2937",
-          customName: nbDevice.name,
-          role: nbDevice.role?.slug || nbDevice.role?.name,
-          manufacturer: (nbDevice.manufacturer as any)?.name || (nbDevice.manufacturer as any)?.slug,
-          model: (nbDevice.device_type as any)?.model,
+          customName: deviceName || deviceId,
+          role: normalizedRole?.slug || normalizedRole?.name || null,
+          manufacturer: normalizedManufacturer?.name || normalizedManufacturer?.slug || null,
+          model: normalizedDeviceType?.model || normalizedDeviceType?.name || normalizedDeviceType?.slug || null,
           uHeight: slotHeight || 1,
           ports: [],
           netboxDeviceId: nbDevice.id as any,
@@ -2307,6 +2400,15 @@ const MasterCanvas: React.FC<Props> = ({
         </div>
       )}
     </div>
+  );
+};
+
+const MasterCanvas: React.FC<Props> = (props) => {
+  const debugDevices = props.graphs?.master?.devices ?? [];
+  return (
+    <RackViewErrorBoundary debug={{ rackLayout: props.rackLayout, devices: debugDevices }}>
+      <MasterCanvasInner {...props} />
+    </RackViewErrorBoundary>
   );
 };
 
