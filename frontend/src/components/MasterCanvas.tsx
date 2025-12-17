@@ -4,10 +4,12 @@ import { removeDeviceEverywhere } from "../lib/editor";
 import type { Rack, RackId, RackLayoutState, RackFace, RackSlotDevice } from "../lib/racks";
 import {
   ensureNetboxRack,
-  ensureNetboxDevice,
   patchNetboxRack,
-  updateNetboxDeviceRack,
+  applyNetboxRack,
+  fetchNetboxRackDevices,
+  unrackNetboxDevice,
   type NetboxLocation,
+  type NetboxRackDevice,
   type NetboxRack,
   type NetboxSite,
 } from "../lib/api";
@@ -171,6 +173,8 @@ const MasterCanvas: React.FC<Props> = ({
     uHeight: 42,
   });
   const [syncingRackId, setSyncingRackId] = useState<string | null>(null);
+  const [refreshingRackId, setRefreshingRackId] = useState<string | null>(null);
+  const [rackConflict, setRackConflict] = useState<{ rackId: string; currentVersion?: string | null; lastSeen?: string | null } | null>(null);
 
   const selectedSite = useMemo(
     () => netboxSites.find((s) => String(s.id) === selectedSiteId) ?? null,
@@ -493,7 +497,192 @@ const MasterCanvas: React.FC<Props> = ({
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [selectedDeviceId, onAssignDeviceToLayer]);
 
-  const addRack = () => {
+  const applyImportedRackDevices = (rackId: string, payload: { rack?: any; devices?: NetboxRackDevice[]; version?: string | null }) => {
+    const netboxDevices = payload.devices || [];
+    const rackVersion = payload.version ?? payload.rack?.version ?? payload.rack?.last_updated ?? null;
+    const rackMeta = payload.rack || {};
+    const netboxRackId = rackMeta.id ?? rackLayout.racks.find((r) => r.id === rackId)?.netboxRackId ?? null;
+    const netboxRackName = rackMeta.name ?? rackLayout.racks.find((r) => r.id === rackId)?.netboxRackName;
+    const netboxSiteId = (rackMeta.site || {}).id ?? rackLayout.racks.find((r) => r.id === rackId)?.netboxSiteId;
+    const netboxLocationId =
+      (rackMeta.location || {}).id ?? rackLayout.racks.find((r) => r.id === rackId)?.netboxLocationId;
+    const netboxRackHeight = rackMeta.u_height;
+
+    const deviceUpdates: Record<string, Partial<Device>> = {};
+    const newDevices: Device[] = [];
+    const existingByNetboxId = new Map<string, Device>();
+    devices.forEach((d) => {
+      const nbId = (d as any).netboxDeviceId ?? (d as any).netbox?.id;
+      if (nbId != null) {
+        existingByNetboxId.set(String(nbId), d);
+      }
+    });
+
+    const ensureUniqueDeviceId = (base: string) => {
+      const cleanBase = base?.trim() || "netbox-device";
+      let candidate = cleanBase;
+      let i = 1;
+      const occupied = new Set(devices.map((d) => d.id));
+      while (occupied.has(candidate) || newDevices.some((d) => d.id === candidate)) {
+        candidate = `${cleanBase}-${i++}`;
+      }
+      return candidate;
+    };
+
+    const importedSlots: RackSlotDevice[] = [];
+
+    for (const nbDevice of netboxDevices) {
+      if (nbDevice.position == null) continue;
+      const nbIdStr = nbDevice.id != null ? String(nbDevice.id) : null;
+      let matched: Device | undefined;
+      if (nbIdStr) {
+        matched = existingByNetboxId.get(nbIdStr);
+      }
+      if (!matched) {
+        matched = devices.find((d) => d.id === nbDevice.name);
+      }
+
+      let deviceId = matched?.id;
+      const slotHeight = nbDevice.u_height ?? (nbDevice.device_type as any)?.u_height ?? 1;
+      const face = (nbDevice.face as RackFace) ?? "front";
+      const placementEnd = nbDevice.position != null ? nbDevice.position + slotHeight - 1 : null;
+      const nextNetboxMeta = {
+        ...(matched?.netbox || {}),
+        id: nbDevice.id,
+        rackId: netboxRackId ?? matched?.netbox?.rackId ?? rackId,
+        rackName: netboxRackName ?? matched?.netbox?.rackName ?? rackId,
+        position: nbDevice.position ?? matched?.netbox?.position,
+        face: nbDevice.face ?? matched?.netbox?.face,
+        siteId: netboxSiteId ?? matched?.netbox?.siteId,
+        siteSlug: (rackMeta.site || {}).slug ?? matched?.netbox?.siteSlug,
+        locationId: netboxLocationId ?? matched?.netbox?.locationId,
+        placement: {
+          ...(matched?.netbox?.placement || {}),
+          rackId: netboxRackId ?? rackId,
+          rackName: netboxRackName ?? matched?.netbox?.placement?.rackName ?? rackId,
+          face,
+          uStart: nbDevice.position ?? matched?.netbox?.placement?.uStart ?? null,
+          uEnd: placementEnd ?? matched?.netbox?.placement?.uEnd ?? null,
+        },
+        lastImportedRackVersion: rackVersion ?? matched?.netbox?.lastImportedRackVersion ?? null,
+        role: nbDevice.role ?? matched?.netbox?.role,
+        manufacturer: nbDevice.manufacturer ?? matched?.netbox?.manufacturer,
+        deviceType: nbDevice.device_type ?? matched?.netbox?.deviceType,
+      };
+
+      if (!deviceId) {
+        deviceId = ensureUniqueDeviceId(nbDevice.name || `netbox-${nbDevice.id ?? Date.now()}`);
+        const newDevice: Device = {
+          id: deviceId,
+          type: "device",
+          x: 100,
+          y: 100,
+          w: 160,
+          h: 80,
+          color: "#1f2937",
+          customName: nbDevice.name,
+          role: nbDevice.role?.slug || nbDevice.role?.name,
+          manufacturer: (nbDevice.manufacturer as any)?.name || (nbDevice.manufacturer as any)?.slug,
+          model: (nbDevice.device_type as any)?.model,
+          uHeight: slotHeight || 1,
+          ports: [],
+          netboxDeviceId: nbDevice.id as any,
+          netbox: nextNetboxMeta,
+        } as Device;
+        newDevices.push(newDevice);
+      } else {
+        deviceUpdates[deviceId] = {
+          ...(deviceUpdates[deviceId] || {}),
+          netbox: nextNetboxMeta as any,
+          netboxDeviceId: nbDevice.id as any,
+        } as Partial<Device>;
+      }
+
+      importedSlots.push({
+        deviceId,
+        uStart: nbDevice.position || 1,
+        height: slotHeight || getDeviceUnitHeight(devices.find((d) => d.id === deviceId) as Device) || 1,
+        face,
+        color: "#1f2937",
+        netboxDeviceId: nbDevice.id,
+      });
+    }
+
+    setGraphs((prev) => {
+      const nextDevices = (prev.master.devices || []).map((d) =>
+        deviceUpdates[d.id] ? ({ ...d, ...(deviceUpdates[d.id] as any) } as Device) : d,
+      );
+      return {
+        ...prev,
+        master: { ...prev.master, devices: [...nextDevices, ...newDevices] },
+      };
+    });
+
+    setRackLayout((prev) => {
+      const updatedRacks = prev.racks.map((r) => {
+        if (r.id !== rackId) return r;
+        const localOnly = (r.devices || []).filter((d) => !d.netboxDeviceId);
+        return {
+          ...r,
+          netboxRackId: netboxRackId ?? r.netboxRackId,
+          netboxRackName: netboxRackName ?? r.netboxRackName,
+          netboxSiteId: netboxSiteId ?? r.netboxSiteId,
+          netboxSiteName: (rackMeta.site || {}).name ?? r.netboxSiteName,
+          netboxLocationId: netboxLocationId ?? r.netboxLocationId,
+          netboxLocationName: (rackMeta.location || {}).name ?? r.netboxLocationName,
+          uHeight: netboxRackHeight ?? r.uHeight,
+          lastImportedVersion: rackVersion ?? r.lastImportedVersion ?? null,
+          devices: [...localOnly, ...importedSlots],
+        };
+      });
+
+      const exists = updatedRacks.some((r) => r.id === rackId);
+      const fallbackRackName = rackMeta.name || rackId;
+
+      if (!exists) {
+        updatedRacks.push({
+          id: rackId,
+          name: fallbackRackName,
+          source: "netbox",
+          siteId: netboxSiteId ?? null,
+          netboxSiteName: (rackMeta.site || {}).name ?? null,
+          locationId: netboxLocationId ?? null,
+          netboxLocationName: (rackMeta.location || {}).name ?? null,
+          site: (rackMeta.site || {}).name ?? null,
+          location: (rackMeta.location || {}).name ?? null,
+          uHeight: netboxRackHeight ?? 42,
+          devices: importedSlots,
+          netboxRackId: netboxRackId ?? rackId,
+          netboxRackName: netboxRackName ?? fallbackRackName,
+          netboxSiteId,
+          netboxLocationId,
+          lastImportedVersion: rackVersion ?? null,
+        });
+      }
+
+      return { ...prev, racks: updatedRacks };
+    });
+  };
+
+  const refreshRackFromNetbox = async (rack: Rack) => {
+    if (!rack.netboxRackId) {
+      showRackNotice("Rack is not linked to NetBox", "error");
+      return;
+    }
+    setRefreshingRackId(rack.id);
+    try {
+      const payload = await fetchNetboxRackDevices(Number(rack.netboxRackId));
+      applyImportedRackDevices(rack.id, payload);
+      setRackConflict((prev) => (prev?.rackId === rack.id ? null : prev));
+      showRackNotice("Rack refreshed from NetBox", "success");
+    } catch (e: any) {
+      showRackNotice(e?.message || "Failed to refresh from NetBox", "error");
+    } finally {
+      setRefreshingRackId(null);
+    }
+  };
+
+  const addRack = async () => {
     const chosenNetboxRack = selectedRackId
       ? netboxRacks.find((r) => String(r.id) === selectedRackId)
       : undefined;
@@ -624,6 +813,10 @@ const MasterCanvas: React.FC<Props> = ({
 
     setActiveRackId(nextRack.id);
 
+    if (nextRack.netboxRackId) {
+      void refreshRackFromNetbox(nextRack);
+    }
+
     setRackForm({ name: "", site: "", location: "", uHeight: 42 });
     setSelectedRackId(null);
   };
@@ -676,7 +869,51 @@ const MasterCanvas: React.FC<Props> = ({
     }));
   };
 
-  const handleSyncActiveRack = async () => {
+  const resolveNetboxDeviceId = (deviceId: string): number | string | null => {
+    const device = devices.find((d) => d.id === deviceId);
+    return (
+      ((device as any)?.netboxDeviceId as number | string | null | undefined) ??
+      ((device as any)?.netbox?.id as number | string | null | undefined) ??
+      null
+    );
+  };
+
+  const buildRackApplyDevices = (rack: Rack) => {
+    return (rack.devices || []).map((slot) => {
+      const device = devices.find((d) => d.id === slot.deviceId);
+      const { manufacturerName, modelName } = getDeviceDisplayMeta(device || undefined);
+      const netboxDeviceId = slot.netboxDeviceId ?? resolveNetboxDeviceId(slot.deviceId);
+      const role =
+        (device as any)?.role ||
+        (device as any)?.netbox?.role?.slug ||
+        (device as any)?.netbox?.role?.name ||
+        (device as any)?.__nb_role ||
+        (device as any)?.netbox?.role;
+
+      return {
+        localId: device?.id ?? slot.deviceId,
+        name: device?.customName || device?.id || slot.deviceId,
+        netboxDeviceId: netboxDeviceId != null ? Number(netboxDeviceId) : undefined,
+        role: role || undefined,
+        manufacturer: manufacturerName || (device as any)?.manufacturer,
+        deviceType:
+          (device as any)?.deviceTypeSlug ||
+          (device as any)?.customDeviceModel ||
+          (device as any)?.model ||
+          modelName ||
+          (device as any)?.device_type?.model,
+        status: (device as any)?.status || "active",
+        position: slot.uStart,
+        face: slot.face,
+        uHeight: slot.height,
+        ports: (device as any)?.ports || [],
+        tags: (device as any)?.tags,
+        customFields: (device as any)?.custom_fields,
+      };
+    });
+  };
+
+  const handleSyncActiveRack = async (forcePush = false) => {
     if (!activeRackId) {
       showRackNotice("Select a rack to sync", "error");
       return;
@@ -710,13 +947,8 @@ const MasterCanvas: React.FC<Props> = ({
       rack.locationId ??
       null;
 
-    const ensureErrors: string[] = [];
-    const placementErrors: string[] = [];
-    const nameMap: Record<string, string> = {};
-    let createdCount = 0;
-    let updatedCount = 0;
-
     setSyncingRackId(activeRackId);
+    setRackConflict(null);
     try {
       let rackRecord: NetboxRack | null = selectedRackMeta ?? null;
       if (!rackRecord && rack.netboxRackId) {
@@ -754,127 +986,104 @@ const MasterCanvas: React.FC<Props> = ({
           patchedRack = (await patchNetboxRack(rackId, patchPayload)) as NetboxRack;
         } catch (err: any) {
           console.warn(err);
-          ensureErrors.push(`Rack update failed: ${err?.message || String(err)}`);
+          showRackNotice(`Rack update failed: ${err?.message || String(err)}`, "error");
         }
       }
+
+      const applyPayload = {
+        devices: buildRackApplyDevices(rack),
+        lastSeenVersion: forcePush ? null : rack.lastImportedVersion ?? null,
+        force: forcePush,
+      };
+
+      const res = await applyNetboxRack(rackId, applyPayload);
+      const resolvedMap = new Map<string, number | null>();
+      res.resolvedDevices?.forEach((d) => {
+        if (d.localId) {
+          resolvedMap.set(d.localId, d.netboxId ?? null);
+        }
+      });
+      const rackVersion = res.rackVersion ?? rack.lastImportedVersion ?? null;
+      const slotLookup = new Map<string, RackSlotDevice>(
+        (rack.devices || []).map((slot) => [slot.deviceId, slot]),
+      );
 
       setRackLayout((prev) => ({
         ...prev,
-        racks: prev.racks.map((r) =>
-          r.id === rack.id
-            ? {
-                ...r,
-                netboxRackId: rackId,
-                netboxRackName: patchedRack?.name || rackRecord?.name || r.name,
-                netboxSiteId: r.netboxSiteId ?? (selectedSiteId ? Number(selectedSiteId) : undefined),
-                netboxSiteSlug: patchedRack?.site?.slug || rackRecord?.site?.slug || siteSlug,
-                netboxLocationId:
-                  r.netboxLocationId ?? patchedRack?.location?.id ?? rackRecord?.location?.id ?? (locationId ?? undefined),
-              }
-            : r
-        ),
+        racks: prev.racks.map((r) => {
+          if (r.id !== rack.id) return r;
+          return {
+            ...r,
+            netboxRackId: rackId,
+            netboxRackName: patchedRack?.name || rackRecord?.name || r.name,
+            netboxSiteId: r.netboxSiteId ?? (selectedSiteId ? Number(selectedSiteId) : undefined),
+            netboxSiteSlug: patchedRack?.site?.slug || rackRecord?.site?.slug || siteSlug,
+            netboxSiteName: patchedRack?.site?.name || rackRecord?.site?.name || r.netboxSiteName,
+            netboxLocationId:
+              r.netboxLocationId ?? patchedRack?.location?.id ?? rackRecord?.location?.id ?? (locationId ?? undefined),
+            netboxLocationName:
+              patchedRack?.location?.name || rackRecord?.location?.name || r.netboxLocationName,
+            lastImportedVersion: rackVersion,
+            devices: (r.devices || []).map((slot) =>
+              resolvedMap.has(slot.deviceId)
+                ? { ...slot, netboxDeviceId: resolvedMap.get(slot.deviceId) ?? slot.netboxDeviceId }
+                : slot,
+            ),
+          };
+        }),
       }));
 
-      const ensuredDevices: any[] = [];
+      setGraphs((prev) => {
+        const nextDevices = (prev.master.devices || []).map((d) => {
+          const resolvedId = resolvedMap.get(d.id);
+          const slot = slotLookup.get(d.id);
+          if (resolvedId == null && !slot) return d;
+          const slotHeight = slot?.height ?? getDeviceUnitHeight(d) ?? 1;
+          const uEnd = slot?.uStart != null ? slot.uStart + slotHeight - 1 : null;
+          const nextNetbox = {
+            ...(d as any).netbox,
+            id: resolvedId ?? (d as any).netbox?.id,
+            rackId,
+            rackName: rack.name || rack.id,
+            placement: slot
+              ? {
+                  ...(d as any).netbox?.placement,
+                  rackId,
+                  rackName: rack.name || rack.id,
+                  face: slot.face,
+                  uStart: slot.uStart,
+                  uEnd,
+                }
+              : (d as any).netbox?.placement,
+            face: slot?.face ?? (d as any).netbox?.face,
+            position: slot?.uStart ?? (d as any).netbox?.position,
+            lastImportedRackVersion: rackVersion ?? (d as any).netbox?.lastImportedRackVersion ?? null,
+          };
+          return { ...(d as any), netbox: nextNetbox, netboxDeviceId: resolvedId ?? (d as any).netboxDeviceId } as Device;
+        });
+        return { ...prev, master: { ...prev.master, devices: nextDevices } };
+      });
 
-      for (const slot of rack.devices) {
-        const device = devices.find((d) => d.id === slot.deviceId);
-        if (!device) continue;
-
-        const deviceName =
-          (device as any).netbox?.name || (device as any).customName || (device as any).id || slot.deviceId;
-
-        const role =
-          (device as any).role ||
-          (device as any).__nb_role ||
-          (device as any).netbox?.role?.slug ||
-          (device as any).netbox?.role?.name ||
-          "device";
-
-        const { manufacturerName, modelName } = getDeviceDisplayMeta(device);
-        const deviceType =
-          (device as any).deviceTypeSlug ||
-          (device as any).customDeviceModel ||
-          (device as any).model ||
-          modelName ||
-          (device as any).device_type?.model ||
-          (device as any).__nb_device_type?.model ||
-          "";
-
-        if (!deviceType) {
-          ensureErrors.push(`${deviceName}: Missing device type`);
-          continue;
-        }
-
-        try {
-          const ensured = await ensureNetboxDevice({
-            name: deviceName,
-            site: siteSlug,
-            role: role || "device",
-            deviceType,
-            manufacturer: manufacturerName || (device as any).manufacturer || (device as any).customManufacturerName,
-            status: (device as any).status || "active",
-            serial: (device as any).serial,
-          });
-
-          const ensuredDevice = (ensured as any)?.device ?? ensured;
-          const deviceId = ensuredDevice?.id;
-
-          if (!deviceId) {
-            ensureErrors.push(`${deviceName}: Missing device id after ensure`);
-            continue;
-          }
-
-          createdCount += (ensured as any)?.created ? 1 : 0;
-          updatedCount += (ensured as any)?.created ? 0 : 1;
-          ensuredDevices.push({
-            ...(ensuredDevice || {}),
-            name: deviceName,
-            created: Boolean((ensured as any)?.created),
-          });
-          nameMap[deviceName] = device.id;
-
-          if (slot.uStart != null) {
-            try {
-              await updateNetboxDeviceRack(deviceId, {
-                rackId,
-                position: slot.uStart,
-                face: slot.face || "front",
-              });
-            } catch (err: any) {
-              placementErrors.push(`${deviceName}: ${err?.message || String(err)}`);
-            }
-          }
-        } catch (err: any) {
-          ensureErrors.push(`${deviceName}: ${err?.message || String(err)}`);
-        }
-      }
-
-      if (ensuredDevices.length) {
-        setGraphs((prev) => ({
-          ...prev,
-          master: {
-            ...prev.master,
-            devices: (prev.master.devices || []).map((d) => {
-              const match = ensuredDevices.find((rd: any) => nameMap[rd.name] === d.id);
-              if (!match) return d;
-              const next = { ...d, netboxDeviceId: match.id } as any;
-              next.netbox = { ...(d as any).netbox, id: match.id };
-              return next as Device;
-            }),
-          },
-        }));
-      }
-
-      const totalErrors = [...ensureErrors, ...placementErrors];
-      if (totalErrors.length) {
-        showRackNotice(`Rack synced with errors: ${totalErrors.join("; ")}`, "error");
+      const createdCount = res.created?.length ?? 0;
+      const updatedCount = res.updated?.length ?? 0;
+      if (res.warnings?.length) {
+        showRackNotice(`Rack synced with warnings: ${res.warnings.join("; ")}`, "error");
       } else {
         showRackNotice(`Rack synced: ${createdCount} created, ${updatedCount} updated`);
       }
     } catch (err: any) {
-      const msg = err?.message || "Failed to sync rack";
-      showRackNotice(msg, "error");
+      if (err?.status === 409) {
+        const detail = (err.body as any) || {};
+        setRackConflict({
+          rackId: rack.id,
+          currentVersion: detail.currentVersion ?? detail?.detail?.currentVersion ?? null,
+          lastSeen: rack.lastImportedVersion ?? null,
+        });
+        showRackNotice("Rack changed in NetBox. Refresh or force push.", "error");
+      } else {
+        const msg = err?.message || "Failed to sync rack";
+        showRackNotice(msg, "error");
+      }
     } finally {
       setSyncingRackId(null);
     }
@@ -972,6 +1181,7 @@ const MasterCanvas: React.FC<Props> = ({
     if (!deviceId || !rackId || !uStart) return;
     const unitHeight = height || getDeviceRackHeight(deviceId) || 1;
     let blocked = false;
+    const netboxDeviceId = resolveNetboxDeviceId(deviceId);
     setRackLayout((prev) => {
       const racks = prev.racks.map((rack) => {
         if (rack.id !== rackId) return rack;
@@ -983,7 +1193,7 @@ const MasterCanvas: React.FC<Props> = ({
           ...rack,
           devices: [
             ...rack.devices,
-            { deviceId, face, uStart, height: unitHeight, color: "#1f2937" },
+            { deviceId, face, uStart, height: unitHeight, color: "#1f2937", netboxDeviceId },
           ],
         };
       });
@@ -995,15 +1205,28 @@ const MasterCanvas: React.FC<Props> = ({
     }
   };
 
-  const removeDeviceFromRack = (rackId: string, deviceId: string) => {
+  const removeDeviceFromRack = async (rackId: string, deviceId: string) => {
     if (selectedAssignment?.rackId === rackId && selectedAssignment.deviceId === deviceId) {
       setSelectedAssignment(null);
     }
 
+    const rack = rackLayout.racks.find((r) => r.id === rackId);
+    const slot = rack?.devices.find((d) => d.deviceId === deviceId);
+    const netboxDeviceId = slot?.netboxDeviceId ?? resolveNetboxDeviceId(deviceId);
+
+    if (netboxDeviceId) {
+      try {
+        await unrackNetboxDevice(Number(netboxDeviceId));
+      } catch (e: any) {
+        showRackNotice(e?.message || "Failed to unrack device in NetBox", "error");
+        return;
+      }
+    }
+
     setRackLayout((prev) => ({
       ...prev,
-      racks: prev.racks.map((rack) =>
-        rack.id === rackId ? { ...rack, devices: rack.devices.filter((d) => d.deviceId !== deviceId) } : rack,
+      racks: prev.racks.map((r) =>
+        r.id === rackId ? { ...r, devices: r.devices.filter((d) => d.deviceId !== deviceId) } : r,
       ),
     }));
 
@@ -1012,6 +1235,7 @@ const MasterCanvas: React.FC<Props> = ({
 
   function handleDropDeviceOnRack(rackId: RackId, face: RackFace, dropU: number, deviceId: string) {
     const unitHeight = getDeviceRackHeight(deviceId) || 1;
+    const netboxDeviceId = resolveNetboxDeviceId(deviceId);
 
     let blocked = false;
     setRackLayout((prev) => {
@@ -1040,6 +1264,7 @@ const MasterCanvas: React.FC<Props> = ({
           height: unitHeight,
           face,
           color: "#1f2937",
+          netboxDeviceId,
         };
         return {
           ...r,
@@ -1219,7 +1444,7 @@ const MasterCanvas: React.FC<Props> = ({
                       className="rounded bg-slate-800/70 px-2 py-0.5 text-[10px] font-semibold text-red-200 hover:bg-slate-700"
                       onClick={(e) => {
                         e.stopPropagation();
-                        removeDeviceFromRack(rack.id, top.deviceId);
+                        void removeDeviceFromRack(rack.id, top.deviceId);
                       }}
                     >
                       Remove
@@ -1381,6 +1606,32 @@ const MasterCanvas: React.FC<Props> = ({
           {rackNotice.message}
         </div>
       ) : null}
+
+      {rackConflict && activeRack && rackConflict.rackId === activeRack.id && (
+        <div className="mb-2 rounded border border-amber-500 bg-amber-900/40 p-3 text-sm text-amber-100">
+          <div className="font-semibold">NetBox rack changed since last import.</div>
+          <div className="mt-2 flex flex-wrap gap-2">
+            <button
+              className="rounded bg-slate-800 px-3 py-1 font-semibold text-white hover:bg-slate-700"
+              onClick={() => {
+                setRackConflict(null);
+                void refreshRackFromNetbox(activeRack);
+              }}
+            >
+              Refresh from NetBox
+            </button>
+            <button
+              className="rounded bg-amber-600 px-3 py-1 font-semibold text-white hover:bg-amber-500"
+              onClick={() => {
+                setRackConflict(null);
+                void handleSyncActiveRack(true);
+              }}
+            >
+              Force push
+            </button>
+          </div>
+        </div>
+      )}
 
       {selectedDeviceId && (
         <div className="mb-2 flex flex-wrap items-center gap-2 text-xs">
@@ -1660,7 +1911,9 @@ const MasterCanvas: React.FC<Props> = ({
               </div>
               <button
                 type="button"
-                onClick={addRack}
+                onClick={() => {
+                  void addRack();
+                }}
                 className="w-full rounded bg-indigo-600 hover:bg-indigo-500 px-3 py-2 text-sm font-semibold"
               >
                 Add Rack
@@ -1698,6 +1951,19 @@ const MasterCanvas: React.FC<Props> = ({
                       title="Rack height (U)"
                     />
                   )}
+                  <button
+                    type="button"
+                    className="rounded bg-slate-700 px-2 py-1 text-white hover:bg-slate-600 disabled:opacity-60"
+                    onClick={() => activeRack && void refreshRackFromNetbox(activeRack)}
+                    disabled={
+                      !activeRackId ||
+                      !activeRack?.netboxRackId ||
+                      refreshingRackId === activeRackId ||
+                      syncingRackId === activeRackId
+                    }
+                  >
+                    {refreshingRackId === activeRackId ? "Refreshing…" : "Refresh from NetBox"}
+                  </button>
                   <button
                     type="button"
                     className="rounded bg-amber-600 px-2 py-1 text-white hover:bg-amber-500 disabled:opacity-60"
@@ -1918,7 +2184,7 @@ const MasterCanvas: React.FC<Props> = ({
                               <button
                                 type="button"
                                 className="text-xs rounded bg-slate-700 hover:bg-slate-600 px-2 py-1"
-                                onClick={() => removeDeviceFromRack(rack.id, d.deviceId)}
+                                onClick={() => void removeDeviceFromRack(rack.id, d.deviceId)}
                               >
                                 Remove
                               </button>

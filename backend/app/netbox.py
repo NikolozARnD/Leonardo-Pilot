@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import copy
+import hashlib
 import functools
 import logging
 import os
@@ -118,6 +119,30 @@ def _disambiguate_ports(
 def _is_leonardo_managed(obj: Dict[str, Any]) -> bool:
     desc = str((obj or {}).get("description") or "")
     return LEONARDO_PORT_MARKER in desc
+
+
+def _compute_rack_version(rack_obj: Dict[str, Any], devices: List[Dict[str, Any]]) -> str:
+    """
+    Simple rack versioning:
+      - prefer NetBox provided last_updated/last_updated
+      - otherwise hash rack placements (device id, position, face)
+    """
+    if not isinstance(rack_obj, dict):
+        rack_obj = {}
+    version = rack_obj.get("last_updated") or rack_obj.get("last_updated")
+    if version:
+        return str(version)
+
+    placements = []
+    for dev in devices or []:
+        dev_id = dev.get("id")
+        pos = dev.get("position")
+        face = dev.get("face")
+        if dev_id is None or pos is None:
+            continue
+        placements.append(f"{dev_id}:{pos}:{face or 'front'}")
+    joined = "|".join(sorted(placements))
+    return hashlib.sha1(joined.encode("utf-8")).hexdigest()
 
 router = APIRouter(prefix="/api/netbox", tags=["netbox"])
 
@@ -1460,6 +1485,53 @@ async def patch_rack(rack_id: int, body: Dict[str, Any]):
         updated = await nb_patch(f"/api/dcim/racks/{rack_id}/", json=payload)
     return updated
 
+
+@router.get("/racks/{rack_id}/devices")
+async def list_rack_devices(rack_id: int):
+    """
+    List devices mounted in a rack (including placement metadata).
+    Used by the frontend to import a rack layout from NetBox.
+    """
+    rack_obj = await nb_get(f"/api/dcim/racks/{rack_id}/")
+    devices = await _nb_list_results("/api/dcim/devices/", {"rack_id": rack_id, "limit": 2000})
+
+    mapped: List[Dict[str, Any]] = []
+    for dev in devices:
+        device_type = dev.get("device_type") or {}
+        manufacturer = dev.get("manufacturer") or device_type.get("manufacturer") or {}
+        mapped.append(
+            {
+                "id": dev.get("id"),
+                "name": dev.get("name"),
+                "role": dev.get("role"),
+                "device_type": device_type,
+                "manufacturer": manufacturer,
+                "position": dev.get("position"),
+                "face": dev.get("face"),
+                "u_height": device_type.get("u_height") or dev.get("u_height"),
+                "tenant": dev.get("tenant"),
+                "status": dev.get("status"),
+                "tags": dev.get("tags"),
+                "custom_fields": dev.get("custom_fields"),
+            }
+        )
+
+    version = _compute_rack_version(rack_obj, devices)
+
+    return {
+        "rack": {
+            "id": rack_obj.get("id"),
+            "name": rack_obj.get("name"),
+            "u_height": rack_obj.get("u_height"),
+            "last_updated": rack_obj.get("last_updated"),
+            "site": rack_obj.get("site"),
+            "location": rack_obj.get("location"),
+            "version": version,
+        },
+        "devices": mapped,
+        "version": version,
+    }
+
 @router.post("/manufacturers")
 async def create_manufacturer(body: Dict[str, Any]):
     """
@@ -1945,6 +2017,39 @@ class DevicePortsPlan(BaseModel):
     rear_ports: List[SyncRackPort] = []
     front_ports: List[SyncRackPort] = []
     power_ports: List[SyncRackPort] = []
+
+
+class RackApplyDevice(BaseModel):
+    name: str
+    local_id: Optional[str] = Field(default=None, alias="localId")
+    netbox_device_id: Optional[int] = Field(default=None, alias="netboxDeviceId")
+    role: Optional[str | int] = None
+    manufacturer: Optional[str | int] = None
+    device_type: Optional[str | int] = Field(default=None, alias="deviceType")
+    tenant: Optional[str | int] = None
+    status: Optional[str] = "active"
+    tags: Optional[List[Any]] = None
+    custom_fields: Optional[Dict[str, Any]] = Field(default=None, alias="customFields")
+    position: Optional[int] = None
+    face: Optional[str] = "front"
+    u_height: Optional[int] = Field(default=None, alias="uHeight")
+    ports: List[Dict[str, Any]] = []
+    interfaces: List[SyncRackPort] = []
+    rear_ports: List[SyncRackPort] = []
+    front_ports: List[SyncRackPort] = []
+    power_ports: List[SyncRackPort] = []
+
+    class Config:
+        allow_population_by_field_name = True
+
+
+class RackApplyBody(BaseModel):
+    devices: List[RackApplyDevice] = []
+    force: bool = False
+    last_seen_version: Optional[str] = Field(default=None, alias="lastSeenVersion")
+
+    class Config:
+        allow_population_by_field_name = True
 
 
 @router.post("/export-plan")
@@ -3432,6 +3537,174 @@ async def sync_rack_devices(
     return {"rack": rack, "updated": updated, "errors": errors}
 
 
+def _plan_from_apply_device(device: RackApplyDevice) -> Optional[DevicePortsPlan]:
+    if device.interfaces or device.rear_ports or device.front_ports or device.power_ports:
+        return DevicePortsPlan(
+            device_local_id=device.local_id or device.name,
+            interfaces=device.interfaces or [],
+            rear_ports=device.rear_ports or [],
+            front_ports=device.front_ports or [],
+            power_ports=device.power_ports or [],
+        )
+    if device.ports:
+        return _build_ports_plan({"id": device.local_id or device.name, "ports": device.ports})
+    return None
+
+
+async def _resolve_manufacturer_id(value: Optional[str | int]) -> Optional[int]:
+    if value is None:
+        return None
+    if isinstance(value, int):
+        return value
+    if isinstance(value, str) and value.strip().isdigit():
+        try:
+            return int(value.strip())
+        except Exception:
+            return None
+    obj = await _ensure_manufacturer(value)
+    return obj.get("id") if obj else None
+
+
+@router.post("/racks/{rack_id}/apply")
+async def apply_rack_state(rack_id: int, body: RackApplyBody, _user: User = Depends(get_current_user)):
+    rack_obj = await nb_get(f"/api/dcim/racks/{rack_id}/")
+    current_devices = await _nb_list_results("/api/dcim/devices/", {"rack_id": rack_id, "limit": 2000})
+    current_version = _compute_rack_version(rack_obj, current_devices)
+
+    if body.last_seen_version and not body.force and body.last_seen_version != current_version:
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "detail": "Rack changed in NetBox",
+                "currentVersion": current_version,
+                "lastSeenVersion": body.last_seen_version,
+            },
+        )
+
+    site_obj = rack_obj.get("site") or {}
+    site_id = site_obj.get("id")
+    if not site_id:
+        raise HTTPException(400, "Rack is missing site in NetBox")
+    location_id = (rack_obj.get("location") or {}).get("id")
+
+    created_ids: List[int] = []
+    updated_ids: List[int] = []
+    resolved_devices: List[Dict[str, Any]] = []
+    warnings: List[str] = []
+
+    for device in body.devices or []:
+        nb_device_id = device.netbox_device_id
+        payload: Dict[str, Any] = {
+            "name": device.name,
+            "site": site_id,
+            "rack": rack_id,
+            "position": device.position,
+            "face": device.face or "front",
+            "status": device.status or "active",
+        }
+        if location_id:
+            payload["location"] = location_id
+        if device.tags is not None:
+            payload["tags"] = device.tags
+        if device.custom_fields is not None:
+            payload["custom_fields"] = device.custom_fields
+        if device.tenant is not None:
+            payload["tenant"] = device.tenant
+
+        # Resolve role
+        if device.role is not None:
+            if isinstance(device.role, int):
+                payload["role"] = device.role
+            else:
+                try:
+                    payload["role"] = (await _ensure_device_role(str(device.role))).get("id")
+                except Exception:
+                    warnings.append(f"Unable to resolve role for {device.name}")
+
+        # Resolve manufacturer + device type
+        manufacturer_name = str(device.manufacturer) if isinstance(device.manufacturer, str) else None
+        manufacturer_id = await _resolve_manufacturer_id(device.manufacturer)
+        device_type_id: Optional[int] = None
+        if device.device_type is not None:
+            if isinstance(device.device_type, int):
+                device_type_id = device.device_type
+            elif isinstance(device.device_type, str) and device.device_type.strip().isdigit():
+                device_type_id = int(device.device_type.strip())
+            else:
+                try:
+                    ensured_dt = await _ensure_device_type(manufacturer_id, manufacturer_name, device.device_type)
+                    if ensured_dt:
+                        device_type_id = ensured_dt.get("id")
+                except Exception as exc:
+                    warnings.append(f"Unable to resolve device type for {device.name}: {exc}")
+        if device_type_id:
+            payload["device_type"] = device_type_id
+
+        # Resolve existing device by name (site scoped) if id not provided
+        if nb_device_id is None:
+            matches = await _nb_list_results(
+                "/api/dcim/devices/", {"site_id": site_id, "name": device.name, "limit": 1}
+            )
+            if matches:
+                nb_device_id = matches[0].get("id")
+
+        updated_obj: Optional[Dict[str, Any]] = None
+        if nb_device_id:
+            try:
+                updated_obj = await _mcp_patch(f"/dcim/devices/{nb_device_id}/", payload)
+            except HTTPException:
+                updated_obj = await nb_patch(f"/api/dcim/devices/{nb_device_id}/", json=payload)
+            updated_ids.append(nb_device_id)
+        else:
+            if "device_type" not in payload or "role" not in payload:
+                warnings.append(f"Skipping create for {device.name}: missing role or device type")
+                resolved_devices.append(
+                    {
+                        "localId": device.local_id,
+                        "name": device.name,
+                        "netboxId": None,
+                        "created": False,
+                    }
+                )
+                continue
+            created = await nb_post("/api/dcim/devices/", json=payload)
+            nb_device_id = created.get("id")
+            updated_obj = created
+            if nb_device_id:
+                created_ids.append(nb_device_id)
+
+        # Ports (best effort)
+        try:
+            plan = _plan_from_apply_device(device)
+            if plan and nb_device_id:
+                await _sync_device_ports_exact(nb_device_id, plan)
+        except Exception as exc:
+            warnings.append(f"Port sync failed for {device.name}: {exc}")
+
+        resolved_devices.append(
+            {
+                "localId": device.local_id,
+                "name": device.name,
+                "netboxId": nb_device_id,
+                "created": nb_device_id in created_ids,
+                "device": updated_obj,
+            }
+        )
+
+    refreshed_rack = await nb_get(f"/api/dcim/racks/{rack_id}/")
+    refreshed_devices = await _nb_list_results("/api/dcim/devices/", {"rack_id": rack_id, "limit": 2000})
+    new_version = _compute_rack_version(refreshed_rack, refreshed_devices)
+
+    return {
+        "rack": refreshed_rack,
+        "rackVersion": new_version,
+        "created": created_ids,
+        "updated": updated_ids,
+        "resolvedDevices": resolved_devices,
+        "warnings": warnings,
+    }
+
+
 @router.patch("/devices/{device_id}/rack")
 async def update_device_rack(device_id: int, body: DeviceRackUpdate):
     payload = {
@@ -3466,6 +3739,12 @@ async def unrack_device(device_id: int):
             raise HTTPException(status_code=rest_exc.status_code, detail=rest_exc.detail)
 
     return {"device": updated}
+
+
+@router.post("/devices/{device_id}/unrack")
+async def unrack_device_post(device_id: int):
+    """POST alias for unracking a device (clears rack/position/face)."""
+    return await unrack_device(device_id)
 
 
 @router.patch("/devices/{device_id}")
