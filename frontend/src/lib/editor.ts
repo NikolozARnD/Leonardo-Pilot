@@ -73,7 +73,7 @@ export type DeviceNetboxMeta = {
 
   // Legacy snapshots preserved for display/back-compat
   site?: { id?: number | string; name?: string; slug?: string | null } | null;
-  role?: { id?: number | string; name?: string; slug?: string | null } | null;
+  role?: { id?: number | string; name?: string; slug?: string | null; color?: string | null } | null;
   manufacturer?: { id?: number | string; name?: string; slug?: string | null } | null;
   deviceType?: { id?: number | string; name?: string | null; model?: string | null; slug?: string | null } | null;
   rack?: { id?: number | string; name?: string | null } | null;
@@ -95,6 +95,7 @@ export interface Device {
   h: number;     // BODY height
   color?: string;
   customName?: string;
+  role?: string;
   manufacturer?: string;
   model?: string;
   deviceTypeId?: string | number;
@@ -435,6 +436,7 @@ export function addDevice(
     color?: string;
     customNameBase?: string;
     defaultPorts?: Partial<Port>[];
+    role?: string;
     manufacturer?: string;
     model?: string;
     deviceTypeId?: string | number;
@@ -455,6 +457,7 @@ export function addDevice(
     color = "#334155",
     customNameBase,
     defaultPorts = [],
+    role,
     manufacturer,
     model,
     deviceTypeId,
@@ -506,6 +509,7 @@ export function addDevice(
           h: Math.max(h ?? 0, autoH),
           color,
           customName: customNameBase ? `${customNameBase} ${i + 1}` : undefined,
+          role,
           manufacturer,
           model,
           deviceTypeId,
