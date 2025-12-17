@@ -48,6 +48,17 @@ def _configure_logging() -> None:
         logging.basicConfig(level=logging.INFO)
         return
 
+    # Ensure the logging configuration has the expected "keys" entries before
+    # attempting to configure logging. Missing entries would otherwise cause
+    # logging.config.fileConfig() to raise a KeyError and abort Alembic setup.
+    if not all(parser.has_option(section, "keys") for section in required_sections):
+        logging.basicConfig(level=logging.INFO)
+        return
+
+    if not all(parser.get(section, "keys").strip() for section in required_sections):
+        logging.basicConfig(level=logging.INFO)
+        return
+
     try:
         fileConfig(config_file)
     except Exception:  # pragma: no cover - defensive fallback for misconfigured files
