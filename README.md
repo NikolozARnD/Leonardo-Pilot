@@ -58,6 +58,20 @@ USE_DB=1 DATABASE_URL=postgresql+psycopg2://leonardo:leonardo@localhost:5432/leo
   python -m backend.app.scripts.migrate_json_to_db
 ```
 
+To upgrade an existing PostgreSQL volume to the latest schema, apply the
+Alembic migrations:
+
+```bash
+USE_DB=1 DATABASE_URL=postgresql+psycopg2://leonardo:leonardo@localhost:5432/leonardo \\
+  python -m backend.app.scripts.migrate_db
+```
+
+When running under Docker Compose, target the in-cluster database directly:
+
+```bash
+docker compose exec backend bash -c "USE_DB=1 DATABASE_URL=postgresql+psycopg2://${POSTGRES_USER:-leonardo}:${POSTGRES_PASSWORD:-leonardo}@leonardo-postgres:5432/${POSTGRES_DB:-leonardo} python -m backend.app.scripts.migrate_db"
+```
+
 ## How the pieces fit together
 - **Frontend**: React application that renders the canvas editor, catalog browser, and chat/generator UI. State is centralized in a Zustand store and synced with backend responses.
 - **Backend**: FastAPI service that serves catalog data, manages project JSON, validates/generates diagrams, and exposes `/api/netbox/*` endpoints for external sync.

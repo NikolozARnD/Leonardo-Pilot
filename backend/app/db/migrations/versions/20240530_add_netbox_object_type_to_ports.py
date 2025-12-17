@@ -1,11 +1,13 @@
 """
-Add netbox_object_type to ports
+Add NetBox tracking fields to ports
 
-This migration adds the missing netbox_object_type column to keep the
-schema aligned with the SQLAlchemy Port model.
+This migration adds the nullable ``netbox_object_type`` and
+``netbox_object_id`` columns so the database schema matches the SQLAlchemy
+Port model.
 
 Raw SQL fallback:
     ALTER TABLE IF EXISTS ports ADD COLUMN IF NOT EXISTS netbox_object_type VARCHAR;
+    ALTER TABLE IF EXISTS ports ADD COLUMN IF NOT EXISTS netbox_object_id INTEGER;
 """
 
 from __future__ import annotations
@@ -21,12 +23,17 @@ depends_on = None
 
 
 def upgrade() -> None:
-    """Add nullable netbox_object_type column to ports."""
-    with op.batch_alter_table("ports") as batch_op:
-        batch_op.add_column(sa.Column("netbox_object_type", sa.String(), nullable=True))
+    """Add nullable NetBox tracking columns to ports."""
+    op.execute(
+        "ALTER TABLE IF EXISTS ports ADD COLUMN IF NOT EXISTS netbox_object_type VARCHAR"
+    )
+    op.execute(
+        "ALTER TABLE IF EXISTS ports ADD COLUMN IF NOT EXISTS netbox_object_id INTEGER"
+    )
 
 
 def downgrade() -> None:
-    """Remove netbox_object_type column from ports."""
+    """Remove NetBox tracking columns from ports."""
     with op.batch_alter_table("ports") as batch_op:
+        batch_op.drop_column("netbox_object_id")
         batch_op.drop_column("netbox_object_type")
