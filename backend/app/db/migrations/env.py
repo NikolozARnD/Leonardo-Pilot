@@ -21,6 +21,12 @@ from app.db.models import Base  # noqa: E402
 # access to the values within the .ini file in use.
 config = context.config
 
+database_url = os.getenv("DATABASE_URL")
+if not database_url:
+    raise RuntimeError("DATABASE_URL must be set to run migrations")
+
+config.set_main_option("sqlalchemy.url", database_url)
+
 
 def _configure_logging() -> None:
     """Configure Alembic logging safely."""
