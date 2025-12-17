@@ -145,6 +145,18 @@ def _compute_rack_version(rack_obj: Dict[str, Any], devices: List[Dict[str, Any]
     joined = "|".join(sorted(placements))
     return hashlib.sha1(joined.encode("utf-8")).hexdigest()
 
+
+def _normalize_role(role: Any) -> Any:
+    if not isinstance(role, dict):
+        return role
+    color = role.get("color") or role.get("colour")
+    if isinstance(color, str) and color and len(color) == 6 and not color.startswith("#"):
+        color = f"#{color}"
+    normalized = dict(role)
+    if color:
+        normalized["color"] = color
+    return normalized
+
 router = APIRouter(prefix="/api/netbox", tags=["netbox"])
 
 _SITE_ID_CACHE: Dict[str, Tuple[int, float]] = {}
@@ -1557,7 +1569,14 @@ async def list_rack_devices(rack_id: int):
         site = dev.get("site") or rack_obj.get("site")
         location = dev.get("location") or rack_obj.get("location")
         rack_ref = dev.get("rack") or {"id": rack_obj.get("id"), "name": rack_obj.get("name")}
+        role = _normalize_role(dev.get("role") or {})
+        face_raw = dev.get("face") or "front"
+        face = str(face_raw).lower() if isinstance(face_raw, str) else "front"
         u_height = device_type.get("u_height") or dev.get("u_height")
+        try:
+            u_height = int(u_height) if u_height is not None else None
+        except Exception:
+            u_height = device_type.get("u_height") or dev.get("u_height")
 
         base_device = {
             **dev,
@@ -1567,6 +1586,8 @@ async def list_rack_devices(rack_id: int):
             "device_type": device_type,
             "manufacturer": manufacturer,
             "u_height": u_height,
+            "role": role or None,
+            "face": face,
         }
 
         dev_id = dev.get("id")
@@ -3726,12 +3747,14 @@ async def apply_rack_state(rack_id: int, body: RackApplyBody, _user: User = Depe
 
     for device in devices_to_apply:
         nb_device_id = device.netbox_device_id
+        face_value = str(device.face).lower() if device.face else "front"
+        face_normalized = "rear" if face_value == "rear" else "front"
         payload: Dict[str, Any] = {
             "name": device.name,
             "site": site_id,
             "rack": rack_id,
             "position": device.position,
-            "face": device.face or "front",
+            "face": face_normalized,
             "status": device.status or "active",
         }
 
@@ -3799,7 +3822,22 @@ async def apply_rack_state(rack_id: int, body: RackApplyBody, _user: User = Depe
             try:
                 updated_obj = await _mcp_patch(f"/dcim/devices/{nb_device_id}/", payload)
             except HTTPException:
-                updated_obj = await nb_patch(f"/api/dcim/devices/{nb_device_id}/", json=payload)
+                try:
+                    updated_obj = await nb_patch(f"/api/dcim/devices/{nb_device_id}/", json=payload)
+                except HTTPException as rest_exc:
+                    detail = getattr(rest_exc, "detail", rest_exc)
+                    detail_text = ""
+                    if isinstance(detail, dict):
+                        detail_text = detail.get("error") or detail.get("detail") or str(detail)
+                    else:
+                        detail_text = str(detail)
+                    raise HTTPException(
+                        status_code=getattr(rest_exc, "status_code", 400),
+                        detail=(
+                            f"NetBox rejected placement for {device.name} in rack {rack_obj.get('name')}: "
+                            f"{detail_text} (requested {device.position or '?'} with height {desired_u_height or 'unknown'}U)"
+                        ),
+                    )
             updated_ids.append(nb_device_id)
         else:
             if "device_type" not in payload or "role" not in payload:

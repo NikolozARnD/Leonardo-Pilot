@@ -1,5 +1,6 @@
 // frontend/src/lib/projects.ts
 import { API_ROOT, authHeaders } from "../components/lib/auth";
+import { safeJsonStringify } from "./assertSerializable";
 import type { MultiCanvasState } from "./editor";
 import type { RackLayoutState } from "./racks";
 
@@ -60,7 +61,7 @@ export async function createProject(name?: string, state?: any): Promise<Project
   const res = await fetch(BASE, {
     method: "POST",
     headers: authHeaders({ "Content-Type": "application/json" }),
-    body: JSON.stringify(payload),
+    body: safeJsonStringify(payload, "projects.createProject"),
   });
   if (!res.ok) {
     const details = await res.text().catch(() => "");
@@ -115,7 +116,7 @@ export async function updateProject(
   const res = await fetch(`${BASE}/${id}`, {
     method: "PATCH",
     headers: authHeaders({ "Content-Type": "application/json" }),
-    body: JSON.stringify(patch),
+    body: safeJsonStringify(patch, "projects.updateProject"),
   });
   if (!res.ok) throw new Error(`updateProject failed: ${res.status}`);
   return res.json();

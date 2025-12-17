@@ -94,7 +94,13 @@ const normalizeNetboxRole = (role: any) => {
   if (typeof role === "object") {
     const name = role.name ?? role.slug ?? role.display ?? role.label ?? null;
     const slug = role.slug ?? role.name ?? null;
-    return { ...role, name, slug } as { id?: number | string; name?: string | null; slug?: string | null };
+    const color = normalizeHexColor((role as any).color ?? (role as any).colour ?? null);
+    return {
+      ...role,
+      name,
+      slug,
+      color: color ?? (role as any).color ?? (role as any).colour ?? null,
+    } as { id?: number | string; name?: string | null; slug?: string | null; color?: string | null };
   }
   return null;
 };
@@ -552,14 +558,9 @@ const MasterCanvasInner: React.FC<Props> = ({
   const getRealSlotsForRack = (rack: Rack) => selectRealSlots(rack.devices || []);
 
   const buildGhostSlotsForRack = (rack: Rack): RackSlotDevice[] => {
-    // Mirror real slots to the opposite face to render "busy" stripes, and retain any stored ghost entries.
-    const mirrored = getRealSlotsForRack(rack).map((slot) => ({
-      ...slot,
-      face: slot.face === "front" ? "rear" : "front",
-      isGhost: true,
-    }));
+    // Only render explicit ghost entries; do not mirror real slots across faces.
     const storedGhosts = (rack.devices || []).filter((slot) => (slot as any).isGhost);
-    const combined = [...mirrored, ...storedGhosts];
+    const combined = [...storedGhosts];
     const dedup = new Map<string, RackSlotDevice>();
     combined.forEach((slot) => {
       const key = `${slot.deviceId}-${slot.face}-${slot.uStart}`;
@@ -579,8 +580,20 @@ const MasterCanvasInner: React.FC<Props> = ({
   const resolveSlotColor = (deviceId?: string | null, fallback?: string | null) => {
     const device = deviceId ? devices.find((d) => d.id === deviceId) : null;
     const normalizedDeviceColor = normalizeHexColor((device as any)?.color);
+    const normalizedRoleColor =
+      normalizeHexColor((device as any)?.netboxRoleColor) ||
+      normalizeHexColor((device as any)?.netbox?.role?.color) ||
+      normalizeHexColor((device as any)?.netbox?.role?.colour);
     const normalizedFallback = normalizeHexColor(fallback ?? undefined);
-    return normalizedDeviceColor ?? normalizedFallback ?? (device as any)?.color ?? fallback ?? "#1f2937";
+    return (
+      normalizedDeviceColor ??
+      normalizedRoleColor ??
+      normalizedFallback ??
+      (device as any)?.color ??
+      (device as any)?.netboxRoleColor ??
+      fallback ??
+      "#1f2937"
+    );
   };
 
   const getDeviceRackHeight = (deviceId: string): number | undefined => {
@@ -841,8 +854,9 @@ const MasterCanvasInner: React.FC<Props> = ({
       }
 
       let deviceId = matched?.id;
-      const slotHeight =
+      const rawSlotHeight =
         nbDevice.u_height ?? (nbDevice.device_type as any)?.u_height ?? (matched ? getDeviceUnitHeight(matched) : null) ?? 1;
+      const slotHeight = Number.isFinite(Number(rawSlotHeight)) ? Number(rawSlotHeight) : 1;
       const face = normalizeRackFace(nbDevice.face ?? matched?.netbox?.face ?? matched?.netbox?.placement?.face);
       const placementEnd = nbDevice.position != null ? nbDevice.position + slotHeight - 1 : null;
       const normalizedRole = normalizeNetboxRole(nbDevice.role ?? matched?.netbox?.role ?? (matched as any)?.__nb_role);
@@ -883,7 +897,9 @@ const MasterCanvasInner: React.FC<Props> = ({
           uEnd: placementEnd ?? matched?.netbox?.placement?.uEnd ?? null,
         },
         lastImportedRackVersion: rackVersion ?? matched?.netbox?.lastImportedRackVersion ?? null,
-        role: normalizedRole,
+        role: normalizedRole
+          ? { ...normalizedRole, color: normalizedRoleColor ?? (normalizedRole as any)?.color ?? null }
+          : normalizedRole,
         manufacturer: normalizedManufacturer,
         manufacturerId: normalizedManufacturer?.id ?? matched?.netbox?.manufacturerId,
         deviceType: normalizedDeviceType,
@@ -924,6 +940,7 @@ const MasterCanvasInner: React.FC<Props> = ({
         __nb_rack_name: rackNameValue,
         __nb_position: nbDevice.position ?? (matched as any)?.__nb_position ?? null,
         __nb_face: face,
+        netboxRoleColor: normalizedRole?.color ?? (matched as any)?.netboxRoleColor ?? null,
       } as Partial<Device>;
 
       const roleColorRaw =
@@ -931,9 +948,10 @@ const MasterCanvasInner: React.FC<Props> = ({
         (normalizedRole as any)?.colour ??
         (nbDevice.role as any)?.color ??
         (nbDevice.role as any)?.colour;
+      const normalizedRoleColor = normalizeHexColor(roleColorRaw);
       const normalizedExistingColor = normalizeHexColor((matched as any)?.color);
       const resolvedColor =
-        normalizeHexColor(roleColorRaw) ?? normalizedExistingColor ?? (matched as any)?.color ?? "#1f2937";
+        normalizedRoleColor ?? normalizedExistingColor ?? (matched as any)?.color ?? "#1f2937";
 
       if (!deviceId) {
         deviceId = ensureUniqueDeviceId(nbDevice.name || deviceName || `netbox-${nbDevice.id ?? Date.now()}`);
@@ -958,6 +976,7 @@ const MasterCanvasInner: React.FC<Props> = ({
           __nb_rack_name: rackNameValue,
           __nb_position: nbDevice.position ?? null,
           __nb_face: face,
+          netboxRoleColor: normalizedRoleColor ?? null,
         } as Device;
         newDevices.push(newDevice);
       } else {
@@ -966,7 +985,8 @@ const MasterCanvasInner: React.FC<Props> = ({
           ...commonPatch,
         } as Partial<Device>;
 
-        if (roleColorRaw) {
+        const shouldUpdateColor = Boolean(normalizedRoleColor) || !normalizedExistingColor;
+        if (shouldUpdateColor) {
           patch.color = resolvedColor;
         }
 
@@ -1206,13 +1226,67 @@ const MasterCanvasInner: React.FC<Props> = ({
     }));
   };
 
+  const resolveRoleColor = (roleValue: string | null | undefined): string | null => {
+    if (!roleValue) return null;
+    const normalized = roleValue.toString().toLowerCase();
+    const match = (netboxRoles || []).find((r) => {
+      const slug = (r.slug || "").toLowerCase();
+      const name = (r.name || "").toLowerCase();
+      return slug === normalized || name === normalized;
+    });
+    return normalizeHexColor((match as any)?.color ?? (match as any)?.colour ?? null);
+  };
+
   const applyDeviceRole = (deviceId: string, role: string) => {
-    setGraphs((prev) => ({
+    const roleColor = resolveRoleColor(role);
+    setGraphs((prev) => {
+      const updateGraphDevices = (graph: GraphState): GraphState => {
+        let changed = false;
+        const devices = (graph.devices || []).map((d) => {
+          if (d.id !== deviceId) return d;
+          const existingColor = normalizeHexColor((d as any).color);
+          const existingRoleColor = normalizeHexColor((d as any).netboxRoleColor);
+          const hasCustomColor =
+            existingColor && existingRoleColor && existingColor !== existingRoleColor;
+          const nextColor =
+            roleColor && (!hasCustomColor || existingColor === existingRoleColor)
+              ? roleColor
+              : existingColor ?? roleColor ?? (d as any).color;
+          changed = true;
+          return {
+            ...(d as Device),
+            role,
+            color: nextColor ?? (d as any).color,
+            netboxRoleColor: roleColor ?? (d as any).netboxRoleColor ?? null,
+          };
+        });
+        return changed ? ({ ...graph, devices } as GraphState) : graph;
+      };
+
+      const nextMaster = updateGraphDevices(prev.master);
+      let layersChanged = false;
+      const nextLayersEntries = Object.entries(prev.layers).map(([key, graph]) => {
+        const updated = updateGraphDevices(graph as GraphState);
+        if (updated !== graph) layersChanged = true;
+        return [key, updated];
+      });
+      const nextLayers = layersChanged
+        ? (Object.fromEntries(nextLayersEntries) as MultiCanvasState["layers"])
+        : prev.layers;
+
+      if (nextMaster === prev.master && !layersChanged) return prev;
+      return { ...prev, master: nextMaster, layers: nextLayers };
+    });
+
+    const slotColor = roleColor ?? resolveSlotColor(deviceId, undefined);
+    setRackLayout((prev) => ({
       ...prev,
-      master: {
-        ...prev.master,
-        devices: (prev.master.devices || []).map((d) => (d.id === deviceId ? ({ ...d, role } as Device) : d)),
-      },
+      racks: prev.racks.map((rack) => ({
+        ...rack,
+        devices: rack.devices.map((slot) =>
+          slot.deviceId === deviceId ? { ...slot, color: slotColor ?? slot.color } : slot,
+        ),
+      })),
     }));
   };
 
@@ -1263,6 +1337,7 @@ const MasterCanvasInner: React.FC<Props> = ({
       const { manufacturerName, modelName } = getDeviceDisplayMeta(device || undefined);
       const netboxDeviceId = slot.netboxDeviceId ?? resolveNetboxDeviceId(slot.deviceId);
       const role =
+        (device as any)?.netbox?.deviceRoleId ||
         (device as any)?.role ||
         (device as any)?.netbox?.role?.slug ||
         (device as any)?.netbox?.role?.name ||
@@ -1274,8 +1349,12 @@ const MasterCanvasInner: React.FC<Props> = ({
         name: device?.customName || device?.id || slot.deviceId,
         netboxDeviceId: netboxDeviceId != null ? Number(netboxDeviceId) : undefined,
         role: role || undefined,
-        manufacturer: manufacturerName || (device as any)?.manufacturer,
+        manufacturer:
+          (device as any)?.netbox?.manufacturerId ?? manufacturerName ?? (device as any)?.manufacturer,
         deviceType:
+          (device as any)?.netbox?.deviceTypeId ??
+          (device as any)?.deviceTypeId ??
+          (device as any)?.netbox?.deviceType?.id ??
           (device as any)?.deviceTypeSlug ||
           (device as any)?.customDeviceModel ||
           (device as any)?.model ||
@@ -1461,7 +1540,8 @@ const MasterCanvasInner: React.FC<Props> = ({
         });
         showRackNotice("Rack changed in NetBox. Refresh or force push.", "error");
       } else {
-        const msg = err?.message || "Failed to sync rack";
+        const detail = err?.body && typeof err.body === "object" ? (err.body as any).detail ?? err.body : null;
+        const msg = (detail && String(detail)) || err?.message || "Failed to sync rack";
         showRackNotice(msg, "error");
       }
     } finally {
@@ -1869,58 +1949,6 @@ const MasterCanvasInner: React.FC<Props> = ({
     );
   };
 
-  function handleChangeAssignmentHeight(newHeight: number) {
-    if (!selectedAssignment || newHeight < 1) return;
-    setRackLayout((prev) => {
-      const racks = prev.racks.map((rack) => {
-        if (rack.id !== selectedAssignment.rackId) return rack;
-        const realSlots = getRealSlotsForRack(rack);
-        let updated = false;
-        return {
-          ...rack,
-          devices: rack.devices.map((d) => {
-            if (
-              d.deviceId === selectedAssignment.deviceId &&
-              d.face === selectedAssignment.face &&
-              d.uStart === selectedAssignment.uStart &&
-              !(d as any).isGhost
-            ) {
-              const newEnd = d.uStart + newHeight - 1;
-              if (newEnd > rack.uHeight) {
-                return d;
-              }
-              const overlaps = realSlots.some((other) => {
-                if (
-                  other.deviceId === d.deviceId &&
-                  other.face === d.face &&
-                  other.uStart === d.uStart
-                ) {
-                  return false;
-                }
-                if (other.face !== d.face) return false;
-                const aStart = other.uStart;
-                const aEnd = other.uStart + other.height - 1;
-                const bStart = d.uStart;
-                const bEnd = newEnd;
-                return aStart <= bEnd && bStart <= aEnd;
-              });
-              if (overlaps) {
-                return d;
-              }
-              updated = true;
-              return { ...d, height: newHeight };
-            }
-            if (updated && (d as any).isGhost && d.deviceId === selectedAssignment.deviceId) {
-              return { ...d, height: newHeight };
-            }
-            return d;
-          }),
-        };
-      });
-      return { ...prev, racks };
-    });
-  }
-
   function handleChangeAssignmentColor(color: string) {
     if (!selectedAssignment) return;
     setRackLayout((prev) => {
@@ -1985,23 +2013,6 @@ const MasterCanvasInner: React.FC<Props> = ({
     });
   }
 
-  function getAssignmentBySelection(sel: RackSelection): RackSlotDevice | null {
-    if (!sel) return null;
-    const rack = rackLayout.racks.find((r) => r.id === sel.rackId);
-    if (!rack) return null;
-    const realSlots = getRealSlotsForRack(rack);
-    return (
-      realSlots.find(
-        (d) =>
-          d.deviceId === sel.deviceId &&
-          d.face === sel.face &&
-          d.uStart === sel.uStart,
-      ) ?? null
-    );
-  }
-
-  const currentAssignment = getAssignmentBySelection(selectedAssignment);
-  const currentAssignmentHeight = currentAssignment?.height ?? 1;
   const racksToRender = viewMode === "elevations" ? rackLayout.racks : activeRack ? [activeRack] : rackLayout.racks;
 
   return (
@@ -2091,17 +2102,6 @@ const MasterCanvasInner: React.FC<Props> = ({
             • Face: <span className="font-semibold">{selectedAssignment.face}</span>{" "}
             • U start: <span className="font-semibold">{selectedAssignment.uStart}</span>
           </span>
-
-          <label className="flex items-center gap-1">
-            <span className="text-slate-400">Height (U)</span>
-            <input
-              type="number"
-              min={1}
-              className="w-14 rounded border border-slate-700 bg-slate-900 px-1 py-0.5"
-              value={currentAssignmentHeight}
-              onChange={(e) => handleChangeAssignmentHeight(parseInt(e.target.value, 10) || 1)}
-            />
-          </label>
 
           <div className="flex items-center gap-1">
             <span className="text-slate-400">Color</span>
