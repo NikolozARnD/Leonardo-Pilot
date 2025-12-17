@@ -623,6 +623,13 @@ const MasterCanvasInner: React.FC<Props> = ({
       (rackMeta.location || {}).id ?? rackLayout.racks.find((r) => r.id === rackId)?.netboxLocationId;
     const netboxRackHeight = rackMeta.u_height;
 
+    const normalizeRoleColor = (value?: string | null) => {
+      if (!value) return null;
+      if (value.startsWith("#")) return value;
+      if (/^[0-9a-fA-F]{6}$/.test(value)) return `#${value}`;
+      return null;
+    };
+
     const normalizeEntry = (row: NetboxRackDevice | any): NetboxRackDevice => {
       if (row && typeof row === "object" && "device" in row) {
         return {
@@ -855,6 +862,9 @@ const MasterCanvasInner: React.FC<Props> = ({
         __nb_face: face,
       } as Partial<Device>;
 
+      const roleHexColor = normalizeRoleColor((normalizedRole as any)?.color ?? (nbDevice.role as any)?.color);
+      const existingColor = (matched as any)?.color;
+
       if (!deviceId) {
         deviceId = ensureUniqueDeviceId(nbDevice.name || deviceName || `netbox-${nbDevice.id ?? Date.now()}`);
         const newDevice: Device = {
@@ -864,7 +874,7 @@ const MasterCanvasInner: React.FC<Props> = ({
           y: 100,
           w: 160,
           h: 80,
-          color: "#1f2937",
+          color: roleHexColor ?? "#1f2937",
           customName: deviceName || deviceId,
           ...commonPatch,
           ports: portMapping.ports,
@@ -884,6 +894,7 @@ const MasterCanvasInner: React.FC<Props> = ({
         deviceUpdates[deviceId] = {
           ...(deviceUpdates[deviceId] || {}),
           ...commonPatch,
+          color: roleHexColor ?? existingColor,
         } as Partial<Device>;
       }
 
@@ -895,7 +906,7 @@ const MasterCanvasInner: React.FC<Props> = ({
           getDeviceUnitHeight(devices.find((d) => d.id === deviceId) as Device) ||
           1,
         face,
-        color: "#1f2937",
+        color: roleHexColor ?? "#1f2937",
         netboxDeviceId: nbDevice.id,
       });
     }
@@ -1205,7 +1216,8 @@ const MasterCanvasInner: React.FC<Props> = ({
     });
   };
 
-  const handleSyncActiveRack = async (forcePush = false) => {
+  const handleSyncActiveRack = async (forcePushOrEvent: boolean | React.MouseEvent = false) => {
+    const forcePush = typeof forcePushOrEvent === "boolean" ? forcePushOrEvent : false;
     if (!activeRackId) {
       showRackNotice("Select a rack to sync", "error");
       return;
@@ -2259,7 +2271,7 @@ const MasterCanvasInner: React.FC<Props> = ({
                   <button
                     type="button"
                     className="rounded bg-amber-600 px-2 py-1 text-white hover:bg-amber-500 disabled:opacity-60"
-                    onClick={handleSyncActiveRack}
+                    onClick={() => void handleSyncActiveRack(false)}
                     disabled={!activeRackId || syncingRackId === activeRackId}
                   >
                     {syncingRackId === activeRackId ? "Syncing…" : "Update Rack"}
