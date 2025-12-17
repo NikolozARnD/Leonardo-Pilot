@@ -9,6 +9,7 @@ export interface RackSlotDevice {
   face: RackFace;
   color?: string; // hex or tailwind-like string
   netboxDeviceId?: number | string | null;
+  isGhost?: boolean;
 }
 
 export interface Rack {

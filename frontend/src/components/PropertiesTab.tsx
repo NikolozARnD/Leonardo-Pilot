@@ -11,6 +11,17 @@ interface PropertiesTabProps {
   onRemoveChild?: (parentId: string, bayId: string) => void;
 }
 
+function getDisplayUnitHeight(device: any): number | null {
+  if (!device) return null;
+  const explicit = device.uHeight ?? device.unitHeight ?? device.unit_height ?? device.u_height;
+  const nbDeviceTypeHeight = device.__nb_device_type?.u_height ?? device.__nb_device_type?.unit_height;
+  const deviceTypeHeight = device.device_type?.u_height ?? device.device_type?.unit_height ?? device.u_height;
+  const height = explicit ?? nbDeviceTypeHeight ?? deviceTypeHeight;
+  if (typeof height === "number") return height;
+  if (height != null && !Number.isNaN(Number(height))) return Number(height);
+  return null;
+}
+
 export default function PropertiesTab({
   graph,
   selectedDeviceId,
@@ -25,6 +36,7 @@ export default function PropertiesTab({
     (c) => c.from.deviceId === selectedDeviceId || c.to.deviceId === selectedDeviceId
   );
   const netboxMeta = selectedDevice?.netbox;
+  const unitHeight = getDisplayUnitHeight(selectedDevice);
 
   const [baySelections, setBaySelections] = React.useState<Record<string, string>>({});
 
@@ -58,6 +70,11 @@ export default function PropertiesTab({
         {selectedDevice.customName && (
           <div className="text-[11px] text-slate-400">{selectedDevice.customName}</div>
         )}
+      </div>
+
+      <div className="px-3">
+        <div className="text-xs uppercase tracking-wide text-slate-400 mb-1">Unit size</div>
+        <div className="text-sm font-semibold text-slate-100">{unitHeight ? `${unitHeight}U` : "—"}</div>
       </div>
 
       {netboxMeta ? (
