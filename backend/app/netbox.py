@@ -62,6 +62,59 @@ def _mark_description(text: Optional[str]) -> str:
     return LEONARDO_PORT_MARKER
 
 
+def _infer_direction(description: Any) -> Optional[str]:
+    """Best-effort direction inference from description text."""
+
+    desc = str(description or "").lower()
+    if "dir=out" in desc:
+        return "OUT"
+    if "dir=in" in desc:
+        return "IN"
+    return None
+
+
+def _append_direction(description: Optional[str], direction: Optional[str]) -> str:
+    text = str(description or "").strip()
+    if direction:
+        tag = f"dir={direction.lower()}"
+        if tag.lower() not in text.lower():
+            text = f"{tag} {text}".strip()
+    return text
+
+
+def _disambiguate_ports(
+    entries: List[SyncRackPort],
+    *,
+    kind: str,
+) -> List[tuple[SyncRackPort, str, str]]:
+    """
+    Return tuples of (entry, export_name, original_name).
+    Ensures names are unique per kind, suffixing with direction when needed.
+    """
+
+    buckets: Dict[str, List[SyncRackPort]] = {}
+    for entry in entries or []:
+        base = (entry.name or "").strip() or f"{kind}-{len(buckets)+1}"
+        buckets.setdefault(base, []).append(entry)
+
+    disambiguated: List[tuple[SyncRackPort, str, str]] = []
+    for base_name, items in buckets.items():
+        if len(items) == 1:
+            disambiguated.append((items[0], base_name, base_name))
+            continue
+
+        seen: Dict[str, int] = {}
+        for entry in items:
+            dir_label = (entry.direction or "").strip().upper() or "DIR"
+            candidate = f"{base_name} ({dir_label})"
+            seen[candidate] = seen.get(candidate, 0) + 1
+            if seen[candidate] > 1:
+                candidate = f"{candidate}-{seen[candidate]}"
+            disambiguated.append((entry, candidate, base_name))
+
+    return disambiguated
+
+
 def _is_leonardo_managed(obj: Dict[str, Any]) -> bool:
     desc = str((obj or {}).get("description") or "")
     return LEONARDO_PORT_MARKER in desc
@@ -991,6 +1044,79 @@ async def list_device_types(limit: int = 200, manufacturer: Optional[str] = None
     return result
 
 
+async def _fetch_device_type_templates(kind: str, device_type_id: int) -> List[Dict[str, Any]]:
+    tool_map = {
+        "interface": "netbox_get_interface_templates",
+        "rear_port": "netbox_get_rear_port_templates",
+        "front_port": "netbox_get_front_port_templates",
+        "power_port": "netbox_get_power_port_templates",
+    }
+    rest_map = {
+        "interface": "/api/dcim/interface-templates/",
+        "rear_port": "/api/dcim/rear-port-templates/",
+        "front_port": "/api/dcim/front-port-templates/",
+        "power_port": "/api/dcim/power-port-templates/",
+    }
+
+    params = {"device_type_id": device_type_id, "limit": 2000}
+    tool = tool_map.get(kind)
+    if tool:
+        try:
+            data = await mcp_call_tool(tool, params)
+            _log_mcp_used(f"device-type-{kind}-templates", tool)
+            payload = unwrap_result(data)
+            if isinstance(payload, dict):
+                if "results" in payload:
+                    return payload.get("results") or []
+                if "data" in payload and isinstance(payload.get("data"), list):
+                    return payload.get("data") or []
+            if isinstance(payload, list):
+                return payload
+        except HTTPException:
+            pass
+
+    rest_path = rest_map.get(kind)
+    if rest_path:
+        try:
+            return await _nb_list_results(rest_path, params)
+        except Exception as exc:
+            logger.debug("Failed REST fetch for templates", extra={"event": "netbox.templates.rest_fallback", "error": str(exc), "kind": kind})
+            return []
+    return []
+
+
+def _normalize_template_row(row: Dict[str, Any]) -> Dict[str, Any]:
+    if not isinstance(row, dict):
+        return {}
+    raw_desc = row.get("description")
+    direction = _infer_direction(raw_desc)
+    return {
+        "id": row.get("id"),
+        "name": row.get("name"),
+        "type": _template_type(row.get("type")),
+        "description": raw_desc,
+        "label": row.get("label"),
+        "direction": direction,
+        "rear_port": row.get("rear_port"),
+        "rear_port_template": row.get("rear_port_template") or row.get("rear_port"),
+    }
+
+
+@router.get("/device-type-components/{device_type_id}")
+async def get_device_type_components(device_type_id: int):
+    interfaces = await _fetch_device_type_templates("interface", device_type_id)
+    rear_ports = await _fetch_device_type_templates("rear_port", device_type_id)
+    front_ports = await _fetch_device_type_templates("front_port", device_type_id)
+    power_ports = await _fetch_device_type_templates("power_port", device_type_id)
+
+    return {
+        "interfaces": [_normalize_template_row(r) for r in interfaces or []],
+        "rear_ports": [_normalize_template_row(r) for r in rear_ports or []],
+        "front_ports": [_normalize_template_row(r) for r in front_ports or []],
+        "power_ports": [_normalize_template_row(r) for r in power_ports or []],
+    }
+
+
 async def fetch_device_types(limit: int = 200, manufacturer: Optional[str] = None, model_ic: Optional[str] = None):
     """Helper for internal callers needing the raw device type list."""
 
@@ -1031,11 +1157,9 @@ async def _fetch_device_ports(dev_id: int) -> tuple[list[Dict[str, Any]], list[D
 
 
 def _port_direction(description: Any, default: str = "IN") -> str:
-    desc = str(description or "").lower()
-    if "dir=out" in desc:
-        return "OUT"
-    if "dir=in" in desc:
-        return "IN"
+    direction = _infer_direction(description)
+    if direction:
+        return direction
     return default
 
 
@@ -1043,6 +1167,12 @@ def _port_type(raw: Any) -> str:
     if isinstance(raw, dict):
         raw = raw.get("value") or raw.get("slug") or raw.get("name") or raw.get("label")
     return (str(raw or "GEN").strip() or "GEN").upper()
+
+
+def _template_type(raw: Any) -> str:
+    if isinstance(raw, dict):
+        raw = raw.get("value") or raw.get("slug") or raw.get("name") or raw.get("label")
+    return (str(raw or "").strip() or "").lower()
 
 
 def _map_nb_ports(
@@ -1775,6 +1905,10 @@ class SyncRackPort(BaseModel):
     rear_port: Optional[str] = None
     rear_port_name: Optional[str] = Field(default=None, alias="rear_port_name")
     rear_port_position: Optional[int] = None
+    direction: Optional[str] = None
+    source: Optional[str] = None
+    netbox_object_type: Optional[str] = None
+    netbox_object_id: Optional[int] = None
 
 
 class SyncRackDevice(BaseModel):
@@ -1810,6 +1944,7 @@ class DevicePortsPlan(BaseModel):
     interfaces: List[SyncRackPort] = []
     rear_ports: List[SyncRackPort] = []
     front_ports: List[SyncRackPort] = []
+    power_ports: List[SyncRackPort] = []
 
 
 @router.post("/export-plan")
@@ -2047,45 +2182,43 @@ async def apply_export(body: ApplyExportIn, user: User = Depends(get_current_use
         client.device_cache.pop((None, device.name), None)
         await client.get_device(device.name, site_obj)
 
-    ports_to_create: Dict[str, List[PlannedPort]] = {}
-    for port in plan.ports:
-        if port.exists:
-            continue
-        ports_to_create.setdefault(port.device_name, []).append(port)
+    port_plans_by_device: Dict[str, DevicePortsPlan] = {}
+    for device in plan.devices:
+        raw_device = raw_device_by_id.get(device.source_graph_id, {})
+        if raw_device:
+            port_plans_by_device[device.name] = _build_ports_plan(raw_device)
+        elif plan.ports:
+            # Fallback: build a minimal plan from the export plan when raw device data is missing
+            fallback_ports = [p for p in plan.ports if p.device_name == device.name]
+            if fallback_ports:
+                port_plans_by_device[device.name] = DevicePortsPlan(
+                    device_local_id=device.source_graph_id,
+                    interfaces=[
+                        SyncRackPort(
+                            name=p.name,
+                            type=p.type,
+                            direction=(getattr(p, "direction", None) or "IN"),
+                            description=_append_direction(None, getattr(p, "direction", None)),
+                        )
+                        for p in fallback_ports
+                        if getattr(p, "netbox_object_type", None) in (None, "", "interface")
+                    ],
+                )
 
-    for device_name, ports in ports_to_create.items():
-        device_plan = planned_device_by_name.get(device_name)
-        if not device_plan:
-            raise HTTPException(status_code=400, detail=f"Unknown device in port plan: {device_name}")
+    for device_name, port_plan in port_plans_by_device.items():
+        if not (port_plan.interfaces or port_plan.rear_ports or port_plan.front_ports or port_plan.power_ports):
+            continue
         device_obj = await client.get_device(device_name, site_obj)
         if not device_obj:
             raise HTTPException(status_code=404, detail=f"Device not found when creating ports: {device_name}")
-
-        port_payloads = []
-        raw_port_map = raw_ports_by_device.get(device_plan.source_graph_id, {})
-        for port in ports:
-            family = (port.family or "").upper()
-            iface_type = port.type.lower() if port.type else DEFAULT_INTERFACE_TYPES.get(family, "virtual")
-            raw_port = raw_port_map.get(port.name, {})
-            iface_payload = {"name": port.name, "type": iface_type}
-            description = _coerce(raw_port.get("description"))
-            if description:
-                iface_payload["description"] = description
-            port_payloads.append(iface_payload)
-
         try:
-            await create_interfaces({"device_id": device_obj["id"], "interfaces": port_payloads})
+            await _sync_device_ports_exact(device_obj["id"], port_plan)
         except HTTPException as exc:
             NETBOX_FAILURES.labels(operation="create_interfaces").inc()
             raise HTTPException(
                 status_code=exc.status_code,
-                detail={"detail": exc.detail, "step": "create_interfaces", "device": device_name},
+                detail={"detail": exc.detail, "step": "create_ports", "device": device_name},
             )
-
-        client.interface_list_cache.pop(device_obj["id"], None)
-        for key in list(client.interface_cache.keys()):
-            if key[0] == device_obj["id"]:
-                client.interface_cache.pop(key, None)
 
     for cable in plan.cables:
         if cable.exists:
@@ -2503,25 +2636,35 @@ async def _sync_device_ports_exact(device_id: int, plan: DevicePortsPlan):
     existing_fronts = await _nb_list_results(
         "/api/dcim/front-ports/", {"device_id": device_id, "limit": 2000}
     )
+    existing_power = await _nb_list_results(
+        "/api/dcim/power-ports/", {"device_id": device_id, "limit": 2000}
+    )
 
     iface_by_name = {i.get("name"): i for i in existing_ifaces if i.get("name")}
     rear_by_name = {r.get("name"): r for r in existing_rears if r.get("name")}
     front_by_name = {f.get("name"): f for f in existing_fronts if f.get("name")}
+    power_by_name = {p.get("name"): p for p in existing_power if p.get("name")}
 
     created_refs: List[Tuple[str, str, Optional[int]]] = []
-    created_counts = {"interfaces": 0, "rear_ports": 0, "front_ports": 0}
-    deleted_counts = {"interfaces": 0, "rear_ports": 0, "front_ports": 0}
+    created_counts = {"interfaces": 0, "rear_ports": 0, "front_ports": 0, "power_ports": 0}
+    deleted_counts = {"interfaces": 0, "rear_ports": 0, "front_ports": 0, "power_ports": 0}
+
+    def _compose_description(raw: Optional[str], direction: Optional[str], *, original: Optional[str], export_name: str) -> str:
+        desc = _append_direction(raw, direction)
+        if original and original != export_name and original not in desc:
+            desc = f"{desc} original={original}".strip()
+        return _mark_description(desc)
 
     # Create missing interfaces
-    for iface in plan.interfaces or []:
-        name = (iface.name or "").strip()
+    for iface, export_name, original_name in _disambiguate_ports(plan.interfaces or [], kind="interface"):
+        name = export_name.strip()
         if not name or name in iface_by_name:
             continue
         payload = {
             "device": device_id,
             "name": name,
             "type": str(iface.type or "virtual").lower(),
-            "description": _mark_description(iface.description),
+            "description": _compose_description(iface.description, iface.direction, original=original_name, export_name=name),
         }
         created = await nb_post("/api/dcim/interfaces/", json=payload)
         iface_by_name[name] = created
@@ -2529,8 +2672,8 @@ async def _sync_device_ports_exact(device_id: int, plan: DevicePortsPlan):
         created_refs.append((name, "interface", created.get("id")))
 
     # Create missing rear ports
-    for rp in plan.rear_ports or []:
-        name = (rp.name or "").strip()
+    for rp, export_name, original_name in _disambiguate_ports(plan.rear_ports or [], kind="rear_port"):
+        name = export_name.strip()
         if not name or name in rear_by_name:
             continue
         payload = {
@@ -2538,17 +2681,33 @@ async def _sync_device_ports_exact(device_id: int, plan: DevicePortsPlan):
             "name": name,
             "type": str(rp.type or "other").lower(),
             "positions": int(rp.positions or 1),
-            "description": _mark_description(rp.description),
+            "description": _compose_description(rp.description, rp.direction, original=original_name, export_name=name),
         }
         created = await nb_post("/api/dcim/rear-ports/", json=payload)
         rear_by_name[name] = created
         created_counts["rear_ports"] += 1
         created_refs.append((name, "rear_port", created.get("id")))
 
+    # Create missing power ports
+    for pp, export_name, original_name in _disambiguate_ports(plan.power_ports or [], kind="power_port"):
+        name = export_name.strip()
+        if not name or name in power_by_name:
+            continue
+        payload = {
+            "device": device_id,
+            "name": name,
+            "type": str(pp.type or "other").lower(),
+            "description": _compose_description(pp.description, pp.direction, original=original_name, export_name=name),
+        }
+        created = await nb_post("/api/dcim/power-ports/", json=payload)
+        power_by_name[name] = created
+        created_counts["power_ports"] += 1
+        created_refs.append((name, "power_port", created.get("id")))
+
     # Create missing front ports (map by rear name)
     rear_id_by_name = {name: rp.get("id") for name, rp in rear_by_name.items() if rp.get("id") is not None}
-    for fp in plan.front_ports or []:
-        name = (fp.name or "").strip()
+    for fp, export_name, original_name in _disambiguate_ports(plan.front_ports or [], kind="front_port"):
+        name = export_name.strip()
         rear_name = (getattr(fp, "rear_port", None) or getattr(fp, "rear_port_name", None) or "").strip()
         if not name or name in front_by_name:
             continue
@@ -2571,7 +2730,7 @@ async def _sync_device_ports_exact(device_id: int, plan: DevicePortsPlan):
             "type": str(fp.type or "other").lower(),
             "rear_port": rear_id,
             "rear_port_position": int(fp.rear_port_position or 1),
-            "description": _mark_description(fp.description),
+            "description": _compose_description(fp.description, fp.direction, original=original_name, export_name=name),
         }
         created = await nb_post("/api/dcim/front-ports/", json=payload)
         front_by_name[name] = created
@@ -2579,9 +2738,10 @@ async def _sync_device_ports_exact(device_id: int, plan: DevicePortsPlan):
         created_refs.append((name, "front_port", created.get("id")))
 
     # Delete extras created by Leonardo
-    plan_iface_names = {i.name for i in plan.interfaces or [] if i.name}
-    plan_rear_names = {r.name for r in plan.rear_ports or [] if r.name}
-    plan_front_names = {f.name for f in plan.front_ports or [] if f.name}
+    plan_iface_names = {name for _, name, _ in _disambiguate_ports(plan.interfaces or [], kind="interface") if name}
+    plan_rear_names = {name for _, name, _ in _disambiguate_ports(plan.rear_ports or [], kind="rear_port") if name}
+    plan_front_names = {name for _, name, _ in _disambiguate_ports(plan.front_ports or [], kind="front_port") if name}
+    plan_power_names = {name for _, name, _ in _disambiguate_ports(plan.power_ports or [], kind="power_port") if name}
 
     for fp in existing_fronts:
         name = fp.get("name")
@@ -2595,6 +2755,12 @@ async def _sync_device_ports_exact(device_id: int, plan: DevicePortsPlan):
             await nb_delete(f"/api/dcim/rear-ports/{rp.get('id')}/")
             deleted_counts["rear_ports"] += 1
 
+    for pp in existing_power:
+        name = pp.get("name")
+        if name and name not in plan_power_names and _is_leonardo_managed(pp):
+            await nb_delete(f"/api/dcim/power-ports/{pp.get('id')}/")
+            deleted_counts["power_ports"] += 1
+
     for iface in existing_ifaces:
         name = iface.get("name")
         if name and name not in plan_iface_names and _is_leonardo_managed(iface):
@@ -2604,6 +2770,93 @@ async def _sync_device_ports_exact(device_id: int, plan: DevicePortsPlan):
     await _persist_port_refs(plan.device_local_id, created_refs)
 
     return {"created": created_counts, "deleted": deleted_counts}
+
+
+def _build_ports_plan(device: Dict[str, Any]) -> DevicePortsPlan:
+    def _direction_from_port(port: Dict[str, Any]) -> Optional[str]:
+        val = port.get("direction") if isinstance(port, dict) else None
+        if isinstance(val, str):
+            upper = val.strip().upper()
+            if upper in ("IN", "OUT"):
+                return upper
+        return _infer_direction(port.get("description") if isinstance(port, dict) else None)
+
+    interfaces: List[SyncRackPort] = []
+    rears: List[SyncRackPort] = []
+    fronts: List[SyncRackPort] = []
+    powers: List[SyncRackPort] = []
+
+    for port in device.get("ports") or []:
+        if not isinstance(port, dict):
+            continue
+        kind_raw = port.get("kind") or port.get("netboxObjectType") or port.get("netbox_object_type") or "interface"
+        kind = str(kind_raw).lower()
+        direction = _direction_from_port(port)
+        row = SyncRackPort(
+            name=port.get("name") or port.get("id") or "",
+            type=port.get("type"),
+            positions=port.get("positions"),
+            description=port.get("description"),
+            rear_port=port.get("rearPort") or port.get("rear_port"),
+            rear_port_name=port.get("rearPortName") or port.get("rear_port_name") or port.get("rear_port"),
+            rear_port_position=port.get("rearPortPosition") or port.get("rear_port_position"),
+            direction=direction,
+            source=port.get("source"),
+            netbox_object_type=kind,
+            netbox_object_id=port.get("netboxTemplateId") or port.get("netbox_object_id") or port.get("netboxObjectId"),
+        )
+        if kind in ("rear", "rear_port"):
+            rears.append(row)
+        elif kind in ("front", "front_port"):
+            fronts.append(row)
+        elif kind in ("power", "power_port"):
+            powers.append(row)
+        else:
+            interfaces.append(row)
+
+    # Back-compat: fall back to legacy __nb_* fields when explicit ports are absent
+    if not interfaces:
+        for i in device.get("__nb_interfaces") or []:
+            interfaces.append(
+                SyncRackPort(
+                    name=i.get("name"),
+                    type=i.get("type"),
+                    description=i.get("description"),
+                    direction=_direction_from_port(i),
+                )
+            )
+    if not rears:
+        for r in device.get("__nb_rear_ports") or []:
+            rears.append(
+                SyncRackPort(
+                    name=r.get("name"),
+                    type=r.get("type"),
+                    positions=r.get("positions"),
+                    description=r.get("description"),
+                    direction=_direction_from_port(r),
+                )
+            )
+    if not fronts:
+        for f in device.get("__nb_front_ports") or []:
+            fronts.append(
+                SyncRackPort(
+                    name=f.get("name"),
+                    type=f.get("type"),
+                    rear_port=f.get("rear_port_name") or f.get("rear_port"),
+                    rear_port_name=f.get("rear_port_name") or f.get("rear_port"),
+                    rear_port_position=f.get("rear_port_position"),
+                    description=f.get("description"),
+                    direction=_direction_from_port(f),
+                )
+            )
+
+    return DevicePortsPlan(
+        device_local_id=str(device.get("id")) if device.get("id") is not None else None,
+        interfaces=interfaces,
+        rear_ports=rears,
+        front_ports=fronts,
+        power_ports=powers,
+    )
 
 
 @router.post("/devices/{device_id}/sync-ports")
@@ -3011,34 +3264,8 @@ async def sync_rack(body: RackSyncBody, _user: User = Depends(get_current_user))
         }
 
         try:
-            plan = DevicePortsPlan(
-                device_local_id=str(device.get("id")) if device.get("id") else None,
-                interfaces=[
-                    SyncRackPort(name=i.get("name"), type=i.get("type"), description=i.get("description"))
-                    for i in (device.get("__nb_interfaces") or [])
-                ],
-                rear_ports=[
-                    SyncRackPort(
-                        name=r.get("name"),
-                        type=r.get("type"),
-                        positions=r.get("positions"),
-                        description=r.get("description"),
-                    )
-                    for r in (device.get("__nb_rear_ports") or [])
-                ],
-                front_ports=[
-                    SyncRackPort(
-                        name=f.get("name"),
-                        type=f.get("type"),
-                        rear_port=f.get("rear_port_name") or f.get("rear_port"),
-                        rear_port_name=f.get("rear_port_name") or f.get("rear_port"),
-                        rear_port_position=f.get("rear_port_position"),
-                        description=f.get("description"),
-                    )
-                    for f in (device.get("__nb_front_ports") or [])
-                ],
-            )
-            if nb_device_id and (plan.interfaces or plan.rear_ports or plan.front_ports):
+            plan = _build_ports_plan(device)
+            if nb_device_id and (plan.interfaces or plan.rear_ports or plan.front_ports or plan.power_ports):
                 await _sync_device_ports_exact(nb_device_id, plan)
         except Exception as exc:
             logger.warning(

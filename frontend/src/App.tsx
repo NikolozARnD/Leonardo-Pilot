@@ -1959,6 +1959,20 @@ export default function App() {
       quantity: number;
       direction?: "BIDI" | "IN" | "OUT"; // only for kind==="interface"
     }>;
+    ports?: Array<{
+      id?: string;
+      name: string;
+      type?: string;
+      direction?: "IN" | "OUT" | null;
+      kind: "interface" | "rear_port" | "front_port" | "power_port";
+      source?: "netbox" | "leonardo";
+      netboxTemplateId?: number;
+      description?: string;
+      label?: string;
+      rearPortName?: string;
+      rearPortPosition?: number;
+      positions?: number;
+    }>;
   }) {
     setAddOpen(false);
 
@@ -1976,122 +1990,168 @@ export default function App() {
       const W = p.w ?? 160;
       const H = p.h ?? 80;
 
-      // Build a normalized plan list from either the new multi-group
-      // or the legacy single-group fields.
-      type Plan = { kind: "interface" | "rear"; baseName: string; type: string; qty: number; dir?: "BIDI" | "IN" | "OUT" };
-      const plans: Plan[] = [];
+      // Build port plan rows from the new modal payload when provided; otherwise
+      // fall back to the legacy plan builder.
+      type PortRow = {
+        id?: string;
+        name: string;
+        type?: string;
+        direction: "IN" | "OUT";
+        kind: "interface" | "rear_port" | "front_port" | "power_port";
+        source?: "netbox" | "leonardo";
+        netboxTemplateId?: number;
+        description?: string;
+        label?: string;
+        rearPortName?: string;
+        rearPortPosition?: number;
+        positions?: number;
+      };
 
-      if (Array.isArray(p.portPlans) && p.portPlans.length) {
-        for (const row of p.portPlans) {
-          if (!row?.type || !row?.baseName || !row?.quantity) continue;
-          plans.push({
+      const portRows: PortRow[] = [];
+
+      if (Array.isArray(p.ports) && p.ports.length) {
+        for (const row of p.ports) {
+          if (!row?.name) continue;
+          portRows.push({
+            id: row.id,
+            name: row.name,
+            type: row.type,
+            direction: ((row.direction as any) || "IN").toUpperCase() === "OUT" ? "OUT" : "IN",
             kind: row.kind,
-            baseName: row.baseName.trim(),
-            type: row.type.trim(),
-            qty: Math.max(0, Number(row.quantity || 0)),
-            dir: row.kind === "interface" ? (row.direction || "BIDI") : undefined,
+            source: row.source || "leonardo",
+            netboxTemplateId: row.netboxTemplateId,
+            description: row.description,
+            label: row.label,
+            rearPortName: row.rearPortName,
+            rearPortPosition: row.rearPortPosition,
+            positions: row.positions,
           });
         }
       } else {
-        // Legacy single-group UI
-        if (p.interfaces?.quantity) {
-          plans.push({
-            kind: "interface",
-            baseName: (p.ifaceNameBase || "ETH").trim(),
-            type: String(p.interfaces.type || "IFACE").trim(),
-            qty: Math.max(0, Number(p.interfaces.quantity || 0)),
-            dir: (p.interfaces.direction || "BIDI").toUpperCase() as "BIDI" | "IN" | "OUT",
-          });
+        type Plan = { kind: "interface" | "rear"; baseName: string; type: string; qty: number; dir?: "BIDI" | "IN" | "OUT" };
+        const plans: Plan[] = [];
+
+        if (Array.isArray(p.portPlans) && p.portPlans.length) {
+          for (const row of p.portPlans) {
+            if (!row?.type || !row?.baseName || !row?.quantity) continue;
+            plans.push({
+              kind: row.kind,
+              baseName: row.baseName.trim(),
+              type: row.type.trim(),
+              qty: Math.max(0, Number(row.quantity || 0)),
+              dir: row.kind === "interface" ? (row.direction || "BIDI") : undefined,
+            });
+          }
+        } else {
+          if (p.interfaces?.quantity) {
+            plans.push({
+              kind: "interface",
+              baseName: (p.ifaceNameBase || "ETH").trim(),
+              type: String(p.interfaces.type || "IFACE").trim(),
+              qty: Math.max(0, Number(p.interfaces.quantity || 0)),
+              dir: (p.interfaces.direction || "BIDI").toUpperCase() as "BIDI" | "IN" | "OUT",
+            });
+          }
+          if (p.rearPorts?.quantity) {
+            plans.push({
+              kind: "rear",
+              baseName: (p.rearNameBase || "BNC").trim(),
+              type: String(p.rearPorts.type || "REAR").trim(),
+              qty: Math.max(0, Number(p.rearPorts.quantity || 0)),
+              dir: (p.rearPorts.direction || "IN") as "IN" | "OUT",
+            });
+          }
+          if (p.inPorts?.quantity) {
+            plans.push({ kind: "rear", baseName: "IN", type: String(p.inPorts.type || "GEN"), qty: p.inPorts.quantity, dir: "IN" });
+          }
+          if (p.outPorts?.quantity) {
+            plans.push({ kind: "rear", baseName: "OUT", type: String(p.outPorts.type || "GEN"), qty: p.outPorts.quantity, dir: "OUT" });
+          }
         }
-        if (p.rearPorts?.quantity) {
-          plans.push({
-            kind: "rear",
-            baseName: (p.rearNameBase || "BNC").trim(),
-            type: String(p.rearPorts.type || "REAR").trim(),
-            qty: Math.max(0, Number(p.rearPorts.quantity || 0)),
-            // rear is single-ended: we keep Leo direction in description too
-            dir: (p.rearPorts.direction || "IN") as "IN" | "OUT",
-          });
-        }
-        // Old-old back-compat for inPorts/outPorts
-        if (p.inPorts?.quantity) {
-          plans.push({ kind: "rear", baseName: "IN", type: String(p.inPorts.type || "GEN"), qty: p.inPorts.quantity, dir: "IN" });
-        }
-        if (p.outPorts?.quantity) {
-          plans.push({ kind: "rear", baseName: "OUT", type: String(p.outPorts.type || "GEN"), qty: p.outPorts.quantity, dir: "OUT" });
+
+        const NAME = (base: string, i: number) => `${base} ${i}`;
+
+        for (const row of plans) {
+          if (row.qty <= 0) continue;
+          const nbType = (row.type || "gen").trim();
+          const visType = (nbType || "gen").toUpperCase();
+          const base = row.baseName || visType;
+          if (row.kind === "interface") {
+            const d = (row.dir || "BIDI").toUpperCase();
+            for (let i = 1; i <= row.qty; i++) {
+              const label = NAME(base, i);
+              if (d === "BIDI") {
+                portRows.push({ name: label, type: nbType, direction: "IN", kind: "interface" });
+                portRows.push({ name: label, type: nbType, direction: "OUT", kind: "interface" });
+              } else {
+                portRows.push({ name: label, type: nbType, direction: d === "OUT" ? "OUT" : "IN", kind: "interface" });
+              }
+            }
+          } else {
+            const dir = (row.dir || "IN").toUpperCase() as "IN" | "OUT";
+            for (let i = 1; i <= row.qty; i++) {
+              const label = NAME(base, i);
+              portRows.push({ name: label, type: nbType, direction: dir, kind: "rear_port" });
+            }
+          }
         }
       }
 
-      // Build visual + NetBox payloads from plans.
-      const visualPorts: { name: string; type: string; direction: "IN" | "OUT" }[] = [];
-      const nbInterfaces: any[] = [];
-      const nbRearPorts: any[] = [];
+      const visualPorts: any[] = portRows.map((port) => ({
+        id: port.id || mkUid(),
+        name: port.name,
+        type: String(port.type || "GEN").toUpperCase(),
+        direction: port.direction,
+        kind: port.kind,
+        source: port.source || "leonardo",
+        netboxObjectType: port.kind,
+        netboxObjectId: undefined,
+        netboxTemplateId: port.netboxTemplateId,
+        description: port.description,
+        label: port.label,
+        rearPortName: port.rearPortName,
+        rearPortPosition: port.rearPortPosition,
+        positions: port.positions,
+      }));
+
+      const addDir = (desc: string | undefined, dir: string | undefined) => {
+        const tag = dir ? `dir=${dir.toLowerCase()}` : "";
+        return [tag, desc].filter(Boolean).join(" ").trim();
+      };
+
+      const nbInterfaces = portRows
+        .filter((p) => p.kind === "interface")
+        .map((p) => ({ name: p.name, type: p.type, description: addDir(p.description, p.direction) }));
+      const nbRearPorts = portRows
+        .filter((p) => p.kind === "rear_port")
+        .map((p) => ({
+          name: p.name,
+          type: p.type,
+          positions: p.positions || 1,
+          description: addDir(p.description, p.direction),
+        }));
+      const nbFrontPorts = portRows
+        .filter((p) => p.kind === "front_port")
+        .map((p) => ({
+          name: p.name,
+          type: p.type,
+          rear_port_name: p.rearPortName,
+          rear_port_position: p.rearPortPosition,
+          description: addDir(p.description, p.direction),
+        }));
+      const nbPowerPorts = portRows
+        .filter((p) => p.kind === "power_port")
+        .map((p) => ({
+          name: p.name,
+          type: p.type,
+          description: addDir(p.description, p.direction),
+        }));
 
       const typeExtras = p.deviceTypeId ? deviceTypeExtras[String(p.deviceTypeId)] : undefined;
       const nbType = p.deviceTypeId ? nbTypes.find((t) => t.id === p.deviceTypeId) : undefined;
       const typeRole = (p.deviceTypeRole as any) || typeExtras?.deviceTypeRole || nbRoleToLocal(nbType?.subdevice_role);
       const typeHeight = p.uHeight ?? typeExtras?.uHeight ?? (nbType?.u_height ?? 1);
       const bayTemplates = typeRole === "parent" ? (typeExtras?.bays || []) : [];
-
-      const NAME = (base: string, i: number) => `${base} ${i}`;
-
-      for (const row of plans) {
-        if (row.qty <= 0) continue;
-
-        const toNbSlug = (raw: string) => {
-          const s = String(raw || "gen").trim();
-
-          // If it contains parentheses, try the content first if it looks like a slug,
-          // otherwise use the left-hand side before "(".
-          const paren = s.match(/\(([^)]+)\)/)?.[1]?.trim();
-          if (paren && /^[A-Za-z0-9-]+$/.test(paren)) return paren.toLowerCase();
-
-          const left = s.includes("(") ? s.slice(0, s.indexOf("(")).trim() : s;
-          return left.toLowerCase().replace(/\s+/g, "-");
-        };
-
-        // nbType = slug for NetBox; visType = nice label on canvas
-        const nbType = toNbSlug(row.type);
-        const visType = (nbType || "gen").toUpperCase();
-
-        const base = row.baseName || visType;
-
-        if (row.kind === "interface") {
-          const d = (row.dir || "BIDI").toUpperCase();
-          for (let i = 1; i <= row.qty; i++) {
-            const label = NAME(base, i);
-            if (d === "BIDI") {
-              // Canvas
-              visualPorts.push({ name: label, type: visType, direction: "IN" });
-              visualPorts.push({ name: label, type: visType, direction: "OUT" });
-              // NetBox (slug stays lowercase)
-              nbInterfaces.push({ name: label, type: nbType, description: "dir=in" });
-              nbInterfaces.push({ name: label, type: nbType, description: "dir=out" });
-            } else if (d === "IN") {
-              visualPorts.push({ name: label, type: visType, direction: "IN" });
-              nbInterfaces.push({ name: label, type: nbType, description: "dir=in" });
-            } else {
-              visualPorts.push({ name: label, type: visType, direction: "OUT" });
-              nbInterfaces.push({ name: label, type: nbType, description: "dir=out" });
-            }
-          }
-        } else {
-          // Rear ports (single-ended)
-          const dir = (row.dir || "IN").toUpperCase() as "IN" | "OUT";
-          for (let i = 1; i <= row.qty; i++) {
-            const label = NAME(base, i);
-            // Canvas
-            visualPorts.push({ name: label, type: visType, direction: dir });
-            // NetBox uses slug
-            nbRearPorts.push({
-              name: label,
-              type: nbType,
-              positions: 1,
-              description: dir === "OUT" ? "dir=out" : "dir=in",
-            });
-          }
-        }
-      }
 
       // Helper to avoid duplicate ids
       function uniqueIdFor(newId: string) {
@@ -2175,7 +2235,8 @@ export default function App() {
                 site: p.site || dev.site,
                 __nb_interfaces: nbInterfaces,
                 __nb_rear_ports: nbRearPorts,
-                __nb_front_ports: dev.__nb_front_ports || [],
+                __nb_front_ports: nbFrontPorts,
+                __nb_power_ports: nbPowerPorts,
               }
               : d
           ),

@@ -169,8 +169,16 @@ class ProjectsRepository:
             row.comment_in = port.get("commentIn")
             row.comment_out = port.get("commentOut")
             row.source = (port.get("source") or "leonardo").lower()
-            row.netbox_object_type = port.get("netboxObjectType") or port.get("netbox_object_type")
-            row.netbox_object_id = port.get("netboxObjectId") or port.get("netbox_object_id")
+
+            kind = port.get("kind") or port.get("netboxObjectType") or port.get("netbox_object_type")
+            if isinstance(kind, str):
+                kind = kind.lower()
+            row.netbox_object_type = kind
+            row.netbox_object_id = (
+                port.get("netboxTemplateId")
+                or port.get("netbox_object_id")
+                or port.get("netboxObjectId")
+            )
             session.add(row)
 
         stale_query = session.query(Port).filter(Port.device_id == device.id)

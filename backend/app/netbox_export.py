@@ -35,6 +35,12 @@ class PlannedPort(BaseModel):
     name: str
     family: Optional[str] = None
     type: Optional[str] = None
+    direction: Optional[str] = None
+    netbox_object_type: Optional[str] = None
+    netbox_object_id: Optional[int] = None
+    source: Optional[str] = None
+    description: Optional[str] = None
+    label: Optional[str] = None
     exists: bool = False
     conflicts: List[str] = []
 
@@ -224,41 +230,98 @@ async def build_export_plan(graph: Dict[str, Any], config: Dict[str, Any], nb_cl
 
         raw_port_list = raw_device.get("ports") if isinstance(raw_device.get("ports"), list) else []
 
-        for port_index, port in enumerate(device.ports):
-            raw_port: Dict[str, Any] = {}
-            if port_index < len(raw_port_list) and isinstance(raw_port_list[port_index], dict):
-                raw_port = raw_port_list[port_index]
+        if raw_port_list:
+            for raw_port in raw_port_list:
+                if not isinstance(raw_port, dict):
+                    continue
+                kind = _normalize_str(
+                    raw_port.get("kind")
+                    or raw_port.get("netboxObjectType")
+                    or raw_port.get("netbox_object_type")
+                    or "interface"
+                )
+                direction = (raw_port.get("direction") or "").upper() if raw_port.get("direction") else None
+                if not direction:
+                    inferred_desc = _normalize_str(raw_port.get("description")) or ""
+                    if "dir=out" in inferred_desc:
+                        direction = "OUT"
+                    elif "dir=in" in inferred_desc:
+                        direction = "IN"
+                name = _normalize_str(raw_port.get("name") or raw_port.get("id") or "port") or "port"
+                port_type = _normalize_str(raw_port.get("type") or raw_port.get("interface_type"))
+                family = _normalize_str(raw_port.get("family"))
 
-            port_type = _infer_interface_type(port.family, _normalize_str(raw_port.get("type") or raw_port.get("interface_type")))
-            planned_port = PlannedPort(
-                device_name=device_name,
-                name=port.id,
-                family=port.family,
-                type=port_type,
-            )
+                planned_port = PlannedPort(
+                    device_name=device_name,
+                    name=name,
+                    family=family,
+                    type=_infer_interface_type(family, port_type),
+                    direction=direction,
+                    netbox_object_type=kind,
+                    netbox_object_id=raw_port.get("netboxTemplateId") or raw_port.get("netbox_object_id") or raw_port.get("netboxObjectId"),
+                    source=_normalize_str(raw_port.get("source")),
+                    description=raw_port.get("description"),
+                    label=raw_port.get("label"),
+                )
 
-            if existing_device:
-                try:
-                    existing_interface = await nb_client.get_interface(existing_device["id"], port.id)
-                except HTTPException:
-                    raise
-                except Exception as exc:  # pragma: no cover - defensive
-                    logger.warning("Failed to fetch interface", exc_info=exc)
-                    existing_interface = None
+                if existing_device and (kind in (None, "", "interface")):
+                    try:
+                        existing_interface = await nb_client.get_interface(existing_device["id"], name)
+                    except HTTPException:
+                        raise
+                    except Exception as exc:  # pragma: no cover - defensive
+                        logger.warning("Failed to fetch interface", exc_info=exc)
+                        existing_interface = None
 
-                if existing_interface:
-                    planned_port.exists = True
-                    interface_type = _normalize_str(existing_interface.get("type"))
-                    if port_type and interface_type and interface_type != port_type.lower():
-                        _append_conflict(
-                            planned_port.conflicts,
-                            f"Interface type '{interface_type}' differs from planned '{port_type}'",
-                        )
-                _record_interface(interface_lookup, device_name, port.id, existing_interface)
-            else:
-                _record_interface(interface_lookup, device_name, port.id, None)
+                    if existing_interface:
+                        planned_port.exists = True
+                        interface_type = _normalize_str(existing_interface.get("type"))
+                        if port_type and interface_type and interface_type != port_type.lower():
+                            _append_conflict(
+                                planned_port.conflicts,
+                                f"Interface type '{interface_type}' differs from planned '{port_type}'",
+                            )
+                    _record_interface(interface_lookup, device_name, name, existing_interface)
+                else:
+                    _record_interface(interface_lookup, device_name, name, None)
 
-            planned_ports.append(planned_port)
+                planned_ports.append(planned_port)
+        else:
+            for port_index, port in enumerate(device.ports):
+                raw_port: Dict[str, Any] = {}
+                if port_index < len(raw_port_list) and isinstance(raw_port_list[port_index], dict):
+                    raw_port = raw_port_list[port_index]
+
+                port_type = _infer_interface_type(port.family, _normalize_str(raw_port.get("type") or raw_port.get("interface_type")))
+                planned_port = PlannedPort(
+                    device_name=device_name,
+                    name=port.id,
+                    family=port.family,
+                    type=port_type,
+                )
+
+                if existing_device:
+                    try:
+                        existing_interface = await nb_client.get_interface(existing_device["id"], port.id)
+                    except HTTPException:
+                        raise
+                    except Exception as exc:  # pragma: no cover - defensive
+                        logger.warning("Failed to fetch interface", exc_info=exc)
+                        existing_interface = None
+
+                    if existing_interface:
+                        planned_port.exists = True
+                        interface_type = _normalize_str(existing_interface.get("type"))
+                        if port_type and interface_type and interface_type != port_type.lower():
+                            _append_conflict(
+                                planned_port.conflicts,
+                                f"Interface type '{interface_type}' differs from planned '{port_type}'",
+                            )
+                    _record_interface(interface_lookup, device_name, port.id, existing_interface)
+                else:
+                    _record_interface(interface_lookup, device_name, port.id, None)
+
+                planned_ports.append(planned_port)
 
     for idx, connection in enumerate(graph_model.connections):
         raw_connection = (

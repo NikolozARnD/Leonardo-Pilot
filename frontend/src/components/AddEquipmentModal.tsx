@@ -6,6 +6,7 @@ import {
   fetchNetboxDeviceTypes,
   fetchNetboxChoices,
   fetchNetboxRoles,
+  fetchNetboxDeviceTypeComponents,
   type NetboxRole,
 } from "../lib/api";
 
@@ -42,9 +43,20 @@ export type AddEquipmentPayload = {
   w?: number;
   h?: number;
 
-  // Port plans (LOCAL, no NetBox write)
-  interfaces?: { type: string; quantity: number };                 // bidirectional IO (e.g. 1000BASE-T)
-  rearPorts?: { type: string; quantity: number; direction: "IN" | "OUT" }; // single-ended IO (e.g. BNC IN)
+  ports?: Array<{
+    id?: string;
+    name: string;
+    type?: string;
+    direction?: "IN" | "OUT" | null;
+    kind: "interface" | "rear_port" | "front_port" | "power_port";
+    source: "netbox" | "leonardo";
+    netboxTemplateId?: number;
+    description?: string;
+    label?: string;
+    rearPortName?: string;
+    rearPortPosition?: number;
+    positions?: number;
+  }>;
 };
 
 type Props = {
@@ -75,25 +87,24 @@ export default function AddEquipmentModal({ open, onClose, onSubmit }: Props) {
   const [manualMfg, setManualMfg] = useState("");
   const [manualModel, setManualModel] = useState("");
 
-  // Ports (shared UI, values submitted in both tabs)
-  const [ifaceType, setIfaceType] = useState("1000base-t");
-  const [ifaceQty, setIfaceQty] = useState(0);
-  const [ifaceDir, setIfaceDir] = useState<"BIDI" | "IN" | "OUT">("BIDI");
+  type PortKind = "interface" | "rear_port" | "front_port" | "power_port";
+  type PortRow = {
+    id: string;
+    name: string;
+    type?: string;
+    direction: "IN" | "OUT" | null;
+    kind: PortKind;
+    source: "netbox" | "leonardo";
+    netboxTemplateId?: number;
+    description?: string;
+    label?: string;
+    rearPortName?: string;
+    rearPortPosition?: number;
+    positions?: number;
+  };
 
-  const [rearType, setRearType] = useState("bnc");
-  const [rearQty, setRearQty] = useState(0);
-  // NEW: custom name bases
-  const [ifaceNameBase, setIfaceNameBase] = useState("ETH");
-  const [rearNameBase, setRearNameBase]   = useState("BNC");
-
-  // NEW: multi-group plan
-  type Plan = { id: string; kind: "interface" | "rear"; baseName: string; type: string; qty: number; dir?: "BIDI"|"IN"|"OUT" };
-  const [plans, setPlans] = useState<Plan[]>([]);
-  const addPlan = () => setPlans(p => [...p, { id: Math.random().toString(36).slice(2), kind: "interface", baseName: "ETH", type: "1000BASE-T", qty: 1, dir: "BIDI" }]);
-  const removePlan = (id: string) => setPlans(p => p.filter(x => x.id !== id));
-  const updatePlan = (id: string, patch: Partial<Plan>) => setPlans(p => p.map(x => x.id === id ? { ...x, ...patch } : x));
-
-  const [rearDir, setRearDir] = useState<"IN" | "OUT">("IN");
+  const [portRows, setPortRows] = useState<PortRow[]>([]);
+  const [loadingPorts, setLoadingPorts] = useState(false);
 
   // NetBox catalog
   const [sites, setSites] = useState<{ name: string; slug: string }[]>([]);
@@ -136,6 +147,7 @@ export default function AddEquipmentModal({ open, onClose, onSubmit }: Props) {
     if (!open) return;
     setTab("manual");
     setSelectedRoleId("");
+    setPortRows([]);
     // Sites
     fetchNetboxSites(200).then((s) => {
       const list = (s || []).map((r: any) => ({ name: r.name || r.slug, slug: r.slug || r.name }));
@@ -179,6 +191,45 @@ export default function AddEquipmentModal({ open, onClose, onSubmit }: Props) {
       .catch(() => setTypes([]));
   }, [selectedMfgId]);
 
+  useEffect(() => {
+    if (!open) return;
+    if (!selectedTypeId) {
+      setPortRows([]);
+      setLoadingPorts(false);
+      return;
+    }
+
+    setLoadingPorts(true);
+    fetchNetboxDeviceTypeComponents(Number(selectedTypeId))
+      .then((res) => {
+        const rows: PortRow[] = [];
+        const normalize = (items: any[], kind: PortKind) => {
+          for (const item of items || []) {
+            if (!item) continue;
+            rows.push({
+              id: `nb-${kind}-${item.id ?? Math.random().toString(36).slice(2)}`,
+              name: item.name || "",
+              type: item.type || "",
+              direction: item.direction ?? null,
+              kind,
+              source: "netbox",
+              netboxTemplateId: typeof item.id === "number" ? item.id : undefined,
+              description: item.description || "",
+              label: item.label || "",
+              rearPortName: item.rear_port?.name || item.rear_port_template?.name,
+            });
+          }
+        };
+        normalize(res?.interfaces || [], "interface");
+        normalize(res?.rear_ports || [], "rear_port");
+        normalize(res?.front_ports || [], "front_port");
+        normalize(res?.power_ports || [], "power_port");
+        setPortRows(rows);
+      })
+      .catch(() => setPortRows([]))
+      .finally(() => setLoadingPorts(false));
+  }, [selectedTypeId, open]);
+
   // Derived “library” submission values
   const libManufacturer = useMemo(() => {
     if (!selectedMfgId) return undefined;
@@ -202,11 +253,10 @@ export default function AddEquipmentModal({ open, onClose, onSubmit }: Props) {
     if (quantity < 1) return false;
     const t = tab === "manual" ? manualType : libType;
     if (!t?.trim()) return false;
-    if (ifaceQty < 0 || rearQty < 0) return false;
     // In library tab, enforce a chosen site + device type
     if (tab === "library" && (!selectedSite || !selectedTypeId)) return false;
     return true;
-  }, [quantity, manualType, libType, ifaceQty, rearQty, tab, selectedSite, selectedTypeId]);
+  }, [quantity, manualType, libType, tab, selectedSite, selectedTypeId]);
 
   function submit() {
     if (!canSubmit) return;
@@ -216,6 +266,14 @@ export default function AddEquipmentModal({ open, onClose, onSubmit }: Props) {
     const type = isLibrary ? libType : manualType;
     const manufacturer = isLibrary ? libManufacturer : manualMfg;
     const model = isLibrary ? libModel : manualModel;
+
+    const normalizedPorts = (portRows || [])
+      .filter((p) => (p.name || "").trim())
+      .map((p) => ({
+        ...p,
+        name: p.name.trim(),
+        direction: (p.direction || "IN") as "IN" | "OUT", // default to IN when unassigned
+      }));
 
     const roleColorRaw = selectedRole?.color?.replace(/^#/, "");
     const roleColor = roleColorRaw && /^[0-9a-fA-F]{6}$/.test(roleColorRaw) ? roleColorRaw : undefined;
@@ -238,24 +296,7 @@ export default function AddEquipmentModal({ open, onClose, onSubmit }: Props) {
 
       w,
       h,
-
-      // single-group (back-compat)
-      interfaces: ifaceQty > 0 ? { type: ifaceType, quantity: ifaceQty, direction: ifaceDir } : undefined,
-      ifaceNameBase: ifaceQty > 0 ? ifaceNameBase : undefined,
-
-      rearPorts: rearQty > 0 ? { type: rearType, quantity: rearQty, direction: rearDir } : undefined,
-      rearNameBase: rearQty > 0 ? rearNameBase : undefined,
-
-      // multi-group (optional)
-      portPlans: plans.length
-        ? plans.map(p => ({
-            kind: p.kind,
-            baseName: p.baseName,
-            type: p.type,
-            quantity: p.qty,
-            direction: p.kind === "interface" ? (p.dir || "BIDI") : undefined,
-          }))
-        : undefined,
+      ports: normalizedPorts,
     });
     onClose();
   }
@@ -288,11 +329,147 @@ export default function AddEquipmentModal({ open, onClose, onSubmit }: Props) {
     }
   };
 
+  const updatePortRow = (id: string, patch: Partial<PortRow>) => {
+    setPortRows((prev) => prev.map((row) => (row.id === id ? { ...row, ...patch } : row)));
+  };
+
+  const removePortRow = (id: string) => setPortRows((prev) => prev.filter((row) => row.id !== id));
+
+  const addPortRow = (kind: PortKind, direction: "IN" | "OUT") => {
+    setPortRows((prev) => [
+      ...prev,
+      {
+        id: Math.random().toString(36).slice(2),
+        name: "",
+        type: "",
+        direction,
+        kind,
+        source: "leonardo",
+      },
+    ]);
+  };
+
+  const kindLabel: Record<PortKind, string> = {
+    interface: "Interfaces",
+    rear_port: "Rear Ports",
+    front_port: "Front Ports",
+    power_port: "Power Ports",
+  };
+
+  const ColumnHeader = ({ title }: { title: string }) => (
+    <div className="text-sm font-semibold text-slate-200">{title}</div>
+  );
+
+  const PortSection = ({
+    kind,
+    direction,
+    rows,
+    onAdd,
+    renderRow,
+  }: {
+    kind: PortKind;
+    direction: "IN" | "OUT";
+    rows: PortRow[];
+    onAdd: () => void;
+    renderRow: (row: PortRow) => React.ReactNode;
+  }) => (
+    <div className="rounded border border-slate-700 p-2 bg-slate-900/30">
+      <div className="flex items-center justify-between mb-2">
+        <div className="text-[12px] text-slate-300">{kindLabel[kind]}</div>
+        <button
+          type="button"
+          onClick={onAdd}
+          className="px-2 py-1 rounded bg-slate-700 hover:bg-slate-600 text-[11px]"
+        >
+          + Add
+        </button>
+      </div>
+      {rows.length === 0 ? (
+        <div className="text-[12px] text-slate-500">No {direction.toLowerCase()} {kindLabel[kind].toLowerCase()}.</div>
+      ) : (
+        <div className="space-y-2">{rows.map(renderRow)}</div>
+      )}
+    </div>
+  );
+
+  const PortRowEditor = ({
+    row,
+    onChange,
+    onRemove,
+    ifaceChoices,
+    rearChoices,
+    choices,
+  }: {
+    row: PortRow;
+    onChange: (patch: Partial<PortRow>) => void;
+    onRemove: () => void;
+    ifaceChoices: Choice[];
+    rearChoices: Choice[];
+    choices: any;
+  }) => {
+    const typeOptions = (() => {
+      if (row.kind === "interface") return ifaceChoices;
+      if (row.kind === "rear_port") return rearChoices;
+      if (row.kind === "front_port") return choices?.front_port_types || [];
+      return choices?.power_port_types || [];
+    })();
+
+    const typeControl = typeOptions.length ? (
+      <select
+        value={row.type || ""}
+        onChange={(e) => onChange({ type: e.target.value })}
+        className="bg-slate-800 border border-slate-700 rounded px-2 py-1 text-xs"
+      >
+        <option value="">— type —</option>
+        {typeOptions.map((opt: any) => (
+          <option key={opt.value} value={opt.value}>{opt.label || opt.value}</option>
+        ))}
+      </select>
+    ) : (
+      <input
+        value={row.type || ""}
+        onChange={(e) => onChange({ type: e.target.value })}
+        placeholder="type"
+        className="bg-slate-800 border border-slate-700 rounded px-2 py-1 text-xs"
+      />
+    );
+
+    return (
+      <div className="flex items-center gap-2 text-xs bg-slate-800/50 border border-slate-700 rounded p-2">
+        <input
+          value={row.name}
+          onChange={(e) => onChange({ name: e.target.value })}
+          placeholder="Name"
+          className="bg-slate-900 border border-slate-700 rounded px-2 py-1 flex-1"
+        />
+        {typeControl}
+        <select
+          value={row.direction || ""}
+          onChange={(e) => onChange({ direction: (e.target.value || null) as any })}
+          className="bg-slate-800 border border-slate-700 rounded px-2 py-1"
+        >
+          <option value="">Unassigned</option>
+          <option value="IN">IN</option>
+          <option value="OUT">OUT</option>
+        </select>
+        <span className="text-[10px] text-slate-400 uppercase">{row.source === "netbox" ? "NB" : "LOCAL"}</span>
+        <button
+          type="button"
+          onClick={onRemove}
+          className="px-2 py-1 rounded bg-slate-700 hover:bg-slate-600"
+          title="Remove"
+        >
+          ✕
+        </button>
+      </div>
+    );
+  };
+
   if (!open) return null;
 
   return (
     <div className="fixed inset-0 bg-black/60 flex items-start justify-center z-50">
-      <div className="mt-16 w-[720px] rounded-xl border border-slate-700 bg-slate-800 p-4 shadow-lg">
+      <div className="mt-10 w-[1180px] max-h-[90vh] overflow-y-auto rounded-xl border border-slate-700 bg-slate-800 p-4 shadow-lg">
         <div className="flex items-center justify-between mb-3">
           <h3 className="text-slate-200 font-semibold">Add Equipment (Local)</h3>
           <button onClick={onClose} className="text-slate-300 hover:text-white">✕</button>
@@ -459,131 +636,88 @@ export default function AddEquipmentModal({ open, onClose, onSubmit }: Props) {
           </label>
         </div>
 
-        {/* Ports */}
-        <div className="rounded-xl border border-slate-700 p-3 bg-slate-900/40">
-          <div className="text-xs text-slate-300 font-semibold mb-2">Port plan (local only)</div>
-          <div className="mt-3 space-y-2">
-            <div className="grid grid-cols-4 gap-2">
-              <label className="flex flex-col">
-                <span className="text-xs text-slate-400">Interface type</span>
-                {ifaceChoices.length > 0 ? (
-                  <select value={ifaceType} onChange={(e) => setIfaceType(e.target.value)} className="mt-1 bg-slate-800 border border-slate-700 rounded px-2 py-1">
-                    {ifaceChoices.map((opt: any) => (
-                      <option key={opt.value} value={opt.value}>{opt.label}</option>
-                    ))}
-                  </select>
-                ) : (
-                  // Fallback text input still allowed when choices aren’t available
-                  <input value={ifaceType} onChange={(e) => setIfaceType(e.target.value)} placeholder="1000base-t / sfp+" className="mt-1 bg-slate-800 border border-slate-700 rounded px-2 py-1" />
-                )}
-              </label>
-              <label className="flex flex-col">
-                <span className="text-xs text-slate-400">Interface name base</span>
-                <input value={ifaceNameBase} onChange={(e) => setIfaceNameBase(e.target.value)} placeholder="ETH" className="mt-1 bg-slate-800 border border-slate-700 rounded px-2 py-1" />
-              </label>
-              <label className="flex flex-col">
-                <span className="text-xs text-slate-400">Interfaces qty</span>
-                <input type="number" min={0} value={ifaceQty} onChange={(e) => setIfaceQty(Math.max(0, Number(e.target.value || 0)))} className="mt-1 bg-slate-800 border border-slate-700 rounded px-2 py-1" />
-              </label>
-              <label className="flex flex-col">
-                <span className="text-xs text-slate-400">Interface direction</span>
-                <select
-                  value={ifaceDir}
-                  onChange={(e) => setIfaceDir(e.target.value as any)}
-                  className="mt-1 bg-slate-800 border border-slate-700 rounded px-2 py-1"
-                >
-                  <option value="BIDI">BIDI (IN+OUT)</option>
-                  <option value="IN">IN only</option>
-                  <option value="OUT">OUT only</option>
-                </select>
-              </label>
-            </div>
-
-            <div className="grid grid-cols-4 gap-2">
-              <label className="flex flex-col">
-                <span className="text-xs text-slate-400">Rear port type</span>
-                {rearChoices.length > 0 ? (
-                  <select value={rearType} onChange={(e) => setRearType(e.target.value)} className="mt-1 bg-slate-800 border border-slate-700 rounded px-2 py-1">
-                    {rearChoices.map((opt: any) => (
-                      <option key={opt.value} value={opt.value}>{opt.label}</option>
-                    ))}
-                  </select>
-                ) : (
-                  <input value={rearType} onChange={(e) => setRearType(e.target.value)} placeholder="bnc / lc / fc / hdmi" className="mt-1 bg-slate-800 border border-slate-700 rounded px-2 py-1" />
-                )}
-              </label>
-              <label className="flex flex-col">
-                <span className="text-xs text-slate-400">Rear port name base</span>
-                <input value={rearNameBase} onChange={(e) => setRearNameBase(e.target.value)} placeholder="BNC" className="mt-1 bg-slate-800 border border-slate-700 rounded px-2 py-1" />
-              </label>
-              <label className="flex flex-col">
-                <span className="text-xs text-slate-400">Rear ports qty</span>
-                <input type="number" min={0} value={rearQty} onChange={(e) => setRearQty(Math.max(0, Number(e.target.value || 0)))} className="mt-1 bg-slate-800 border border-slate-700 rounded px-2 py-1" />
-              </label>
-              <label className="flex flex-col">
-                <span className="text-xs text-slate-400">Rear direction</span>
-                <select value={rearDir} onChange={(e) => setRearDir(e.target.value as any)} className="mt-1 bg-slate-800 border border-slate-700 rounded px-2 py-1">
-                  <option value="IN">IN</option>
-                  <option value="OUT">OUT</option>
-                </select>
-              </label>
-            </div>
-          </div>
-        </div>
-
+        {/* Ports (NetBox) */}
         <div className="rounded-xl border border-slate-700 p-3 bg-slate-900/40 mt-3">
           <div className="flex items-center justify-between mb-2">
-            <div className="text-xs text-slate-300 font-semibold">Additional NB port groups (optional)</div>
-            <button type="button" onClick={addPlan} className="px-2 py-1 rounded bg-slate-700 hover:bg-slate-600 text-xs">+ Add group</button>
+            <div className="text-xs text-slate-300 font-semibold">Port plan (NetBox)</div>
+            <div className="text-[11px] text-slate-400">
+              {selectedTypeId ? "Loaded from NetBox device type; editable and extendable." : "Select a NetBox device type to load templates."}
+            </div>
           </div>
 
-          {plans.length === 0 ? (
-            <div className="text-slate-400 text-xs">No extra groups. Use “+ Add group” to add more interface/rear-port sets.</div>
+          {loadingPorts ? (
+            <div className="text-slate-400 text-xs">Loading port templates…</div>
           ) : (
-            <div className="space-y-2">
-              {plans.map((p) => (
-                <div key={p.id} className="grid grid-cols-6 gap-2 items-center">
-                  <select value={p.kind} onChange={(e) => updatePlan(p.id, { kind: e.target.value as any })} className="bg-slate-800 border border-slate-700 rounded px-2 py-1 text-xs">
-                    <option value="interface">Interface</option>
-                    <option value="rear">Rear</option>
-                  </select>
-
-                  <input value={p.baseName} onChange={(e) => updatePlan(p.id, { baseName: e.target.value })} placeholder={p.kind === "rear" ? "BNC" : "ETH"} className="bg-slate-800 border border-slate-700 rounded px-2 py-1 text-xs" />
-
-                  {/* NB type from choices when available */}
-                  {choices ? (
-                    <select
-                      value={p.type}
-                      onChange={(e) => updatePlan(p.id, { type: e.target.value })}
-                      className="bg-slate-800 border border-slate-700 rounded px-2 py-1 text-xs"
-                    >
-                      {(p.kind === "rear" ? (choices.rear_port_types || []) : (choices.interface_types || []))
-                        .map((t: { value: string; label: string }) => (
-                          <option key={t.value} value={t.value}>{t.label}</option>
-                        ))}
-                    </select>
-                  ) : (
-                    <input value={p.type} onChange={(e) => updatePlan(p.id, { type: e.target.value })} placeholder={p.kind === "rear" ? "BNC" : "1000BASE-T"} className="bg-slate-800 border border-slate-700 rounded px-2 py-1 text-xs" />
-                  )}
-
-                  <input type="number" min={1} value={p.qty} onChange={(e) => updatePlan(p.id, { qty: Math.max(1, Number(e.target.value || 1)) })} className="bg-slate-800 border border-slate-700 rounded px-2 py-1 text-xs" />
-
-                  {p.kind === "interface" ? (
-                    <select value={p.dir || "BIDI"} onChange={(e) => updatePlan(p.id, { dir: e.target.value as any })} className="bg-slate-800 border border-slate-700 rounded px-2 py-1 text-xs">
-                      <option value="BIDI">BIDI</option>
-                      <option value="IN">IN</option>
-                      <option value="OUT">OUT</option>
-                    </select>
-                  ) : (
-                    <select value={p.dir || "IN"} onChange={(e) => updatePlan(p.id, { dir: e.target.value as any })} className="bg-slate-800 border border-slate-700 rounded px-2 py-1 text-xs">
-                      <option value="IN">IN</option>
-                      <option value="OUT">OUT</option>
-                    </select>
-                  )}
-
-                  <button type="button" onClick={() => removePlan(p.id)} className="px-2 py-1 rounded bg-slate-700 hover:bg-slate-600 text-xs">Remove</button>
+            <div className="space-y-3">
+              {portRows.filter((p) => !p.direction).length > 0 && (
+                <div className="rounded border border-slate-700 p-2 bg-slate-900/40">
+                  <div className="flex items-center justify-between mb-2">
+                    <div className="text-xs font-semibold text-slate-300">Unassigned</div>
+                    <div className="text-[11px] text-slate-400">Set direction to place port into Inputs or Outputs.</div>
+                  </div>
+                  {portRows.filter((p) => !p.direction).map((p) => (
+                    <PortRowEditor
+                      key={p.id}
+                      row={p}
+                      ifaceChoices={ifaceChoices}
+                      rearChoices={rearChoices}
+                      choices={choices}
+                      onChange={(patch) => updatePortRow(p.id, patch)}
+                      onRemove={() => removePortRow(p.id)}
+                    />
+                  ))}
                 </div>
-              ))}
+              )}
+
+              <div className="grid grid-cols-2 gap-4">
+                <div className="space-y-3">
+                  <ColumnHeader title="Inputs" />
+                  {(["interface", "rear_port", "front_port", "power_port"] as PortKind[]).map((kind) => (
+                    <PortSection
+                      key={`in-${kind}`}
+                      kind={kind}
+                      direction="IN"
+                      rows={portRows.filter((r) => r.direction === "IN" && r.kind === kind)}
+                      onAdd={() => addPortRow(kind, "IN")}
+                      renderRow={(row) => (
+                        <PortRowEditor
+                          key={row.id}
+                          row={row}
+                          ifaceChoices={ifaceChoices}
+                          rearChoices={rearChoices}
+                          choices={choices}
+                          onChange={(patch) => updatePortRow(row.id, patch)}
+                          onRemove={() => removePortRow(row.id)}
+                        />
+                      )}
+                    />
+                  ))}
+                </div>
+
+                <div className="space-y-3">
+                  <ColumnHeader title="Outputs" />
+                  {(["interface", "rear_port", "front_port", "power_port"] as PortKind[]).map((kind) => (
+                    <PortSection
+                      key={`out-${kind}`}
+                      kind={kind}
+                      direction="OUT"
+                      rows={portRows.filter((r) => r.direction === "OUT" && r.kind === kind)}
+                      onAdd={() => addPortRow(kind, "OUT")}
+                      renderRow={(row) => (
+                        <PortRowEditor
+                          key={row.id}
+                          row={row}
+                          ifaceChoices={ifaceChoices}
+                          rearChoices={rearChoices}
+                          choices={choices}
+                          onChange={(patch) => updatePortRow(row.id, patch)}
+                          onRemove={() => removePortRow(row.id)}
+                        />
+                      )}
+                    />
+                  ))}
+                </div>
+              </div>
             </div>
           )}
         </div>

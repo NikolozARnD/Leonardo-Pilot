@@ -215,6 +215,15 @@ export async function fetchNetboxDeviceTypes(params?: {
   return Array.isArray(data) ? data : (data.results ?? []);
 }
 
+export async function fetchNetboxDeviceTypeComponents(deviceTypeId: number): Promise<{
+  interfaces: any[];
+  rear_ports: any[];
+  front_ports: any[];
+  power_ports: any[];
+}> {
+  return http(`/netbox/device-type-components/${deviceTypeId}`);
+}
+
 export async function fetchNetboxDevicesBySite(
   site: string,
   limit = 200,
