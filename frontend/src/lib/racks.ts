@@ -8,6 +8,7 @@ export interface RackSlotDevice {
   height: number;  // number of rack units
   face: RackFace;
   color?: string; // hex or tailwind-like string
+  netboxDeviceId?: number | string | null;
 }
 
 export interface Rack {
@@ -23,9 +24,12 @@ export interface Rack {
   // NetBox references
   netboxSiteId?: string | number;
   netboxSiteSlug?: string;
+  netboxSiteName?: string | null;
   netboxLocationId?: string | number;
+  netboxLocationName?: string | null;
   netboxRackId?: string | number;
   netboxRackName?: string;
+  lastImportedVersion?: string | null;
 }
 
 export interface RackLayoutState {

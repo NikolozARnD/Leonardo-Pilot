@@ -69,6 +69,7 @@ export type DeviceNetboxPosition =
     };
 
 export type DeviceNetboxMeta = {
+  id?: number | string | null;
   siteSlug?: string;
   siteId?: number | string | null;
   locationId?: number | null;
@@ -94,6 +95,7 @@ export type DeviceNetboxMeta = {
     uStart?: number | null;
     uEnd?: number | null;
   } | null;
+  lastImportedRackVersion?: string | null;
 };
 
 export interface Device {
@@ -116,6 +118,7 @@ export interface Device {
   ports: Port[];
   // Optional NetBox metadata snapshot preserved across canvases
   netbox?: DeviceNetboxMeta;
+  netboxDeviceId?: number | string | null;
 }
 
 export interface ConnectionEnd {

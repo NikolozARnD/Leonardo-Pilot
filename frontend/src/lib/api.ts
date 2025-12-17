@@ -585,6 +585,40 @@ export async function ensureNetboxRack(input: {
   });
 }
 
+export type NetboxRackDevice = {
+  id: number;
+  name: string;
+  role?: any;
+  device_type?: any;
+  manufacturer?: any;
+  position?: number | null;
+  face?: string | null;
+  u_height?: number | null;
+  tenant?: any;
+  status?: any;
+  tags?: any;
+  custom_fields?: Record<string, any> | null;
+};
+
+export type NetboxRackDevicesResponse = {
+  rack: any;
+  devices: NetboxRackDevice[];
+  version?: string;
+};
+
+export async function fetchNetboxRackDevices(rackId: number): Promise<NetboxRackDevicesResponse> {
+  const res = await fetch(`${API_ROOT}/netbox/racks/${rackId}/devices`, {
+    headers: authHeaders({ "Content-Type": "application/json" }),
+  });
+  if (!res.ok) {
+    const text = await res.text().catch(() => "");
+    const err: any = new Error(`fetchNetboxRackDevices failed: ${res.status} ${text}`);
+    err.status = res.status;
+    throw err;
+  }
+  return res.json();
+}
+
 export type SyncRackDevicePayload = {
   name: string;
   role?: string | null;
@@ -684,6 +718,59 @@ export async function rackNetboxDevice(deviceId: number, rackId: number, positio
   return updateNetboxDeviceRack(deviceId, { rackId, position, face: face as any });
 }
 
+export type RackApplyDevicePayload = {
+  localId?: string;
+  name: string;
+  netboxDeviceId?: number | null;
+  role?: string | number | null;
+  manufacturer?: string | number | null;
+  deviceType?: string | number | null;
+  tenant?: string | number | null;
+  status?: string | null;
+  tags?: any;
+  customFields?: Record<string, any> | null;
+  position?: number | null;
+  face?: string | null;
+  uHeight?: number | null;
+  ports?: any[];
+  interfaces?: any[];
+  rear_ports?: any[];
+  front_ports?: any[];
+  power_ports?: any[];
+};
+
+export type RackApplyResponse = {
+  rack?: any;
+  rackVersion?: string;
+  created?: number[];
+  updated?: number[];
+  resolvedDevices?: { localId?: string; name?: string; netboxId?: number | null; created?: boolean }[];
+  warnings?: string[];
+};
+
+export async function applyNetboxRack(
+  rackId: number,
+  payload: { devices: RackApplyDevicePayload[]; lastSeenVersion?: string | null; force?: boolean },
+): Promise<RackApplyResponse> {
+  const res = await fetch(`${API_ROOT}/netbox/racks/${rackId}/apply`, {
+    method: "POST",
+    headers: authHeaders({ "Content-Type": "application/json" }),
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) {
+    const text = await res.text().catch(() => "");
+    const err: any = new Error(`applyNetboxRack failed: ${res.status} ${text}`);
+    err.status = res.status;
+    try {
+      err.body = JSON.parse(text);
+    } catch {
+      err.body = text;
+    }
+    throw err;
+  }
+  return res.json();
+}
+
 export async function updateNetboxDeviceRack(
   deviceId: number,
   payload: { rackId?: number; rack_id?: number; position: number; face?: "front" | "rear" }
@@ -701,9 +788,17 @@ export async function updateNetboxDeviceRack(
 }
 
 export async function unrackNetboxDevice(deviceId: number) {
-  return http(`/netbox/devices/${deviceId}/unrack`, {
-    method: "PATCH",
+  const res = await fetch(`${API_ROOT}/netbox/devices/${deviceId}/unrack`, {
+    method: "POST",
+    headers: authHeaders({ "Content-Type": "application/json" }),
   });
+  if (!res.ok) {
+    const text = await res.text().catch(() => "");
+    const err: any = new Error(`unrackNetboxDevice failed: ${res.status} ${text}`);
+    err.status = res.status;
+    throw err;
+  }
+  return res.json();
 }
 
 // ---------- Manufacturer / Device Type ensure/create ----------
