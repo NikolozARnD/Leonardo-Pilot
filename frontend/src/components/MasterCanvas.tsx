@@ -1336,6 +1336,18 @@ const MasterCanvasInner: React.FC<Props> = ({
       const device = devices.find((d) => d.id === slot.deviceId);
       const { manufacturerName, modelName } = getDeviceDisplayMeta(device || undefined);
       const netboxDeviceId = slot.netboxDeviceId ?? resolveNetboxDeviceId(slot.deviceId);
+      const deviceTypeId =
+        (device as any)?.netbox?.deviceTypeId ??
+        (device as any)?.deviceTypeId ??
+        (device as any)?.netbox?.deviceType?.id ??
+        null;
+      const deviceType =
+        deviceTypeId ||
+        (device as any)?.deviceTypeSlug ||
+        (device as any)?.customDeviceModel ||
+        (device as any)?.model ||
+        modelName ||
+        (device as any)?.device_type?.model;
       const role =
         (device as any)?.netbox?.deviceRoleId ||
         (device as any)?.role ||
@@ -1351,15 +1363,7 @@ const MasterCanvasInner: React.FC<Props> = ({
         role: role || undefined,
         manufacturer:
           (device as any)?.netbox?.manufacturerId ?? manufacturerName ?? (device as any)?.manufacturer,
-        deviceType:
-          (device as any)?.netbox?.deviceTypeId ??
-          (device as any)?.deviceTypeId ??
-          (device as any)?.netbox?.deviceType?.id ??
-          (device as any)?.deviceTypeSlug ||
-          (device as any)?.customDeviceModel ||
-          (device as any)?.model ||
-          modelName ||
-          (device as any)?.device_type?.model,
+        deviceType: deviceType,
         status: (device as any)?.status || "active",
         position: slot.uStart,
         face: slot.face,
