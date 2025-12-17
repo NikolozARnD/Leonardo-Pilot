@@ -1932,6 +1932,7 @@ export default function App() {
     color?: string;
     manufacturer?: string;
     model?: string;
+    manufacturerId?: number;
     inPorts?: { type: string; quantity: number };
     outPorts?: { type: string; quantity: number };
 
@@ -1941,6 +1942,9 @@ export default function App() {
     deviceTypeId?: number;
     deviceTypeRole?: "parent" | "child" | "neither";
     uHeight?: number;
+    deviceRoleId?: number;
+    deviceRoleName?: string;
+    deviceRoleColor?: string;
     // single-group (back-compat)
     interfaces?: { type: string; quantity: number; direction?: "IN" | "OUT" | "BIDI" | "BOTH" };
     rearPorts?: { type: string; quantity: number; direction?: "IN" | "OUT" };
@@ -1963,7 +1967,12 @@ export default function App() {
 
       const qty = Math.max(1, Number(p.quantity || 1));
       const baseType = p.type?.trim() || "Device";
-      const color = p.color || "#334155";
+      const roleColorRaw = (() => {
+        const raw = (p.deviceRoleColor || "").replace(/^#/, "");
+        return /^[0-9a-fA-F]{6}$/.test(raw) ? raw : "";
+      })();
+      const roleColorHex = roleColorRaw ? `#${roleColorRaw}` : undefined;
+      const color = p.color || roleColorHex || "#334155";
       const W = p.w ?? 160;
       const H = p.h ?? 80;
 
@@ -2101,6 +2110,7 @@ export default function App() {
           w: W,
           h: H,
           color,
+          role: p.deviceRoleName || undefined,
           manufacturer: p.manufacturer,
           model: p.model,
           deviceTypeId: p.deviceTypeId ? String(p.deviceTypeId) : undefined,
@@ -2121,6 +2131,14 @@ export default function App() {
             siteSlug: p.site || undefined,
             manufacturerId: p.manufacturerId ?? undefined,
             deviceTypeId: p.deviceTypeId ? Number(p.deviceTypeId) : undefined,
+            deviceRoleId: p.deviceRoleId ?? undefined,
+            role: p.deviceRoleId || p.deviceRoleName
+              ? {
+                id: p.deviceRoleId ?? undefined,
+                name: p.deviceRoleName ?? undefined,
+                color: roleColorRaw || undefined,
+              }
+              : undefined,
           },
         };
 

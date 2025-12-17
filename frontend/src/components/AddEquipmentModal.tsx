@@ -5,6 +5,8 @@ import {
   fetchNetboxManufacturers,
   fetchNetboxDeviceTypes,
   fetchNetboxChoices,
+  fetchNetboxRoles,
+  type NetboxRole,
 } from "../lib/api";
 
 // Payload your App.tsx will receive
@@ -16,6 +18,9 @@ export type AddEquipmentPayload = {
 
   deviceTypeId?: number;           // NetBox device type id
   manufacturerId?: number;         // NetBox manufacturer id
+  deviceRoleId?: number;           // NetBox device role id
+  deviceRoleName?: string;         // optional display name
+  deviceRoleColor?: string;        // raw RRGGBB from NetBox, if present
 
   // Device identity (local only; we tag the device with selected site slug)
   site?: string;                   // site slug or name
@@ -23,6 +28,15 @@ export type AddEquipmentPayload = {
   manufacturer?: string;
   model?: string;
   color?: string;
+  ifaceNameBase?: string;
+  rearNameBase?: string;
+  portPlans?: Array<{
+    kind: "interface" | "rear";
+    baseName: string;
+    type: string;
+    quantity: number;
+    direction?: "BIDI" | "IN" | "OUT";
+  }>;
 
   // Body size
   w?: number;
@@ -91,6 +105,9 @@ export default function AddEquipmentModal({ open, onClose, onSubmit }: Props) {
   const [types, setTypes] = useState<NBDeviceType[]>([]);
   const [selectedTypeId, setSelectedTypeId] = useState<number | "">("");
 
+  const [roles, setRoles] = useState<NetboxRole[]>([]);
+  const [selectedRoleId, setSelectedRoleId] = useState<number | "">("");
+
   const [choices, setChoices] = useState<any>(null);
   
   type Choice = { value: string; label: string };
@@ -118,6 +135,7 @@ export default function AddEquipmentModal({ open, onClose, onSubmit }: Props) {
   useEffect(() => {
     if (!open) return;
     setTab("manual");
+    setSelectedRoleId("");
     // Sites
     fetchNetboxSites(200).then((s) => {
       const list = (s || []).map((r: any) => ({ name: r.name || r.slug, slug: r.slug || r.name }));
@@ -128,6 +146,8 @@ export default function AddEquipmentModal({ open, onClose, onSubmit }: Props) {
     fetchNetboxManufacturers().then(setMfgs).catch(() => setMfgs([]));
     // Choices (interfaces/rear ports etc.)
     fetchNetboxChoices().then(setChoices).catch(() => setChoices(null));
+    // Roles
+    fetchNetboxRoles(500).then(setRoles).catch(() => setRoles([]));
   }, [open]);
 
   // When site changes, discover which device types are already present at that site
@@ -197,12 +217,18 @@ export default function AddEquipmentModal({ open, onClose, onSubmit }: Props) {
     const manufacturer = isLibrary ? libManufacturer : manualMfg;
     const model = isLibrary ? libModel : manualModel;
 
+    const roleColorRaw = selectedRole?.color?.replace(/^#/, "");
+    const roleColor = roleColorRaw && /^[0-9a-fA-F]{6}$/.test(roleColorRaw) ? roleColorRaw : undefined;
+
     onSubmit({
       quantity,
       customNameBase: customNameBase || undefined,
       deviceIdOverride: deviceIdOverride || undefined,
       deviceTypeId: isLibrary && selectedTypeId ? Number(selectedTypeId) : undefined,
       manufacturerId: isLibrary && selectedMfgId ? Number(selectedMfgId) : undefined,
+      deviceRoleId: selectedRoleId ? Number(selectedRoleId) : undefined,
+      deviceRoleName: selectedRole?.name || undefined,
+      deviceRoleColor: roleColor,
 
       site: site || undefined,
       type: type || "Device",
@@ -240,6 +266,28 @@ export default function AddEquipmentModal({ open, onClose, onSubmit }: Props) {
     return types.filter((t) => siteTypeIds.has(t.id));
   }, [types, filterToSiteTypes, siteTypeIds]);
 
+  const normalizeRoleColor = (raw?: string | null) => {
+    const trimmed = (raw || "").trim().replace(/^#/, "");
+    if (/^[0-9a-fA-F]{6}$/.test(trimmed)) return `#${trimmed}`;
+    return undefined;
+  };
+
+  const selectedRole = useMemo(
+    () => (selectedRoleId ? roles.find((r) => r.id === selectedRoleId) : undefined),
+    [roles, selectedRoleId]
+  );
+
+  const handleRoleChange = (val: string) => {
+    const parsed = val ? Number(val) : NaN;
+    const nextId = Number.isFinite(parsed) ? parsed : "";
+    setSelectedRoleId(nextId);
+    const nextRole = roles.find((r) => r.id === parsed);
+    const roleHex = normalizeRoleColor(nextRole?.color);
+    if (roleHex) {
+      setColor(roleHex);
+    }
+  };
+
   if (!open) return null;
 
   return (
@@ -266,8 +314,8 @@ export default function AddEquipmentModal({ open, onClose, onSubmit }: Props) {
           </button>
         </div>
 
-        {/* Site + Color (top row, both tabs) */}
-        <div className="grid grid-cols-2 gap-3 mb-3">
+        {/* Site + Role + Color (top row, both tabs) */}
+        <div className="grid grid-cols-3 gap-3 mb-3">
           <label className="flex flex-col">
             <span className="text-xs text-slate-400">Site</span>
             {tab === "manual" ? (
@@ -291,6 +339,28 @@ export default function AddEquipmentModal({ open, onClose, onSubmit }: Props) {
                 ))}
               </select>
             )}
+          </label>
+
+          <label className="flex flex-col">
+            <span className="text-xs text-slate-400">Role (NetBox)</span>
+            <select
+              value={selectedRoleId === "" ? "" : String(selectedRoleId)}
+              onChange={(e) => handleRoleChange(e.target.value)}
+              className="mt-1 bg-slate-800 border border-slate-700 rounded px-2 py-1"
+              disabled={roles.length === 0}
+            >
+              <option value="">— none —</option>
+              {roles.map((r) => {
+                const hex = normalizeRoleColor(r.color);
+                return (
+                  <option key={r.id} value={r.id} style={hex ? { color: hex } : undefined}>
+                    {hex ? "⬤ " : ""}
+                    {r.name}
+                    {hex ? ` (${hex})` : ""}
+                  </option>
+                );
+              })}
+            </select>
           </label>
 
           <label className="flex flex-col">
