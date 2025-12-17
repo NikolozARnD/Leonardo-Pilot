@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import os
 import sys
+import configparser
+import logging
 from logging.config import fileConfig
 from pathlib import Path
 
@@ -19,8 +21,40 @@ from app.db.models import Base  # noqa: E402
 # access to the values within the .ini file in use.
 config = context.config
 
-if config.config_file_name is not None:
-    fileConfig(config.config_file_name)
+
+def _configure_logging() -> None:
+    """Configure Alembic logging safely."""
+    config_file = config.config_file_name
+
+    if not config_file:
+        logging.basicConfig(level=logging.INFO)
+        return
+
+    config_path = Path(config_file)
+    if not config_path.is_file():
+        logging.basicConfig(level=logging.INFO)
+        return
+
+    parser = configparser.ConfigParser()
+    try:
+        with config_path.open() as file_handle:
+            parser.read_file(file_handle)
+    except OSError:
+        logging.basicConfig(level=logging.INFO)
+        return
+
+    required_sections = {"loggers", "handlers", "formatters"}
+    if not required_sections.issubset(parser.sections()):
+        logging.basicConfig(level=logging.INFO)
+        return
+
+    try:
+        fileConfig(config_file)
+    except Exception:  # pragma: no cover - defensive fallback for misconfigured files
+        logging.basicConfig(level=logging.INFO)
+
+
+_configure_logging()
 
 # add your model's MetaData object here
 # for 'autogenerate' support
