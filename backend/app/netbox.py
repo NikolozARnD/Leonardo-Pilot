@@ -3285,6 +3285,38 @@ async def _ensure_device_type(manufacturer_id: Optional[int], manufacturer_name:
     return await create_device_type(payload)
 
 
+async def ensure_device_type_u_height(device_type_id: Optional[int], desired: Optional[int]) -> None:
+    """Ensure the NetBox device type has the expected u_height before placement updates."""
+
+    if device_type_id is None or desired is None:
+        return
+
+    try:
+        desired_height = int(desired)
+    except Exception:
+        return
+
+    try:
+        current = await nb_get(f"/api/dcim/device-types/{device_type_id}/")
+    except Exception:
+        return
+
+    current_height = current.get("u_height") or current.get("uHeight")
+    try:
+        current_height = int(current_height) if current_height is not None else None
+    except Exception:
+        current_height = None
+
+    if current_height == desired_height:
+        return
+
+    payload = {"u_height": desired_height}
+    try:
+        await _mcp_patch(f"/dcim/device-types/{device_type_id}/", payload)
+    except HTTPException:
+        await nb_patch(f"/api/dcim/device-types/{device_type_id}/", json=payload)
+
+
 class RackSyncBody(BaseModel):
     projectId: str
     rackLocalId: str
@@ -3665,7 +3697,34 @@ async def apply_rack_state(rack_id: int, body: RackApplyBody, _user: User = Depe
     resolved_devices: List[Dict[str, Any]] = []
     warnings: List[str] = []
 
+    def _face_score(value: Optional[str]) -> int:
+        return 1 if (value or "front").lower() == "front" else 0
+
+    # Deduplicate any duplicate placements (e.g., copy-to-rear artifacts) in a deterministic way.
+    dedup_map: Dict[str, RackApplyDevice] = {}
+    dedup_order: List[str] = []
     for device in body.devices or []:
+        key = str(device.netbox_device_id or device.local_id or device.name or len(dedup_order))
+        existing = dedup_map.get(key)
+        if existing is None:
+            dedup_map[key] = device
+            dedup_order.append(key)
+            continue
+
+        replace = False
+        if existing.position is None and device.position is not None:
+            replace = True
+        elif existing.face is None and device.face is not None:
+            replace = True
+        elif _face_score(existing.face) < _face_score(device.face):
+            replace = True
+
+        if replace:
+            dedup_map[key] = device
+
+    devices_to_apply = [dedup_map[k] for k in dedup_order]
+
+    for device in devices_to_apply:
         nb_device_id = device.netbox_device_id
         payload: Dict[str, Any] = {
             "name": device.name,
@@ -3675,6 +3734,14 @@ async def apply_rack_state(rack_id: int, body: RackApplyBody, _user: User = Depe
             "face": device.face or "front",
             "status": device.status or "active",
         }
+
+        desired_u_height: Optional[int] = None
+        if device.u_height is not None:
+            try:
+                desired_u_height = int(device.u_height)
+            except Exception:
+                desired_u_height = None
+
         if location_id:
             payload["location"] = location_id
         if device.tags is not None:
@@ -3712,6 +3779,12 @@ async def apply_rack_state(rack_id: int, body: RackApplyBody, _user: User = Depe
                     warnings.append(f"Unable to resolve device type for {device.name}: {exc}")
         if device_type_id:
             payload["device_type"] = device_type_id
+
+        if device_type_id and desired_u_height:
+            try:
+                await ensure_device_type_u_height(device_type_id, desired_u_height)
+            except Exception as exc:
+                warnings.append(f"Unable to sync unit height for {device.name}: {exc}")
 
         # Resolve existing device by name (site scoped) if id not provided
         if nb_device_id is None:
