@@ -25,7 +25,9 @@ def _add_column_if_missing(table_name: str, column: sa.Column) -> None:
     if not inspector.has_table(table_name):
         return
 
-    if inspector.has_column(table_name, column.name):
+    existing_columns = {col.get("name") for col in inspector.get_columns(table_name)}
+
+    if column.name in existing_columns:
         return
 
     with op.batch_alter_table(table_name) as batch_op:
@@ -39,7 +41,9 @@ def _drop_column_if_present(table_name: str, column_name: str) -> None:
     if not inspector.has_table(table_name):
         return
 
-    if not inspector.has_column(table_name, column_name):
+    existing_columns = {col.get("name") for col in inspector.get_columns(table_name)}
+
+    if column_name not in existing_columns:
         return
 
     with op.batch_alter_table(table_name) as batch_op:
