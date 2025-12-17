@@ -8,6 +8,7 @@ prometheus_client
 sentry-sdk
 openai>=1.40.0
 SQLAlchemy>=2.0
+alembic>=1.13
 psycopg2-binary
 passlib[bcrypt]
 
