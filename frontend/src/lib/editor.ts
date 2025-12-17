@@ -45,6 +45,16 @@ export interface Port {
   family?: string | null;
   commentIn?: string | null;
   commentOut?: string | null;
+  kind?: "interface" | "rear_port" | "front_port" | "power_port" | null;
+  source?: "netbox" | "leonardo" | null;
+  netboxObjectType?: string | null;
+  netboxObjectId?: number | null;
+  netboxTemplateId?: number | null;
+  description?: string | null;
+  label?: string | null;
+  rearPortName?: string | null;
+  rearPortPosition?: number | null;
+  positions?: number | null;
 }
 
 export type DeviceNetboxPosition =
@@ -393,6 +403,16 @@ export function normalizePorts(ports: Partial<Port>[]): Port[] {
     family: p.family ?? null,
     commentIn: p.commentIn ?? null,
     commentOut: p.commentOut ?? null,
+    kind: (p as any).kind ?? (p as any).netboxObjectType ?? null,
+    source: (p as any).source ?? "leonardo",
+    netboxObjectType: (p as any).netboxObjectType ?? (p as any).kind ?? null,
+    netboxObjectId: (p as any).netboxObjectId ?? null,
+    netboxTemplateId: (p as any).netboxTemplateId ?? null,
+    description: (p as any).description ?? null,
+    label: (p as any).label ?? null,
+    rearPortName: (p as any).rearPortName ?? null,
+    rearPortPosition: (p as any).rearPortPosition ?? null,
+    positions: (p as any).positions ?? null,
   }));
 }
 
