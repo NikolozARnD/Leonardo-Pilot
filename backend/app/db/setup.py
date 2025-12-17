@@ -9,7 +9,7 @@ from pathlib import Path
 import psycopg2
 from alembic import command
 from alembic.config import Config
-from sqlalchemy import inspect
+from sqlalchemy import inspect, text
 
 from sqlalchemy.engine import Engine
 from sqlalchemy.exc import OperationalError, SQLAlchemyError
@@ -67,6 +67,7 @@ def run_db_migrations() -> None:
     _run_db_preflight()
     engine = get_engine()
     _ensure_base_schema(engine)
+    _ensure_alembic_version_column(engine)
     _run_migrations(engine)
     logger.info("Database schema ensured via Alembic migrations")
 
@@ -94,6 +95,39 @@ def _run_migrations(engine: Engine) -> None:
     with engine.begin() as connection:
         alembic_cfg.attributes["connection"] = connection
         command.upgrade(alembic_cfg, "head")
+
+
+def _ensure_alembic_version_column(engine: Engine) -> None:
+    target_length = 255
+
+    with engine.begin() as connection:
+        inspector = inspect(connection)
+
+        if not inspector.has_table("alembic_version"):
+            connection.execute(
+                text(
+                    "CREATE TABLE alembic_version (version_num VARCHAR(255) PRIMARY KEY)"
+                )
+            )
+            logger.info("Ensured alembic_version.version_num length >= 255")
+            return
+
+        version_col = None
+        for column in inspector.get_columns("alembic_version"):
+            if column["name"] == "version_num":
+                version_col = column
+                break
+
+        length = getattr(version_col["type"], "length", None) if version_col else None
+
+        if length is None or length < target_length:
+            connection.execute(
+                text(
+                    "ALTER TABLE alembic_version ALTER COLUMN version_num TYPE VARCHAR(255)"
+                )
+            )
+
+    logger.info("Ensured alembic_version.version_num length >= 255")
 
 
 def _run_db_preflight() -> None:
