@@ -53,6 +53,9 @@ services:
 
   postgres:
     image: postgres:14
+    container_name: leonardo-postgres
+    env_file:
+      - .env
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-leonardo}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-leonardo}
@@ -62,13 +65,15 @@ services:
     ports:
       - "12345:5432"
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB"]
+      test: ["CMD-SHELL", "PGPASSWORD=$$POSTGRES_PASSWORD psql -h localhost -U $$POSTGRES_USER -d $$POSTGRES_DB -c 'SELECT 1'" ]
       interval: 10s
       timeout: 5s
       retries: 5
       start_period: 5s
     networks:
-      default: {}
+      default:
+        aliases:
+          - leonardo-postgres
       leonardo-db-network:
         aliases:
           - leonardo-postgres
