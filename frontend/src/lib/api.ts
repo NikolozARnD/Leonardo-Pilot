@@ -862,41 +862,72 @@ export async function createNetboxDeviceType(input: {
 }
 
 export async function ensureNetboxDeviceType(
-  manufacturerName: string,
-  model: string,
+  manufacturerName: string | {
+    manufacturer: string;
+    model: string;
+    slug?: string;
+    u_height?: number;
+    subdevice_role?: "parent" | "child" | "" | null;
+    description?: string | null;
+  },
+  model?: string,
   slug?: string,
   opts?: { u_height?: number; subdevice_role?: "parent" | "child" | "" | null; description?: string | null }
 ) {
+  const inputObj = typeof manufacturerName === "object" ? manufacturerName : null;
+  const manufacturerValue = inputObj ? inputObj.manufacturer : manufacturerName;
+  const modelValue = inputObj ? inputObj.model : model;
+  const slugValue = inputObj ? inputObj.slug : slug;
+  const options = inputObj
+    ? {
+        u_height: inputObj.u_height,
+        subdevice_role: inputObj.subdevice_role,
+        description: inputObj.description,
+      }
+    : opts;
+
+  if (!manufacturerValue) throw new Error("manufacturer is required to ensure device type");
+  if (!modelValue) throw new Error("model is required to ensure device type");
+
   // Try to find an existing device-type by manufacturer+model
   // (client-side search; server can also provide a filtered endpoint if you have it)
   const types = await fetchNetboxDeviceTypes({});
   const mfgs = await fetchNetboxManufacturers(500);
 
-  const mfg = mfgs.find((m) => (m.name || "").toLowerCase() === manufacturerName.toLowerCase());
+  const mfg = mfgs.find((m) => (m.name || "").toLowerCase() === manufacturerValue.toLowerCase());
   const hit =
     types.find((t) => {
-      const byModel = (t.model || "").toLowerCase() === model.toLowerCase();
-      const bySlug = slug ? (t.slug || "").toLowerCase() === slug.toLowerCase() : true;
+      const byModel = (t.model || "").toLowerCase() === String(modelValue).toLowerCase();
+      const bySlug = slugValue ? (t.slug || "").toLowerCase() === slugValue.toLowerCase() : true;
       const sameMfg =
         !mfg || !t.manufacturer
           ? true
-          : (t.manufacturer.name || "").toLowerCase() === manufacturerName.toLowerCase();
+          : (t.manufacturer.name || "").toLowerCase() === manufacturerValue.toLowerCase();
       return byModel && bySlug && sameMfg;
     }) || null;
 
   if (hit) return hit;
 
   // Ensure mfg exists before creating device-type
-  const ensuredMfg = mfg || (await ensureNetboxManufacturer(manufacturerName));
+  const ensuredMfg = mfg || (await ensureNetboxManufacturer(manufacturerValue));
   const created = await createNetboxDeviceType({
     manufacturer: ensuredMfg.name,
-    model,
-    slug,
-    u_height: opts?.u_height,
-    subdevice_role: opts?.subdevice_role,
-    description: opts?.description,
+    model: modelValue,
+    slug: slugValue,
+    u_height: options?.u_height,
+    subdevice_role: options?.subdevice_role,
+    description: options?.description,
   });
   return created;
+}
+
+export async function ensureNetboxDeviceRole(input: { name: string; slug?: string; color?: string }) {
+  return ensureNetboxRole(input.name, input.slug, input.color);
+}
+
+export async function upsertNetboxDevice(input: Parameters<typeof ensureNetboxDevice>[0]) {
+  // Wrapper kept explicit to make export flows more readable.
+  return ensureNetboxDevice(input);
 }
 
 // ---- Cables ----
@@ -975,6 +1006,18 @@ export async function createNetboxCable(input: CreateCableInput) {
   if (!res.ok) {
     const txt = await res.text();
     throw new Error(`createNetboxCable failed: ${res.status} ${txt}`);
+  }
+  return res.json();
+}
+
+export async function deleteNetboxCable(cableId: number | string) {
+  const res = await fetch(`${API_ROOT}/netbox/cables/${cableId}`, {
+    method: "DELETE",
+    headers: authHeaders(),
+  });
+  if (!res.ok) {
+    const txt = await res.text().catch(() => "");
+    throw new Error(`deleteNetboxCable failed: ${res.status} ${txt}`);
   }
   return res.json();
 }
