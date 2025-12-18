@@ -698,370 +698,387 @@ const MasterCanvasInner: React.FC<Props> = ({
   }, [selectedDeviceId, onAssignDeviceToLayer]);
 
   const applyImportedRackDevices = (rackId: string, payload: NetboxRackDevicesResponse) => {
-    const rackMeta = payload.rack || {};
-    const rackVersion = payload.version ?? rackMeta.version ?? rackMeta.last_updated ?? null;
-    const rackIdFromPayload = payload.rack_id ?? rackMeta.id;
-    const netboxRackId = rackIdFromPayload ?? rackLayout.racks.find((r) => r.id === rackId)?.netboxRackId ?? null;
-    const netboxRackName = rackMeta.name ?? rackLayout.racks.find((r) => r.id === rackId)?.netboxRackName;
-    const netboxSiteId = (rackMeta.site || {}).id ?? rackLayout.racks.find((r) => r.id === rackId)?.netboxSiteId;
-    const netboxLocationId =
-      (rackMeta.location || {}).id ?? rackLayout.racks.find((r) => r.id === rackId)?.netboxLocationId;
-    const netboxRackHeight = rackMeta.u_height;
+    try {
+      const rackMeta = payload.rack || {};
+      const rackVersion = payload.version ?? rackMeta.version ?? rackMeta.last_updated ?? null;
+      const rackIdFromPayload = payload.rack_id ?? rackMeta.id;
+      const netboxRackId = rackIdFromPayload ?? rackLayout.racks.find((r) => r.id === rackId)?.netboxRackId ?? null;
+      const netboxRackName = rackMeta.name ?? rackLayout.racks.find((r) => r.id === rackId)?.netboxRackName;
+      const netboxSiteId = (rackMeta.site || {}).id ?? rackLayout.racks.find((r) => r.id === rackId)?.netboxSiteId;
+      const netboxLocationId =
+        (rackMeta.location || {}).id ?? rackLayout.racks.find((r) => r.id === rackId)?.netboxLocationId;
+      const netboxRackHeight = rackMeta.u_height;
 
-    const normalizeEntry = (row: NetboxRackDevice | any): NetboxRackDevice => {
-      if (row && typeof row === "object" && "device" in row) {
+      const normalizeEntry = (row: NetboxRackDevice | any): NetboxRackDevice => {
+        if (row && typeof row === "object" && "device" in row) {
+          return {
+            device: (row as NetboxRackDevice).device || {},
+            interfaces: (row as NetboxRackDevice).interfaces || [],
+            front_ports: (row as NetboxRackDevice).front_ports || [],
+            rear_ports: (row as NetboxRackDevice).rear_ports || [],
+            power_ports: (row as NetboxRackDevice).power_ports || [],
+            cables: (row as NetboxRackDevice).cables || [],
+          };
+        }
         return {
-          device: (row as NetboxRackDevice).device || {},
-          interfaces: (row as NetboxRackDevice).interfaces || [],
-          front_ports: (row as NetboxRackDevice).front_ports || [],
-          rear_ports: (row as NetboxRackDevice).rear_ports || [],
-          power_ports: (row as NetboxRackDevice).power_ports || [],
-          cables: (row as NetboxRackDevice).cables || [],
-        };
-      }
-      return {
-        device: row || {},
-        interfaces: [],
-        front_ports: [],
-        rear_ports: [],
-        power_ports: [],
-        cables: [],
-      } as NetboxRackDevice;
-    };
-
-    const mapNetboxPorts = (entry: NetboxRackDevice) => {
-      const nbInterfaces: any[] = [];
-      const nbRearPorts: any[] = [];
-      const nbFrontPorts: any[] = [];
-      const nbPowerPorts: any[] = [];
-      const ports: Device["ports"] = [];
-
-      (entry.interfaces || []).forEach((iface: any, idx: number) => {
-        const name = iface?.name || `Interface ${idx + 1}`;
-        const type = normalizePortType(iface?.type);
-        const dir = portDirectionFromText(name, iface?.description);
-        nbInterfaces.push({ ...iface, name, type, __direction: dir });
-        ports.push({
-          id: `if-${iface?.id ?? name ?? idx + 1}`,
-          name,
-          type,
-          direction: dir,
-          kind: "interface",
-          source: "netbox",
-          netboxObjectType: "interface",
-          netboxObjectId: iface?.id ?? null,
-          description: iface?.description ?? null,
-          label: iface?.label ?? null,
-        });
-      });
-
-      (entry.rear_ports || []).forEach((rear: any, idx: number) => {
-        const name = rear?.name || `Rear ${idx + 1}`;
-        const type = normalizePortType(rear?.type);
-        const dir = portDirectionFromText(name, rear?.description);
-        const positions = rear?.positions ?? rear?.number_of_positions ?? rear?.position ?? null;
-        nbRearPorts.push({ ...rear, name, type, positions, __direction: dir });
-        ports.push({
-          id: `rp-${rear?.id ?? name ?? idx + 1}`,
-          name,
-          type,
-          direction: dir,
-          kind: "rear_port",
-          source: "netbox",
-          netboxObjectType: "rear_port",
-          netboxObjectId: rear?.id ?? null,
-          description: rear?.description ?? null,
-          positions: positions ?? null,
-        });
-      });
-
-      (entry.front_ports || []).forEach((front: any, idx: number) => {
-        const name = front?.name || `Front ${idx + 1}`;
-        const type = normalizePortType(front?.type);
-        const dir = portDirectionFromText(name, front?.description);
-        const rearName = rearPortName(front?.rear_port);
-        const rearPos = front?.rear_port_position ?? front?.rear_port_pos ?? front?.position ?? null;
-        nbFrontPorts.push({ ...front, name, type, rear_port_name: rearName, rear_port_position: rearPos, __direction: dir });
-        ports.push({
-          id: `fp-${front?.id ?? name ?? idx + 1}`,
-          name,
-          type,
-          direction: dir,
-          kind: "front_port",
-          source: "netbox",
-          netboxObjectType: "front_port",
-          netboxObjectId: front?.id ?? null,
-          description: front?.description ?? null,
-          rearPortName: rearName ?? null,
-          rearPortPosition: rearPos ?? null,
-        });
-      });
-
-      (entry.power_ports || []).forEach((power: any, idx: number) => {
-        const name = power?.name || `Power ${idx + 1}`;
-        const type = normalizePortType(power?.type);
-        const dir = portDirectionFromText(name, power?.description);
-        nbPowerPorts.push({ ...power, name, type, __direction: dir });
-        ports.push({
-          id: `pp-${power?.id ?? name ?? idx + 1}`,
-          name,
-          type,
-          direction: dir,
-          kind: "power_port",
-          source: "netbox",
-          netboxObjectType: "power_port",
-          netboxObjectId: power?.id ?? null,
-          description: power?.description ?? null,
-        });
-      });
-
-      return { ports, nbInterfaces, nbRearPorts, nbFrontPorts, nbPowerPorts };
-    };
-
-    const netboxDevices = (payload.devices || []).map((row) => normalizeEntry(row));
-    const deviceUpdates: Record<string, Partial<Device>> = {};
-    const newDevices: Device[] = [];
-    const existingByNetboxId = new Map<string, Device>();
-    devices.forEach((d) => {
-      const nbId = (d as any).netboxDeviceId ?? (d as any).netbox?.id;
-      if (nbId != null) {
-        existingByNetboxId.set(String(nbId), d);
-      }
-    });
-
-    const ensureUniqueDeviceId = (base: string) => {
-      const cleanBase = base?.trim() || "netbox-device";
-      let candidate = cleanBase;
-      let i = 1;
-      const occupied = new Set(devices.map((d) => d.id));
-      while (occupied.has(candidate) || newDevices.some((d) => d.id === candidate)) {
-        candidate = `${cleanBase}-${i++}`;
-      }
-      return candidate;
-    };
-
-    const importedSlots: RackSlotDevice[] = [];
-
-    for (const entry of netboxDevices) {
-      const nbDevice = (entry?.device as any) || {};
-      if (nbDevice.position == null) continue;
-      const nbIdStr = nbDevice.id != null ? String(nbDevice.id) : null;
-      let matched: Device | undefined;
-      if (nbIdStr) {
-        matched = existingByNetboxId.get(nbIdStr);
-      }
-      if (!matched) {
-        matched = devices.find((d) => d.id === nbDevice.name);
-      }
-
-      let deviceId = matched?.id;
-      const rawSlotHeight =
-        nbDevice.u_height ?? (nbDevice.device_type as any)?.u_height ?? (matched ? getDeviceUnitHeight(matched) : null) ?? 1;
-      const slotHeight = Number.isFinite(Number(rawSlotHeight)) ? Number(rawSlotHeight) : 1;
-      const face = normalizeRackFace(nbDevice.face ?? matched?.netbox?.face ?? matched?.netbox?.placement?.face);
-      const placementEnd = nbDevice.position != null ? nbDevice.position + slotHeight - 1 : null;
-      const normalizedRole = normalizeNetboxRole(nbDevice.role ?? matched?.netbox?.role ?? (matched as any)?.__nb_role);
-      const normalizedManufacturer = normalizeNetboxManufacturer(
-        nbDevice.manufacturer ??
-        nbDevice.device_type?.manufacturer ??
-        matched?.netbox?.manufacturer ??
-        (matched as any)?.__nb_manufacturer,
-      );
-      const normalizedDeviceType = normalizeNetboxDeviceType(
-        nbDevice.device_type ?? matched?.netbox?.deviceType ?? (matched as any)?.__nb_device_type,
-      );
-      const deviceName = nbDevice.name || (nbDevice as any)?.display || (nbDevice as any)?.label || null;
-      const portMapping = mapNetboxPorts(entry);
-      const rackIdValue = netboxRackId ?? rackId;
-      const rackNameValue = netboxRackName ?? rackMeta.name ?? matched?.netbox?.rackName ?? rackId;
-      const siteMeta = nbDevice.site ?? rackMeta.site ?? matched?.netbox?.site;
-      const locationMeta = nbDevice.location ?? rackMeta.location ?? matched?.netbox?.location;
-      const rackSiteSlug = (rackMeta.site || {}).slug;
-      const nextNetboxMeta = {
-        ...(matched?.netbox || {}),
-        id: nbDevice.id,
-        rackId: rackIdValue,
-        rackName: rackNameValue,
-        rack: nbDevice.rack ?? matched?.netbox?.rack ?? { id: rackIdValue, name: rackNameValue },
-        position: nbDevice.position ?? matched?.netbox?.position,
-        face,
-        site: siteMeta ?? matched?.netbox?.site,
-        siteId: siteMeta?.id ?? matched?.netbox?.siteId ?? netboxSiteId ?? null,
-        siteSlug: siteMeta?.slug ?? matched?.netbox?.siteSlug ?? rackSiteSlug,
-        location: locationMeta ?? matched?.netbox?.location,
-        locationId: locationMeta?.id ?? matched?.netbox?.locationId ?? netboxLocationId ?? null,
-        placement: {
-          ...(matched?.netbox?.placement || {}),
-          rackId: rackIdValue,
-          rackName: rackNameValue ?? matched?.netbox?.placement?.rackName ?? rackId,
-          face,
-          uStart: nbDevice.position ?? matched?.netbox?.placement?.uStart ?? null,
-          uEnd: placementEnd ?? matched?.netbox?.placement?.uEnd ?? null,
-        },
-        lastImportedRackVersion: rackVersion ?? matched?.netbox?.lastImportedRackVersion ?? null,
-        role: normalizedRole
-          ? { ...normalizedRole, color: normalizedRoleColor ?? (normalizedRole as any)?.color ?? null }
-          : normalizedRole,
-        manufacturer: normalizedManufacturer,
-        manufacturerId: normalizedManufacturer?.id ?? matched?.netbox?.manufacturerId,
-        deviceType: normalizedDeviceType,
-        deviceTypeId: normalizedDeviceType?.id ?? matched?.netbox?.deviceTypeId,
-        deviceRoleId: normalizedRole?.id ?? matched?.netbox?.deviceRoleId,
-        tenant: nbDevice.tenant ?? matched?.netbox?.tenant,
-        status: nbDevice.status ?? matched?.netbox?.status,
-        tags: nbDevice.tags ?? matched?.netbox?.tags,
-        custom_fields: nbDevice.custom_fields ?? matched?.netbox?.custom_fields,
+          device: row || {},
+          interfaces: [],
+          front_ports: [],
+          rear_ports: [],
+          power_ports: [],
+          cables: [],
+        } as NetboxRackDevice;
       };
 
-      const commonPatch: Partial<Device> = {
-        netbox: nextNetboxMeta as any,
-        netboxDeviceId: nbDevice.id as any,
-        role: normalizedRole?.slug || normalizedRole?.name || matched?.role || null,
-        manufacturer: normalizedManufacturer?.name || normalizedManufacturer?.slug || (matched as any)?.manufacturer || null,
-        model:
-          normalizedDeviceType?.model ||
-          normalizedDeviceType?.name ||
-          normalizedDeviceType?.slug ||
-          (matched as any)?.model ||
-          null,
-        deviceTypeId: normalizedDeviceType?.id ?? matched?.deviceTypeId,
-        uHeight: slotHeight || getDeviceUnitHeight(matched as Device) || 1,
-        ports: portMapping.ports,
-        __nb_interfaces: portMapping.nbInterfaces,
-        __nb_rear_ports: portMapping.nbRearPorts,
-        __nb_front_ports: portMapping.nbFrontPorts,
-        __nb_power_ports: portMapping.nbPowerPorts,
-        __nb_role: normalizedRole?.slug ?? normalizedRole?.name ?? (matched as any)?.__nb_role,
-        __nb_device_type: nbDevice.device_type ?? normalizedDeviceType ?? (matched as any)?.__nb_device_type,
-        __nb_manufacturer:
-          normalizedManufacturer?.name ??
-          normalizedManufacturer?.slug ??
-          (matched as any)?.__nb_manufacturer ??
-          null,
-        __nb_rack: rackIdValue,
-        __nb_rack_name: rackNameValue,
-        __nb_position: nbDevice.position ?? (matched as any)?.__nb_position ?? null,
-        __nb_face: face,
-        netboxRoleColor: normalizedRole?.color ?? (matched as any)?.netboxRoleColor ?? null,
-      } as Partial<Device>;
+      const mapNetboxPorts = (entry: NetboxRackDevice) => {
+        const nbInterfaces: any[] = [];
+        const nbRearPorts: any[] = [];
+        const nbFrontPorts: any[] = [];
+        const nbPowerPorts: any[] = [];
+        const ports: Device["ports"] = [];
 
-      const roleColorRaw =
-        (normalizedRole as any)?.color ??
-        (normalizedRole as any)?.colour ??
-        (nbDevice.role as any)?.color ??
-        (nbDevice.role as any)?.colour;
-      const normalizedRoleColor = normalizeHexColor(roleColorRaw);
-      const normalizedExistingColor = normalizeHexColor((matched as any)?.color);
-      const resolvedColor =
-        normalizedRoleColor ?? normalizedExistingColor ?? (matched as any)?.color ?? "#1f2937";
+        (entry.interfaces || []).forEach((iface: any, idx: number) => {
+          const name = iface?.name || `Interface ${idx + 1}`;
+          const type = normalizePortType(iface?.type);
+          const dir = portDirectionFromText(name, iface?.description);
+          nbInterfaces.push({ ...iface, name, type, __direction: dir });
+          ports.push({
+            id: `if-${iface?.id ?? name ?? idx + 1}`,
+            name,
+            type,
+            direction: dir,
+            kind: "interface",
+            source: "netbox",
+            netboxObjectType: "interface",
+            netboxObjectId: iface?.id ?? null,
+            description: iface?.description ?? null,
+            label: iface?.label ?? null,
+          });
+        });
 
-      if (!deviceId) {
-        deviceId = ensureUniqueDeviceId(nbDevice.name || deviceName || `netbox-${nbDevice.id ?? Date.now()}`);
-        const newDevice: Device = {
-          id: deviceId,
-          type: "device",
-          x: 100,
-          y: 100,
-          w: 160,
-          h: 80,
-          color: resolvedColor,
-          customName: deviceName || deviceId,
-          ...commonPatch,
-          ports: portMapping.ports,
+        (entry.rear_ports || []).forEach((rear: any, idx: number) => {
+          const name = rear?.name || `Rear ${idx + 1}`;
+          const type = normalizePortType(rear?.type);
+          const dir = portDirectionFromText(name, rear?.description);
+          const positions = rear?.positions ?? rear?.number_of_positions ?? rear?.position ?? null;
+          nbRearPorts.push({ ...rear, name, type, positions, __direction: dir });
+          ports.push({
+            id: `rp-${rear?.id ?? name ?? idx + 1}`,
+            name,
+            type,
+            direction: dir,
+            kind: "rear_port",
+            source: "netbox",
+            netboxObjectType: "rear_port",
+            netboxObjectId: rear?.id ?? null,
+            description: rear?.description ?? null,
+            positions: positions ?? null,
+          });
+        });
+
+        (entry.front_ports || []).forEach((front: any, idx: number) => {
+          const name = front?.name || `Front ${idx + 1}`;
+          const type = normalizePortType(front?.type);
+          const dir = portDirectionFromText(name, front?.description);
+          const rearName = rearPortName(front?.rear_port);
+          const rearPos = front?.rear_port_position ?? front?.rear_port_pos ?? front?.position ?? null;
+          nbFrontPorts.push({
+            ...front,
+            name,
+            type,
+            rear_port_name: rearName,
+            rear_port_position: rearPos,
+            __direction: dir,
+          });
+          ports.push({
+            id: `fp-${front?.id ?? name ?? idx + 1}`,
+            name,
+            type,
+            direction: dir,
+            kind: "front_port",
+            source: "netbox",
+            netboxObjectType: "front_port",
+            netboxObjectId: front?.id ?? null,
+            description: front?.description ?? null,
+            rearPortName: rearName ?? null,
+            rearPortPosition: rearPos ?? null,
+          });
+        });
+
+        (entry.power_ports || []).forEach((power: any, idx: number) => {
+          const name = power?.name || `Power ${idx + 1}`;
+          const type = normalizePortType(power?.type);
+          const dir = portDirectionFromText(name, power?.description);
+          nbPowerPorts.push({ ...power, name, type, __direction: dir });
+          ports.push({
+            id: `pp-${power?.id ?? name ?? idx + 1}`,
+            name,
+            type,
+            direction: dir,
+            kind: "power_port",
+            source: "netbox",
+            netboxObjectType: "power_port",
+            netboxObjectId: power?.id ?? null,
+            description: power?.description ?? null,
+          });
+        });
+
+        return { ports, nbInterfaces, nbRearPorts, nbFrontPorts, nbPowerPorts };
+      };
+
+      const netboxDevices = (payload.devices || []).map((row) => normalizeEntry(row));
+      const deviceUpdates: Record<string, Partial<Device>> = {};
+      const newDevices: Device[] = [];
+      const existingByNetboxId = new Map<string, Device>();
+      devices.forEach((d) => {
+        const nbId = (d as any).netboxDeviceId ?? (d as any).netbox?.id;
+        if (nbId != null) {
+          existingByNetboxId.set(String(nbId), d);
+        }
+      });
+
+      const ensureUniqueDeviceId = (base: string) => {
+        const cleanBase = base?.trim() || "netbox-device";
+        let candidate = cleanBase;
+        let i = 1;
+        const occupied = new Set(devices.map((d) => d.id));
+        while (occupied.has(candidate) || newDevices.some((d) => d.id === candidate)) {
+          candidate = `${cleanBase}-${i++}`;
+        }
+        return candidate;
+      };
+
+      const importedSlots: RackSlotDevice[] = [];
+
+      for (const entry of netboxDevices) {
+        const nbDevice = (entry?.device as any) || {};
+        const position = nbDevice.position == null ? null : Number(nbDevice.position);
+        if (position == null || Number.isNaN(position)) continue;
+        const nbIdStr = nbDevice.id != null ? String(nbDevice.id) : null;
+        let matched: Device | undefined;
+        if (nbIdStr) {
+          matched = existingByNetboxId.get(nbIdStr);
+        }
+        if (!matched) {
+          matched = devices.find((d) => d.id === nbDevice.name);
+        }
+
+        let deviceId = matched?.id;
+        const rawSlotHeight =
+          nbDevice.u_height ?? (nbDevice.device_type as any)?.u_height ?? (matched ? getDeviceUnitHeight(matched) : null);
+        const numericSlotHeight = rawSlotHeight == null ? NaN : Number(rawSlotHeight);
+        const slotHeight = Number.isFinite(numericSlotHeight) && numericSlotHeight > 0 ? numericSlotHeight : 1;
+        const face = normalizeRackFace(nbDevice.face ?? matched?.netbox?.face ?? matched?.netbox?.placement?.face);
+        const placementEnd = position + slotHeight - 1;
+        const normalizedRole = normalizeNetboxRole(nbDevice.role ?? matched?.netbox?.role ?? (matched as any)?.__nb_role);
+        const normalizedManufacturer = normalizeNetboxManufacturer(
+          nbDevice.manufacturer ??
+          nbDevice.device_type?.manufacturer ??
+          matched?.netbox?.manufacturer ??
+          (matched as any)?.__nb_manufacturer,
+        );
+        const normalizedDeviceType = normalizeNetboxDeviceType(
+          nbDevice.device_type ?? matched?.netbox?.deviceType ?? (matched as any)?.__nb_device_type,
+        );
+        const deviceName = nbDevice.name || (nbDevice as any)?.display || (nbDevice as any)?.label || null;
+        const portMapping = mapNetboxPorts(entry);
+        const rackIdValue = netboxRackId ?? rackId;
+        const rackNameValue = netboxRackName ?? rackMeta.name ?? matched?.netbox?.rackName ?? rackId;
+        const siteMeta = nbDevice.site ?? rackMeta.site ?? matched?.netbox?.site;
+        const locationMeta = nbDevice.location ?? rackMeta.location ?? matched?.netbox?.location;
+        const rackSiteSlug = (rackMeta.site || {}).slug;
+        const roleColorRaw =
+          (normalizedRole as any)?.color ??
+          (normalizedRole as any)?.colour ??
+          (nbDevice.role as any)?.color ??
+          (nbDevice.role as any)?.colour;
+        const normalizedRoleColor = normalizeHexColor(roleColorRaw);
+        const normalizedExistingColor = normalizeHexColor((matched as any)?.color);
+        const resolvedColor =
+          normalizedRoleColor ?? normalizedExistingColor ?? (matched as any)?.color ?? "#1f2937";
+        const nextNetboxMeta = {
+          ...(matched?.netbox || {}),
+          id: nbDevice.id,
+          rackId: rackIdValue,
+          rackName: rackNameValue,
+          rack: nbDevice.rack ?? matched?.netbox?.rack ?? { id: rackIdValue, name: rackNameValue },
+          position,
+          face,
+          site: siteMeta ?? matched?.netbox?.site,
+          siteId: siteMeta?.id ?? matched?.netbox?.siteId ?? netboxSiteId ?? null,
+          siteSlug: siteMeta?.slug ?? matched?.netbox?.siteSlug ?? rackSiteSlug,
+          location: locationMeta ?? matched?.netbox?.location,
+          locationId: locationMeta?.id ?? matched?.netbox?.locationId ?? netboxLocationId ?? null,
+          placement: {
+            ...(matched?.netbox?.placement || {}),
+            rackId: rackIdValue,
+            rackName: rackNameValue ?? matched?.netbox?.placement?.rackName ?? rackId,
+            face,
+            uStart: position ?? matched?.netbox?.placement?.uStart ?? null,
+            uEnd: placementEnd ?? matched?.netbox?.placement?.uEnd ?? null,
+          },
+          lastImportedRackVersion: rackVersion ?? matched?.netbox?.lastImportedRackVersion ?? null,
+          role: normalizedRole
+            ? { ...normalizedRole, color: normalizedRoleColor ?? (normalizedRole as any)?.color ?? null }
+            : normalizedRole,
+          manufacturer: normalizedManufacturer,
+          manufacturerId: normalizedManufacturer?.id ?? matched?.netbox?.manufacturerId,
+          deviceType: normalizedDeviceType,
+          deviceTypeId: normalizedDeviceType?.id ?? matched?.netbox?.deviceTypeId,
+          deviceRoleId: normalizedRole?.id ?? matched?.netbox?.deviceRoleId,
+          tenant: nbDevice.tenant ?? matched?.netbox?.tenant,
+          status: nbDevice.status ?? matched?.netbox?.status,
+          tags: nbDevice.tags ?? matched?.netbox?.tags,
+          custom_fields: nbDevice.custom_fields ?? matched?.netbox?.custom_fields,
+        };
+
+        const commonPatch: Partial<Device> = {
+          netbox: nextNetboxMeta as any,
           netboxDeviceId: nbDevice.id as any,
-          netbox: nextNetboxMeta,
+          role: normalizedRole?.slug || normalizedRole?.name || matched?.role || null,
+          manufacturer: normalizedManufacturer?.name || normalizedManufacturer?.slug || (matched as any)?.manufacturer || null,
+          model:
+            normalizedDeviceType?.model ||
+            normalizedDeviceType?.name ||
+            normalizedDeviceType?.slug ||
+            (matched as any)?.model ||
+            null,
+          deviceTypeId: normalizedDeviceType?.id ?? matched?.deviceTypeId,
+          uHeight: slotHeight || getDeviceUnitHeight(matched as Device) || 1,
+          ports: portMapping.ports,
           __nb_interfaces: portMapping.nbInterfaces,
           __nb_rear_ports: portMapping.nbRearPorts,
           __nb_front_ports: portMapping.nbFrontPorts,
           __nb_power_ports: portMapping.nbPowerPorts,
+          __nb_role: normalizedRole?.slug ?? normalizedRole?.name ?? (matched as any)?.__nb_role,
+          __nb_device_type: nbDevice.device_type ?? normalizedDeviceType ?? (matched as any)?.__nb_device_type,
+          __nb_manufacturer:
+            normalizedManufacturer?.name ??
+            normalizedManufacturer?.slug ??
+            (matched as any)?.__nb_manufacturer ??
+            null,
           __nb_rack: rackIdValue,
           __nb_rack_name: rackNameValue,
-          __nb_position: nbDevice.position ?? null,
+          __nb_position: position ?? (matched as any)?.__nb_position ?? null,
           __nb_face: face,
-          netboxRoleColor: normalizedRoleColor ?? null,
-        } as Device;
-        newDevices.push(newDevice);
-      } else {
-        const patch: Partial<Device> = {
-          ...(deviceUpdates[deviceId] || {}),
-          ...commonPatch,
+          netboxRoleColor: normalizedRoleColor ?? (matched as any)?.netboxRoleColor ?? null,
         } as Partial<Device>;
 
-        const shouldUpdateColor = Boolean(normalizedRoleColor) || !normalizedExistingColor;
-        if (shouldUpdateColor) {
-          patch.color = resolvedColor;
+        if (!deviceId) {
+          deviceId = ensureUniqueDeviceId(nbDevice.name || deviceName || `netbox-${nbDevice.id ?? Date.now()}`);
+          const newDevice: Device = {
+            id: deviceId,
+            type: "device",
+            x: 100,
+            y: 100,
+            w: 160,
+            h: 80,
+            color: resolvedColor,
+            customName: deviceName || deviceId,
+            ...commonPatch,
+            ports: portMapping.ports,
+            netboxDeviceId: nbDevice.id as any,
+            netbox: nextNetboxMeta,
+            __nb_interfaces: portMapping.nbInterfaces,
+            __nb_rear_ports: portMapping.nbRearPorts,
+            __nb_front_ports: portMapping.nbFrontPorts,
+            __nb_power_ports: portMapping.nbPowerPorts,
+            __nb_rack: rackIdValue,
+            __nb_rack_name: rackNameValue,
+            __nb_position: position ?? null,
+            __nb_face: face,
+            netboxRoleColor: normalizedRoleColor ?? null,
+          } as Device;
+          newDevices.push(newDevice);
+        } else {
+          const patch: Partial<Device> = {
+            ...(deviceUpdates[deviceId] || {}),
+            ...commonPatch,
+          } as Partial<Device>;
+
+          const shouldUpdateColor = Boolean(normalizedRoleColor) || !normalizedExistingColor;
+          if (shouldUpdateColor) {
+            patch.color = resolvedColor;
+          }
+
+          deviceUpdates[deviceId] = patch;
         }
 
-        deviceUpdates[deviceId] = patch;
-      }
-
-      importedSlots.push({
-        deviceId,
-        uStart: nbDevice.position || 1,
-        height:
+        const resolvedHeight =
           slotHeight ||
           getDeviceUnitHeight(devices.find((d) => d.id === deviceId) as Device) ||
-          1,
-        face,
-        color: resolvedColor,
-        netboxDeviceId: nbDevice.id,
-      });
-    }
+          1;
 
-    setGraphs((prev) => {
-      const nextDevices = (prev.master.devices || []).map((d) =>
-        deviceUpdates[d.id] ? ({ ...d, ...(deviceUpdates[d.id] as any) } as Device) : d,
-      );
-      return {
-        ...prev,
-        master: { ...prev.master, devices: [...nextDevices, ...newDevices] },
-      };
-    });
-
-    setRackLayout((prev) => {
-      const updatedRacks = prev.racks.map((r) => {
-        if (r.id !== rackId) return r;
-        const localOnly = (r.devices || []).filter((d) => !d.netboxDeviceId);
-        return {
-          ...r,
-          netboxRackId: netboxRackId ?? r.netboxRackId,
-          netboxRackName: netboxRackName ?? r.netboxRackName,
-          netboxSiteId: netboxSiteId ?? r.netboxSiteId,
-          netboxSiteName: (rackMeta.site || {}).name ?? r.netboxSiteName,
-          netboxLocationId: netboxLocationId ?? r.netboxLocationId,
-          netboxLocationName: (rackMeta.location || {}).name ?? r.netboxLocationName,
-          uHeight: netboxRackHeight ?? r.uHeight,
-          lastImportedVersion: rackVersion ?? r.lastImportedVersion ?? null,
-          devices: [...localOnly, ...importedSlots],
-        };
-      });
-
-      const exists = updatedRacks.some((r) => r.id === rackId);
-      const fallbackRackName = rackMeta.name || rackId;
-
-      if (!exists) {
-        updatedRacks.push({
-          id: rackId,
-          name: fallbackRackName,
-          source: "netbox",
-          siteId: netboxSiteId ?? null,
-          netboxSiteName: (rackMeta.site || {}).name ?? null,
-          locationId: netboxLocationId ?? null,
-          netboxLocationName: (rackMeta.location || {}).name ?? null,
-          site: (rackMeta.site || {}).name ?? null,
-          location: (rackMeta.location || {}).name ?? null,
-          uHeight: netboxRackHeight ?? 42,
-          devices: importedSlots,
-          netboxRackId: netboxRackId ?? rackId,
-          netboxRackName: netboxRackName ?? fallbackRackName,
-          netboxSiteId,
-          netboxLocationId,
-          lastImportedVersion: rackVersion ?? null,
+        importedSlots.push({
+          deviceId,
+          uStart: position,
+          height: resolvedHeight,
+          face,
+          color: resolvedColor,
+          netboxDeviceId: nbDevice.id,
         });
       }
 
-      return { ...prev, racks: updatedRacks };
-    });
+      setGraphs((prev) => {
+        const nextDevices = (prev.master.devices || []).map((d) =>
+          deviceUpdates[d.id] ? ({ ...d, ...(deviceUpdates[d.id] as any) } as Device) : d,
+        );
+        return {
+          ...prev,
+          master: { ...prev.master, devices: [...nextDevices, ...newDevices] },
+        };
+      });
+
+      setRackLayout((prev) => {
+        const updatedRacks = prev.racks.map((r) => {
+          if (r.id !== rackId) return r;
+          const localOnly = (r.devices || []).filter((d) => !d.netboxDeviceId);
+          return {
+            ...r,
+            netboxRackId: netboxRackId ?? r.netboxRackId,
+            netboxRackName: netboxRackName ?? r.netboxRackName,
+            netboxSiteId: netboxSiteId ?? r.netboxSiteId,
+            netboxSiteName: (rackMeta.site || {}).name ?? r.netboxSiteName,
+            netboxLocationId: netboxLocationId ?? r.netboxLocationId,
+            netboxLocationName: (rackMeta.location || {}).name ?? r.netboxLocationName,
+            uHeight: netboxRackHeight ?? r.uHeight,
+            lastImportedVersion: rackVersion ?? r.lastImportedVersion ?? null,
+            devices: [...localOnly, ...importedSlots],
+          };
+        });
+
+        const exists = updatedRacks.some((r) => r.id === rackId);
+        const fallbackRackName = rackMeta.name || rackId;
+
+        if (!exists) {
+          updatedRacks.push({
+            id: rackId,
+            name: fallbackRackName,
+            source: "netbox",
+            siteId: netboxSiteId ?? null,
+            netboxSiteName: (rackMeta.site || {}).name ?? null,
+            locationId: netboxLocationId ?? null,
+            netboxLocationName: (rackMeta.location || {}).name ?? null,
+            site: (rackMeta.site || {}).name ?? null,
+            location: (rackMeta.location || {}).name ?? null,
+            uHeight: netboxRackHeight ?? 42,
+            devices: importedSlots,
+            netboxRackId: netboxRackId ?? rackId,
+            netboxRackName: netboxRackName ?? fallbackRackName,
+            netboxSiteId,
+            netboxLocationId,
+            lastImportedVersion: rackVersion ?? null,
+          });
+        }
+
+        return { ...prev, racks: updatedRacks };
+      });
+      return true;
+    } catch (err) {
+      console.error("Failed to apply NetBox rack devices", err, { rackId, payload });
+      showRackNotice("Failed to import rack devices from NetBox", "error");
+      return false;
+    }
   };
 
   const refreshRackFromNetbox = async (rack: Rack) => {
@@ -1072,7 +1089,8 @@ const MasterCanvasInner: React.FC<Props> = ({
     setRefreshingRackId(rack.id);
     try {
       const payload = await fetchNetboxRackDevices(Number(rack.netboxRackId));
-      applyImportedRackDevices(rack.id, payload);
+      const applied = applyImportedRackDevices(rack.id, payload);
+      if (!applied) return;
       setRackConflict((prev) => (prev?.rackId === rack.id ? null : prev));
       showRackNotice("Rack refreshed from NetBox", "success");
     } catch (e: any) {
