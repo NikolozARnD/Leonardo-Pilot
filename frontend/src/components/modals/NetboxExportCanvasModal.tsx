@@ -21,11 +21,6 @@ import {
 } from "../../lib/api";
 import { useSafeAsync } from "../../hooks/useSafeAsync";
 
-console.log(
-  "[ExportCanvas] sample device",
-  JSON.stringify(graph.devices[0], null, 2)
-);
-
 /* ===== local helpers (copied from App.tsx) ===== */
 function extractId(obj: any): number | undefined {
   if (!obj) return undefined;
@@ -109,6 +104,7 @@ export default function NetboxExportCanvasModal({
   const push = (s: string) => {
     if (isAlive()) setLog((L) => [...L, s]);
   };
+  const hasGraph = !!graph;
 
   // Load sites when modal opens
   useEffect(() => {
@@ -240,6 +236,13 @@ export default function NetboxExportCanvasModal({
     if (!isAlive()) return;
     setSubmitting(true);
     setLog([]);
+    if (!graph) {
+      if (isAlive()) {
+        setLog(["No graph loaded"]);
+        setSubmitting(false);
+      }
+      return;
+    }
 
     try {
       // 1) Resolve target site + (optional) location
@@ -706,7 +709,7 @@ export default function NetboxExportCanvasModal({
         </div>
 
         <div className="mt-3 rounded border border-slate-700 p-2 h-40 overflow-auto text-xs whitespace-pre-wrap">
-          {log.length ? log.join("\n") : "Ready."}
+          {hasGraph ? (log.length ? log.join("\n") : "Ready.") : "No graph loaded"}
         </div>
 
         <div className="flex justify-end gap-2 mt-3">
@@ -715,7 +718,9 @@ export default function NetboxExportCanvasModal({
           </button>
           <button
             onClick={run}
-            disabled={submitting || (mode === "new-site" ? !newSiteName.trim() : !siteSel)}
+            disabled={
+              submitting || !hasGraph || (mode === "new-site" ? !newSiteName.trim() : !siteSel)
+            }
             className="px-3 py-2 rounded bg-purple-600 hover:bg-purple-700"
           >
             {submitting ? "Exporting…" : "Export Canvas"}
