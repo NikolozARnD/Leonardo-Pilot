@@ -4,6 +4,8 @@ import type {
   Device,
   GraphState,
   Port,
+  PortDirection,
+  VertexSide,
 } from "../../lib/editor";
 import { getPortDirection } from "../../lib/portDirection";
 
@@ -20,6 +22,30 @@ interface MappingRow {
   targetPortId?: string | null;
   targetLabel?: string | null;
 }
+
+type VertexRole = "source" | "target";
+
+const VERTEX_ROLE_CONFIG: Record<VertexRole, { side: VertexSide; direction: PortDirection }> = {
+  source: { side: "right", direction: "OUT" },
+  target: { side: "left", direction: "IN" },
+};
+
+function assertVertexRoleConfig() {
+  const expectations: Array<[VertexRole, VertexSide, PortDirection]> = [
+    ["source", "right", "OUT"],
+    ["target", "left", "IN"],
+  ];
+
+  expectations.forEach(([role, side, direction]) => {
+    const cfg = VERTEX_ROLE_CONFIG[role];
+    console.assert(
+      cfg.side === side && cfg.direction === direction,
+      `Vertex role mapping mismatch for ${role}: expected ${side}/${direction} got ${cfg.side}/${cfg.direction}`
+    );
+  });
+}
+
+assertVertexRoleConfig();
 
 function getDeviceLabel(devices: Device[], id: string) {
   const dev = devices.find((d) => d.id === id);
@@ -41,11 +67,21 @@ export default function VertexConnectModal({ open, graph, onClose, onCreate }: P
     [devices, vertices]
   );
 
+  const sourceVertices = useMemo(
+    () => vertexEndpoints.filter((v) => v.side === VERTEX_ROLE_CONFIG.source.side),
+    [vertexEndpoints]
+  );
+
+  const targetVertices = useMemo(
+    () => vertexEndpoints.filter((v) => v.side === VERTEX_ROLE_CONFIG.target.side),
+    [vertexEndpoints]
+  );
+
   const [sourceVertexId, setSourceVertexId] = useState<string | null>(
-    vertexEndpoints[0]?.id ?? null
+    sourceVertices[0]?.id ?? null
   );
   const [targetVertexId, setTargetVertexId] = useState<string | null>(
-    vertexEndpoints[1]?.id ?? null
+    targetVertices[0]?.id ?? null
   );
   const [labelPrefix, setLabelPrefix] = useState("DV06");
   const [startNumber, setStartNumber] = useState(1);
@@ -56,9 +92,15 @@ export default function VertexConnectModal({ open, graph, onClose, onCreate }: P
 
   useEffect(() => {
     if (!open) return;
-    setSourceVertexId((prev) => prev ?? vertexEndpoints[0]?.id ?? null);
-    setTargetVertexId((prev) => prev ?? vertexEndpoints[1]?.id ?? null);
-  }, [open, vertexEndpoints]);
+    setSourceVertexId((prev) => {
+      if (prev && sourceVertices.some((v) => v.id === prev)) return prev;
+      return sourceVertices[0]?.id ?? null;
+    });
+    setTargetVertexId((prev) => {
+      if (prev && targetVertices.some((v) => v.id === prev)) return prev;
+      return targetVertices[0]?.id ?? null;
+    });
+  }, [open, sourceVertices, targetVertices]);
 
   const getPorts = (vertexId: string | null): Port[] => {
     if (!vertexId) return [];
@@ -69,17 +111,24 @@ export default function VertexConnectModal({ open, graph, onClose, onCreate }: P
     return dev.ports ?? [];
   };
 
-  const getSourceEligiblePorts = (vertexId: string | null) =>
-    getPorts(vertexId).filter((p) => getPortDirection(p) === "OUT");
-  const getTargetEligiblePorts = (vertexId: string | null) =>
-    getPorts(vertexId).filter((p) => getPortDirection(p) === "IN");
+  const isVertexAllowedForRole = (vertexId: string | null, role: VertexRole) => {
+    if (!vertexId) return false;
+    const vertex = vertices.find((vv) => vv.id === vertexId);
+    return vertex?.side === VERTEX_ROLE_CONFIG[role].side;
+  };
+
+  const getEligiblePortsForRole = (vertexId: string | null, role: VertexRole) => {
+    if (!isVertexAllowedForRole(vertexId, role)) return [];
+    const direction = VERTEX_ROLE_CONFIG[role].direction;
+    return getPorts(vertexId).filter((p) => getPortDirection(p) === direction);
+  };
 
   const sourcePorts = useMemo(
-    () => getSourceEligiblePorts(sourceVertexId),
+    () => getEligiblePortsForRole(sourceVertexId, "source"),
     [sourceVertexId, vertices, devices]
   );
   const targetPorts = useMemo(
-    () => getTargetEligiblePorts(targetVertexId),
+    () => getEligiblePortsForRole(targetVertexId, "target"),
     [targetVertexId, vertices, devices]
   );
 
@@ -150,6 +199,14 @@ export default function VertexConnectModal({ open, graph, onClose, onCreate }: P
 
   const handleSubmit = () => {
     if (!sourceVertex) return;
+    if (!isVertexAllowedForRole(sourceVertexId, "source")) {
+      setSubmitError("Pick a right-side source vertex.");
+      return;
+    }
+    if (!targetVertexId || !isVertexAllowedForRole(targetVertexId, "target")) {
+      setSubmitError("Pick a left-side target vertex.");
+      return;
+    }
     setSubmitError(null);
 
     const invalidCombo = mapping.some((row) => {
@@ -161,7 +218,8 @@ export default function VertexConnectModal({ open, graph, onClose, onCreate }: P
       if (!row.targetPortId) return false;
       const activeTargetVertexId = row.targetVertexId ?? targetVertexId ?? null;
       if (!activeTargetVertexId) return true;
-      const eligibleTargets = getTargetEligiblePorts(activeTargetVertexId);
+      if (!isVertexAllowedForRole(activeTargetVertexId, "target")) return true;
+      const eligibleTargets = getEligiblePortsForRole(activeTargetVertexId, "target");
       const targetPort = eligibleTargets.find(
         (p) => p.id === row.targetPortId || p.name === row.targetPortId
       );
@@ -235,7 +293,7 @@ export default function VertexConnectModal({ open, graph, onClose, onCreate }: P
                 onChange={(e) => setSourceVertexId(e.target.value || null)}
               >
                 <option value="">— none —</option>
-                {vertexEndpoints.map((v) => (
+                {sourceVertices.map((v) => (
                   <option key={v.id} value={v.id}>
                     {v.deviceLabel} ({v.side})
                   </option>
@@ -251,7 +309,7 @@ export default function VertexConnectModal({ open, graph, onClose, onCreate }: P
                 onChange={(e) => setTargetVertexId(e.target.value || null)}
               >
                 <option value="">— none —</option>
-                {vertexEndpoints.map((v) => (
+                {targetVertices.map((v) => (
                   <option key={v.id} value={v.id}>
                     {v.deviceLabel} ({v.side})
                   </option>

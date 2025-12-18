@@ -2001,7 +2001,7 @@ const MasterCanvasInner: React.FC<Props> = ({
             return (
               <div
                 key={`${slot.deviceId}-${slot.face}-${slot.uStart}-${idx}`}
-                className={`absolute inset-x-0 rounded text-[11px] text-slate-50 shadow-sm ${
+                className={`absolute inset-x-0 rounded text-[11px] text-slate-50 shadow-sm overflow-hidden ${
                   isSelected ? "ring-2 ring-emerald-400" : ""
                 } ${isGhost ? "cursor-default" : "cursor-move"}`}
                 style={{ ...(backgroundStyle as React.CSSProperties), top: blockTop, height: blockHeight }}
@@ -2030,19 +2030,21 @@ const MasterCanvasInner: React.FC<Props> = ({
                   setFocusedDeviceId(target.deviceId);
                 }}
               >
-                <div className="flex h-full items-center justify-between gap-2 px-2 py-1">
-                  <div className="truncate font-semibold">
-                    {device ? getDeviceLabel(devices, device.id) : slot.deviceId}
+                <div className="flex h-full flex-col px-2 py-1 leading-tight">
+                  <div className="flex items-center justify-between gap-2 text-[11px]">
+                    <div className="truncate font-semibold">
+                      {device ? getDeviceLabel(devices, device.id) : slot.deviceId}
+                    </div>
+                    <div className="text-[10px] text-slate-200">
+                      U{slot.uStart}–U{slot.uStart + slot.height - 1}
+                    </div>
                   </div>
-                  <div className="text-[10px] text-slate-200">
-                    U{slot.uStart}–U{slot.uStart + slot.height - 1}
-                  </div>
+                  {metaLine && (
+                    <div className="mt-auto pr-6 text-right text-[10px] text-slate-200 truncate">
+                      {metaLine}
+                    </div>
+                  )}
                 </div>
-                {metaLine && (
-                  <div className="px-2 pb-1 text-right text-[10px] text-slate-200 truncate">
-                    {metaLine}
-                  </div>
-                )}
                 {isSelected && !isGhost && (
                   <div className="absolute right-2 bottom-1">
                     <button

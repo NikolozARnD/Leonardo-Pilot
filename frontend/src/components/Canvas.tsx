@@ -3612,7 +3612,9 @@ export function Canvas({
                   <div
                     className="absolute inset-x-0 top-0 px-2 pt-2 pb-1 text-slate-100 pointer-events-none z-10"
                     style={{
-                      background: "linear-gradient(to bottom, rgba(0,0,0,0.35), transparent)",
+                      background: "linear-gradient(to bottom, rgba(15,23,42,0.95), rgba(15,23,42,0.4))",
+                      boxShadow: "0 1px 0 rgba(148,163,184,0.35)",
+                      backdropFilter: "blur(2px)",
                     }}
                   >
                     <div className="text-[12px] flex items-center justify-between leading-tight gap-2">
