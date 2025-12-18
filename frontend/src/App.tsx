@@ -69,6 +69,7 @@ import {
 } from "./lib/editor";
 import { DEFAULT_ROUTE_STYLE, RouteAnchor, RoutePoint, RouteShape, RouteStyle } from "./lib/routes";
 import { createEmptyRackLayout, type Rack, type RackLayoutState } from "./lib/racks";
+import { portDirectionFromText } from "./lib/portDirection";
 
 import {
   fetchNetboxSites,
@@ -158,17 +159,6 @@ function isTypingTarget(target: EventTarget | null) {
   if (!el) return false;
   const tag = (el.tagName || "").toLowerCase();
   return tag === "input" || tag === "textarea" || tag === "select" || el.isContentEditable === true;
-}
-function portDirectionFromText(name?: string, desc?: string): "IN" | "OUT" {
-  const s = `${name || ""} ${desc || ""}`.toLowerCase();
-  // explicit hint preferred: dir=in|out
-  const m = s.match(/\bdir\s*[:=]\s*(in|out)\b/);
-  if (m) return (m[1].toUpperCase() as "IN" | "OUT");
-  const hasIn = /\b(in|input)\b/.test(s);
-  const hasOut = /\b(out|output)\b/.test(s);
-  if (hasIn && !hasOut) return "IN";
-  if (hasOut && !hasIn) return "OUT";
-  return "IN";
 }
 function extractId(obj: any): number | undefined {
   if (!obj) return undefined;
