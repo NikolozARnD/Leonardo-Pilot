@@ -204,10 +204,13 @@ export async function fetchNetboxRacks(
 
 export async function fetchNetboxDeviceTypes(params?: {
   manufacturer_id?: number;
+  manufacturer?: number | string;
   limit?: number;
   offset?: number;
+  model?: string;
+  slug?: string;
 }): Promise<any[]> {
-  const url = `${API_ROOT}/netbox/device-types${qs({ limit: 200, ...(params || {}) })}`;
+  const url = `${API_ROOT}/netbox/device-types${qs({ limit: params?.limit ?? 200, ...(params || {}) })}`;
   const res = await fetch(url, { headers: authHeaders() });
   if (!res.ok) throw new Error(`device-types failed: ${res.status}`);
   const data = await res.json();
@@ -834,13 +837,16 @@ export async function createNetboxManufacturer(input: { name: string; slug?: str
   return res.json();
 }
 
-export async function ensureNetboxManufacturer(name: string, slug?: string) {
+export async function ensureNetboxManufacturer(name: string | { name: string; slug?: string }, slug?: string) {
+  const input = typeof name === "string" ? { name, slug } : name;
+  const desiredName = (input.name || "").trim();
+  const desiredSlug = (input.slug || slug || "").trim();
   const rows = await fetchNetboxManufacturers(500);
   const hit =
-    rows.find((m) => slug && (m.slug || m.name) === slug) ||
-    rows.find((m) => (m.name || "").toLowerCase() === name.toLowerCase());
+    rows.find((m) => desiredSlug && _norm(m.slug || m.name) === _norm(desiredSlug)) ||
+    rows.find((m) => _norm(m.name) === _norm(desiredName));
   if (hit) return hit;
-  return await createNetboxManufacturer({ name, slug });
+  return await createNetboxManufacturer({ name: desiredName, slug: desiredSlug || undefined });
 }
 
 // Device Type: minimal payload (model + manufacturer). Add more fields if you need them.
@@ -864,6 +870,7 @@ export async function createNetboxDeviceType(input: {
 export async function ensureNetboxDeviceType(
   manufacturerName: string | {
     manufacturer: string;
+    manufacturerId?: number;
     model: string;
     slug?: string;
     u_height?: number;
@@ -876,6 +883,7 @@ export async function ensureNetboxDeviceType(
 ) {
   const inputObj = typeof manufacturerName === "object" ? manufacturerName : null;
   const manufacturerValue = inputObj ? inputObj.manufacturer : manufacturerName;
+  const manufacturerId = inputObj?.manufacturerId;
   const modelValue = inputObj ? inputObj.model : model;
   const slugValue = inputObj ? inputObj.slug : slug;
   const options = inputObj
@@ -889,27 +897,44 @@ export async function ensureNetboxDeviceType(
   if (!manufacturerValue) throw new Error("manufacturer is required to ensure device type");
   if (!modelValue) throw new Error("model is required to ensure device type");
 
-  // Try to find an existing device-type by manufacturer+model
-  // (client-side search; server can also provide a filtered endpoint if you have it)
-  const types = await fetchNetboxDeviceTypes({});
-  const mfgs = await fetchNetboxManufacturers(500);
+  const desiredModelNorm = _norm(String(modelValue));
+  const desiredSlugNorm = slugValue ? _norm(slugValue.replace(/\s+/g, "-")) : undefined;
 
-  const mfg = mfgs.find((m) => (m.name || "").toLowerCase() === manufacturerValue.toLowerCase());
+  const mfgs = await fetchNetboxManufacturers(500);
+  const mfg =
+    mfgs.find((m) => manufacturerId != null && Number(m.id) === Number(manufacturerId)) ||
+    mfgs.find((m) => _norm(m.name) === _norm(String(manufacturerValue))) ||
+    (desiredSlugNorm ? mfgs.find((m) => _norm(m.slug || m.name) === desiredSlugNorm) : undefined) ||
+    null;
+
+  const ensuredMfg = mfg || (await ensureNetboxManufacturer({ name: String(manufacturerValue) }));
+
+  const typesParams: any = { limit: 500 };
+  if (ensuredMfg.id != null) typesParams.manufacturer_id = ensuredMfg.id;
+  if (slugValue) typesParams.slug = slugValue;
+  if (modelValue) typesParams.model = modelValue;
+
+  let types = await fetchNetboxDeviceTypes(typesParams).catch(() => [] as any[]);
+  if (!types.length && !typesParams.manufacturer_id) {
+    types = await fetchNetboxDeviceTypes({ limit: 500 }).catch(() => [] as any[]);
+  }
+
   const hit =
     types.find((t) => {
-      const byModel = (t.model || "").toLowerCase() === String(modelValue).toLowerCase();
-      const bySlug = slugValue ? (t.slug || "").toLowerCase() === slugValue.toLowerCase() : true;
+      const typeMfgId = typeof t.manufacturer === "object" ? (t.manufacturer as any)?.id : (t.manufacturer as any);
       const sameMfg =
-        !mfg || !t.manufacturer
-          ? true
-          : (t.manufacturer.name || "").toLowerCase() === manufacturerValue.toLowerCase();
-      return byModel && bySlug && sameMfg;
+        ensuredMfg?.id != null
+          ? Number(typeMfgId) === Number(ensuredMfg.id)
+          : _norm((t.manufacturer as any)?.name) === _norm(ensuredMfg?.name || String(manufacturerValue));
+      const byModel = _norm(t.model) === desiredModelNorm;
+      const bySlug = desiredSlugNorm
+        ? _norm((t.slug || t.model || "").replace(/\s+/g, "-")) === desiredSlugNorm
+        : false;
+      return sameMfg && (byModel || bySlug);
     }) || null;
 
   if (hit) return hit;
 
-  // Ensure mfg exists before creating device-type
-  const ensuredMfg = mfg || (await ensureNetboxManufacturer(manufacturerValue));
   const created = await createNetboxDeviceType({
     manufacturer: ensuredMfg.name,
     model: modelValue,
@@ -923,6 +948,12 @@ export async function ensureNetboxDeviceType(
 
 export async function ensureNetboxDeviceRole(input: { name: string; slug?: string; color?: string }) {
   return ensureNetboxRole(input.name, input.slug, input.color);
+}
+
+export function normalizeHexColor(raw?: string | null) {
+  const clean = (raw ?? "").toString().trim().replace(/^#/, "");
+  if (/^[0-9a-fA-F]{6}$/.test(clean)) return clean.toLowerCase();
+  return undefined;
 }
 
 export async function upsertNetboxDevice(input: Parameters<typeof ensureNetboxDevice>[0]) {

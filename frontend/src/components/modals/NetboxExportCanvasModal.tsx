@@ -14,6 +14,7 @@ import {
   syncDevicePorts,
   createNetboxCable,
   deleteNetboxCable,
+  normalizeHexColor,
   type NetboxSite,
   type RearPortInput,
   type FrontPortInput,
@@ -347,13 +348,10 @@ export default function NetboxExportCanvasModal({
           (d as any).__nb_role ||
           (d as any).role ||
           "unknown";
-        const roleColorHex = (() => {
-          const raw = ((d as any).netboxRoleColor || (d as any).color || "") as string;
-          const clean = raw.replace(/^#/, "");
-          return /^[0-9a-fA-F]{6}$/.test(clean) ? clean : undefined;
-        })();
+        const desiredRoleSlug = (d as any).customRoleSlug || (d as any).__nb_role || undefined;
+        const roleColorHex = normalizeHexColor((d as any).netboxRoleColor || (d as any).color);
 
-        const ensuredRole = await ensureNetboxRole(desiredRole, undefined, roleColorHex);
+        const ensuredRole = await ensureNetboxRole(desiredRole, desiredRoleSlug, roleColorHex);
         push(`- role ready: ${ensuredRole?.name || desiredRole}`);
 
         const desiredManufacturer =
@@ -361,22 +359,40 @@ export default function NetboxExportCanvasModal({
           (d as any).__nb_manufacturer ||
           (d as any).manufacturer ||
           "Leonardo";
-        const ensuredMfg = await ensureNetboxManufacturer(desiredManufacturer);
+        const ensuredMfg = await ensureNetboxManufacturer({
+          name: desiredManufacturer,
+          slug: (d as any).customManufacturerSlug || undefined,
+        });
         push(`- manufacturer ready: ${ensuredMfg.name}`);
 
-        const desiredModel =
-          (typeof (d as any).__nb_device_type === "object"
-            ? (d as any).__nb_device_type?.model
-            : (d as any).__nb_device_type) ||
+        const nbDeviceTypeObj = (typeof (d as any).__nb_device_type === "object"
+          ? (d as any).__nb_device_type
+          : undefined) as any;
+        const desiredModelRaw =
+          nbDeviceTypeObj?.model ||
+          (d as any).__nb_device_type ||
           (d as any).__custom_device_type ||
           (d as any).__custom_model ||
           (d as any).model ||
           (d as any).type ||
           "Device";
+        const desiredModelNormalized =
+          desiredModelRaw &&
+          typeof desiredModelRaw === "string" &&
+          desiredModelRaw.trim().toLowerCase() === "device" &&
+          ((d as any).model || (d as any).type)
+            ? (d as any).model || (d as any).type
+            : desiredModelRaw;
+        const deviceTypeSlug =
+          (d as any).customDeviceTypeSlug ||
+          nbDeviceTypeObj?.slug ||
+          (typeof (d as any).__nb_device_type === "string" ? (d as any).__nb_device_type : undefined);
 
         const ensuredType = await ensureNetboxDeviceType({
           manufacturer: ensuredMfg.name,
-          model: desiredModel,
+          manufacturerId: ensuredMfg.id,
+          model: desiredModelNormalized,
+          slug: deviceTypeSlug || undefined,
         });
         push(`- device type ready: ${ensuredType.model}`);
 
