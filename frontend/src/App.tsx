@@ -103,7 +103,7 @@ import {
   type FrontPortInput,
 } from "./lib/api";
 import { loadDeviceTypeExtrasMap, mergeExtras, type DeviceTypeExtras } from "./lib/deviceTypeRegistry";
-import { fetchPresence, getProject, heartbeatPresence, updateProject } from "./lib/projects";
+import { fetchPresence, getProject, heartbeatPresence } from "./lib/projects";
 import { API_ROOT, AuthUser, authHeaders, loadAuthUser, setCurrentUser } from "./components/lib/auth";
 import { getSessionProjectId, setSessionProjectId } from "./lib/projectSession";
 import { viewportCssTransform } from "./lib/viewport";
@@ -236,6 +236,8 @@ export default function App() {
   useEffect(() => {
     graphsRef.current = graphs;
   }, [graphs]);
+  const autosaveInFlightRef = useRef(false);
+  const lastAutosaveErrorRef = useRef(0);
   const currentProjectRef = useRef<any>(null);
   const [rackLayout, setRackLayout] = useState<RackLayoutState>(() => createEmptyRackLayout());
   const [focusedRack, setFocusedRack] = useState<{ rackId: string | null; deviceId: string | null }>({
@@ -856,22 +858,37 @@ export default function App() {
   useEffect(() => {
     if (!currentProjectId) return;
     if (!isDirty) return;
+    if (autosaveInFlightRef.current) return;
+
+    const cooldownMs = 4000;
+    const now = Date.now();
+    const delay = Math.max(1500, cooldownMs - (now - lastAutosaveErrorRef.current));
 
     const timeout = window.setTimeout(async () => {
       try {
         const state = buildProjectStatePayload();
-        const updated = await updateProject(currentProjectId, { state } as any);
-        setCurrentProjectVersion(updated.version ?? null);
+        autosaveInFlightRef.current = true;
+        const updated = await updateProjectRemote(currentProjectId, { state } as any);
+        setCurrentProjectVersion(updated?.version ?? null);
         setIsDirty(false);
+        lastAutosaveErrorRef.current = 0;
       } catch (e) {
+        lastAutosaveErrorRef.current = Date.now();
+        const status = (e as any)?.status ?? null;
+        if (status === 422) {
+          // Debug the response body for validation issues.
+          console.warn("Auto-save updateProject 422 response:", (e as any)?.body ?? e);
+        }
         console.warn("Auto-save updateProject failed:", e);
+      } finally {
+        autosaveInFlightRef.current = false;
       }
-    }, 1500);
+    }, delay);
 
     return () => {
       window.clearTimeout(timeout);
     };
-  }, [graphs, rackLayout, routes, routeStyle, currentProjectId, isDirty, projectName]);
+  }, [graphs, rackLayout, routes, routeStyle, currentProjectId, isDirty, projectName, updateProjectRemote]);
 
   const projectPollingEnabled = Boolean(currentProjectId && projectStorage === "remote" && !isDirty);
 
@@ -984,15 +1001,76 @@ export default function App() {
     setIsDirty(true);
   }
 
-  function prepareGraphForSave(g: GraphState): GraphState {
+  function sanitizeGraphForSave(g: GraphState): GraphState {
+    const normalizedRoutes = Array.isArray(g.routes) ? g.routes : [];
+    const normalizedDevices = Array.isArray(g.devices) ? g.devices.map((d) => ({ ...d })) : [];
+    const normalizedConnections = Array.isArray(g.connections) ? g.connections.map((c) => ({ ...c })) : [];
+    const normalizedVertices = Array.isArray(g.deviceVertices)
+      ? g.deviceVertices.map((v) => ({ ...v }))
+      : [];
+
     return withPortIds(
       normalizeGraphState({
         ...g,
-        routes: g.routes ?? [],
-        routeStyle: g.routeStyle ?? DEFAULT_ROUTE_STYLE,
+        devices: normalizedDevices,
+        connections: normalizedConnections,
+        deviceVertices: normalizedVertices,
+        routes: normalizedRoutes.map((r) => ({ ...r })),
+        routeStyle:
+          g.routeStyle && typeof g.routeStyle === "object"
+            ? { ...g.routeStyle }
+            : DEFAULT_ROUTE_STYLE,
         policy: g.policy ?? "mixed-allowed",
       } as GraphState)
     );
+  }
+
+  function prepareGraphForSave(g: GraphState): GraphState {
+    return sanitizeGraphForSave(g);
+  }
+
+  function sanitizeRackLayoutForSave(layout: RackLayoutState): RackLayoutState {
+    const racks = Array.isArray(layout.racks)
+      ? layout.racks.map((r) => ({
+          ...r,
+          devices: Array.isArray(r.devices) ? r.devices.map((d) => ({ ...d })) : [],
+        }))
+      : [];
+
+    return {
+      racks,
+      selectedRackId: layout.selectedRackId ?? null,
+      defaultSite: layout.defaultSite ?? null,
+      defaultLocation: layout.defaultLocation ?? null,
+      ui: layout.ui ? { ...layout.ui } : undefined,
+    };
+  }
+
+  function stripNonSerializable(value: any): any {
+    if (value instanceof Map) {
+      return Array.from(value.entries()).map(([k, v]) => [k, stripNonSerializable(v)]);
+    }
+    if (value instanceof Set) {
+      return Array.from(value).map((v) => stripNonSerializable(v));
+    }
+    if (Array.isArray(value)) {
+      return value.map((v) => stripNonSerializable(v));
+    }
+    if (value && typeof value === "object") {
+      const maybeDom = value as any;
+      if (typeof maybeDom?.nodeType === "number" && typeof maybeDom?.cloneNode === "function") {
+        return undefined;
+      }
+
+      const out: Record<string, any> = {};
+      Object.entries(value).forEach(([key, val]) => {
+        if (typeof val === "function") return;
+        const cleaned = stripNonSerializable(val);
+        if (cleaned !== undefined) out[key] = cleaned;
+      });
+      return out;
+    }
+    return value;
   }
 
   function buildGraphsFromState(state: any): MultiCanvasState {
@@ -1072,23 +1150,64 @@ export default function App() {
   } {
     const masterGraph = prepareGraphForSave(graphs.master);
     const graphsByCanvas = {
-      master: serializeGraph(prepareGraphForSave(graphs.master)),
+      master: serializeGraph(masterGraph),
       layers: Object.fromEntries(
         Object.entries(graphs.layers).map(([key, g]) => [key, serializeGraph(prepareGraphForSave(g))])
       ),
     } as MultiCanvasState;
 
-    return {
+    const baseState = {
       devices: masterGraph.devices ?? [],
       connections: masterGraph.connections ?? [],
       deviceVertices: masterGraph.deviceVertices ?? [],
-      routes: masterGraph.routes ?? [],
+      routes: Array.isArray(masterGraph.routes) ? masterGraph.routes : [],
       routeStyle: masterGraph.routeStyle ?? DEFAULT_ROUTE_STYLE,
       policy: masterGraph.policy || "mixed-allowed",
       graphsByCanvas,
-      rackLayout,
+      rackLayout: sanitizeRackLayoutForSave(rackLayout),
     } as GraphState & { graphsByCanvas: MultiCanvasState; rackLayout: RackLayoutState };
+
+    return stripNonSerializable(baseState);
   }
+
+  const updateProjectRemote = useCallback(
+    async (
+      projectId: string,
+      patch: Partial<{ name: string; state: any }>,
+    ) => {
+      const res = await fetch(`${API_ROOT}/projects/${projectId}`, {
+        method: "PATCH",
+        headers: authHeaders({ "Content-Type": "application/json" }),
+        body: safeJsonStringify(patch, "projects.updateProject"),
+      });
+
+      let bodyText = "";
+      try {
+        bodyText = await res.text();
+      } catch (err) {
+        console.warn("Failed reading updateProject response", err);
+      }
+
+      let parsedBody: any = null;
+      if (bodyText) {
+        try {
+          parsedBody = JSON.parse(bodyText);
+        } catch {
+          parsedBody = bodyText;
+        }
+      }
+
+      if (!res.ok) {
+        const error: any = new Error(`updateProject failed: ${res.status}`);
+        error.status = res.status;
+        error.body = parsedBody ?? bodyText;
+        throw error;
+      }
+
+      return parsedBody as any;
+    },
+    [],
+  );
 
   function applyLoadedProject(proj: any, fallbackName: string) {
     const state = proj.state as any;
