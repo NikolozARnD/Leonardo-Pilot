@@ -607,8 +607,9 @@ const MasterCanvasInner: React.FC<Props> = ({
     for (const rack of rackLayout.racks || []) {
       for (const slot of getRealSlotsForRack(rack) || []) {
         const range = `${slot.uStart}-${slot.uStart + slot.height - 1}`;
-        const faceInitial = (slot.face ?? "front").toString().charAt(0) || "?";
-        const label = `${rack.id} ${safeUpper(faceInitial) || "?"}:${range}`;
+        const faceValue = slot.face ?? "front";
+        const faceInitialRaw = faceValue ? faceValue.toString().charAt(0) : "";
+        const label = `${rack.id} ${safeUpper(faceInitialRaw || "?")}:${range}`;
         // slot.face was sometimes missing from NetBox payloads, causing slot.face[0] to be undefined.
         map[slot.deviceId] = [...(map[slot.deviceId] || []), label];
       }
@@ -875,6 +876,7 @@ const MasterCanvasInner: React.FC<Props> = ({
       const rackNameValue = netboxRackName ?? rackMeta.name ?? matched?.netbox?.rackName ?? rackId;
       const siteMeta = nbDevice.site ?? rackMeta.site ?? matched?.netbox?.site;
       const locationMeta = nbDevice.location ?? rackMeta.location ?? matched?.netbox?.location;
+      const rackSiteSlug = (rackMeta.site || {}).slug;
       const nextNetboxMeta = {
         ...(matched?.netbox || {}),
         id: nbDevice.id,
@@ -885,7 +887,7 @@ const MasterCanvasInner: React.FC<Props> = ({
         face,
         site: siteMeta ?? matched?.netbox?.site,
         siteId: siteMeta?.id ?? matched?.netbox?.siteId ?? netboxSiteId ?? null,
-        siteSlug: siteMeta?.slug ?? matched?.netbox?.siteSlug ?? (rackMeta.site || {}).slug,
+        siteSlug: siteMeta?.slug ?? matched?.netbox?.siteSlug ?? rackSiteSlug,
         location: locationMeta ?? matched?.netbox?.location,
         locationId: locationMeta?.id ?? matched?.netbox?.locationId ?? netboxLocationId ?? null,
         placement: {
@@ -1560,9 +1562,11 @@ const MasterCanvasInner: React.FC<Props> = ({
       return;
     }
 
+    const preferredSiteId = activeRack.siteId ?? rackLayout.ui?.netboxSiteId;
+    const matchedSite = netboxSites.find((s) => String(s.id) === String(preferredSiteId));
     const siteSlug =
       activeRack.netboxSiteSlug ||
-      netboxSites.find((s) => String(s.id) === String(activeRack.siteId ?? rackLayout.ui?.netboxSiteId))?.slug ||
+      matchedSite?.slug ||
       activeRack.site ||
       rackLayout.ui?.netboxSiteName ||
       rackForm.site;

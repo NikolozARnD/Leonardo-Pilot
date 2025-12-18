@@ -1513,16 +1513,12 @@ async def list_rack_devices(rack_id: int):
         detail_str = str(detail or exc)
         return "Unknown tool" in detail_str
 
-    async def _mcp_or_rest_rack(rack: int) -> Dict[str, Any]:
+    async def _fetch_rack_metadata(rack: int) -> Dict[str, Any]:
         try:
-            data = await mcp_call_tool("netbox_get_rack", {"id": rack})
-            _log_mcp_used(f"/api/netbox/racks/{rack}/devices[GET]", "netbox_get_rack")
-            payload = unwrap_result(data)
-            if isinstance(payload, dict):
-                return payload
+            return await nb_get(f"/api/dcim/racks/{rack}/")
         except Exception as exc:
             _log_rest_fallback(f"/api/netbox/racks/{rack}/devices[GET]", str(exc))
-        return await nb_get(f"/api/dcim/racks/{rack}/")
+            raise
 
     async def _mcp_or_rest_devices(rack: int) -> List[Dict[str, Any]]:
         params = {"rack_id": rack, "limit": 2000}
@@ -1535,17 +1531,18 @@ async def list_rack_devices(rack_id: int):
         return await _nb_list_results("/api/dcim/devices/", params)
 
     async def _fetch_device_components(dev_id: int) -> Dict[str, List[Dict[str, Any]]]:
-        async def _fetch_list(tool: str, rest_path: str) -> List[Dict[str, Any]]:
+        async def _fetch_list(tool: str, rest_path: str, *, skip_mcp: bool = False) -> List[Dict[str, Any]]:
             params = {"device_id": dev_id, "limit": 2000, "all": True}
-            try:
-                data = await mcp_call_tool(tool, params)
-                _log_mcp_used(f"/api/netbox/devices/{dev_id}/{tool}", tool)
-                return ExportPlannerClient._extract_results(unwrap_result(data))
-            except Exception as exc:
-                reason = str(getattr(exc, "detail", exc))
-                if _is_unknown_tool(exc):
-                    reason = f"{tool} missing in MCP: {reason}"
-                _log_rest_fallback(f"/api/netbox/devices/{dev_id}/{tool}", reason)
+            if not skip_mcp:
+                try:
+                    data = await mcp_call_tool(tool, params)
+                    _log_mcp_used(f"/api/netbox/devices/{dev_id}/{tool}", tool)
+                    return ExportPlannerClient._extract_results(unwrap_result(data))
+                except Exception as exc:
+                    reason = str(getattr(exc, "detail", exc))
+                    if _is_unknown_tool(exc):
+                        reason = f"{tool} missing in MCP: {reason}"
+                    _log_rest_fallback(f"/api/netbox/devices/{dev_id}/{tool}", reason)
             try:
                 return await _nb_list_results(rest_path, params)
             except HTTPException as exc:
@@ -1560,7 +1557,7 @@ async def list_rack_devices(rack_id: int):
             _fetch_list("netbox_get_interfaces", "/api/dcim/interfaces/"),
             _fetch_list("netbox_get_front_ports", "/api/dcim/front-ports/"),
             _fetch_list("netbox_get_rear_ports", "/api/dcim/rear-ports/"),
-            _fetch_list("netbox_get_power_ports", "/api/dcim/power-ports/"),
+            _fetch_list("netbox_get_power_ports", "/api/dcim/power-ports/", skip_mcp=True),
         )
 
         return {
@@ -1571,7 +1568,7 @@ async def list_rack_devices(rack_id: int):
             "cables": [],  # TODO: add cable fetch when available
         }
 
-    rack_obj = await _mcp_or_rest_rack(rack_id)
+    rack_obj = await _fetch_rack_metadata(rack_id)
     devices = await _mcp_or_rest_devices(rack_id)
 
     async def _enrich_device(dev: Dict[str, Any]) -> Dict[str, Any]:
