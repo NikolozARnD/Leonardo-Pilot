@@ -1763,6 +1763,7 @@ export default function App() {
         value: String(r.id ?? r.slug ?? r.name ?? ""),
         label: r.name || r.slug || "",
       })),
+      { value: "__custom__", label: "Custom …" },
     ],
     [nbRolesList]
   );
@@ -2365,6 +2366,24 @@ export default function App() {
       const typeRole = (p.deviceTypeRole as any) || typeExtras?.deviceTypeRole || nbRoleToLocal(nbType?.subdevice_role);
       const typeHeight = p.uHeight ?? typeExtras?.uHeight ?? (nbType?.u_height ?? 1);
       const bayTemplates = typeRole === "parent" ? (typeExtras?.bays || []) : [];
+      const roleSource = p.roleSource ?? "netbox";
+      const manufacturerSource = p.manufacturerSource ?? "netbox";
+      const deviceTypeSource = p.deviceTypeSource ?? "netbox";
+      const nbManufacturerValue =
+        manufacturerSource === "netbox" ? p.netboxManufacturerName || p.manufacturer : undefined;
+      const customManufacturerValue =
+        manufacturerSource === "custom" ? p.customManufacturer || p.manufacturer : undefined;
+      const nbDeviceTypeValue =
+        deviceTypeSource === "netbox"
+          ? { id: p.deviceTypeId, model: p.netboxDeviceTypeModel || p.customDeviceType || p.model }
+          : undefined;
+      const customDeviceTypeValue =
+        deviceTypeSource === "custom" ? p.customDeviceType || p.model : undefined;
+      const customModelValue = p.customModel || p.model || p.customDeviceType || undefined;
+      const deviceRoleForDisplay =
+        roleSource === "custom"
+          ? p.customRole || p.deviceRoleName
+          : p.deviceRoleSlug || p.deviceRoleName || p.customRole;
 
       // Helper to avoid duplicate ids
       function uniqueIdFor(newId: string) {
@@ -2376,22 +2395,24 @@ export default function App() {
 
       // Add devices one-by-one so we can rename the first one if requested
       for (let i = 0; i < qty; i++) {
-        const payload: any = {
-          type: baseType,
-          count: 1, // add one at a time
-          customNameBase: p.customNameBase,
-          w: W,
-          h: H,
-          color,
-          role: p.deviceRoleName || undefined,
-          manufacturer: p.manufacturer,
-          model: p.model,
-          deviceTypeId: p.deviceTypeId ? String(p.deviceTypeId) : undefined,
-          deviceTypeRole: typeRole,
-          uHeight: typeHeight,
-          deviceBays:
-            typeRole === "parent"
-              ? bayTemplates.map((b) => ({
+          const payload: any = {
+            type: baseType,
+            count: 1, // add one at a time
+            customNameBase: p.customNameBase,
+            w: W,
+            h: H,
+            color,
+            role: deviceRoleForDisplay || undefined,
+            roleMode: roleSource === "custom" ? "custom" : "select",
+            manufacturer: customManufacturerValue ?? nbManufacturerValue ?? p.manufacturer,
+            model: customModelValue ?? p.model,
+            deviceTypeId:
+              deviceTypeSource === "netbox" && p.deviceTypeId ? String(p.deviceTypeId) : undefined,
+            deviceTypeRole: typeRole,
+            uHeight: typeHeight,
+            deviceBays:
+              typeRole === "parent"
+                ? bayTemplates.map((b) => ({
                 id: b.id || mkUid(),
                 name: b.name,
                 position: b.position,
@@ -2400,20 +2421,23 @@ export default function App() {
               : undefined,
           defaultPorts: visualPorts,   // what Leonardo renders
           site: p.site || undefined,
-          netbox: {
-            siteSlug: p.site || undefined,
-            manufacturerId: p.manufacturerId ?? undefined,
-            deviceTypeId: p.deviceTypeId ? Number(p.deviceTypeId) : undefined,
-            deviceRoleId: p.deviceRoleId ?? undefined,
-            role: p.deviceRoleId || p.deviceRoleName
-              ? {
-                id: p.deviceRoleId ?? undefined,
-                name: p.deviceRoleName ?? undefined,
-                color: roleColorRaw || undefined,
-              }
-              : undefined,
-          },
-        };
+            netbox: {
+              siteSlug: p.site || undefined,
+              manufacturerId:
+                manufacturerSource === "netbox" ? p.manufacturerId ?? undefined : undefined,
+              deviceTypeId:
+                deviceTypeSource === "netbox" && p.deviceTypeId ? Number(p.deviceTypeId) : undefined,
+              deviceRoleId: roleSource === "netbox" ? p.deviceRoleId ?? undefined : undefined,
+              role: roleSource === "netbox" && (p.deviceRoleId || p.deviceRoleName)
+                ? {
+                  id: p.deviceRoleId ?? undefined,
+                  name: p.deviceRoleName ?? undefined,
+                  slug: p.deviceRoleSlug ?? undefined,
+                  color: roleColorRaw || undefined,
+                }
+                : undefined,
+            },
+          };
 
         const before = next.devices.length;
         next = addDevice(next, payload);
@@ -2446,6 +2470,30 @@ export default function App() {
                 ...dev,
                 // NEW: keep the site tag from the Add modal so Export can default it
                 site: p.site || dev.site,
+                role: deviceRoleForDisplay || dev.role,
+                roleMode: roleSource === "custom" ? "custom" : dev.roleMode ?? "select",
+                __nb_role: roleSource === "netbox"
+                  ? p.deviceRoleSlug || p.deviceRoleName || dev.role
+                  : undefined,
+                __custom_role: roleSource === "custom" ? p.customRole || dev.role : undefined,
+                __nb_manufacturer: nbManufacturerValue,
+                __custom_manufacturer: customManufacturerValue,
+                __nb_device_type: nbDeviceTypeValue,
+                __custom_device_type: customDeviceTypeValue,
+                __custom_model: customModelValue,
+                customManufacturerName: customManufacturerValue ?? dev.customManufacturerName,
+                customDeviceModel:
+                  deviceTypeSource === "custom"
+                    ? customModelValue ?? dev.customDeviceModel
+                    : dev.customDeviceModel,
+                customDeviceTypeSlug:
+                  deviceTypeSource === "custom"
+                    ? p.customDeviceType || dev.customDeviceTypeSlug
+                    : dev.customDeviceTypeSlug,
+                manufacturer: customManufacturerValue ?? nbManufacturerValue ?? dev.manufacturer,
+                model: customModelValue ?? dev.model,
+                devTypeMode: deviceTypeSource === "custom" ? "custom" : dev.devTypeMode ?? "select",
+                netboxRoleColor: roleColorRaw ? `#${roleColorRaw}` : dev.netboxRoleColor,
                 __nb_interfaces: nbInterfaces,
                 __nb_rear_ports: nbRearPorts,
                 __nb_front_ports: nbFrontPorts,
@@ -3776,19 +3824,46 @@ export default function App() {
                         <div className="block mt-2">
                           <SearchableSelect
                             label="Role"
-                            value={devNetbox.deviceRoleId != null
-                              ? String(devNetbox.deviceRoleId)
-                              : (devNetbox.role?.id != null ? String(devNetbox.role?.id) : "")}
+                            value={
+                              (dev as any).roleMode === "custom" ||
+                              ((dev as any).__custom_role && !devNetbox.deviceRoleId)
+                                ? "__custom__"
+                                : devNetbox.deviceRoleId != null
+                                  ? String(devNetbox.deviceRoleId)
+                                  : (devNetbox.role?.id != null ? String(devNetbox.role?.id) : "")
+                            }
                             onChange={(v) => {
+                              if (v === "__custom__") {
+                                patchSelectedDevice({ roleMode: "custom" });
+                                updateDeviceNetboxMeta(dev.id, { deviceRoleId: undefined });
+                                return;
+                              }
                               const parsed = v ? Number(v) : NaN;
+                              patchSelectedDevice({ roleMode: "select", role: v || (dev as any).role || "" });
                               updateDeviceNetboxMeta(dev.id, {
                                 deviceRoleId: Number.isFinite(parsed) ? parsed : undefined,
                               });
-                              patchSelectedDevice({ role: v || "" });
                             }}
                             options={nbRoleOptions}
                             placeholder="Search roles…"
                           />
+                          {((dev as any).roleMode === "custom" ||
+                            ((dev as any).__custom_role && !devNetbox.deviceRoleId)) && (
+                            <div className="mt-1">
+                              <label className="block">
+                                <div className="text-xs text-slate-400">Custom role</div>
+                                <input
+                                  value={(dev as any).__custom_role || (dev as any).role || ""}
+                                  onChange={(e) => {
+                                    const val = e.target.value;
+                                    patchSelectedDevice({ __custom_role: val, roleMode: "custom", role: val });
+                                  }}
+                                  placeholder="Enter custom role"
+                                  className="w-full mt-1 bg-slate-800 border border-slate-700 rounded px-2 py-1"
+                                />
+                              </label>
+                            </div>
+                          )}
                         </div>
 
                         {/* Manufacturer + Device Type */}

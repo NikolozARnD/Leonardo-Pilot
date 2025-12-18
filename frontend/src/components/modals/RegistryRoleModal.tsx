@@ -2,6 +2,7 @@ import React, { useEffect, useState } from "react";
 import { ensureNetboxRole, fetchNetboxRoleColors } from "../../lib/api";
 import { useNetboxRegistry } from "../../hooks/useNetboxRegistry";
 import { useSafeAsync } from "../../hooks/useSafeAsync";
+import { useRef } from "react";
 
 type Props = {
   open: boolean;
@@ -17,6 +18,8 @@ export default function RegistryRoleModal({ open, onClose, onCreated }: Props) {
   const [slug, setSlug] = useState("");
   const [color, setColor] = useState("");
   const [colorChoices, setColorChoices] = useState<string[]>([]);
+  const [colorOpen, setColorOpen] = useState(false);
+  const dropdownRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     if (!open) return;
@@ -26,7 +29,17 @@ export default function RegistryRoleModal({ open, onClose, onCreated }: Props) {
         if (!color && colors?.length) setColor(colors[0]);
       })
       .catch((err) => console.warn("Failed to load role colors", err));
-  }, [open]);
+  }, [open, color]);
+
+  useEffect(() => {
+    if (!open || !colorOpen) return;
+    const handler = (e: MouseEvent) => {
+      if (!dropdownRef.current) return;
+      if (!dropdownRef.current.contains(e.target as Node)) setColorOpen(false);
+    };
+    window.addEventListener("mousedown", handler);
+    return () => window.removeEventListener("mousedown", handler);
+  }, [open, colorOpen]);
 
   if (!open) return null;
   return (
@@ -77,17 +90,48 @@ export default function RegistryRoleModal({ open, onClose, onCreated }: Props) {
 
         <label className="block mt-2">
           <div className="text-xs text-slate-400">Color</div>
-          <select
-            value={color}
-            onChange={(e) => setColor(e.target.value)}
-            className="w-full mt-1 bg-slate-800 border border-slate-700 rounded px-2 py-1"
-          >
-            {colorChoices.map((c) => (
-              <option key={c} value={c}>
-                {c}
-              </option>
-            ))}
-          </select>
+          <div className="relative mt-1" ref={dropdownRef}>
+            <button
+              type="button"
+              onClick={() => setColorOpen((v) => !v)}
+              className="w-full bg-slate-800 border border-slate-700 rounded px-2 py-1 flex items-center justify-between gap-2 hover:border-slate-500 transition"
+            >
+              <span className="flex items-center gap-2">
+                <span
+                  aria-hidden
+                  className="inline-block h-4 w-4 rounded-sm border border-slate-600"
+                  style={{ backgroundColor: color ? `#${color.replace(/^#/, "")}` : "transparent" }}
+                />
+                <span className="text-slate-100 text-sm">{color || "Pick a color"}</span>
+              </span>
+              <span className="text-slate-400 text-xs">▼</span>
+            </button>
+            {colorOpen && (
+              <div className="absolute z-50 mt-1 max-h-56 w-full overflow-y-auto rounded border border-slate-700 bg-slate-900 shadow-lg">
+                {colorChoices.map((c) => {
+                  const hex = `#${c.replace(/^#/, "")}`;
+                  return (
+                    <button
+                      key={c}
+                      type="button"
+                      onClick={() => {
+                        setColor(c);
+                        setColorOpen(false);
+                      }}
+                      className="w-full px-2 py-1.5 flex items-center gap-2 text-left text-sm hover:bg-slate-800"
+                    >
+                      <span
+                        aria-hidden
+                        className="inline-block h-4 w-4 rounded-sm border border-slate-600"
+                        style={{ backgroundColor: hex }}
+                      />
+                      <span className="text-slate-100">{c}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
         </label>
 
         <div className="flex justify-end gap-2 mt-4">

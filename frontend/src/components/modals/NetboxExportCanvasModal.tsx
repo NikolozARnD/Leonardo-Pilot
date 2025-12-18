@@ -7,12 +7,13 @@ import {
   ensureNetboxSite,
   ensureNetboxLocation,
   fetchNetboxDeviceWithPorts,
-  prepareNetboxDevice,
-  createNetboxDeviceFromPayload,
-  createRearPorts,
-  createFrontPorts,
-  createInterfaces,
+  ensureNetboxRole,
+  ensureNetboxManufacturer,
+  ensureNetboxDeviceType,
+  ensureNetboxDevice,
+  syncDevicePorts,
   createNetboxCable,
+  deleteNetboxCable,
   type NetboxSite,
   type RearPortInput,
   type FrontPortInput,
@@ -199,13 +200,25 @@ export default function NetboxExportCanvasModal({
       (arr || []).find((x: any) => String(x.name || "").toLowerCase() === want);
 
     const iface = byName(full.interfaces);
-    if (iface) return { kind: "interface", id: iface.id as number } as const;
+    if (iface) {
+      const cableId = (iface as any)?.cable?.id ?? (iface as any)?.cable ?? undefined;
+      const peerDeviceId = (iface as any)?.cable_peer?.device?.id;
+      return { kind: "interface", id: iface.id as number, cableId, peerDeviceId } as const;
+    }
 
     const front = byName(full.front_ports);
-    if (front) return { kind: "front_port", id: front.id as number } as const;
+    if (front) {
+      const cableId = (front as any)?.cable?.id ?? (front as any)?.cable ?? undefined;
+      const peerDeviceId = (front as any)?.cable_peer?.device?.id;
+      return { kind: "front_port", id: front.id as number, cableId, peerDeviceId } as const;
+    }
 
     const rear = byName(full.rear_ports);
-    if (rear) return { kind: "rear_port", id: rear.id as number, position: 1 } as const;
+    if (rear) {
+      const cableId = (rear as any)?.cable?.id ?? (rear as any)?.cable ?? undefined;
+      const peerDeviceId = (rear as any)?.cable_peer?.device?.id;
+      return { kind: "rear_port", id: rear.id as number, position: 1, cableId, peerDeviceId } as const;
+    }
 
     return null;
   }
@@ -325,22 +338,60 @@ export default function NetboxExportCanvasModal({
             : undefined;
 
         push(`Creating device "${finalName}"...`);
-        const prep = await prepareNetboxDevice({
+        // Dependency order: role → manufacturer → device type → device → ports → cables
+        const desiredRole =
+          (d as any).__custom_role ||
+          (d as any).__nb_role ||
+          (d as any).role ||
+          "unknown";
+        const roleColorHex = (() => {
+          const raw = ((d as any).netboxRoleColor || (d as any).color || "") as string;
+          const clean = raw.replace(/^#/, "");
+          return /^[0-9a-fA-F]{6}$/.test(clean) ? clean : undefined;
+        })();
+
+        const ensuredRole = await ensureNetboxRole(desiredRole, undefined, roleColorHex);
+        push(`- role ready: ${ensuredRole?.name || desiredRole}`);
+
+        const desiredManufacturer =
+          (d as any).__custom_manufacturer ||
+          (d as any).__nb_manufacturer ||
+          (d as any).manufacturer ||
+          "Leonardo";
+        const ensuredMfg = await ensureNetboxManufacturer(desiredManufacturer);
+        push(`- manufacturer ready: ${ensuredMfg.name}`);
+
+        const desiredModel =
+          (typeof (d as any).__nb_device_type === "object"
+            ? (d as any).__nb_device_type?.model
+            : (d as any).__nb_device_type) ||
+          (d as any).__custom_device_type ||
+          (d as any).__custom_model ||
+          (d as any).model ||
+          (d as any).type ||
+          "Device";
+
+        const ensuredType = await ensureNetboxDeviceType({
+          manufacturer: ensuredMfg.name,
+          model: desiredModel,
+        });
+        push(`- device type ready: ${ensuredType.model}`);
+
+        const created = await ensureNetboxDevice({
           name: finalName,
           site: siteSlugForDevice,
-          role: (d.__nb_role || "unknown").toLowerCase(),
-          device_type: d.__nb_device_type || "unknown",
+          role: ensuredRole?.slug || ensuredRole?.name || desiredRole,
+          deviceType: ensuredType.slug || ensuredType.model,
+          manufacturer: ensuredMfg.name,
           status: "active",
-          manufacturer: d.__nb_manufacturer || undefined,
           serial: d.__nb_serial || undefined,
           rack: rackSlug,
           position: positionValue,
           face: faceValue,
-          location_id: locIdFinal,
         });
 
-        const created = await createNetboxDeviceFromPayload(prep.payload as any);
-        let deviceId = extractId(created);
+        const ensuredDevice = (created as any)?.device ?? created;
+        let deviceId = extractId(ensuredDevice);
         if (!deviceId) {
           const maybe = await fetchNetboxDeviceWithPorts(finalName, siteSlugForDevice);
           deviceId = extractId((maybe as any)?.device) || extractId(maybe as any);
@@ -402,21 +453,15 @@ export default function NetboxExportCanvasModal({
 
         const ifacesSan = ifacesWithComments.map((it) => ({ ...it, type: toNbSlug(it.type) }));
 
-        // Create rear ports first (fronts may reference them)
-        const rearMap = new Map<string, number>();
-        if (rearsWithComments.length) {
-          await createRearPorts(deviceId, rearsWithComments);
-          const full = await fetchNetboxDeviceWithPorts(String(deviceId));
-          (full.rear_ports || []).forEach((rp: any) => rearMap.set(rp.name, rp.id));
-        }
-
-        const fronts = frontsWithComments.map((fp) => ({
-          ...fp,
-          rear_port_id: rearMap.get(String(fp.rear_port_name || ""))!,
-        }));
-
-        if (fronts.length) await createFrontPorts(deviceId, fronts);
-        if (ifacesSan.length) await createInterfaces(deviceId, ifacesSan);
+        await syncDevicePorts(deviceId, {
+          device_local_id: d.id,
+          interfaces: ifacesSan,
+          rear_ports: rearsWithComments,
+          front_ports: frontsWithComments.map((fp) => ({
+            ...fp,
+            rear_port_name: (fp as any).rear_port_name,
+          })),
+        });
         push(`✓ Device "${finalName}" ready with ports.`);
       }
 
@@ -445,6 +490,24 @@ export default function NetboxExportCanvasModal({
           continue;
         }
 
+        const existingCableId = (aTerm as any)?.cableId || (bTerm as any)?.cableId;
+        const matchesExisting =
+          ((aTerm as any)?.peerDeviceId && (aTerm as any)?.peerDeviceId === bDevId) ||
+          ((bTerm as any)?.peerDeviceId && (bTerm as any)?.peerDeviceId === aDevId);
+
+        if (existingCableId && !matchesExisting) {
+          try {
+            await deleteNetboxCable(existingCableId);
+            push(`- removed outdated cable ${existingCableId} before recreating ${c.id}`);
+          } catch {
+            push(`‼ could not remove cable ${existingCableId} before recreating ${c.id}`);
+          }
+        }
+        if (matchesExisting) {
+          cableCreateSkip++;
+          continue;
+        }
+
         // Try to choose a cable type
         const cableType =
           mapCableTypeSlug((c as any).connectionType) ??
@@ -452,13 +515,14 @@ export default function NetboxExportCanvasModal({
           mapCableTypeSlug((bTerm as any)?.name);
 
         try {
-          await createNetboxCable({
-            a: aTerm,
-            b: bTerm,
+          const cableInput = {
+            a: { kind: aTerm.kind as any, id: aTerm.id as number, position: (aTerm as any).position },
+            b: { kind: bTerm.kind as any, id: bTerm.id as number, position: (bTerm as any).position },
             label: (c.label || "").trim() || undefined,
             type: cableType,
             status: "connected",
-          });
+          };
+          await createNetboxCable(cableInput as any);
           cableCreateOk++;
         } catch (e: any) {
           cableCreateSkip++;

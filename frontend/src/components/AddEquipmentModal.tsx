@@ -22,6 +22,16 @@ export type AddEquipmentPayload = {
   deviceRoleId?: number;           // NetBox device role id
   deviceRoleName?: string;         // optional display name
   deviceRoleColor?: string;        // raw RRGGBB from NetBox, if present
+  deviceRoleSlug?: string;
+  roleSource?: "netbox" | "custom";
+  customRole?: string;
+  manufacturerSource?: "netbox" | "custom";
+  customManufacturer?: string;
+  deviceTypeSource?: "netbox" | "custom";
+  customDeviceType?: string;
+  customModel?: string;
+  netboxManufacturerName?: string;
+  netboxDeviceTypeModel?: string;
 
   // Device identity (local only; we tag the device with selected site slug)
   site?: string;                   // site slug or name
@@ -84,8 +94,13 @@ export default function AddEquipmentModal({ open, onClose, onSubmit }: Props) {
   // Manual fields
   const [manualSite, setManualSite] = useState("SITE-LOCAL");
   const [manualType, setManualType] = useState("Device");
-  const [manualMfg, setManualMfg] = useState("");
-  const [manualModel, setManualModel] = useState("");
+  const [customManufacturer, setCustomManufacturer] = useState("");
+  const [customDeviceType, setCustomDeviceType] = useState("");
+  const [modelText, setModelText] = useState("");
+  const [roleMode, setRoleMode] = useState<"netbox" | "custom">("netbox");
+  const [manufacturerMode, setManufacturerMode] = useState<"netbox" | "custom">("netbox");
+  const [deviceTypeMode, setDeviceTypeMode] = useState<"netbox" | "custom">("netbox");
+  const [customRole, setCustomRole] = useState("");
 
   type PortKind = "interface" | "rear_port" | "front_port" | "power_port";
   type PortRow = {
@@ -104,6 +119,7 @@ export default function AddEquipmentModal({ open, onClose, onSubmit }: Props) {
   };
 
   const [portRows, setPortRows] = useState<PortRow[]>([]);
+  const [portSeeds, setPortSeeds] = useState<Record<string, { base: string; qty: number; type?: string }>>({});
   const [loadingPorts, setLoadingPorts] = useState(false);
 
   // NetBox catalog
@@ -148,6 +164,13 @@ export default function AddEquipmentModal({ open, onClose, onSubmit }: Props) {
     setTab("manual");
     setSelectedRoleId("");
     setPortRows([]);
+    setRoleMode("netbox");
+    setManufacturerMode("netbox");
+    setDeviceTypeMode("netbox");
+    setCustomRole("");
+    setCustomManufacturer("");
+    setCustomDeviceType("");
+    setModelText("");
     // Sites
     fetchNetboxSites(200).then((s) => {
       const list = (s || []).map((r: any) => ({ name: r.name || r.slug, slug: r.slug || r.name }));
@@ -230,6 +253,17 @@ export default function AddEquipmentModal({ open, onClose, onSubmit }: Props) {
       .finally(() => setLoadingPorts(false));
   }, [selectedTypeId, open]);
 
+  useEffect(() => {
+    if (!open) return;
+    if (tab === "manual") {
+      setManufacturerMode("custom");
+      setDeviceTypeMode("custom");
+    } else {
+      setManufacturerMode("netbox");
+      setDeviceTypeMode("netbox");
+    }
+  }, [tab, open]);
+
   // Derived “library” submission values
   const libManufacturer = useMemo(() => {
     if (!selectedMfgId) return undefined;
@@ -243,6 +277,13 @@ export default function AddEquipmentModal({ open, onClose, onSubmit }: Props) {
     return row?.model;
   }, [selectedTypeId, types]);
 
+  useEffect(() => {
+    if (!open) return;
+    if (deviceTypeMode === "netbox" && libModel && !modelText) {
+      setModelText(libModel);
+    }
+  }, [deviceTypeMode, libModel, modelText, open]);
+
   const libType = useMemo(() => {
     // keep "Device" type as a generic body if coming from library
     return "Device";
@@ -254,9 +295,9 @@ export default function AddEquipmentModal({ open, onClose, onSubmit }: Props) {
     const t = tab === "manual" ? manualType : libType;
     if (!t?.trim()) return false;
     // In library tab, enforce a chosen site + device type
-    if (tab === "library" && (!selectedSite || !selectedTypeId)) return false;
+    if (tab === "library" && (!selectedSite || (deviceTypeMode === "netbox" && !selectedTypeId))) return false;
     return true;
-  }, [quantity, manualType, libType, tab, selectedSite, selectedTypeId]);
+  }, [quantity, manualType, libType, tab, selectedSite, selectedTypeId, deviceTypeMode]);
 
   function submit() {
     if (!canSubmit) return;
@@ -264,8 +305,21 @@ export default function AddEquipmentModal({ open, onClose, onSubmit }: Props) {
     const isLibrary = tab === "library";
     const site = isLibrary ? selectedSite : manualSite;
     const type = isLibrary ? libType : manualType;
-    const manufacturer = isLibrary ? libManufacturer : manualMfg;
-    const model = isLibrary ? libModel : manualModel;
+    const manufacturer =
+      manufacturerMode === "netbox" ? libManufacturer : customManufacturer;
+    const model = modelText || (deviceTypeMode === "netbox" ? libModel : undefined);
+    const deviceTypeIdValue =
+      deviceTypeMode === "netbox" && selectedTypeId ? Number(selectedTypeId) : undefined;
+    const manufacturerIdValue =
+      manufacturerMode === "netbox" && selectedMfgId ? Number(selectedMfgId) : undefined;
+    const roleSource: "netbox" | "custom" = roleMode === "custom" ? "custom" : "netbox";
+    const manufacturerSource: "netbox" | "custom" =
+      manufacturerMode === "custom" ? "custom" : "netbox";
+    const deviceTypeSource: "netbox" | "custom" =
+      deviceTypeMode === "custom" ? "custom" : "netbox";
+    const deviceRoleSlug = selectedRole?.slug || selectedRole?.name;
+    const netboxManufacturerName = libManufacturer;
+    const netboxDeviceTypeModel = libModel;
 
     const normalizedPorts = (portRows || [])
       .filter((p) => (p.name || "").trim())
@@ -282,11 +336,21 @@ export default function AddEquipmentModal({ open, onClose, onSubmit }: Props) {
       quantity,
       customNameBase: customNameBase || undefined,
       deviceIdOverride: deviceIdOverride || undefined,
-      deviceTypeId: isLibrary && selectedTypeId ? Number(selectedTypeId) : undefined,
-      manufacturerId: isLibrary && selectedMfgId ? Number(selectedMfgId) : undefined,
-      deviceRoleId: selectedRoleId ? Number(selectedRoleId) : undefined,
+      deviceTypeId: deviceTypeIdValue,
+      manufacturerId: manufacturerIdValue,
+      deviceRoleId: roleSource === "netbox" && selectedRoleId ? Number(selectedRoleId) : undefined,
       deviceRoleName: selectedRole?.name || undefined,
+      deviceRoleSlug,
       deviceRoleColor: roleColor,
+      roleSource,
+      customRole: roleSource === "custom" ? customRole || undefined : undefined,
+      manufacturerSource,
+      customManufacturer: manufacturerSource === "custom" ? customManufacturer || undefined : undefined,
+      deviceTypeSource,
+      customDeviceType: deviceTypeSource === "custom" ? customDeviceType || undefined : undefined,
+      customModel: modelText || undefined,
+      netboxManufacturerName,
+      netboxDeviceTypeModel,
 
       site: site || undefined,
       type: type || "Device",
@@ -313,6 +377,41 @@ export default function AddEquipmentModal({ open, onClose, onSubmit }: Props) {
     return undefined;
   };
 
+  const mkRowId = () =>
+    typeof crypto !== "undefined" && (crypto as any).randomUUID
+      ? (crypto as any).randomUUID()
+      : Math.random().toString(36).slice(2);
+
+  const seedKey = (kind: PortKind, direction: "IN" | "OUT") => `${kind}-${direction}`;
+  const defaultBaseFor = (kind: PortKind) => {
+    if (kind === "interface") return "IFACE";
+    if (kind === "rear_port") return "REAR";
+    if (kind === "front_port") return "FRONT";
+    return "PWR";
+  };
+  const getSeed = (kind: PortKind, direction: "IN" | "OUT") =>
+    portSeeds[seedKey(kind, direction)] || { base: defaultBaseFor(kind), qty: 1, type: "" };
+  const updateSeed = (kind: PortKind, direction: "IN" | "OUT", patch: Partial<{ base: string; qty: number; type?: string }>) => {
+    const key = seedKey(kind, direction);
+    const existing = getSeed(kind, direction);
+    setPortSeeds((prev) => ({ ...prev, [key]: { ...existing, ...patch } }));
+  };
+  const generateNames = (base: string, qty: number) => {
+    const trimmed = base.trim();
+    const match = trimmed.match(/^(.*?)(\d+)\s*$/);
+    const prefix = match ? (match[1] || "").trim() : trimmed;
+    const start = match ? parseInt(match[2], 10) : 1;
+    const safePrefix = prefix || trimmed || "PORT";
+    const names: string[] = [];
+    const count = Math.max(1, qty || 1);
+    for (let i = 0; i < count; i++) {
+      const num = match ? start + i : i + 1;
+      const label = `${safePrefix} ${num}`.trim();
+      names.push(label);
+    }
+    return names;
+  };
+
   const selectedRole = useMemo(
     () => (selectedRoleId ? roles.find((r) => r.id === selectedRoleId) : undefined),
     [roles, selectedRoleId]
@@ -330,22 +429,31 @@ export default function AddEquipmentModal({ open, onClose, onSubmit }: Props) {
   };
 
   const updatePortRow = (id: string, patch: Partial<PortRow>) => {
-    setPortRows((prev) => prev.map((row) => (row.id === id ? { ...row, ...patch } : row)));
+    setPortRows((prev) => {
+      const idx = prev.findIndex((row) => row.id === id);
+      if (idx < 0) return prev;
+      const next = prev.slice();
+      next[idx] = { ...next[idx], ...patch };
+      return next;
+    });
   };
 
   const removePortRow = (id: string) => setPortRows((prev) => prev.filter((row) => row.id !== id));
 
   const addPortRow = (kind: PortKind, direction: "IN" | "OUT") => {
+    const seed = getSeed(kind, direction);
+    const names = generateNames(seed.base, seed.qty);
     setPortRows((prev) => [
       ...prev,
-      {
-        id: Math.random().toString(36).slice(2),
-        name: "",
-        type: "",
+      ...names.map((name) => ({
+        id: mkRowId(),
+        name,
+        type: seed.type || "",
         direction,
         kind,
         source: "leonardo",
-      },
+        positions: kind === "rear_port" ? 1 : undefined,
+      })),
     ]);
   };
 
@@ -360,29 +468,88 @@ export default function AddEquipmentModal({ open, onClose, onSubmit }: Props) {
     <div className="text-sm font-semibold text-slate-200">{title}</div>
   );
 
+  const SourceToggle = ({
+    value,
+    onChange,
+  }: {
+    value: "netbox" | "custom";
+    onChange: (val: "netbox" | "custom") => void;
+  }) => (
+    <div className="flex rounded bg-slate-800 overflow-hidden text-[11px] border border-slate-700">
+      <button
+        type="button"
+        onClick={() => onChange("netbox")}
+        className={`px-2 py-1 ${value === "netbox" ? "bg-slate-700 text-white" : "text-slate-300"}`}
+      >
+        NetBox
+      </button>
+      <button
+        type="button"
+        onClick={() => onChange("custom")}
+        className={`px-2 py-1 ${value === "custom" ? "bg-slate-700 text-white" : "text-slate-300"}`}
+      >
+        Custom
+      </button>
+    </div>
+  );
+
   const PortSection = ({
     kind,
     direction,
     rows,
     onAdd,
     renderRow,
+    seed,
+    onSeedChange,
+    typeOptions,
   }: {
     kind: PortKind;
     direction: "IN" | "OUT";
     rows: PortRow[];
     onAdd: () => void;
     renderRow: (row: PortRow) => React.ReactNode;
+    seed: { base: string; qty: number; type?: string };
+    onSeedChange: (patch: Partial<{ base: string; qty: number; type?: string }>) => void;
+    typeOptions: Choice[];
   }) => (
     <div className="rounded border border-slate-700 p-2 bg-slate-900/30">
-      <div className="flex items-center justify-between mb-2">
+      <div className="flex items-center justify-between mb-2 flex-wrap gap-2">
         <div className="text-[12px] text-slate-300">{kindLabel[kind]}</div>
-        <button
-          type="button"
-          onClick={onAdd}
-          className="px-2 py-1 rounded bg-slate-700 hover:bg-slate-600 text-[11px]"
-        >
-          + Add
-        </button>
+        <div className="flex items-center gap-2 text-[11px] flex-wrap">
+          <input
+            value={seed.base}
+            onChange={(e) => onSeedChange({ base: e.target.value })}
+            placeholder="Base"
+            className="bg-slate-800 border border-slate-700 rounded px-2 py-1 w-32"
+          />
+          <input
+            type="number"
+            min={1}
+            value={seed.qty}
+            onChange={(e) => onSeedChange({ qty: Math.max(1, Number(e.target.value) || 1) })}
+            className="bg-slate-800 border border-slate-700 rounded px-2 py-1 w-16"
+            title="Quantity"
+          />
+          {typeOptions.length ? (
+            <select
+              value={seed.type || ""}
+              onChange={(e) => onSeedChange({ type: e.target.value })}
+              className="bg-slate-800 border border-slate-700 rounded px-2 py-1"
+            >
+              <option value="">— type —</option>
+              {typeOptions.map((opt) => (
+                <option key={opt.value} value={opt.value}>{opt.label || opt.value}</option>
+              ))}
+            </select>
+          ) : null}
+          <button
+            type="button"
+            onClick={onAdd}
+            className="px-2 py-1 rounded bg-slate-700 hover:bg-slate-600 text-[11px]"
+          >
+            + Add
+          </button>
+        </div>
       </div>
       {rows.length === 0 ? (
         <div className="text-[12px] text-slate-500">No {direction.toLowerCase()} {kindLabel[kind].toLowerCase()}.</div>
@@ -391,6 +558,13 @@ export default function AddEquipmentModal({ open, onClose, onSubmit }: Props) {
       )}
     </div>
   );
+
+  const typeOptionsForKind = (kind: PortKind) => {
+    if (kind === "interface") return ifaceChoices;
+    if (kind === "rear_port") return rearChoices;
+    if (kind === "front_port") return choices?.front_port_types || [];
+    return choices?.power_port_types || [];
+  };
 
   const PortRowEditor = ({
     row,
@@ -407,12 +581,7 @@ export default function AddEquipmentModal({ open, onClose, onSubmit }: Props) {
     rearChoices: Choice[];
     choices: any;
   }) => {
-    const typeOptions = (() => {
-      if (row.kind === "interface") return ifaceChoices;
-      if (row.kind === "rear_port") return rearChoices;
-      if (row.kind === "front_port") return choices?.front_port_types || [];
-      return choices?.power_port_types || [];
-    })();
+    const typeOptions = typeOptionsForKind(row.kind);
 
     const typeControl = typeOptions.length ? (
       <select
@@ -435,7 +604,7 @@ export default function AddEquipmentModal({ open, onClose, onSubmit }: Props) {
     );
 
     return (
-      <div className="flex items-center gap-2 text-xs bg-slate-800/50 border border-slate-700 rounded p-2">
+      <div className="grid grid-cols-[1.3fr,1.1fr,0.9fr,auto,auto] items-center gap-2 text-xs bg-slate-800/50 border border-slate-700 rounded p-2">
         <input
           value={row.name}
           onChange={(e) => onChange({ name: e.target.value })}
@@ -469,7 +638,7 @@ export default function AddEquipmentModal({ open, onClose, onSubmit }: Props) {
 
   return (
     <div className="fixed inset-0 bg-black/60 flex items-start justify-center z-50">
-      <div className="mt-10 w-[1180px] max-h-[90vh] overflow-y-auto rounded-xl border border-slate-700 bg-slate-800 p-4 shadow-lg">
+      <div className="mt-10 w-[1280px] max-h-[90vh] overflow-y-auto rounded-xl border border-slate-700 bg-slate-800 p-4 shadow-lg">
         <div className="flex items-center justify-between mb-3">
           <h3 className="text-slate-200 font-semibold">Add Equipment (Local)</h3>
           <button onClick={onClose} className="text-slate-300 hover:text-white">✕</button>
@@ -519,25 +688,45 @@ export default function AddEquipmentModal({ open, onClose, onSubmit }: Props) {
           </label>
 
           <label className="flex flex-col">
-            <span className="text-xs text-slate-400">Role (NetBox)</span>
-            <select
-              value={selectedRoleId === "" ? "" : String(selectedRoleId)}
-              onChange={(e) => handleRoleChange(e.target.value)}
-              className="mt-1 bg-slate-800 border border-slate-700 rounded px-2 py-1"
-              disabled={roles.length === 0}
-            >
-              <option value="">— none —</option>
-              {roles.map((r) => {
-                const hex = normalizeRoleColor(r.color);
-                return (
-                  <option key={r.id} value={r.id} style={hex ? { color: hex } : undefined}>
-                    {hex ? "⬤ " : ""}
-                    {r.name}
-                    {hex ? ` (${hex})` : ""}
-                  </option>
-                );
-              })}
-            </select>
+            <div className="flex items-center justify-between">
+              <span className="text-xs text-slate-400">Role</span>
+              <SourceToggle
+                value={roleMode}
+                onChange={(mode) => {
+                  setRoleMode(mode);
+                  if (mode === "custom") {
+                    setSelectedRoleId("");
+                  }
+                }}
+              />
+            </div>
+            {roleMode === "netbox" ? (
+              <select
+                value={selectedRoleId === "" ? "" : String(selectedRoleId)}
+                onChange={(e) => handleRoleChange(e.target.value)}
+                className="mt-1 bg-slate-800 border border-slate-700 rounded px-2 py-1"
+                disabled={roles.length === 0}
+              >
+                <option value="">— none —</option>
+                {roles.map((r) => {
+                  const hex = normalizeRoleColor(r.color);
+                  return (
+                    <option key={r.id} value={r.id} style={hex ? { color: hex } : undefined}>
+                      {hex ? "⬤ " : ""}
+                      {r.name}
+                      {hex ? ` (${hex})` : ""}
+                    </option>
+                  );
+                })}
+              </select>
+            ) : (
+              <input
+                value={customRole}
+                onChange={(e) => setCustomRole(e.target.value)}
+                placeholder="Custom role"
+                className="mt-1 bg-slate-800 border border-slate-700 rounded px-2 py-1"
+              />
+            )}
           </label>
 
           <label className="flex flex-col">
@@ -560,49 +749,114 @@ export default function AddEquipmentModal({ open, onClose, onSubmit }: Props) {
             </label>
             <label className="flex flex-col">
               <span className="text-xs text-slate-400">Manufacturer</span>
-              <input value={manualMfg} onChange={(e) => setManualMfg(e.target.value)} className="mt-1 bg-slate-800 border border-slate-700 rounded px-2 py-1" />
+              <input
+                value={customManufacturer}
+                onChange={(e) => {
+                  setCustomManufacturer(e.target.value);
+                  setManufacturerMode("custom");
+                }}
+                className="mt-1 bg-slate-800 border border-slate-700 rounded px-2 py-1"
+              />
             </label>
             <label className="flex flex-col">
               <span className="text-xs text-slate-400">Model</span>
-              <input value={manualModel} onChange={(e) => setManualModel(e.target.value)} className="mt-1 bg-slate-800 border border-slate-700 rounded px-2 py-1" />
+              <input
+                value={modelText}
+                onChange={(e) => {
+                  setModelText(e.target.value);
+                  setDeviceTypeMode("custom");
+                }}
+                className="mt-1 bg-slate-800 border border-slate-700 rounded px-2 py-1"
+              />
             </label>
           </div>
         ) : (
           <div className="grid grid-cols-2 gap-3 mb-3">
             <label className="flex flex-col">
-              <span className="text-xs text-slate-400">Manufacturer</span>
-              <select
-                value={selectedMfgId}
-                onChange={(e) => setSelectedMfgId(e.target.value ? Number(e.target.value) : "")}
-                className="mt-1 bg-slate-800 border border-slate-700 rounded px-2 py-1"
-              >
-                <option value="">— any —</option>
-                {mfgs.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}
-              </select>
+              <div className="flex items-center justify-between">
+                <span className="text-xs text-slate-400">Manufacturer</span>
+                <SourceToggle
+                  value={manufacturerMode}
+                  onChange={(mode) => {
+                    setManufacturerMode(mode);
+                    if (mode === "custom") {
+                      setSelectedMfgId("");
+                    }
+                  }}
+                />
+              </div>
+              {manufacturerMode === "netbox" ? (
+                <select
+                  value={selectedMfgId}
+                  onChange={(e) => setSelectedMfgId(e.target.value ? Number(e.target.value) : "")}
+                  className="mt-1 bg-slate-800 border border-slate-700 rounded px-2 py-1"
+                >
+                  <option value="">— any —</option>
+                  {mfgs.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}
+                </select>
+              ) : (
+                <input
+                  value={customManufacturer}
+                  onChange={(e) => setCustomManufacturer(e.target.value)}
+                  placeholder="Custom manufacturer"
+                  className="mt-1 bg-slate-800 border border-slate-700 rounded px-2 py-1"
+                />
+              )}
             </label>
 
             <label className="flex flex-col">
-              <span className="text-xs text-slate-400">Device Type (model)</span>
-              <select
-                value={selectedTypeId}
-                onChange={(e) => setSelectedTypeId(e.target.value ? Number(e.target.value) : "")}
-                className="mt-1 bg-slate-800 border border-slate-700 rounded px-2 py-1"
-                disabled={!selectedSite}
-              >
-                <option value="">— choose —</option>
-                {(filterToSiteTypes ? filteredTypes : types).map((t) => (
-                  <option key={t.id} value={t.id}>
-                    {t.model}
-                  </option>
-                ))}
-              </select>
-              <label className="flex items-center gap-2 mt-1 text-[12px] text-slate-400">
-                <input
-                  type="checkbox"
-                  checked={filterToSiteTypes}
-                  onChange={(e) => setFilterToSiteTypes(e.target.checked)}
+              <div className="flex items-center justify-between">
+                <span className="text-xs text-slate-400">Device Type (model)</span>
+                <SourceToggle
+                  value={deviceTypeMode}
+                  onChange={(mode) => {
+                    setDeviceTypeMode(mode);
+                    if (mode === "custom") {
+                      setSelectedTypeId("");
+                    }
+                  }}
                 />
-                Only show device types present at selected site
+              </div>
+              {deviceTypeMode === "netbox" ? (
+                <>
+                  <select
+                    value={selectedTypeId}
+                    onChange={(e) => setSelectedTypeId(e.target.value ? Number(e.target.value) : "")}
+                    className="mt-1 bg-slate-800 border border-slate-700 rounded px-2 py-1"
+                    disabled={!selectedSite}
+                  >
+                    <option value="">— choose —</option>
+                    {(filterToSiteTypes ? filteredTypes : types).map((t) => (
+                      <option key={t.id} value={t.id}>
+                        {t.model}
+                      </option>
+                    ))}
+                  </select>
+                  <label className="flex items-center gap-2 mt-1 text-[12px] text-slate-400">
+                    <input
+                      type="checkbox"
+                      checked={filterToSiteTypes}
+                      onChange={(e) => setFilterToSiteTypes(e.target.checked)}
+                    />
+                    Only show device types present at selected site
+                  </label>
+                </>
+              ) : (
+                <input
+                  value={customDeviceType}
+                  onChange={(e) => setCustomDeviceType(e.target.value)}
+                  placeholder="Custom device type"
+                  className="mt-1 bg-slate-800 border border-slate-700 rounded px-2 py-1"
+                />
+              )}
+              <label className="flex flex-col mt-2">
+                <span className="text-xs text-slate-400">Model</span>
+                <input
+                  value={modelText}
+                  onChange={(e) => setModelText(e.target.value)}
+                  placeholder="Model (optional)"
+                  className="mt-1 bg-slate-800 border border-slate-700 rounded px-2 py-1"
+                />
               </label>
             </label>
           </div>
@@ -679,6 +933,9 @@ export default function AddEquipmentModal({ open, onClose, onSubmit }: Props) {
                       direction="IN"
                       rows={portRows.filter((r) => r.direction === "IN" && r.kind === kind)}
                       onAdd={() => addPortRow(kind, "IN")}
+                      seed={getSeed(kind, "IN")}
+                      onSeedChange={(patch) => updateSeed(kind, "IN", patch)}
+                      typeOptions={typeOptionsForKind(kind)}
                       renderRow={(row) => (
                         <PortRowEditor
                           key={row.id}
@@ -703,6 +960,9 @@ export default function AddEquipmentModal({ open, onClose, onSubmit }: Props) {
                       direction="OUT"
                       rows={portRows.filter((r) => r.direction === "OUT" && r.kind === kind)}
                       onAdd={() => addPortRow(kind, "OUT")}
+                      seed={getSeed(kind, "OUT")}
+                      onSeedChange={(patch) => updateSeed(kind, "OUT", patch)}
+                      typeOptions={typeOptionsForKind(kind)}
                       renderRow={(row) => (
                         <PortRowEditor
                           key={row.id}

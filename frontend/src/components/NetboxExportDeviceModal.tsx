@@ -5,6 +5,9 @@ import {
   fetchNetboxManufacturers,
   fetchNetboxDeviceTypes,
   fetchNetboxRacks,
+  ensureNetboxDeviceType,
+  ensureNetboxManufacturer,
+  ensureNetboxRole,
   ensureNetboxDevice,
   updateNetboxDeviceRack,
   syncDevicePorts,
@@ -117,6 +120,7 @@ export default function NetboxExportDeviceModal({
       netboxMeta.role?.slug ||
       netboxMeta.role?.name ||
       (sourceDevice as any)?.role ||
+      (sourceDevice as any)?.__custom_role ||
       "";
     setRole(roleText || "");
 
@@ -126,6 +130,7 @@ export default function NetboxExportDeviceModal({
       (sourceDevice as any)?.manufacturer ||
         netboxMeta.manufacturer?.name ||
         (sourceDevice as any)?.customManufacturerName ||
+        (sourceDevice as any)?.__custom_manufacturer ||
         "",
     );
     const deviceTypeId = toFiniteNumber(netboxMeta.deviceTypeId ?? netboxMeta.deviceType?.id);
@@ -136,6 +141,8 @@ export default function NetboxExportDeviceModal({
         (sourceDevice as any)?.__nb_device_type?.model ||
         (sourceDevice as any)?.deviceTypeSlug ||
         (sourceDevice as any)?.model ||
+        (sourceDevice as any)?.__custom_device_type ||
+        (sourceDevice as any)?.__custom_model ||
         "",
     ); // ← only model; do NOT fall back to device "type"
 
@@ -268,13 +275,43 @@ export default function NetboxExportDeviceModal({
 
     setSubmitting(true);
     try {
+      const desiredRole = (sourceDevice as any)?.__custom_role || role;
+      const desiredManufacturer =
+        (sourceDevice as any)?.__custom_manufacturer ||
+        manufacturer ||
+        selectedMfgName ||
+        (sourceDevice as any)?.__nb_manufacturer ||
+        "Leonardo";
+      const desiredDeviceType =
+        (sourceDevice as any)?.__custom_device_type ||
+        (sourceDevice as any)?.__custom_model ||
+        deviceType ||
+        (sourceDevice as any)?.__nb_device_type?.model;
+      const roleColorForEnsure = (() => {
+        const raw =
+          (sourceDevice as any)?.netboxRoleColor ||
+          (sourceDevice as any)?.deviceRoleColor ||
+          (sourceDevice as any)?.color ||
+          "";
+        const clean = raw.replace(/^#/, "");
+        return /^[0-9a-fA-F]{6}$/.test(clean) ? clean : undefined;
+      })();
+
+      const roleNameForEnsure = desiredRole || role || "device";
+      const ensuredRole = await ensureNetboxRole(roleNameForEnsure, undefined, roleColorForEnsure);
+      const ensuredMfg = await ensureNetboxManufacturer(desiredManufacturer);
+      const ensuredType = await ensureNetboxDeviceType({
+        manufacturer: ensuredMfg.name,
+        model: desiredDeviceType || deviceType || "Device",
+      });
+
       // 1) Ensure device exists
       const created = await ensureNetboxDevice({
         name: name.trim(),
         site: site.trim(),
-        role: role.trim(),
-        deviceType: deviceType.trim(), // model or slug
-        manufacturer: manufacturer.trim() || selectedMfgName || undefined,
+        role: ensuredRole?.slug || ensuredRole?.name || desiredRole || role.trim(),
+        deviceType: ensuredType.slug || ensuredType.model,
+        manufacturer: ensuredMfg.name,
         status: "active",
         serial: serial.trim() || undefined,
       });
