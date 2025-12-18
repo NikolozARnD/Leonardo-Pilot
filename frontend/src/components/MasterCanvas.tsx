@@ -18,6 +18,7 @@ import {
 import { LAYER_META, type LayerId } from "../state/editorSlice";
 import { useNetboxRegistry } from "../hooks/useNetboxRegistry";
 import { SearchableSelect } from "./common/SearchableSelect";
+import { portDirectionFromText } from "../lib/portDirection";
 
 type Props = {
   graphs: MultiCanvasState;
@@ -140,17 +141,6 @@ const normalizeRackFace = (face: any): RackFace => {
   const normalized = typeof face === "string" ? face.toLowerCase() : face;
   if (normalized === "rear") return "rear";
   return "front";
-};
-
-const portDirectionFromText = (name?: string | null, desc?: string | null): "IN" | "OUT" => {
-  const combined = `${name || ""} ${desc || ""}`.toLowerCase();
-  const match = combined.match(/\bdir\s*[:=]\s*(in|out)\b/);
-  if (match) return match[1].toUpperCase() as "IN" | "OUT";
-  const hasIn = /\b(in|input)\b/.test(combined);
-  const hasOut = /\b(out|output)\b/.test(combined);
-  if (hasIn && !hasOut) return "IN";
-  if (hasOut && !hasIn) return "OUT";
-  return "IN";
 };
 
 const normalizePortType = (raw: any): string => {

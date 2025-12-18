@@ -5,6 +5,7 @@ import type {
   GraphState,
   Port,
 } from "../../lib/editor";
+import { getPortDirection } from "../../lib/portDirection";
 
 interface Props {
   open: boolean;
@@ -51,6 +52,7 @@ export default function VertexConnectModal({ open, graph, onClose, onCreate }: P
   const [selectedSourcePortId, setSelectedSourcePortId] =
     useState<string | null>(null);
   const [armedSourceIds, setArmedSourceIds] = useState<string[]>([]);
+  const [submitError, setSubmitError] = useState<string | null>(null);
 
   useEffect(() => {
     if (!open) return;
@@ -67,12 +69,17 @@ export default function VertexConnectModal({ open, graph, onClose, onCreate }: P
     return dev.ports ?? [];
   };
 
+  const getSourceEligiblePorts = (vertexId: string | null) =>
+    getPorts(vertexId).filter((p) => getPortDirection(p) === "OUT");
+  const getTargetEligiblePorts = (vertexId: string | null) =>
+    getPorts(vertexId).filter((p) => getPortDirection(p) === "IN");
+
   const sourcePorts = useMemo(
-    () => getPorts(sourceVertexId).filter((p) => (p.direction || "").toUpperCase() === "IN"),
+    () => getSourceEligiblePorts(sourceVertexId),
     [sourceVertexId, vertices, devices]
   );
   const targetPorts = useMemo(
-    () => getPorts(targetVertexId).filter((p) => (p.direction || "").toUpperCase() === "OUT"),
+    () => getTargetEligiblePorts(targetVertexId),
     [targetVertexId, vertices, devices]
   );
 
@@ -126,7 +133,11 @@ export default function VertexConnectModal({ open, graph, onClose, onCreate }: P
     setArmedSourceIds([]);
   }, [existingMappings, open, sourcePorts, targetPorts, targetVertexId]);
 
-  const formatPortLabel = (port: Port) => `${port.name} (${port.direction})`;
+  useEffect(() => {
+    setSubmitError(null);
+  }, [sourceVertexId, targetVertexId, mapping]);
+
+  const formatPortLabel = (port: Port) => `${port.name} (${getPortDirection(port)})`;
 
   const sourceVertex = vertices.find((v) => v.id === sourceVertexId);
   const targetVertex = vertices.find((v) => v.id === targetVertexId);
@@ -139,6 +150,29 @@ export default function VertexConnectModal({ open, graph, onClose, onCreate }: P
 
   const handleSubmit = () => {
     if (!sourceVertex) return;
+    setSubmitError(null);
+
+    const invalidCombo = mapping.some((row) => {
+      const sourcePort = sourcePorts.find(
+        (p) => p.id === row.sourcePortId || p.name === row.sourcePortId
+      );
+      if (!sourcePort || getPortDirection(sourcePort) !== "OUT") return true;
+
+      if (!row.targetPortId) return false;
+      const activeTargetVertexId = row.targetVertexId ?? targetVertexId ?? null;
+      if (!activeTargetVertexId) return true;
+      const eligibleTargets = getTargetEligiblePorts(activeTargetVertexId);
+      const targetPort = eligibleTargets.find(
+        (p) => p.id === row.targetPortId || p.name === row.targetPortId
+      );
+      if (!targetPort) return true;
+
+      return getPortDirection(targetPort) !== "IN";
+    });
+    if (invalidCombo) {
+      setSubmitError("Source ports must be OUT and target ports must be IN.");
+      return;
+    }
 
     // Ensure each mapped row has a concrete label
     let n = startNumber;
@@ -250,7 +284,7 @@ export default function VertexConnectModal({ open, graph, onClose, onCreate }: P
             {/* Left: Source ports */}
             <div className="flex-1 flex flex-col min-w-[260px]">
               <div className="text-xs font-semibold mb-2">
-                Source ports (IN) ({sourcePorts.length})
+                Source ports (OUT) ({sourcePorts.length})
               </div>
               <div className="flex-1 rounded border border-slate-700 bg-slate-950/40 p-2 overflow-y-auto grid grid-cols-2 gap-2">
                 {sourcePorts.map((sp) => {
@@ -385,7 +419,7 @@ export default function VertexConnectModal({ open, graph, onClose, onCreate }: P
             {/* Right: Target ports */}
             <div className="flex-1 flex flex-col min-w-[260px]">
               <div className="text-xs font-semibold mb-2">
-                Target ports (OUT) ({targetPorts.length})
+                Target ports (IN) ({targetPorts.length})
               </div>
               <div className="flex-1 rounded border border-slate-700 bg-slate-950/40 p-2 overflow-y-auto grid grid-cols-2 gap-2">
                 {targetPorts.map((tp) => {
@@ -477,6 +511,12 @@ export default function VertexConnectModal({ open, graph, onClose, onCreate }: P
               </div>
             </div>
           </div>
+
+          {submitError && (
+            <div className="text-[12px] text-rose-300 text-right mt-1">
+              {submitError}
+            </div>
+          )}
 
           <div className="flex justify-end gap-2">
             <button

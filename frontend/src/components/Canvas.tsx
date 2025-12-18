@@ -92,15 +92,13 @@ type Props = {
 
 const BOX_W = 160;
 // IMPORTANT: `h` and `w` refer to the BODY ONLY (no header).
-const BOX_H = 80;
-
-const HEADER_H = 36; // purely visual cap sitting ABOVE body (separate element)
+const BOX_H = 110;
 
 // Pin geometry (within body only)
 const PIN_INSET = 7;
 const PORT_FONT = 10;
-const BODY_PAD_TOP = 15;
-const BODY_PAD_BOTTOM = 15;
+const BODY_PAD_TOP = 44;
+const BODY_PAD_BOTTOM = 18;
 
 /** Pin Y inside the BODY with even spacing incl. symmetric end margins */
 function pinYLocalBody(bodyH: number, count: number, idx: number): number {
@@ -183,7 +181,7 @@ function minBodySizeForDevice(d: Device, portsOverride?: Port[]) {
 
   const minPortSpacing = 24;
   const minInnerHeight = maxPorts > 1 ? (maxPorts - 1) * minPortSpacing : 20;
-  const minH = Math.max(80, BODY_PAD_TOP + BODY_PAD_BOTTOM + minInnerHeight); // BODY ONLY
+  const minH = Math.max(BOX_H, BODY_PAD_TOP + BODY_PAD_BOTTOM + minInnerHeight); // BODY ONLY
 
   // Width: rough text width on both sides + pins + middle gap
   const CHAR_W = Math.ceil(PORT_FONT * 0.6);
@@ -1730,7 +1728,7 @@ export function Canvas({
         const y = d.y ?? 0;
 
         const withinX = p.x >= x && p.x <= x + w;
-        const withinY = p.y >= y - HEADER_H && p.y <= y + h;
+        const withinY = p.y >= y && p.y <= y + h;
         if (withinX && withinY) return d;
       }
       return null;
@@ -3560,10 +3558,6 @@ export function Canvas({
 
           const manufacturerLabel = (d as any).manufacturer ?? "";
           const modelLabel = (d as any).model ?? "";
-          let subtitle = "";
-          if (manufacturerLabel && modelLabel) subtitle = `${manufacturerLabel} - ${modelLabel}`;
-          else if (manufacturerLabel) subtitle = manufacturerLabel;
-          else if (modelLabel) subtitle = modelLabel;
 
           const netboxMeta = (d as any).netbox || {};
           const rackName = (
@@ -3598,34 +3592,8 @@ export function Canvas({
 
           return (
             <DeviceNode key={d.id} device={d} onOpenInLayer={onOpenInLayer}>
-              {/* HEADER above the body */}
               <div
-                className="absolute rounded-t-xl border border-white/10"
-                style={{
-                  left: x,
-                  top: y - HEADER_H,
-                  width: w,
-                  height: HEADER_H,
-                  background: "rgba(0,0,0,0.22)",
-                  borderBottom: "none",
-                  boxShadow: selected ? "0 0 0 2px rgba(59,130,246,0.8)" : undefined,
-                }}
-                onMouseDown={(e) => handleDeviceMouseDown(d, e)}
-              >
-                <div className="h-full px-2 flex flex-col justify-center">
-                  <div className="text-[12px] flex items-center justify-between leading-none">
-                    <div className="font-medium truncate">{d.customName ?? d.id}</div>
-                    <div className="opacity-70 ml-2 truncate">{d.type}</div>
-                  </div>
-                  {subtitle && (
-                    <div className="text-[10px] opacity-85 mt-1 truncate leading-none">{subtitle}</div>
-                  )}
-                </div>
-              </div>
-
-              {/* BODY (ports, geometry) — NO header inside */}
-              <div
-                className="absolute rounded-b-xl shadow-lg"
+                className="absolute rounded-xl shadow-lg overflow-hidden"
                 style={{
                   left: x,
                   top: y,
@@ -3633,7 +3601,6 @@ export function Canvas({
                   height: h,
                   background: bodyColor,
                   border: "1px solid rgba(148,163,184,0.35)",
-                  borderTop: "none",
                   boxShadow: selected
                     ? "0 0 0 2px rgba(59,130,246,0.9), 0 0 18px rgba(59,130,246,0.5)"
                     : "0 4px 12px rgba(0,0,0,0.25)",
@@ -3641,8 +3608,30 @@ export function Canvas({
                 }}
                 onMouseDown={(e) => handleDeviceMouseDown(d, e)}
               >
-                {/* Ports (BODY-only SVG) */}
                 <div className="relative w-full h-full">
+                  <div
+                    className="absolute inset-x-0 top-0 px-2 pt-2 pb-1 text-slate-100 pointer-events-none z-10"
+                    style={{
+                      background: "linear-gradient(to bottom, rgba(0,0,0,0.35), transparent)",
+                    }}
+                  >
+                    <div className="text-[12px] flex items-center justify-between leading-tight gap-2">
+                      <div className="font-medium truncate">{d.customName ?? d.id}</div>
+                      <div className="opacity-80 text-[11px] truncate">{d.type}</div>
+                    </div>
+                    {(manufacturerLabel || modelLabel) && (
+                      <div className="mt-1 text-[11px] leading-tight space-y-0.5">
+                        {manufacturerLabel ? (
+                          <div className="truncate">{manufacturerLabel}</div>
+                        ) : null}
+                        {modelLabel || d.type ? (
+                          <div className="truncate text-slate-200">{modelLabel || d.type}</div>
+                        ) : null}
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Ports (BODY-only SVG) */}
                   <DevicePortsSVG d={d} />
                   {hasRack && (
                     <div className="absolute bottom-1 left-0 right-0 flex justify-center pointer-events-none">
