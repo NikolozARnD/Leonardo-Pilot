@@ -20,6 +20,11 @@ import {
 } from "../../lib/api";
 import { useSafeAsync } from "../../hooks/useSafeAsync";
 
+console.log(
+  "[ExportCanvas] sample device",
+  JSON.stringify(graph.devices[0], null, 2)
+);
+
 /* ===== local helpers (copied from App.tsx) ===== */
 function extractId(obj: any): number | undefined {
   if (!obj) return undefined;
