@@ -92,12 +92,13 @@ type Props = {
 
 const BOX_W = 160;
 // IMPORTANT: `h` and `w` refer to the BODY ONLY (no header).
-const BOX_H = 110;
+const BOX_H = 128;
+const ID_BADGE_ZOOM_THRESHOLD = 0.9;
 
 // Pin geometry (within body only)
 const PIN_INSET = 7;
 const PORT_FONT = 10;
-const BODY_PAD_TOP = 44;
+const BODY_PAD_TOP = 58;
 const BODY_PAD_BOTTOM = 18;
 
 /** Pin Y inside the BODY with even spacing incl. symmetric end margins */
@@ -3560,6 +3561,9 @@ export function Canvas({
           const modelLabel = (d as any).model ?? "";
 
           const netboxMeta = (d as any).netbox || {};
+          const roleLabel = (d as any).role ?? netboxMeta.role?.name ?? "";
+          const deviceTypeLabel =
+            d.type || netboxMeta.deviceType?.model || netboxMeta.deviceType?.name || "";
           const rackName = (
             netboxMeta.rackName ||
             netboxMeta.rack?.name ||
@@ -3587,6 +3591,10 @@ export function Canvas({
               ? rackName
               : rackPosText;
 
+          const showCompactId = zoom < ID_BADGE_ZOOM_THRESHOLD;
+          const headerHasDetails =
+            roleLabel || deviceTypeLabel || manufacturerLabel || modelLabel;
+
           const x = d.x ?? 0; // BODY top-left X
           const y = d.y ?? 0; // BODY top-left Y
 
@@ -3600,35 +3608,50 @@ export function Canvas({
                   width: w,
                   height: h,
                   background: bodyColor,
-                  border: "1px solid rgba(148,163,184,0.35)",
+                  border: selected
+                    ? "2px solid rgba(59,130,246,0.95)"
+                    : "1px solid rgba(148,163,184,0.35)",
                   boxShadow: selected
-                    ? "0 0 0 2px rgba(59,130,246,0.9), 0 0 18px rgba(59,130,246,0.5)"
+                    ? "0 0 0 1px rgba(56,189,248,0.55), 0 0 0 3px rgba(56,189,248,0.35), 0 0 18px rgba(59,130,246,0.5)"
                     : "0 4px 12px rgba(0,0,0,0.25)",
                   transition: "box-shadow 120ms ease",
                 }}
                 onMouseDown={(e) => handleDeviceMouseDown(d, e)}
               >
                 <div className="relative w-full h-full">
+                  {showCompactId && (
+                    <div className="absolute inset-x-0 top-1 z-20 flex justify-center pointer-events-none">
+                      <div className="max-w-[150px] rounded-full border border-white/30 bg-slate-900/50 px-3 py-1 text-[11px] font-semibold leading-tight text-white shadow-sm">
+                        <span className="block truncate">{d.customName ?? d.id}</span>
+                      </div>
+                    </div>
+                  )}
                   <div
-                    className="absolute inset-x-0 top-0 px-2 pt-2 pb-1 text-slate-100 pointer-events-none z-10"
+                    className="absolute inset-x-0 top-0 px-2 pt-2 pb-2 text-slate-100 pointer-events-none z-10"
                     style={{
                       background: "linear-gradient(to bottom, rgba(15,23,42,0.95), rgba(15,23,42,0.4))",
                       boxShadow: "0 1px 0 rgba(148,163,184,0.35)",
                       backdropFilter: "blur(2px)",
+                      minHeight: 70,
                     }}
                   >
                     <div className="text-[12px] flex items-center justify-between leading-tight gap-2">
-                      <div className="font-medium truncate">{d.customName ?? d.id}</div>
+                      <div
+                        className={`font-medium truncate ${showCompactId ? "opacity-0" : ""}`}
+                        aria-hidden={showCompactId}
+                      >
+                        {d.customName ?? d.id}
+                      </div>
                       <div className="opacity-80 text-[11px] truncate">{d.type}</div>
                     </div>
-                    {(manufacturerLabel || modelLabel) && (
+                    {headerHasDetails && (
                       <div className="mt-1 text-[11px] leading-tight space-y-0.5">
-                        {manufacturerLabel ? (
-                          <div className="truncate">{manufacturerLabel}</div>
+                        {roleLabel ? <div className="truncate">{roleLabel}</div> : null}
+                        {deviceTypeLabel ? (
+                          <div className="truncate text-slate-200">{deviceTypeLabel}</div>
                         ) : null}
-                        {modelLabel || d.type ? (
-                          <div className="truncate text-slate-200">{modelLabel || d.type}</div>
-                        ) : null}
+                        {manufacturerLabel ? <div className="truncate">{manufacturerLabel}</div> : null}
+                        {modelLabel ? <div className="truncate text-slate-200">{modelLabel}</div> : null}
                       </div>
                     )}
                   </div>
