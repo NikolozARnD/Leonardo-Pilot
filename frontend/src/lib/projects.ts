@@ -50,13 +50,83 @@ export type PresenceEntry = { userId: string; lastSeen: string };
 
 // ---- Constants ----
 const BASE = `${API_ROOT}/projects`;
+const DEV_MODE = typeof process !== "undefined" && process.env?.NODE_ENV !== "production";
+
+function dropNonSerializable(value: any, seen: WeakSet<object>, path: string, notes: string[]): any {
+  if (value === null || typeof value !== "object") return value;
+  if (seen.has(value)) {
+    notes.push(`${path}: removed circular reference`);
+    return undefined;
+  }
+  seen.add(value);
+
+  if (Array.isArray(value)) {
+    return value.map((v, idx) => dropNonSerializable(v, seen, `${path}[${idx}]`, notes));
+  }
+
+  const maybeDom = value as any;
+  if (typeof maybeDom.nodeType === "number" && typeof maybeDom.cloneNode === "function") {
+    notes.push(`${path}: dropped DOM-like value`);
+    return undefined;
+  }
+
+  const out: Record<string, any> = {};
+  Object.entries(value).forEach(([key, val]) => {
+    if (typeof val === "function") {
+      notes.push(`${path}.${key}: dropped function`);
+      return;
+    }
+    const cleaned = dropNonSerializable(val, seen, `${path}.${key}`, notes);
+    if (cleaned !== undefined) out[key] = cleaned;
+  });
+  return out;
+}
+
+export function sanitizeProjectStateForApi(state: any): any {
+  const notes: string[] = [];
+  const base = dropNonSerializable(state ?? {}, new WeakSet(), "state", notes) ?? {};
+
+  const routes = Array.isArray((base as any).routes) ? (base as any).routes : [];
+  if (!Array.isArray((base as any).routes)) {
+    notes.push("state.routes: coerced to []");
+  }
+
+  const routeStyleCandidate = (base as any).routeStyle;
+  const routeStyle =
+    routeStyleCandidate && typeof routeStyleCandidate === "object" && !Array.isArray(routeStyleCandidate)
+      ? { ...routeStyleCandidate }
+      : {};
+  if (!routeStyleCandidate || typeof routeStyleCandidate !== "object" || Array.isArray(routeStyleCandidate)) {
+    notes.push("state.routeStyle: coerced to {}");
+  }
+
+  if (DEV_MODE && notes.length) {
+    console.warn("[projects] Sanitized project state for API:", notes.join("; "));
+  }
+
+  return {
+    ...base,
+    routes,
+    routeStyle,
+  };
+}
+
+function withSanitizedState(
+  patch: Partial<Pick<ProjectDTO, "name" | "state">>
+): Partial<Pick<ProjectDTO, "name" | "state">> {
+  if (!("state" in patch)) return patch;
+  return {
+    ...patch,
+    state: sanitizeProjectStateForApi((patch as any).state),
+  };
+}
 
 // ---- API ----
 export async function createProject(name?: string, state?: any): Promise<ProjectDTO> {
   const normalizedName = name?.trim();
   const payload: { name?: string; state?: any } = {};
   if (normalizedName) payload.name = normalizedName;
-  if (state !== undefined) payload.state = state;
+  if (state !== undefined) payload.state = sanitizeProjectStateForApi(state);
 
   const res = await fetch(BASE, {
     method: "POST",
@@ -113,10 +183,11 @@ export async function updateProject(
   id: string,
   patch: Partial<Pick<ProjectDTO, "name" | "state">>
 ): Promise<ProjectDTO> {
+  const sanitized = withSanitizedState(patch);
   const res = await fetch(`${BASE}/${id}`, {
     method: "PATCH",
     headers: authHeaders({ "Content-Type": "application/json" }),
-    body: safeJsonStringify(patch, "projects.updateProject"),
+    body: safeJsonStringify(sanitized, "projects.updateProject"),
   });
   if (!res.ok) throw new Error(`updateProject failed: ${res.status}`);
   return res.json();
