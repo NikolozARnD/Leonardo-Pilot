@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from "react";
 import {
   fetchNetboxSites,
   fetchNetboxRoles,
+  fetchNetboxRoleColors,
   fetchNetboxManufacturers,
   fetchNetboxDeviceTypes,
   fetchNetboxRacks,
@@ -11,6 +12,7 @@ import {
   ensureNetboxDevice,
   updateNetboxDeviceRack,
   syncDevicePorts,
+  normalizeHexColor,
   type NetboxSite,
   type NetboxRole,
   type NetboxManufacturer,
@@ -91,6 +93,20 @@ export default function NetboxExportDeviceModal({
   const [face, setFace] = useState<"" | "front" | "rear">("");
   const [submitting, setSubmitting] = useState(false);
   const [rackOptions, setRackOptions] = useState<NetboxRack[]>([]);
+  const [customManufacturerName, setCustomManufacturerName] = useState("");
+  const [customManufacturerSlug, setCustomManufacturerSlug] = useState("");
+  const [customDeviceTypeName, setCustomDeviceTypeName] = useState("");
+  const [customDeviceTypeSlug, setCustomDeviceTypeSlug] = useState("");
+  const [customRoleName, setCustomRoleName] = useState("");
+  const [customRoleSlug, setCustomRoleSlug] = useState("");
+  const [roleColor, setRoleColor] = useState("");
+  const [roleColorPalette, setRoleColorPalette] = useState<string[]>([]);
+  const [customModel, setCustomModel] = useState("");
+
+  const normalizeColorInput = (raw?: string | null) => {
+    const hex = normalizeHexColor(raw);
+    return hex ? `#${hex}` : "";
+  };
 
   // Options pulled from NetBox
   const [sites, setSites] = useState<NetboxSite[]>([]);
@@ -174,6 +190,19 @@ export default function NetboxExportDeviceModal({
         : Number(posRaw);
     setPosition(numericPos);
     setFace(faceRaw === "front" || faceRaw === "rear" ? faceRaw : "");
+    setCustomManufacturerName((sourceDevice as any)?.__custom_manufacturer || (sourceDevice as any)?.customManufacturerName || "");
+    setCustomManufacturerSlug((sourceDevice as any)?.customManufacturerSlug || "");
+    setCustomDeviceTypeName((sourceDevice as any)?.__custom_device_type || "");
+    setCustomDeviceTypeSlug((sourceDevice as any)?.customDeviceTypeSlug || "");
+    setCustomRoleName((sourceDevice as any)?.__custom_role || "");
+    setCustomRoleSlug((sourceDevice as any)?.customRoleSlug || "");
+    const colorFromSource =
+      (sourceDevice as any)?.netboxRoleColor ||
+      (sourceDevice as any)?.deviceRoleColor ||
+      (sourceDevice as any)?.color ||
+      "";
+    setRoleColor(normalizeColorInput(colorFromSource));
+    setCustomModel((sourceDevice as any)?.customDeviceModel || (sourceDevice as any)?.__custom_model || "");
   }, [open, sourceDevice]);
 
   // Load option lists
@@ -189,6 +218,7 @@ export default function NetboxExportDeviceModal({
         setSites(s || []);
         setRoles(r || []);
         setMfgs(ms || []);
+        fetchNetboxRoleColors().then((palette) => setRoleColorPalette(palette || [])).catch(() => setRoleColorPalette([]));
 
         // Default site/role to a matching option if we have one
         const asSlug = (v: string) => v?.toLowerCase().replace(/\s+/g, "-");
@@ -213,6 +243,15 @@ export default function NetboxExportDeviceModal({
       }
     })();
   }, [open, preferredRoleId]);
+
+  useEffect(() => {
+    if (!open) return;
+    if (roleColor) return;
+    const matchById = preferredRoleId != null ? roles.find((r) => Number(r.id) === Number(preferredRoleId)) : null;
+    const matchBySlug = roles.find((r) => (r.slug || r.name) === role);
+    const hex = normalizeColorInput(matchById?.color || matchBySlug?.color);
+    if (hex) setRoleColor(hex);
+  }, [open, preferredRoleId, role, roleColor, roles]);
 
   useEffect(() => {
     if (!open) return;
@@ -266,50 +305,85 @@ export default function NetboxExportDeviceModal({
     return row?.name;
   }, [selectedMfgId, mfgs]);
 
+  const selectedRoleRow = useMemo(() => {
+    const bySlug = roles.find((r) => (r.slug || r.name) === role);
+    if (bySlug) return bySlug;
+    if (preferredRoleId != null) return roles.find((r) => Number(r.id) === Number(preferredRoleId));
+    return undefined;
+  }, [preferredRoleId, role, roles]);
+
   // Submit: prepare -> create device -> optionally create ports (from local device’s port plan)
   const submit = async () => {
     if (!name.trim()) return alert("Enter device name.");
     if (!site.trim()) return alert("Select a site.");
-    if (!role.trim()) return alert("Select a role.");
-    if (!deviceType.trim()) return alert("Select a device type.");
+    if (!(customRoleName.trim() || role.trim())) return alert("Select a role or enter a custom role.");
+    if (
+      !(
+        customDeviceTypeName.trim() ||
+        customModel.trim() ||
+        deviceType.trim() ||
+        (sourceDevice as any)?.__custom_device_type ||
+        (sourceDevice as any)?.__custom_model
+      )
+    ) {
+      return alert("Select a device type or enter a custom device type/model.");
+    }
 
     setSubmitting(true);
     try {
-      const desiredRole = (sourceDevice as any)?.__custom_role || role;
+      const selectedTypeRow = types.find(
+        (t: any) =>
+          String(t.id) === deviceType ||
+          (t.model || "").toLowerCase() === deviceType.toLowerCase() ||
+          (t.slug || "").toLowerCase() === deviceType.toLowerCase()
+      );
       const desiredManufacturer =
-        (sourceDevice as any)?.__custom_manufacturer ||
+        customManufacturerName.trim() ||
         manufacturer ||
         selectedMfgName ||
+        selectedTypeRow?.manufacturer?.name ||
+        (sourceDevice as any)?.__custom_manufacturer ||
         (sourceDevice as any)?.__nb_manufacturer ||
         "Leonardo";
+      const ensuredMfg = await ensureNetboxManufacturer({ name: desiredManufacturer, slug: customManufacturerSlug || undefined });
+
       const desiredDeviceType =
+        customDeviceTypeName.trim() ||
+        customModel.trim() ||
         (sourceDevice as any)?.__custom_device_type ||
         (sourceDevice as any)?.__custom_model ||
         deviceType ||
-        (sourceDevice as any)?.__nb_device_type?.model;
-      const roleColorForEnsure = (() => {
-        const raw =
-          (sourceDevice as any)?.netboxRoleColor ||
-          (sourceDevice as any)?.deviceRoleColor ||
-          (sourceDevice as any)?.color ||
-          "";
-        const clean = raw.replace(/^#/, "");
-        return /^[0-9a-fA-F]{6}$/.test(clean) ? clean : undefined;
-      })();
-
-      const roleNameForEnsure = desiredRole || role || "device";
-      const ensuredRole = await ensureNetboxRole(roleNameForEnsure, undefined, roleColorForEnsure);
-      const ensuredMfg = await ensureNetboxManufacturer(desiredManufacturer);
+        (sourceDevice as any)?.__nb_device_type?.model ||
+        "Device";
+      const deviceTypeSlug =
+        customDeviceTypeSlug.trim() ||
+        selectedTypeRow?.slug ||
+        (typeof (sourceDevice as any)?.__nb_device_type === "object"
+          ? (sourceDevice as any).__nb_device_type?.slug
+          : undefined);
       const ensuredType = await ensureNetboxDeviceType({
         manufacturer: ensuredMfg.name,
-        model: desiredDeviceType || deviceType || "Device",
+        manufacturerId: ensuredMfg.id,
+        model: desiredDeviceType,
+        slug: deviceTypeSlug || undefined,
       });
+
+      const fallbackColor =
+        (sourceDevice as any)?.netboxRoleColor ||
+        (sourceDevice as any)?.deviceRoleColor ||
+        (sourceDevice as any)?.color ||
+        "";
+      const resolvedRoleColor = normalizeHexColor(roleColor || selectedRoleRow?.color || fallbackColor);
+
+      const desiredRoleName = customRoleName.trim() || (sourceDevice as any)?.__custom_role || selectedRoleRow?.name || role || "device";
+      const desiredRoleSlug = customRoleSlug.trim() || selectedRoleRow?.slug || role || undefined;
+      const ensuredRole = await ensureNetboxRole(desiredRoleName, desiredRoleSlug, resolvedRoleColor);
 
       // 1) Ensure device exists
       const created = await ensureNetboxDevice({
         name: name.trim(),
         site: site.trim(),
-        role: ensuredRole?.slug || ensuredRole?.name || desiredRole || role.trim(),
+        role: ensuredRole?.slug || ensuredRole?.name || desiredRoleSlug || desiredRoleName || role.trim(),
         deviceType: ensuredType.slug || ensuredType.model,
         manufacturer: ensuredMfg.name,
         status: "active",
@@ -464,7 +538,13 @@ export default function NetboxExportDeviceModal({
             <div style={{ fontSize: 12, color: "#cbd5e1" }}>Role</div>
             <select
               value={role}
-              onChange={(e) => setRole(e.target.value)}
+              onChange={(e) => {
+                const val = e.target.value;
+                setRole(val);
+                const match = roles.find((r) => (r.slug || r.name) === val);
+                const hex = normalizeColorInput(match?.color);
+                if (hex) setRoleColor(hex);
+              }}
               style={{ width: "100%", marginTop: 6, background: "#0f172a", color: "white", border: "1px solid #334155", borderRadius: 8, padding: "8px 10px" }}
             >
               {roles.map((r) => (
@@ -556,6 +636,103 @@ export default function NetboxExportDeviceModal({
               <option value="rear">rear</option>
             </select>
           </label>
+        </div>
+
+        <div className="mt-3 rounded border border-slate-700 bg-slate-900/50 p-3 space-y-3">
+          <div className="text-xs text-slate-300 font-semibold">Custom overrides (optional)</div>
+          <div className="grid grid-cols-2 gap-2">
+            <label className="flex flex-col gap-1">
+              <div className="text-xs text-slate-400">Custom Manufacturer</div>
+              <input
+                value={customManufacturerName}
+                onChange={(e) => setCustomManufacturerName(e.target.value)}
+                placeholder="e.g. SONY"
+                className="w-full bg-slate-800 border border-slate-700 rounded px-2 py-1 text-sm"
+              />
+            </label>
+            <label className="flex flex-col gap-1">
+              <div className="text-xs text-slate-400">Manufacturer slug (optional)</div>
+              <input
+                value={customManufacturerSlug}
+                onChange={(e) => setCustomManufacturerSlug(e.target.value)}
+                placeholder="auto-from-name if empty"
+                className="w-full bg-slate-800 border border-slate-700 rounded px-2 py-1 text-sm"
+              />
+            </label>
+            <label className="flex flex-col gap-1">
+              <div className="text-xs text-slate-400">Custom Device Type / Model</div>
+              <input
+                value={customDeviceTypeName}
+                onChange={(e) => setCustomDeviceTypeName(e.target.value)}
+                placeholder="e.g. HDC3500"
+                className="w-full bg-slate-800 border border-slate-700 rounded px-2 py-1 text-sm"
+              />
+            </label>
+            <label className="flex flex-col gap-1">
+              <div className="text-xs text-slate-400">Device Type slug (optional)</div>
+              <input
+                value={customDeviceTypeSlug}
+                onChange={(e) => setCustomDeviceTypeSlug(e.target.value)}
+                placeholder="auto-from-name if empty"
+                className="w-full bg-slate-800 border border-slate-700 rounded px-2 py-1 text-sm"
+              />
+            </label>
+            <label className="flex flex-col gap-1 col-span-2">
+              <div className="text-xs text-slate-400">Model label (optional)</div>
+              <input
+                value={customModel}
+                onChange={(e) => setCustomModel(e.target.value)}
+                placeholder="Display model (kept locally)"
+                className="w-full bg-slate-800 border border-slate-700 rounded px-2 py-1 text-sm"
+              />
+            </label>
+          </div>
+          <div className="grid grid-cols-2 gap-2">
+            <label className="flex flex-col gap-1">
+              <div className="text-xs text-slate-400">Custom role</div>
+              <input
+                value={customRoleName}
+                onChange={(e) => setCustomRoleName(e.target.value)}
+                placeholder="e.g. camera"
+                className="w-full bg-slate-800 border border-slate-700 rounded px-2 py-1 text-sm"
+              />
+            </label>
+            <label className="flex flex-col gap-1">
+              <div className="text-xs text-slate-400">Role slug (optional)</div>
+              <input
+                value={customRoleSlug}
+                onChange={(e) => setCustomRoleSlug(e.target.value)}
+                placeholder="auto-from-name if empty"
+                className="w-full bg-slate-800 border border-slate-700 rounded px-2 py-1 text-sm"
+              />
+            </label>
+            <div className="flex flex-col gap-1 col-span-2">
+              <div className="text-xs text-slate-400">Role color</div>
+              <div className="flex flex-wrap items-center gap-2">
+                {roleColorPalette.map((c) => {
+                  const hex = normalizeColorInput(c);
+                  if (!hex) return null;
+                  return (
+                    <button
+                      key={hex}
+                      type="button"
+                      onClick={() => setRoleColor(hex)}
+                      className={`w-6 h-6 rounded border ${roleColor === hex ? "border-white" : "border-slate-600"}`}
+                      style={{ background: hex }}
+                      title={hex}
+                    />
+                  );
+                })}
+                <input
+                  type="color"
+                  value={roleColor || "#334155"}
+                  onChange={(e) => setRoleColor(e.target.value)}
+                  className="h-8 w-12 bg-slate-800 border border-slate-700 rounded"
+                  title="Role color"
+                />
+              </div>
+            </div>
+          </div>
         </div>
 
         <div className="flex justify-end gap-2 mt-4">

@@ -3849,8 +3849,8 @@ export default function App() {
                           />
                           {((dev as any).roleMode === "custom" ||
                             ((dev as any).__custom_role && !devNetbox.deviceRoleId)) && (
-                            <div className="mt-1">
-                              <label className="block">
+                            <div className="mt-1 grid grid-cols-2 gap-2">
+                              <label className="flex flex-col gap-1 col-span-2">
                                 <div className="text-xs text-slate-400">Custom role</div>
                                 <input
                                   value={(dev as any).__custom_role || (dev as any).role || ""}
@@ -3859,7 +3859,7 @@ export default function App() {
                                     patchSelectedDevice({ __custom_role: val, roleMode: "custom", role: val });
                                   }}
                                   placeholder="Enter custom role"
-                                  className="w-full mt-1 bg-slate-800 border border-slate-700 rounded px-2 py-1"
+                                  className="w-full bg-slate-800 border border-slate-700 rounded px-2 py-1"
                                 />
                               </label>
                             </div>
@@ -3955,35 +3955,35 @@ export default function App() {
 
                           {/* Custom Manufacturer / Model inputs */}
                           {(dev as any).devTypeMode === "custom" && (
-                            <>
-                              <label className="block">
+                            <div className="grid grid-cols-2 gap-2 mt-2 items-start">
+                              <label className="flex flex-col gap-1">
                                 <div className="text-xs text-slate-400">Custom Manufacturer</div>
                                 <input
                                   value={(dev as any).customManufacturerName || ""}
                                   onChange={(e) => applyIdentityPatch({ customManufacturerName: e.target.value })}
                                   placeholder="e.g. SONY"
-                                  className="w-full mt-1 bg-slate-800 border border-slate-700 rounded px-2 py-1"
+                                  className="w-full bg-slate-800 border border-slate-700 rounded px-2 py-1"
                                 />
                               </label>
-                              <label className="block">
+                              <label className="flex flex-col gap-1">
                                 <div className="text-xs text-slate-400">Custom Device Type (model)</div> {/* 🔁 renamed */}
                                 <input
                                   value={(dev as any).customDeviceModel || ""}
                                   onChange={(e) => applyIdentityPatch({ customDeviceModel: e.target.value })}
                                   placeholder="e.g. HDC3500"
-                                  className="w-full mt-1 bg-slate-800 border border-slate-700 rounded px-2 py-1"
+                                  className="w-full bg-slate-800 border border-slate-700 rounded px-2 py-1"
                                 />
                               </label>
-                              <label className="block">
+                              <label className="flex flex-col gap-1 col-span-2">
                                 <div className="text-xs text-slate-400">Custom Device Type Slug (optional)</div> {/* ✅ NEW */}
                                 <input
                                   value={(dev as any).customDeviceTypeSlug || ""}
                                   onChange={(e) => patchSelectedDevice({ customDeviceTypeSlug: e.target.value })}
                                   placeholder="auto-generated if empty (e.g. hdc3500)"
-                                  className="w-full mt-1 bg-slate-800 border border-slate-700 rounded px-2 py-1"
+                                  className="w-full bg-slate-800 border border-slate-700 rounded px-2 py-1"
                                 />
                               </label>
-                            </>
+                            </div>
                           )}
                         </div>
                       </div>
