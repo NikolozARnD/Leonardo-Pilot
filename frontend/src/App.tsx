@@ -103,7 +103,7 @@ import {
   type FrontPortInput,
 } from "./lib/api";
 import { loadDeviceTypeExtrasMap, mergeExtras, type DeviceTypeExtras } from "./lib/deviceTypeRegistry";
-import { fetchPresence, getProject, heartbeatPresence } from "./lib/projects";
+import { fetchPresence, getProject, heartbeatPresence, sanitizeProjectStateForApi } from "./lib/projects";
 import { API_ROOT, AuthUser, authHeaders, loadAuthUser, setCurrentUser } from "./components/lib/auth";
 import { getSessionProjectId, setSessionProjectId } from "./lib/projectSession";
 import { viewportCssTransform } from "./lib/viewport";
@@ -855,6 +855,50 @@ export default function App() {
     callback: handlePresencePoll,
   });
 
+  const updateProjectRemote = useCallback(
+    async (
+      projectId: string,
+      patch: Partial<{ name: string; state: any }>,
+    ) => {
+      const sanitizedPatch =
+        patch && typeof patch === "object" && "state" in patch
+          ? { ...patch, state: sanitizeProjectStateForApi((patch as any).state) }
+          : patch;
+
+      const res = await fetch(`${API_ROOT}/projects/${projectId}`, {
+        method: "PATCH",
+        headers: authHeaders({ "Content-Type": "application/json" }),
+        body: safeJsonStringify(sanitizedPatch, "projects.updateProject"),
+      });
+
+      let bodyText = "";
+      try {
+        bodyText = await res.text();
+      } catch (err) {
+        console.warn("Failed reading updateProject response", err);
+      }
+
+      let parsedBody: any = null;
+      if (bodyText) {
+        try {
+          parsedBody = JSON.parse(bodyText);
+        } catch {
+          parsedBody = bodyText;
+        }
+      }
+
+      if (!res.ok) {
+        const error: any = new Error(`updateProject failed: ${res.status}`);
+        error.status = res.status;
+        error.body = parsedBody ?? bodyText;
+        throw error;
+      }
+
+      return parsedBody as any;
+    },
+    [],
+  );
+
   useEffect(() => {
     if (!currentProjectId) return;
     if (!isDirty) return;
@@ -1169,45 +1213,6 @@ export default function App() {
 
     return stripNonSerializable(baseState);
   }
-
-  const updateProjectRemote = useCallback(
-    async (
-      projectId: string,
-      patch: Partial<{ name: string; state: any }>,
-    ) => {
-      const res = await fetch(`${API_ROOT}/projects/${projectId}`, {
-        method: "PATCH",
-        headers: authHeaders({ "Content-Type": "application/json" }),
-        body: safeJsonStringify(patch, "projects.updateProject"),
-      });
-
-      let bodyText = "";
-      try {
-        bodyText = await res.text();
-      } catch (err) {
-        console.warn("Failed reading updateProject response", err);
-      }
-
-      let parsedBody: any = null;
-      if (bodyText) {
-        try {
-          parsedBody = JSON.parse(bodyText);
-        } catch {
-          parsedBody = bodyText;
-        }
-      }
-
-      if (!res.ok) {
-        const error: any = new Error(`updateProject failed: ${res.status}`);
-        error.status = res.status;
-        error.body = parsedBody ?? bodyText;
-        throw error;
-      }
-
-      return parsedBody as any;
-    },
-    [],
-  );
 
   function applyLoadedProject(proj: any, fallbackName: string) {
     const state = proj.state as any;
