@@ -1935,7 +1935,7 @@ const MasterCanvasInner: React.FC<Props> = ({
 
   const renderFace = (rack: Rack, face: RackFace) => {
     const { realSlots, ghostSlots } = getFaceAssignments(rack, face);
-    const unitHeightPx = 28;
+    const unitHeightPx = 32;
     const totalHeight = rack.uHeight * unitHeightPx;
     const units = Array.from({ length: rack.uHeight }).map((_, i) => rack.uHeight - i);
     const assignments = [...realSlots, ...ghostSlots]
@@ -2066,7 +2066,7 @@ const MasterCanvasInner: React.FC<Props> = ({
                   setFocusedDeviceId(target.deviceId);
                 }}
               >
-                <div className="flex h-full flex-col px-2 py-1 leading-[1.1] gap-0.5">
+                <div className="flex h-full flex-col px-2.5 py-1.5 leading-[1.2] gap-1">
                   <div className="flex items-start justify-between gap-2 text-[11px] font-semibold">
                     <div className="truncate" title={device ? getDeviceLabel(devices, device.id) : slot.deviceId}>
                       {device ? getDeviceLabel(devices, device.id) : slot.deviceId}

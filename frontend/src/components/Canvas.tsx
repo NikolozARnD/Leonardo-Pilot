@@ -98,7 +98,7 @@ const ID_BADGE_ZOOM_THRESHOLD = 0.65;
 // Pin geometry (within body only)
 const PIN_INSET = 7;
 const PORT_FONT = 10;
-const BODY_PAD_TOP = 58;
+const BODY_PAD_TOP = 72;
 const BODY_PAD_BOTTOM = 18;
 
 /** Pin Y inside the BODY with even spacing incl. symmetric end margins */
@@ -3569,6 +3569,14 @@ export function Canvas({
             typeof manufacturerRaw === "string"
               ? manufacturerRaw
               : manufacturerRaw?.name ?? manufacturerRaw?.label ?? manufacturerRaw?.slug ?? "";
+          const modelLabel =
+            (d as any).model ??
+            (d as any).__nb_device_type?.model ??
+            (d as any).device_type?.model ??
+            (d as any).deviceType?.model ??
+            netboxMeta.deviceType?.model ??
+            "";
+          const manufacturerModelLabel = [manufacturerLabel, modelLabel].filter(Boolean).join(" - ");
 
           const roleRaw =
             (d as any).role ??
@@ -3612,9 +3620,7 @@ export function Canvas({
               ? rackName
               : rackPosText;
 
-          const showCompactId = zoom < ID_BADGE_ZOOM_THRESHOLD;
-          const headerHasDetails = upperRoleLabel || deviceTypeLabel || manufacturerLabel;
-          const showHeaderDetails = headerHasDetails && !showCompactId;
+          const showDetails = zoom >= ID_BADGE_ZOOM_THRESHOLD;
 
           const x = d.x ?? 0; // BODY top-left X
           const y = d.y ?? 0; // BODY top-left Y
@@ -3640,43 +3646,33 @@ export function Canvas({
                 onMouseDown={(e) => handleDeviceMouseDown(d, e)}
               >
                 <div className="relative w-full h-full">
-                  {showCompactId && (
-                    <div className="absolute inset-x-0 -top-7 z-20 flex justify-center pointer-events-none">
-                      <div
-                        className="rounded-full border border-white/30 bg-slate-900/70 px-3 py-1 text-[11px] font-semibold leading-tight text-white shadow-sm"
-                        style={{ maxWidth: w }}
-                      >
-                        <span className="block truncate">{d.customName ?? d.id}</span>
-                      </div>
-                    </div>
-                  )}
                   <div
-                    className="absolute inset-x-0 top-0 px-2 pt-2 pb-2 text-slate-100 pointer-events-none z-10"
+                    className="absolute inset-x-0 top-0 px-2 pt-2 pb-3 text-slate-100 pointer-events-none z-10"
                     style={{
                       background: "linear-gradient(to bottom, rgba(15,23,42,0.95), rgba(15,23,42,0.4))",
                       boxShadow: "0 1px 0 rgba(148,163,184,0.35)",
                       backdropFilter: "blur(2px)",
-                      minHeight: 70,
+                      minHeight: 82,
                     }}
                   >
-                    <div className="text-[12px] flex items-center justify-between leading-tight gap-2">
-                      <div
-                        className={`font-medium truncate ${showCompactId ? "opacity-0" : ""}`}
-                        aria-hidden={showCompactId}
-                      >
-                        {d.customName ?? d.id}
-                      </div>
-                      <div className="opacity-80 text-[11px] truncate">{d.type}</div>
-                    </div>
-                    {showHeaderDetails && (
-                      <div className="mt-1 text-[11px] leading-tight space-y-0.5">
-                        {upperRoleLabel ? <div className="truncate font-semibold">{upperRoleLabel}</div> : null}
-                        {manufacturerLabel ? <div className="truncate">{manufacturerLabel}</div> : null}
-                        {deviceTypeLabel ? (
-                          <div className="truncate text-slate-200">{deviceTypeLabel}</div>
+                    <div className="text-[12px] flex items-start justify-between leading-tight gap-2">
+                      <div className="min-w-0 flex-1 space-y-0.5">
+                        <div className="font-semibold truncate">{d.customName ?? d.id}</div>
+                        {showDetails && deviceTypeLabel ? (
+                          <div className="text-[11px] text-slate-200 leading-tight truncate">{deviceTypeLabel}</div>
+                        ) : null}
+                        {showDetails && manufacturerModelLabel ? (
+                          <div className="text-[11px] text-slate-200 leading-tight truncate">
+                            {manufacturerModelLabel}
+                          </div>
                         ) : null}
                       </div>
-                    )}
+                      {upperRoleLabel ? (
+                        <div className="ml-2 text-right text-[11px] font-semibold uppercase leading-tight text-slate-100">
+                          {upperRoleLabel}
+                        </div>
+                      ) : null}
+                    </div>
                   </div>
 
                   {/* Ports (BODY-only SVG) */}
