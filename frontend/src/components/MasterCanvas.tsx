@@ -58,7 +58,16 @@ function getDeviceUnitHeight(device: Device): number | undefined {
 }
 
 function getDeviceDisplayMeta(device?: Device | null) {
-  if (!device) return { manufacturerName: null as string | null, modelName: null as string | null };
+  if (!device) {
+    return {
+      manufacturerName: null as string | null,
+      modelName: null as string | null,
+      deviceTypeName: null as string | null,
+      roleName: null as string | null,
+    };
+  }
+
+  const netboxMeta = (device as any).netbox || {};
 
   const manufacturerName =
     (device as any).manufacturer?.name ||
@@ -77,13 +86,40 @@ function getDeviceDisplayMeta(device?: Device | null) {
     (device as any).deviceType?.model ||
     (device as any).device_type?.slug;
 
+  const deviceTypeName =
+    (device as any).type ||
+    netboxMeta.deviceType?.model ||
+    netboxMeta.deviceType?.name ||
+    (device as any).__nb_device_type?.model ||
+    (device as any).__nb_device_type?.name ||
+    (device as any).device_type?.model ||
+    (device as any).device_type?.name ||
+    (device as any).deviceType?.model ||
+    (device as any).deviceType?.name ||
+    null;
+
+  const roleRaw =
+    (device as any).role ??
+    netboxMeta.role ??
+    (device as any).__nb_role ??
+    (device as any).__nb_device_role ??
+    (device as any).device_role ??
+    null;
+  const normalizedRole = normalizeNetboxRole(roleRaw);
+  const roleName = normalizedRole?.name || normalizedRole?.slug || (typeof roleRaw === "string" ? roleRaw : null);
+
   const normalizedManufacturer =
     typeof manufacturerName === "string" ? manufacturerName.trim() : manufacturerName?.toString().trim();
   const normalizedModel = typeof modelName === "string" ? modelName.trim() : modelName?.toString().trim();
+  const normalizedDeviceType =
+    typeof deviceTypeName === "string" ? deviceTypeName.trim() : deviceTypeName?.toString().trim();
+  const normalizedRoleName = typeof roleName === "string" ? roleName.trim() : roleName?.toString().trim();
 
   return {
     manufacturerName: normalizedManufacturer || null,
     modelName: normalizedModel || null,
+    deviceTypeName: normalizedDeviceType || null,
+    roleName: normalizedRoleName || null,
   };
 }
 
@@ -1899,7 +1935,7 @@ const MasterCanvasInner: React.FC<Props> = ({
 
   const renderFace = (rack: Rack, face: RackFace) => {
     const { realSlots, ghostSlots } = getFaceAssignments(rack, face);
-    const unitHeightPx = 20;
+    const unitHeightPx = 28;
     const totalHeight = rack.uHeight * unitHeightPx;
     const units = Array.from({ length: rack.uHeight }).map((_, i) => rack.uHeight - i);
     const assignments = [...realSlots, ...ghostSlots]
@@ -1973,10 +2009,10 @@ const MasterCanvasInner: React.FC<Props> = ({
           </div>
           {assignments.map((slot, idx) => {
             const device = devices.find((d) => d.id === slot.deviceId);
-            const { manufacturerName, modelName } = getDeviceDisplayMeta(device || undefined);
-            const metaLine = manufacturerName && modelName
-              ? `${manufacturerName} • ${modelName}`
-              : manufacturerName || modelName || "";
+            const { manufacturerName, modelName, deviceTypeName, roleName } = getDeviceDisplayMeta(device || undefined);
+            const roleDisplay = roleName ? safeUpper(roleName) : null;
+            const metaParts = [roleDisplay, manufacturerName, deviceTypeName, modelName].filter(Boolean);
+            const metaLine = metaParts.join(" • ");
             const isGhost = Boolean((slot as any).isGhost);
             const primarySlot =
               realSlots.find((s) => s.deviceId === slot.deviceId) ||
@@ -2030,17 +2066,17 @@ const MasterCanvasInner: React.FC<Props> = ({
                   setFocusedDeviceId(target.deviceId);
                 }}
               >
-                <div className="flex h-full flex-col px-2 py-1 leading-tight">
-                  <div className="flex items-center justify-between gap-2 text-[11px]">
-                    <div className="truncate font-semibold">
+                <div className="flex h-full flex-col px-2 py-1 leading-[1.1] gap-0.5">
+                  <div className="flex items-start justify-between gap-2 text-[11px] font-semibold">
+                    <div className="truncate" title={device ? getDeviceLabel(devices, device.id) : slot.deviceId}>
                       {device ? getDeviceLabel(devices, device.id) : slot.deviceId}
                     </div>
-                    <div className="text-[10px] text-slate-200">
+                    <div className="flex-none text-[10px] text-slate-50/90">
                       U{slot.uStart}–U{slot.uStart + slot.height - 1}
                     </div>
                   </div>
                   {metaLine && (
-                    <div className="mt-auto pr-6 text-right text-[10px] text-slate-200 truncate">
+                    <div className="text-[10px] text-slate-50/90 truncate" title={metaLine}>
                       {metaLine}
                     </div>
                   )}
