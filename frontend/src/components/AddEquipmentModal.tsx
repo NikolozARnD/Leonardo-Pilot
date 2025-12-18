@@ -380,17 +380,6 @@ export default function AddEquipmentModal({ open, onClose, onSubmit }: Props) {
       .finally(() => setLoadingPorts(false));
   }, [selectedTypeId, open]);
 
-  useEffect(() => {
-    if (!open) return;
-    if (tab === "manual") {
-      setManufacturerMode("custom");
-      setDeviceTypeMode("custom");
-    } else {
-      setManufacturerMode("netbox");
-      setDeviceTypeMode("netbox");
-    }
-  }, [tab, open]);
-
   // Derived “library” submission values
   const libManufacturer = useMemo(() => {
     if (!selectedMfgId) return undefined;
@@ -829,9 +818,7 @@ export default function AddEquipmentModal({ open, onClose, onSubmit }: Props) {
                     <PortRowEditor
                       key={p.id}
                       row={p}
-                      ifaceChoices={ifaceChoices}
-                      rearChoices={rearChoices}
-                      choices={choices}
+                      typeOptions={typeOptionsForKind(p.kind)}
                       onChange={(patch) => updatePortRow(p.id, patch)}
                       onRemove={() => removePortRow(p.id)}
                     />
@@ -856,9 +843,7 @@ export default function AddEquipmentModal({ open, onClose, onSubmit }: Props) {
                         <PortRowEditor
                           key={row.id}
                           row={row}
-                          ifaceChoices={ifaceChoices}
-                          rearChoices={rearChoices}
-                          choices={choices}
+                          typeOptions={typeOptionsForKind(kind)}
                           onChange={(patch) => updatePortRow(row.id, patch)}
                           onRemove={() => removePortRow(row.id)}
                         />
@@ -883,9 +868,7 @@ export default function AddEquipmentModal({ open, onClose, onSubmit }: Props) {
                         <PortRowEditor
                           key={row.id}
                           row={row}
-                          ifaceChoices={ifaceChoices}
-                          rearChoices={rearChoices}
-                          choices={choices}
+                          typeOptions={typeOptionsForKind(kind)}
                           onChange={(patch) => updatePortRow(row.id, patch)}
                           onRemove={() => removePortRow(row.id)}
                         />
