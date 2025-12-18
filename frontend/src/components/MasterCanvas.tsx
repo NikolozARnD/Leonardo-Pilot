@@ -1935,7 +1935,7 @@ const MasterCanvasInner: React.FC<Props> = ({
 
   const renderFace = (rack: Rack, face: RackFace) => {
     const { realSlots, ghostSlots } = getFaceAssignments(rack, face);
-    const unitHeightPx = 32;
+    const unitHeightPx = 40;
     const totalHeight = rack.uHeight * unitHeightPx;
     const units = Array.from({ length: rack.uHeight }).map((_, i) => rack.uHeight - i);
     const assignments = [...realSlots, ...ghostSlots]

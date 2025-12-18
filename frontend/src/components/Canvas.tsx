@@ -3593,6 +3593,10 @@ export function Canvas({
 
           const deviceTypeLabel =
             d.type || netboxMeta.deviceType?.model || netboxMeta.deviceType?.name || "";
+          const displayDeviceTypeLabel =
+            typeof deviceTypeLabel === "string" && deviceTypeLabel.trim().toLowerCase() === "device"
+              ? ""
+              : deviceTypeLabel;
           const rackName = (
             netboxMeta.rackName ||
             netboxMeta.rack?.name ||
@@ -3621,6 +3625,7 @@ export function Canvas({
               : rackPosText;
 
           const showDetails = zoom >= ID_BADGE_ZOOM_THRESHOLD;
+          const headerMinHeight = showDetails ? 72 : 56;
 
           const x = d.x ?? 0; // BODY top-left X
           const y = d.y ?? 0; // BODY top-left Y
@@ -3647,19 +3652,21 @@ export function Canvas({
               >
                 <div className="relative w-full h-full">
                   <div
-                    className="absolute inset-x-0 top-0 px-2 pt-2 pb-3 text-slate-100 pointer-events-none z-10"
+                    className="absolute inset-x-0 top-0 px-2 pt-1.5 pb-2 text-slate-100 pointer-events-none z-10"
                     style={{
                       background: "linear-gradient(to bottom, rgba(15,23,42,0.95), rgba(15,23,42,0.4))",
                       boxShadow: "0 1px 0 rgba(148,163,184,0.35)",
                       backdropFilter: "blur(2px)",
-                      minHeight: 82,
+                      minHeight: headerMinHeight,
                     }}
                   >
                     <div className="text-[12px] flex items-start justify-between leading-tight gap-2">
                       <div className="min-w-0 flex-1 space-y-0.5">
-                        <div className="font-semibold truncate">{d.customName ?? d.id}</div>
-                        {showDetails && deviceTypeLabel ? (
-                          <div className="text-[11px] text-slate-200 leading-tight truncate">{deviceTypeLabel}</div>
+                        {showDetails ? (
+                          <div className="font-semibold truncate">{d.customName ?? d.id}</div>
+                        ) : null}
+                        {showDetails && displayDeviceTypeLabel ? (
+                          <div className="text-[11px] text-slate-200 leading-tight truncate">{displayDeviceTypeLabel}</div>
                         ) : null}
                         {showDetails && manufacturerModelLabel ? (
                           <div className="text-[11px] text-slate-200 leading-tight truncate">
@@ -3667,7 +3674,7 @@ export function Canvas({
                           </div>
                         ) : null}
                       </div>
-                      {upperRoleLabel ? (
+                      {showDetails && upperRoleLabel ? (
                         <div className="ml-2 text-right text-[11px] font-semibold uppercase leading-tight text-slate-100">
                           {upperRoleLabel}
                         </div>
