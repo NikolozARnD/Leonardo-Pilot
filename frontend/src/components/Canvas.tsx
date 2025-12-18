@@ -93,7 +93,7 @@ type Props = {
 const BOX_W = 160;
 // IMPORTANT: `h` and `w` refer to the BODY ONLY (no header).
 const BOX_H = 128;
-const ID_BADGE_ZOOM_THRESHOLD = 0.9;
+const ID_BADGE_ZOOM_THRESHOLD = 0.65;
 
 // Pin geometry (within body only)
 const PIN_INSET = 7;
@@ -3557,11 +3557,32 @@ export function Canvas({
           const selected = selectedIds.has(d.id);
           const bodyColor = d.color || "#334155";
 
-          const manufacturerLabel = (d as any).manufacturer ?? "";
-          const modelLabel = (d as any).model ?? "";
-
           const netboxMeta = (d as any).netbox || {};
-          const roleLabel = (d as any).role ?? netboxMeta.role?.name ?? "";
+          const manufacturerRaw =
+            (d as any).manufacturer ??
+            netboxMeta.deviceType?.manufacturer?.name ??
+            netboxMeta.deviceType?.manufacturer ??
+            (d as any).device_type?.manufacturer?.name ??
+            (d as any).device_type?.manufacturer ??
+            "";
+          const manufacturerLabel =
+            typeof manufacturerRaw === "string"
+              ? manufacturerRaw
+              : manufacturerRaw?.name ?? manufacturerRaw?.label ?? manufacturerRaw?.slug ?? "";
+
+          const roleRaw =
+            (d as any).role ??
+            netboxMeta.role ??
+            netboxMeta.role?.name ??
+            netboxMeta.role?.slug ??
+            netboxMeta.role?.label ??
+            "";
+          const roleLabel =
+            typeof roleRaw === "string"
+              ? roleRaw
+              : roleRaw?.name ?? roleRaw?.slug ?? roleRaw?.label ?? roleRaw?.display ?? "";
+          const upperRoleLabel = roleLabel ? roleLabel.toString().toUpperCase() : "";
+
           const deviceTypeLabel =
             d.type || netboxMeta.deviceType?.model || netboxMeta.deviceType?.name || "";
           const rackName = (
@@ -3592,8 +3613,8 @@ export function Canvas({
               : rackPosText;
 
           const showCompactId = zoom < ID_BADGE_ZOOM_THRESHOLD;
-          const headerHasDetails =
-            roleLabel || deviceTypeLabel || manufacturerLabel || modelLabel;
+          const headerHasDetails = upperRoleLabel || deviceTypeLabel || manufacturerLabel;
+          const showHeaderDetails = headerHasDetails && !showCompactId;
 
           const x = d.x ?? 0; // BODY top-left X
           const y = d.y ?? 0; // BODY top-left Y
@@ -3601,7 +3622,7 @@ export function Canvas({
           return (
             <DeviceNode key={d.id} device={d} onOpenInLayer={onOpenInLayer}>
               <div
-                className="absolute rounded-xl shadow-lg overflow-hidden"
+                className="absolute rounded-xl shadow-lg overflow-visible"
                 style={{
                   left: x,
                   top: y,
@@ -3609,19 +3630,22 @@ export function Canvas({
                   height: h,
                   background: bodyColor,
                   border: selected
-                    ? "2px solid rgba(59,130,246,0.95)"
+                    ? "2px solid rgba(94,234,212,0.9)"
                     : "1px solid rgba(148,163,184,0.35)",
                   boxShadow: selected
-                    ? "0 0 0 1px rgba(56,189,248,0.55), 0 0 0 3px rgba(56,189,248,0.35), 0 0 18px rgba(59,130,246,0.5)"
+                    ? "0 0 0 2px rgba(56,189,248,0.35), 0 0 0 6px rgba(59,130,246,0.25)"
                     : "0 4px 12px rgba(0,0,0,0.25)",
-                  transition: "box-shadow 120ms ease",
+                  transition: "box-shadow 120ms ease, border-color 120ms ease",
                 }}
                 onMouseDown={(e) => handleDeviceMouseDown(d, e)}
               >
                 <div className="relative w-full h-full">
                   {showCompactId && (
-                    <div className="absolute inset-x-0 top-1 z-20 flex justify-center pointer-events-none">
-                      <div className="max-w-[150px] rounded-full border border-white/30 bg-slate-900/50 px-3 py-1 text-[11px] font-semibold leading-tight text-white shadow-sm">
+                    <div className="absolute inset-x-0 -top-7 z-20 flex justify-center pointer-events-none">
+                      <div
+                        className="rounded-full border border-white/30 bg-slate-900/70 px-3 py-1 text-[11px] font-semibold leading-tight text-white shadow-sm"
+                        style={{ maxWidth: w }}
+                      >
                         <span className="block truncate">{d.customName ?? d.id}</span>
                       </div>
                     </div>
@@ -3644,14 +3668,13 @@ export function Canvas({
                       </div>
                       <div className="opacity-80 text-[11px] truncate">{d.type}</div>
                     </div>
-                    {headerHasDetails && (
+                    {showHeaderDetails && (
                       <div className="mt-1 text-[11px] leading-tight space-y-0.5">
-                        {roleLabel ? <div className="truncate">{roleLabel}</div> : null}
+                        {upperRoleLabel ? <div className="truncate font-semibold">{upperRoleLabel}</div> : null}
+                        {manufacturerLabel ? <div className="truncate">{manufacturerLabel}</div> : null}
                         {deviceTypeLabel ? (
                           <div className="truncate text-slate-200">{deviceTypeLabel}</div>
                         ) : null}
-                        {manufacturerLabel ? <div className="truncate">{manufacturerLabel}</div> : null}
-                        {modelLabel ? <div className="truncate text-slate-200">{modelLabel}</div> : null}
                       </div>
                     )}
                   </div>
