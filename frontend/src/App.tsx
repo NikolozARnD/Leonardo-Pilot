@@ -408,89 +408,6 @@ export default function App() {
     [buildNetboxSnapshot],
   );
 
-  function assignDeviceToLayerFromMaster(deviceId: string, layer: LayerId) {
-    console.log("[assignDeviceToLayerFromMaster] request", { deviceId, layer });
-    updateGraphsWithHistory((prev) => {
-      const mc = prev;
-      const sourceDevice = mc.master.devices.find((d) => d.id === deviceId);
-      console.log("[assignDeviceToLayerFromMaster] sourceDevice", sourceDevice);
-      if (!sourceDevice) {
-        console.warn("[assignDeviceToLayerFromMaster] device not in master.devices", deviceId);
-        return mc;
-      }
-
-      const targetGraph = mc.layers[layer];
-      if (!targetGraph) {
-        console.warn("[assignDeviceToLayerFromMaster] missing target layer", layer);
-        return mc;
-      }
-
-      console.log(
-        "[assignDeviceToLayerFromMaster] before count",
-        targetGraph.devices.length,
-      );
-
-      if (targetGraph.devices.some((d) => d.id === deviceId)) {
-        console.log("[assignDeviceToLayerFromMaster] already present on layer");
-        return mc; // already there
-      }
-
-      const index = targetGraph.devices.length;
-      const baseX = 80;
-      const baseY = 80;
-      const columns = 6;
-      const col = index % columns;
-      const row = Math.floor(index / columns);
-      const offsetX = col * 260;
-      const offsetY = row * 180;
-
-      const placedDevice: Device = {
-        ...sourceDevice,
-        x: baseX + offsetX,
-        y: baseY + offsetY,
-        netbox: buildNetboxSnapshot(sourceDevice),
-      };
-
-      const nextGraph: GraphState = {
-        ...targetGraph,
-        devices: [...targetGraph.devices, placedDevice],
-      };
-
-      console.log(
-        "[assignDeviceToLayerFromMaster] after count",
-        nextGraph.devices.length,
-      );
-
-      return {
-        ...mc,
-        layers: {
-          ...mc.layers,
-          [layer]: nextGraph,
-        },
-      };
-    });
-  }
-
-  function setCurrentGraph(next: GraphState | ((g: GraphState) => GraphState)) {
-    updateGraphsWithHistory((prev) => {
-      const current = getGraphForCanvas(prev, canvasKind, activeLayer);
-      const updated =
-        typeof next === "function" ? (next as (g: GraphState) => GraphState)(current) : next;
-      const prevIds = new Set(current.devices.map((d) => d.id));
-      const addedDevices = updated.devices.filter((d) => !prevIds.has(d.id));
-
-      const nextGraphs = updateGraphForCanvas(prev, canvasKind, activeLayer, updated);
-
-      return addedDevices.reduce(
-        (acc, device) => ensureDeviceInMaster(acc, device),
-        nextGraphs,
-      );
-    });
-  }
-
-  const graph = currentGraph;
-  const setGraph = setCurrentGraph;
-
   // --- ROUTES ---
   const [routes, setRoutes] = useState<RouteShape[]>([]);
 
@@ -1342,6 +1259,89 @@ export default function App() {
       opts,
     );
   }
+
+  function assignDeviceToLayerFromMaster(deviceId: string, layer: LayerId) {
+    console.log("[assignDeviceToLayerFromMaster] request", { deviceId, layer });
+    updateGraphsWithHistory((prev) => {
+      const mc = prev;
+      const sourceDevice = mc.master.devices.find((d) => d.id === deviceId);
+      console.log("[assignDeviceToLayerFromMaster] sourceDevice", sourceDevice);
+      if (!sourceDevice) {
+        console.warn("[assignDeviceToLayerFromMaster] device not in master.devices", deviceId);
+        return mc;
+      }
+
+      const targetGraph = mc.layers[layer];
+      if (!targetGraph) {
+        console.warn("[assignDeviceToLayerFromMaster] missing target layer", layer);
+        return mc;
+      }
+
+      console.log(
+        "[assignDeviceToLayerFromMaster] before count",
+        targetGraph.devices.length,
+      );
+
+      if (targetGraph.devices.some((d) => d.id === deviceId)) {
+        console.log("[assignDeviceToLayerFromMaster] already present on layer");
+        return mc; // already there
+      }
+
+      const index = targetGraph.devices.length;
+      const baseX = 80;
+      const baseY = 80;
+      const columns = 6;
+      const col = index % columns;
+      const row = Math.floor(index / columns);
+      const offsetX = col * 260;
+      const offsetY = row * 180;
+
+      const placedDevice: Device = {
+        ...sourceDevice,
+        x: baseX + offsetX,
+        y: baseY + offsetY,
+        netbox: buildNetboxSnapshot(sourceDevice),
+      };
+
+      const nextGraph: GraphState = {
+        ...targetGraph,
+        devices: [...targetGraph.devices, placedDevice],
+      };
+
+      console.log(
+        "[assignDeviceToLayerFromMaster] after count",
+        nextGraph.devices.length,
+      );
+
+      return {
+        ...mc,
+        layers: {
+          ...mc.layers,
+          [layer]: nextGraph,
+        },
+      };
+    });
+  }
+
+  function setCurrentGraph(next: GraphState | ((g: GraphState) => GraphState)) {
+    updateGraphsWithHistory((prev) => {
+      const current = getGraphForCanvas(prev, canvasKind, activeLayer);
+      const updated =
+        typeof next === "function" ? (next as (g: GraphState) => GraphState)(current) : next;
+      const prevIds = new Set(current.devices.map((d) => d.id));
+      const addedDevices = updated.devices.filter((d) => !prevIds.has(d.id));
+
+      const nextGraphs = updateGraphForCanvas(prev, canvasKind, activeLayer, updated);
+
+      return addedDevices.reduce(
+        (acc, device) => ensureDeviceInMaster(acc, device),
+        nextGraphs,
+      );
+    });
+  }
+
+  const graph = currentGraph;
+  const setGraph = setCurrentGraph;
 
   const handleOpenInLayer = useCallback(
     (deviceId: string, layer: LayerId) => {
