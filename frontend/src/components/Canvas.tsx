@@ -3625,7 +3625,7 @@ export function Canvas({
               : rackPosText;
 
           const showDetails = zoom >= ID_BADGE_ZOOM_THRESHOLD;
-          const headerMinHeight = showDetails ? 72 : 56;
+          const headerMinHeight = showDetails ? 72 : 36;
 
           const x = d.x ?? 0; // BODY top-left X
           const y = d.y ?? 0; // BODY top-left Y
