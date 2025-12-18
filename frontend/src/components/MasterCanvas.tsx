@@ -1340,14 +1340,14 @@ const MasterCanvasInner: React.FC<Props> = ({
         (device as any)?.netbox?.deviceTypeId ??
         (device as any)?.deviceTypeId ??
         (device as any)?.netbox?.deviceType?.id ??
-        null;
-      const deviceType =
-        deviceTypeId ||
+        undefined;
+      const deviceTypeModel =
         (device as any)?.deviceTypeSlug ||
         (device as any)?.customDeviceModel ||
         (device as any)?.model ||
         modelName ||
         (device as any)?.device_type?.model;
+      const deviceType = deviceTypeId ?? deviceTypeModel;
       const role =
         (device as any)?.netbox?.deviceRoleId ||
         (device as any)?.role ||

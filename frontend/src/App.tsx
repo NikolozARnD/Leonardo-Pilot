@@ -951,13 +951,17 @@ export default function App() {
     const prevSelectedAnchor = selectedAnchor;
 
     const nextCurrent = getGraphForCanvas(next, canvasKind, activeLayer);
-    const nextDeviceIds = new Set(nextCurrent.devices.map((d) => d.id));
-    const nextCableIds = new Set((nextCurrent.connections ?? []).map((c) => c.id));
-    const nextVertexIds = new Set((nextCurrent.deviceVertices ?? []).map((v) => v.id));
-    const nextRouteIds = new Set((nextCurrent.routes ?? []).map((r) => r.id));
+    const nextDevices = Array.isArray(nextCurrent.devices) ? nextCurrent.devices : [];
+    const nextConnections = Array.isArray(nextCurrent.connections) ? nextCurrent.connections : [];
+    const nextVertices = Array.isArray(nextCurrent.deviceVertices) ? nextCurrent.deviceVertices : [];
+    const nextDeviceIds = new Set(nextDevices.map((d) => d.id));
+    const nextCableIds = new Set(nextConnections.map((c) => c.id));
+    const nextVertexIds = new Set(nextVertices.map((v) => v.id));
+    const nextRoutes = Array.isArray(nextCurrent.routes) ? nextCurrent.routes : [];
+    const nextRouteIds = new Set(nextRoutes.map((r) => r.id));
 
     setGraphs(next);
-    setRoutes(nextCurrent.routes ?? []);
+    setRoutes(nextRoutes);
     setRouteStyle(nextCurrent.routeStyle ?? DEFAULT_ROUTE_STYLE);
 
     if (source === "remote") {
