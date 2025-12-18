@@ -292,6 +292,8 @@ export default function App() {
   >(null);
 
   const currentGraph = getGraphForCanvas(graphs, canvasKind, activeLayer);
+  // Keep this alias near the top so hooks that depend on `graph` don't hit a TDZ when evaluating deps.
+  const graph = currentGraph;
   const handleRackLayoutChange = useCallback(
     (updater: React.SetStateAction<RackLayoutState>) => {
       setIsDirty(true);
@@ -1340,7 +1342,6 @@ export default function App() {
     });
   }
 
-  const graph = currentGraph;
   const setGraph = setCurrentGraph;
 
   const handleOpenInLayer = useCallback(
