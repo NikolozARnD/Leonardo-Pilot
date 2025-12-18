@@ -133,6 +133,10 @@ const normalizeNetboxDeviceType = (deviceType: any) => {
 };
 
 const normalizeRackFace = (face: any): RackFace => {
+  if (face && typeof face === "object") {
+    const value = (face as any).value ?? (face as any).slug ?? (face as any).name ?? (face as any).label;
+    return normalizeRackFace(value);
+  }
   const normalized = typeof face === "string" ? face.toLowerCase() : face;
   if (normalized === "rear") return "rear";
   return "front";
@@ -230,6 +234,54 @@ const MasterCanvasInner: React.FC<Props> = ({
     setNetboxLocations,
     setNetboxRacks,
   } = useNetboxRegistry();
+  const roleColorLookup = useMemo(() => {
+    const byId = new Map<string, string>();
+    const bySlug = new Map<string, string>();
+    (netboxRoles || []).forEach((role) => {
+      const color = normalizeHexColor((role as any)?.color ?? (role as any)?.colour ?? null);
+      if (!color) return;
+      if (role.id != null) byId.set(String(role.id), color);
+      const slug = (role.slug || role.name || (role as any)?.label || (role as any)?.display || "")
+        .toString()
+        .toLowerCase();
+      if (slug) bySlug.set(slug, color);
+    });
+    return { byId, bySlug };
+  }, [netboxRoles]);
+  const resolveRoleColorFromRegistry = (role?: { id?: number | string | null; slug?: string | null; name?: string | null } | string | number | null) => {
+    if (!role) return null;
+    if (typeof role === "string" || typeof role === "number") {
+      const asString = String(role);
+      const byIdDirect = roleColorLookup.byId.get(asString);
+      if (byIdDirect) return byIdDirect;
+      const slugDirect = asString.toLowerCase();
+      if (slugDirect && roleColorLookup.bySlug.has(slugDirect)) {
+        return roleColorLookup.bySlug.get(slugDirect) ?? null;
+      }
+    }
+    const byId = (role as any).id != null ? roleColorLookup.byId.get(String((role as any).id)) : null;
+    if (byId) return byId;
+    const slug = ((role as any).slug || (role as any).name || (role as any)?.value || (role as any)?.label || "")
+      .toString()
+      .toLowerCase();
+    if (slug && roleColorLookup.bySlug.has(slug)) {
+      return roleColorLookup.bySlug.get(slug) ?? null;
+    }
+    return null;
+  };
+  const resolveRoleColor = (roleValue: string | null | undefined): string | null => {
+    if (!roleValue) return null;
+    const normalized = roleValue.toString().toLowerCase();
+    const match = (netboxRoles || []).find((r) => {
+      const slug = (r.slug || "").toLowerCase();
+      const name = (r.name || "").toLowerCase();
+      return slug === normalized || name === normalized || String(r.id) === normalized;
+    });
+    return (
+      normalizeHexColor((match as any)?.color ?? (match as any)?.colour ?? null) ??
+      resolveRoleColorFromRegistry(match || null)
+    );
+  };
 
   const selectionStorageKey = useMemo(
     () => (projectId ? `master.netbox.selection.${projectId}` : null),
@@ -525,30 +577,36 @@ const MasterCanvasInner: React.FC<Props> = ({
     return face ? normalizeRackFace(face) : null;
   };
 
+  const normalizeSlot = (slot: RackSlotDevice): RackSlotDevice => ({
+    ...slot,
+    face: normalizeRackFace(slot.face),
+  });
+
   const selectRealSlots = (slots: RackSlotDevice[]): RackSlotDevice[] => {
     const map = new Map<string, RackSlotDevice>();
 
     for (const slot of slots || []) {
+      const normalizedSlot = normalizeSlot(slot);
       const isGhost = Boolean((slot as any).isGhost);
       if (isGhost) continue;
 
-      const existing = map.get(slot.deviceId);
+      const existing = map.get(normalizedSlot.deviceId);
       if (!existing) {
-        map.set(slot.deviceId, slot);
+        map.set(normalizedSlot.deviceId, normalizedSlot);
         continue;
       }
 
-      const preferredFace = getPreferredFaceForDevice(slot.deviceId);
+      const preferredFace = getPreferredFaceForDevice(normalizedSlot.deviceId);
       const existingFace = normalizeRackFace(existing.face);
-      const candidateFace = normalizeRackFace(slot.face);
+      const candidateFace = normalizeRackFace(normalizedSlot.face);
 
       if (preferredFace && existingFace !== preferredFace && candidateFace === preferredFace) {
-        map.set(slot.deviceId, slot);
+        map.set(normalizedSlot.deviceId, normalizedSlot);
         continue;
       }
 
       if (existingFace !== "front" && candidateFace === "front") {
-        map.set(slot.deviceId, slot);
+        map.set(normalizedSlot.deviceId, normalizedSlot);
       }
     }
 
@@ -559,7 +617,7 @@ const MasterCanvasInner: React.FC<Props> = ({
 
   const buildGhostSlotsForRack = (rack: Rack): RackSlotDevice[] => {
     // Only render explicit ghost entries; do not mirror real slots across faces.
-    const storedGhosts = (rack.devices || []).filter((slot) => (slot as any).isGhost);
+    const storedGhosts = (rack.devices || []).filter((slot) => (slot as any).isGhost).map(normalizeSlot);
     const combined = [...storedGhosts];
     const dedup = new Map<string, RackSlotDevice>();
     combined.forEach((slot) => {
@@ -572,9 +630,22 @@ const MasterCanvasInner: React.FC<Props> = ({
   };
 
   const getFaceAssignments = (rack: Rack, face: RackFace) => {
-    const realSlots = getRealSlotsForRack(rack).filter((d) => d.face === face);
-    const ghostSlots = buildGhostSlotsForRack(rack).filter((d) => d.face === face);
-    return { realSlots, ghostSlots };
+    const normalizedFace = normalizeRackFace(face);
+    const realSlots = getRealSlotsForRack(rack).map(normalizeSlot).filter((d) => d.face === normalizedFace);
+    const ghostSlots = buildGhostSlotsForRack(rack).filter((d) => d.face === normalizedFace);
+
+    const mirrored = getRealSlotsForRack(rack)
+      .map(normalizeSlot)
+      .filter((slot) => slot.face !== normalizedFace)
+      .map((slot) => ({ ...slot, face: normalizedFace, isGhost: true }));
+
+    const dedup = new Map<string, RackSlotDevice>();
+    [...ghostSlots, ...mirrored].forEach((slot) => {
+      const key = `${slot.deviceId}-${slot.face}-${slot.uStart}-${slot.height}-${(slot as any).isGhost ? "ghost" : "real"}`;
+      if (!dedup.has(key)) dedup.set(key, slot);
+    });
+
+    return { realSlots, ghostSlots: Array.from(dedup.values()) };
   };
 
   const resolveSlotColor = (deviceId?: string | null, fallback?: string | null) => {
@@ -584,10 +655,15 @@ const MasterCanvasInner: React.FC<Props> = ({
       normalizeHexColor((device as any)?.netboxRoleColor) ||
       normalizeHexColor((device as any)?.netbox?.role?.color) ||
       normalizeHexColor((device as any)?.netbox?.role?.colour);
+    const registryRoleColor =
+      resolveRoleColorFromRegistry((device as any)?.netbox?.role) ||
+      resolveRoleColorFromRegistry((device as any)?.netbox?.deviceRoleId) ||
+      resolveRoleColorFromRegistry((device as any)?.role ?? (device as any)?.__nb_role);
     const normalizedFallback = normalizeHexColor(fallback ?? undefined);
     return (
       normalizedDeviceColor ??
       normalizedRoleColor ??
+      registryRoleColor ??
       normalizedFallback ??
       (device as any)?.color ??
       (device as any)?.netboxRoleColor ??
@@ -892,7 +968,8 @@ const MasterCanvasInner: React.FC<Props> = ({
           (normalizedRole as any)?.colour ??
           (nbDevice.role as any)?.color ??
           (nbDevice.role as any)?.colour;
-        const normalizedRoleColor = normalizeHexColor(roleColorRaw);
+        const normalizedRoleColor =
+          normalizeHexColor(roleColorRaw) ?? resolveRoleColorFromRegistry(normalizedRole);
         const normalizedExistingColor = normalizeHexColor((matched as any)?.color);
         const resolvedColor =
           normalizedRoleColor ?? normalizedExistingColor ?? (matched as any)?.color ?? "#1f2937";
@@ -1246,16 +1323,6 @@ const MasterCanvasInner: React.FC<Props> = ({
     }));
   };
 
-  const resolveRoleColor = (roleValue: string | null | undefined): string | null => {
-    if (!roleValue) return null;
-    const normalized = roleValue.toString().toLowerCase();
-    const match = (netboxRoles || []).find((r) => {
-      const slug = (r.slug || "").toLowerCase();
-      const name = (r.name || "").toLowerCase();
-      return slug === normalized || name === normalized;
-    });
-    return normalizeHexColor((match as any)?.color ?? (match as any)?.colour ?? null);
-  };
 
   const applyDeviceRole = (deviceId: string, role: string) => {
     const roleColor = resolveRoleColor(role);
@@ -1842,125 +1909,158 @@ const MasterCanvasInner: React.FC<Props> = ({
 
   const renderFace = (rack: Rack, face: RackFace) => {
     const { realSlots, ghostSlots } = getFaceAssignments(rack, face);
-    const getCoveringAssignment = (u: number) =>
-      realSlots.find((a) => u >= a.uStart && u < a.uStart + a.height) ||
-      ghostSlots.find((a) => u >= a.uStart && u < a.uStart + a.height);
-    const getTopAssignment = (u: number) =>
-      realSlots.find((a) => u === a.uStart + a.height - 1) ||
-      ghostSlots.find((a) => u === a.uStart + a.height - 1);
+    const unitHeightPx = 20;
+    const totalHeight = rack.uHeight * unitHeightPx;
+    const units = Array.from({ length: rack.uHeight }).map((_, i) => rack.uHeight - i);
+    const assignments = [...realSlots, ...ghostSlots]
+      .map(normalizeSlot)
+      .sort((a, b) => a.uStart - b.uStart);
+
+    const handleFaceDrop = (e: React.DragEvent<HTMLDivElement>) => {
+      if (
+        !e.dataTransfer.types.includes("application/x-device-id") &&
+        !e.dataTransfer.types.includes("application/x-rack-assignment")
+      ) {
+        return;
+      }
+      e.preventDefault();
+      const rect = (e.currentTarget as HTMLDivElement).getBoundingClientRect();
+      const offset = Math.min(Math.max(0, e.clientY - rect.top), rect.height);
+      const unitsFromTop = Math.floor(offset / unitHeightPx);
+      const targetU = Math.max(1, Math.min(rack.uHeight, rack.uHeight - unitsFromTop));
+
+      const rawAssignment = e.dataTransfer.getData("application/x-rack-assignment");
+      if (rawAssignment) {
+        const payload = JSON.parse(rawAssignment) as {
+          rackId: RackId;
+          face: RackFace;
+          deviceId: string;
+          uStart: number;
+        };
+        handleMoveAssignment(payload, targetU, face);
+        return;
+      }
+
+      const deviceId = e.dataTransfer.getData("application/x-device-id");
+      if (!deviceId) return;
+      handleDropDeviceOnRack(rack.id, face, targetU, deviceId);
+    };
 
     return (
-      <div className="border border-slate-800 rounded-lg overflow-hidden">
-        {Array.from({ length: rack.uHeight }).map((_, i) => {
-          const u = rack.uHeight - i;
-          const covering = getCoveringAssignment(u);
-          const top = getTopAssignment(u);
-          const coveringReal = covering && !(covering as any).isGhost ? covering : null;
-          const topReal = top && !(top as any).isGhost ? top : null;
-          const labelSource = (topReal as RackSlotDevice | null | undefined) ?? covering ?? null;
-          const device = labelSource ? devices.find((d) => d.id === labelSource.deviceId) : null;
-          const { manufacturerName, modelName } = getDeviceDisplayMeta(device || undefined);
-          const metaLine = manufacturerName && modelName
-            ? `${manufacturerName} • ${modelName}`
-            : manufacturerName || modelName || "";
-
-          const isSelected =
-            topReal &&
-            selectedAssignment &&
-            selectedAssignment.rackId === rack.id &&
-            selectedAssignment.face === face &&
-            selectedAssignment.deviceId === topReal.deviceId &&
-            selectedAssignment.uStart === topReal.uStart;
-
-          const baseColor = normalizeHexColor(covering?.color) ?? covering?.color ?? "#020617";
-          const backgroundStyle = (covering as any)?.isGhost
-            ? {
-                backgroundColor: baseColor,
-                backgroundImage:
-                  "repeating-linear-gradient(45deg, rgba(255,255,255,0.15) 0, rgba(255,255,255,0.15) 6px, transparent 6px, transparent 12px)",
-                backgroundSize: "12px 12px",
-              }
-            : { backgroundColor: baseColor };
-
-          const baseClasses =
-            "flex items-center justify-between px-2 py-1 text-[11px] rounded cursor-default";
-
-          return (
+      <div
+        className="relative border border-slate-800 rounded-lg bg-slate-950 overflow-hidden"
+        style={{ height: totalHeight }}
+        onDragOver={(e) => {
+          if (
+            e.dataTransfer.types.includes("application/x-device-id") ||
+            e.dataTransfer.types.includes("application/x-rack-assignment")
+          ) {
+            e.preventDefault();
+          }
+        }}
+        onDrop={handleFaceDrop}
+      >
+        <div className="absolute inset-y-0 left-0 w-12 bg-slate-900/60 border-r border-slate-800 pointer-events-none">
+          {units.map((u, idx) => (
             <div
-              key={`${face}-${u}`}
-              className={`${baseClasses} ${
-                covering ? "text-slate-50" : "text-slate-400"
-              } ${isSelected ? "ring-2 ring-emerald-400" : ""}`}
-              style={{ ...(backgroundStyle as React.CSSProperties), minHeight: "16px" }}
-              draggable={!!topReal}
-              onDragStart={(e) => {
-                if (!topReal) return;
-                e.dataTransfer.setData(
-                  "application/x-rack-assignment",
-                  JSON.stringify({
-                    rackId: rack.id,
-                    face,
-                    deviceId: topReal.deviceId,
-                    uStart: topReal.uStart,
-                  }),
-                );
-              }}
-              onClick={() => {
-                if (!covering) return;
-                const target = coveringReal || getRealSlotsForRack(rack).find((slot) => slot.deviceId === covering.deviceId);
-                if (!target) return;
-                setSelectedAssignment({
-                  rackId: rack.id,
-                  face: target.face,
-                  deviceId: target.deviceId,
-                  uStart: target.uStart,
-                });
-                setFocusedDeviceId(target.deviceId);
-              }}
-              onDragOver={(e) => {
-                if (
-                  e.dataTransfer.types.includes("application/x-device-id") ||
-                  e.dataTransfer.types.includes("application/x-rack-assignment")
-                ) {
-                  e.preventDefault();
-                }
-              }}
-              onDrop={(e) => {
-                const rawAssignment = e.dataTransfer.getData("application/x-rack-assignment");
-                if (rawAssignment) {
-                  const payload = JSON.parse(rawAssignment) as {
-                    rackId: RackId;
-                    face: RackFace;
-                    deviceId: string;
-                    uStart: number;
-                  };
-                  handleMoveAssignment(payload, u, face);
-                  return;
-                }
-
-                const deviceId = e.dataTransfer.getData("application/x-device-id");
-                if (!deviceId) return;
-                handleDropDeviceOnRack(rack.id, face, u, deviceId);
-              }}
+              key={`label-${u}`}
+              className={`flex items-center justify-center text-[11px] text-slate-400 ${idx > 0 ? "border-t border-slate-800" : ""}`}
+              style={{ height: unitHeightPx }}
             >
-              <span className="font-semibold">U{u}</span>
-              <div className="ml-2 flex-1 min-w-0 text-right leading-tight">
-                <div className="truncate font-semibold">
-                  {labelSource && device ? getDeviceLabel(devices, device.id) : ""}
+              U{u}
+            </div>
+          ))}
+        </div>
+        <div className="absolute inset-0" style={{ marginLeft: 48 }}>
+          <div className="absolute inset-0 pointer-events-none flex flex-col">
+            {units.map((u, idx) => (
+              <div
+                key={`grid-${u}`}
+                className={`${idx > 0 ? "border-t border-slate-800" : ""}`}
+                style={{ height: unitHeightPx }}
+              />
+            ))}
+          </div>
+          {assignments.map((slot, idx) => {
+            const device = devices.find((d) => d.id === slot.deviceId);
+            const { manufacturerName, modelName } = getDeviceDisplayMeta(device || undefined);
+            const metaLine = manufacturerName && modelName
+              ? `${manufacturerName} • ${modelName}`
+              : manufacturerName || modelName || "";
+            const isGhost = Boolean((slot as any).isGhost);
+            const primarySlot =
+              realSlots.find((s) => s.deviceId === slot.deviceId) ||
+              slot;
+            const isSelected =
+              selectedAssignment &&
+              selectedAssignment.rackId === rack.id &&
+              selectedAssignment.deviceId === primarySlot.deviceId &&
+              selectedAssignment.uStart === primarySlot.uStart;
+            const baseColor = normalizeHexColor(slot.color) ?? slot.color ?? "#020617";
+            const backgroundStyle = isGhost
+              ? {
+                  backgroundColor: baseColor,
+                  backgroundImage:
+                    "repeating-linear-gradient(45deg, rgba(255,255,255,0.15) 0, rgba(255,255,255,0.15) 6px, transparent 6px, transparent 12px)",
+                  backgroundSize: "12px 12px",
+                }
+              : { backgroundColor: baseColor };
+            const blockTop = (rack.uHeight - (slot.uStart + slot.height - 1)) * unitHeightPx;
+            const blockHeight = Math.max(unitHeightPx, slot.height * unitHeightPx);
+
+            return (
+              <div
+                key={`${slot.deviceId}-${slot.face}-${slot.uStart}-${idx}`}
+                className={`absolute inset-x-0 rounded text-[11px] text-slate-50 shadow-sm ${
+                  isSelected ? "ring-2 ring-emerald-400" : ""
+                } ${isGhost ? "cursor-default" : "cursor-move"}`}
+                style={{ ...(backgroundStyle as React.CSSProperties), top: blockTop, height: blockHeight }}
+                draggable={!isGhost}
+                onDragStart={(e) => {
+                  if (isGhost) return;
+                  e.dataTransfer.setData(
+                    "application/x-rack-assignment",
+                    JSON.stringify({
+                      rackId: rack.id,
+                      face: slot.face,
+                      deviceId: slot.deviceId,
+                      uStart: slot.uStart,
+                    }),
+                  );
+                }}
+                onClick={() => {
+                  const target = primarySlot;
+                  if (!target) return;
+                  setSelectedAssignment({
+                    rackId: rack.id,
+                    face: target.face,
+                    deviceId: target.deviceId,
+                    uStart: target.uStart,
+                  });
+                  setFocusedDeviceId(target.deviceId);
+                }}
+              >
+                <div className="flex h-full items-center justify-between gap-2 px-2 py-1">
+                  <div className="truncate font-semibold">
+                    {device ? getDeviceLabel(devices, device.id) : slot.deviceId}
+                  </div>
+                  <div className="text-[10px] text-slate-200">
+                    U{slot.uStart}–U{slot.uStart + slot.height - 1}
+                  </div>
                 </div>
-                {labelSource && metaLine && (
-                  <div className="truncate text-[10px] font-normal">
+                {metaLine && (
+                  <div className="px-2 pb-1 text-right text-[10px] text-slate-200 truncate">
                     {metaLine}
                   </div>
                 )}
-                {topReal && isSelected && (
-                  <div className="mt-1 flex justify-end">
+                {isSelected && !isGhost && (
+                  <div className="absolute right-2 bottom-1">
                     <button
                       type="button"
-                      className="rounded bg-slate-800/70 px-2 py-0.5 text-[10px] font-semibold text-red-200 hover:bg-slate-700"
+                      className="rounded bg-slate-800/80 px-2 py-0.5 text-[10px] font-semibold text-red-200 hover:bg-slate-700"
                       onClick={(e) => {
                         e.stopPropagation();
-                        void removeDeviceFromRack(rack.id, top.deviceId);
+                        void removeDeviceFromRack(rack.id, slot.deviceId);
                       }}
                     >
                       Remove
@@ -1968,9 +2068,9 @@ const MasterCanvasInner: React.FC<Props> = ({
                   </div>
                 )}
               </div>
-            </div>
-          );
-        })}
+            );
+          })}
+        </div>
       </div>
     );
   };
@@ -2664,87 +2764,15 @@ const MasterCanvasInner: React.FC<Props> = ({
             {racksToRender.map((rack) => (
               <div key={rack.id} className="min-w-[320px] space-y-2">
                 <div className="text-xs font-semibold mb-1">{rack.name}</div>
-                <div className="flex gap-3">
-                  {(["front", "rear"] as RackFace[]).map((face) => {
-                    const { realSlots, ghostSlots } = getFaceAssignments(rack, face);
-                    return (
-                      <div key={face} className="flex-1">
-                        <div className="text-[11px] uppercase tracking-wide text-slate-400 mb-1">
-                          {face}
-                        </div>
-                        <div className="border border-slate-600 bg-slate-950 flex flex-col">
-                          {Array.from({ length: rack.uHeight }).map((_, i) => {
-                            const u = rack.uHeight - i;
-                            const coveringReal = realSlots.find((a) => u >= a.uStart && u < a.uStart + a.height);
-                            const coveringGhost = coveringReal
-                              ? null
-                              : ghostSlots.find((a) => u >= a.uStart && u < a.uStart + a.height);
-                            const covering = coveringReal ?? coveringGhost;
-                            const topReal = realSlots.find((a) => u === a.uStart + a.height - 1);
-                            const isGhost = Boolean((covering as any)?.isGhost);
-                            const labelSource = (topReal as RackSlotDevice | null | undefined) ?? covering ?? null;
-                            const deviceForLabel = labelSource
-                              ? devices.find((d) => d.id === labelSource.deviceId)
-                              : null;
-                            const { manufacturerName, modelName } = getDeviceDisplayMeta(deviceForLabel || undefined);
-                            const metaLine = manufacturerName && modelName
-                              ? `${manufacturerName} • ${modelName}`
-                              : manufacturerName || modelName || "";
-
-                            const isSelected =
-                              topReal &&
-                              selectedAssignment &&
-                              selectedAssignment.rackId === rack.id &&
-                              selectedAssignment.face === face &&
-                              selectedAssignment.deviceId === topReal.deviceId &&
-                              selectedAssignment.uStart === topReal.uStart;
-
-                            const baseColor = normalizeHexColor(covering?.color) ?? covering?.color ?? "#020617";
-                            const backgroundStyle = isGhost
-                              ? {
-                                  backgroundColor: baseColor,
-                                  backgroundImage:
-                                    "repeating-linear-gradient(45deg, rgba(255,255,255,0.15) 0, rgba(255,255,255,0.15) 6px, transparent 6px, transparent 12px)",
-                                  backgroundSize: "12px 12px",
-                                }
-                              : { backgroundColor: baseColor };
-
-                            return (
-                              <div
-                                key={`${face}-${u}`}
-                                className={`flex items-center justify-between px-2 text-[11px] border-t border-slate-700 ${
-                                  covering ? "text-slate-50" : "text-slate-400"
-                                } ${isSelected ? "ring-2 ring-emerald-400" : ""}`}
-                                style={{ ...(backgroundStyle as React.CSSProperties), minHeight: "16px" }}
-                                onClick={() => {
-                                  if (!covering) return;
-                                  const target = topReal || getRealSlotsForRack(rack).find((slot) => slot.deviceId === covering.deviceId);
-                                  if (!target) return;
-                                  setSelectedAssignment({
-                                    rackId: rack.id,
-                                    face: target.face,
-                                    deviceId: target.deviceId,
-                                    uStart: target.uStart,
-                                  });
-                                  setFocusedDeviceId(target.deviceId);
-                                }}
-                              >
-                                <span>{u}</span>
-                                <div className="flex-1 min-w-0 text-right leading-tight">
-                                  <div className="truncate font-semibold">
-                                    {labelSource && deviceForLabel ? getDeviceLabel(devices, deviceForLabel.id) : ""}
-                                  </div>
-                                  {labelSource && metaLine && (
-                                    <div className="truncate text-[10px] font-normal">{metaLine}</div>
-                                  )}
-                                </div>
-                              </div>
-                            );
-                          })}
-                        </div>
-                      </div>
-                    );
-                  })}
+                <div className="flex gap-4">
+                  <div className="w-[320px] flex-none flex flex-col">
+                    <div className="text-[11px] uppercase tracking-wide text-slate-400 mb-1">front</div>
+                    {renderFace(rack, "front")}
+                  </div>
+                  <div className="w-[320px] flex-none flex flex-col">
+                    <div className="text-[11px] uppercase tracking-wide text-slate-400 mb-1">rear</div>
+                    {renderFace(rack, "rear")}
+                  </div>
                 </div>
               </div>
             ))}
