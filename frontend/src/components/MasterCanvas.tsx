@@ -2011,7 +2011,11 @@ const MasterCanvasInner: React.FC<Props> = ({
             const device = devices.find((d) => d.id === slot.deviceId);
             const { manufacturerName, modelName, deviceTypeName, roleName } = getDeviceDisplayMeta(device || undefined);
             const roleDisplay = roleName ? safeUpper(roleName) : null;
-            const metaParts = [roleDisplay, manufacturerName, deviceTypeName, modelName].filter(Boolean);
+            const displayDeviceTypeLabel =
+              typeof deviceTypeName === "string" && deviceTypeName.trim().toLowerCase() === "device"
+                ? ""
+                : deviceTypeName;
+            const metaParts = [roleDisplay, manufacturerName, displayDeviceTypeLabel, modelName].filter(Boolean);
             const metaLine = metaParts.join(" • ");
             const isGhost = Boolean((slot as any).isGhost);
             const primarySlot =
