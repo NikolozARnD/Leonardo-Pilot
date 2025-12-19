@@ -253,9 +253,10 @@ export default function NetboxExportDeviceModal({
           refreshRoles({ force: true }),
           refreshManufacturers({ force: true }),
         ]);
-        fetchNetboxRoleColors().then((palette) => setRoleColorPalette(palette || [])).catch(() => setRoleColorPalette([]));
+        fetchNetboxRoleColors()
+          .then((palette) => setRoleColorPalette(palette || []))
+          .catch(() => setRoleColorPalette([]));
 
-        // Default site/role to a matching option if we have one
         const asSlug = (v: string) => v?.toLowerCase().replace(/\s+/g, "-");
         if (!site && s?.length) setSite(s[0].slug || s[0].name);
         if (site) {
@@ -275,10 +276,12 @@ export default function NetboxExportDeviceModal({
           setRole((fallbackRole?.slug || fallbackRole?.name || ""));
         }
       } catch {
-        setSites([]); setRoles([]); setMfgs([]);
+        setSites([]);
+        setRoles([]);
+        setMfgs([]);
       }
     })();
-  }, [open, preferredRoleId, refreshManufacturers, refreshRoles, refreshSites, role, roles, site]);
+  }, [open, preferredRoleId, refreshManufacturers, refreshRoles, refreshSites]);
 
   useEffect(() => {
     if (!open) return;
