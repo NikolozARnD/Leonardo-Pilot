@@ -279,6 +279,18 @@ export default function AddEquipmentModal({ open, onClose, onSubmit }: Props) {
 
   const [choices, setChoices] = useState<any>(null);
 
+  const filteredLocations = useMemo(() => {
+    const normalizedSite = (selectedSite || "").trim().toLowerCase();
+    if (!normalizedSite) return locations;
+    const scoped = locations.filter((loc) => {
+      const slug = (loc.site?.slug || "").toString().toLowerCase();
+      const id = loc.site_id != null ? String(loc.site_id) : (loc.site as any)?.id;
+      const name = (loc.site?.name || "").toString().toLowerCase();
+      return slug === normalizedSite || String(id || "").toLowerCase() === normalizedSite || name === normalizedSite;
+    });
+    return scoped.length ? scoped : locations;
+  }, [locations, selectedSite]);
+
   const ifaceChoices: Choice[] =
     choices?.interface_types?.map((x: any) => ({ value: x.value || String(x).toLowerCase(), label: x.label || x.value || String(x) })) ||
     choices?.interfaces?.map((x: any) => ({ value: x.value || String(x).toLowerCase(), label: x.label || x.value || String(x) })) ||
@@ -339,9 +351,9 @@ export default function AddEquipmentModal({ open, onClose, onSubmit }: Props) {
     refreshLocations(siteKey)
       .then((rows) => {
         if (siteKey !== selectedSite) return;
-        const nextId = rows?.find((l) => l.id === currentLocationId)?.id
-          || rows?.[0]?.id
-          || "";
+        const matching = rows?.find((l) => l.id === currentLocationId)?.id;
+        const filtered = rows || [];
+        const nextId = matching || filtered?.[0]?.id || "";
         setSelectedLocationId(nextId as number | "");
       })
       .catch(() => {
@@ -351,7 +363,17 @@ export default function AddEquipmentModal({ open, onClose, onSubmit }: Props) {
       .finally(() => {
         if (siteKey === selectedSite) setLoadingLocations(false);
       });
-  }, [open, refreshLocations, selectedSite]);
+  }, [open, refreshLocations, selectedLocationId, selectedSite]);
+
+  useEffect(() => {
+    if (!open) return;
+    if (!filteredLocations.length) {
+      setSelectedLocationId("");
+      return;
+    }
+    if (selectedLocationId && filteredLocations.some((l) => l.id === selectedLocationId)) return;
+    setSelectedLocationId(filteredLocations[0].id as number);
+  }, [filteredLocations, open, selectedLocationId]);
 
   useEffect(() => {
     if (!open) return;
@@ -760,12 +782,12 @@ export default function AddEquipmentModal({ open, onClose, onSubmit }: Props) {
                     <option value="">Select a site first</option>
                   ) : loadingLocations ? (
                     <option value="">Loading locations…</option>
-                  ) : locations.length === 0 ? (
+                  ) : filteredLocations.length === 0 ? (
                     <option value="">(no locations)</option>
                   ) : (
                     <option value="">— none —</option>
                   )}
-                  {locations.map((loc) => (
+                  {filteredLocations.map((loc) => (
                     <option key={loc.id} value={loc.id}>
                       {loc.name} {loc.slug ? `(${loc.slug})` : ""}
                     </option>

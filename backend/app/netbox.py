@@ -10,6 +10,7 @@ import os
 import re
 import time
 import time as _time
+from datetime import datetime, timezone
 from typing import Any, Dict, Iterable, List, Optional, Tuple
 from uuid import uuid4
 
@@ -20,6 +21,8 @@ from pydantic import BaseModel, Field, root_validator
 from . import graph_engine
 from .audit import AuditEntry, now_iso, write_audit
 from .auth import get_current_user
+from .db.engine import get_sessionmaker, is_db_enabled
+from .db.repositories.netbox_registry import NetboxRegistryRepository
 from .metrics import EXPORT_ATTEMPTS, NETBOX_FAILURES, observe_graph
 from .netbox_export import DEFAULT_INTERFACE_TYPES, ExportPlan, PlannedPort, build_export_plan
 from .projects import load_project, save_project
@@ -29,6 +32,7 @@ from .users import User
 logger = logging.getLogger("leonardo.netbox")
 
 LEONARDO_PORT_MARKER = "[LEONARDO]"
+_registry_repo = NetboxRegistryRepository()
 
 
 class NetBoxError(HTTPException):
@@ -62,6 +66,128 @@ def _mark_description(text: Optional[str]) -> str:
     if cleaned:
         return f"{LEONARDO_PORT_MARKER} {cleaned}"
     return LEONARDO_PORT_MARKER
+
+
+def _safe_slug(value: Any) -> str | None:
+    slug = str(value or "").strip()
+    return slug or None
+
+
+def _normalize_site_payload(row: Any) -> Dict[str, Any]:
+    if not isinstance(row, dict):
+        return {}
+    return {
+        "id": row.get("id") or row.get("netbox_id"),
+        "name": row.get("name") or row.get("slug"),
+        "slug": _safe_slug(row.get("slug") or row.get("name")),
+    }
+
+
+def _normalize_location_payload(row: Any) -> Dict[str, Any]:
+    if not isinstance(row, dict):
+        return {}
+    site_obj = row.get("site") if isinstance(row.get("site"), dict) else None
+    site_id = row.get("site_id") or (site_obj or {}).get("id")
+    site_slug = _safe_slug(row.get("site_slug") or (site_obj or {}).get("slug"))
+    site_name = (row.get("site_name") or (site_obj or {}).get("name") or None)
+    return {
+        "id": row.get("id") or row.get("netbox_id"),
+        "name": row.get("name") or row.get("slug"),
+        "slug": _safe_slug(row.get("slug") or row.get("name")),
+        "site_id": site_id,
+        "site": {"id": site_id, "slug": site_slug, "name": site_name} if site_id or site_slug or site_name else None,
+        "parent_id": row.get("parent") or row.get("parent_id"),
+    }
+
+
+def _normalize_role_payload(row: Any) -> Dict[str, Any]:
+    if not isinstance(row, dict):
+        return {}
+    color = row.get("color") or row.get("colour")
+    if isinstance(color, str) and color and not color.startswith("#") and len(color) == 6:
+        color = f"#{color}"
+    return {
+        "id": row.get("id") or row.get("netbox_id"),
+        "name": row.get("name") or row.get("slug"),
+        "slug": _safe_slug(row.get("slug") or row.get("name")),
+        "color": color,
+    }
+
+
+def _normalize_manufacturer_payload(row: Any) -> Dict[str, Any]:
+    if not isinstance(row, dict):
+        return {}
+    return {
+        "id": row.get("id") or row.get("netbox_id"),
+        "name": row.get("name") or row.get("slug"),
+        "slug": _safe_slug(row.get("slug") or row.get("name")),
+    }
+
+
+def _normalize_device_type_payload(row: Any) -> Dict[str, Any]:
+    if not isinstance(row, dict):
+        return {}
+    manufacturer = row.get("manufacturer") if isinstance(row.get("manufacturer"), dict) else None
+    manufacturer_id = row.get("manufacturer_id") or (manufacturer or {}).get("id")
+    return {
+        "id": row.get("id") or row.get("netbox_id"),
+        "model": row.get("model") or row.get("slug"),
+        "slug": _safe_slug(row.get("slug") or row.get("model")),
+        "manufacturer": {
+            "id": manufacturer_id,
+            "name": (manufacturer or {}).get("name"),
+            "slug": _safe_slug((manufacturer or {}).get("slug")),
+        } if manufacturer or manufacturer_id else None,
+        "u_height": row.get("u_height"),
+        "subdevice_role": row.get("subdevice_role"),
+    }
+
+
+def _normalize_rack_payload(row: Any) -> Dict[str, Any]:
+    if not isinstance(row, dict):
+        return {}
+    site_obj = row.get("site") if isinstance(row.get("site"), dict) else None
+    location_obj = row.get("location") if isinstance(row.get("location"), dict) else None
+    return {
+        "id": row.get("id") or row.get("netbox_id"),
+        "name": row.get("name") or row.get("slug"),
+        "slug": _safe_slug(row.get("slug") or row.get("name")),
+        "site_id": row.get("site_id") or (site_obj or {}).get("id"),
+        "location_id": row.get("location_id") or (location_obj or {}).get("id"),
+        "u_height": row.get("u_height"),
+    }
+
+
+def _normalize_payload_list(payload: Any, normalizer) -> Dict[str, Any]:
+    if payload is None:
+        return {"count": 0, "results": []}
+
+    items: List[Any] = []
+    if isinstance(payload, list):
+        items = payload
+    elif isinstance(payload, dict):
+        if isinstance(payload.get("results"), list):
+            items = payload.get("results") or []
+        elif isinstance(payload.get("data"), list):
+            items = payload.get("data") or []
+        elif isinstance(payload.get("items"), list):
+            items = payload.get("items") or []
+
+    normalized = [normalizer(item) for item in items if item is not None]
+    normalized = [item for item in normalized if item.get("id") is not None]
+    return {"count": len(normalized), "results": normalized}
+
+
+def _try_cached_registry(loader):
+    if not is_db_enabled():
+        return None
+    try:
+        session_factory = get_sessionmaker()
+        with session_factory() as session:
+            return loader(session)
+    except Exception as exc:  # pragma: no cover - cache should never block requests
+        logger.warning("Failed to read NetBox registry cache", exc_info=exc)
+        return None
 
 
 def _infer_direction(description: Any) -> Optional[str]:
@@ -849,6 +975,28 @@ def _metadata_cache_get(key: Tuple[str, Tuple[Tuple[str, Any], ...]]):
 def _metadata_cache_set(key: Tuple[str, Tuple[Tuple[str, Any], ...]], value: Any) -> None:
     _METADATA_CACHE[key] = (_time.time(), copy.deepcopy(value))
 
+
+def _upsert_registry(kind: str, rows: List[Dict[str, Any]]) -> None:
+    if not rows or not is_db_enabled():
+        return
+    try:
+        session_factory = get_sessionmaker()
+        with session_factory() as session:
+            if kind == "sites":
+                _registry_repo.upsert_sites(session, rows)
+            elif kind == "locations":
+                _registry_repo.upsert_locations(session, rows)
+            elif kind == "racks":
+                _registry_repo.upsert_racks(session, rows)
+            elif kind == "manufacturers":
+                _registry_repo.upsert_manufacturers(session, rows)
+            elif kind == "roles":
+                _registry_repo.upsert_device_roles(session, rows)
+            elif kind == "device_types":
+                _registry_repo.upsert_device_types(session, rows)
+    except Exception as exc:  # pragma: no cover - cache persistence must not break API
+        logger.warning("Failed to upsert NetBox registry cache", exc_info=exc)
+
 @router.get("/mcp/tools")
 async def mcp_tools():
     """
@@ -906,33 +1054,42 @@ async def _pick_mcp_tool(*names: str) -> str | None:
     return None
 
 @router.get("/sites")
-async def list_sites(limit: int = 200, name_ic: Optional[str] = None):
+async def list_sites(limit: int = 200, name_ic: Optional[str] = None, source: str = Query("cache")):
     """
     MCP-first: try 'netbox_get_sites', then fall back to direct NetBox REST.
-    NOTE: name_ic -> name__ic (NetBox filter) is preserved.
+    By default, read from the persisted cache unless `source=netbox` is provided.
     """
     params = _page_params(limit, {"name__ic": name_ic})
     cache_key = _metadata_cache_key("sites", params)
-    cached = _metadata_cache_get(cache_key)
-    if cached is not None:
-        return cached
-    # 1) MCP first
+
+    if source != "netbox":
+        cached = _metadata_cache_get(cache_key)
+        if cached is not None:
+            return cached
+        cached_db = _try_cached_registry(lambda session: _registry_repo.list_sites(session))
+        if cached_db is not None:
+            payload = {"count": len(cached_db), "results": cached_db}
+            _metadata_cache_set(cache_key, payload)
+            return payload
+
     try:
         data = await mcp_call_tool("netbox_get_sites", params)
         _log_mcp_used("/api/netbox/sites[GET]", "netbox_get_sites")
-        result = unwrap_result(data)
+        result_raw = unwrap_result(data)
     except Exception as e:  # fallback on any MCP error (HTTP/network/parse)
-        # 2) REST fallback
         try:
             _log_rest_fallback("/api/netbox/sites[GET]", str(e))
-            result = await nb_get("/api/dcim/sites/", params=params)
+            result_raw = await nb_get("/api/dcim/sites/", params=params)
         except Exception:
-            # propagate the original MCP exception if REST also fails
             if isinstance(e, HTTPException):
                 raise e
             raise
-    _metadata_cache_set(cache_key, result)
-    return result
+
+    normalized = _normalize_payload_list(result_raw, _normalize_site_payload)
+    _upsert_registry("sites", normalized.get("results") or [])
+    if source != "netbox":
+        _metadata_cache_set(cache_key, normalized)
+    return normalized
 
 
 @router.post("/sites")
@@ -990,22 +1147,34 @@ async def create_site(body: Dict[str, Any]):
         raise
 
 @router.get("/roles")
-async def list_device_roles(limit: int = 200, name_ic: Optional[str] = None):
+async def list_device_roles(limit: int = 200, name_ic: Optional[str] = None, source: str = Query("cache")):
     params = _page_params(limit, {"name__ic": name_ic})
     cache_key = _metadata_cache_key("device_roles", params)
-    cached = _metadata_cache_get(cache_key)
-    if cached is not None:
-        return cached
+
+    if source != "netbox":
+        cached = _metadata_cache_get(cache_key)
+        if cached is not None:
+            return cached
+        cached_db = _try_cached_registry(lambda session: _registry_repo.list_device_roles(session))
+        if cached_db is not None:
+            payload = {"count": len(cached_db), "results": cached_db}
+            _metadata_cache_set(cache_key, payload)
+            return payload
+
     try:
         data = await mcp_call_tool("netbox_get_device_roles", params)
-        result = unwrap_result(data)
+        result_raw = unwrap_result(data)
     except HTTPException as e:
         try:
-            result = await nb_get("/api/dcim/device-roles/", params=params)
+            result_raw = await nb_get("/api/dcim/device-roles/", params=params)
         except Exception:
             raise e
-    _metadata_cache_set(cache_key, result)
-    return result
+
+    normalized = _normalize_payload_list(result_raw, _normalize_role_payload)
+    _upsert_registry("roles", normalized.get("results") or [])
+    if source != "netbox":
+        _metadata_cache_set(cache_key, normalized)
+    return normalized
 
 
 @router.get("/device-role-colors")
@@ -1046,40 +1215,99 @@ async def list_device_role_colors():
     ]
 
 @router.get("/manufacturers")
-async def list_manufacturers(limit: int = 200, name_ic: Optional[str] = None):
+async def list_manufacturers(limit: int = 200, name_ic: Optional[str] = None, source: str = Query("cache")):
     params = _page_params(limit, {"name__ic": name_ic})
     cache_key = _metadata_cache_key("manufacturers", params)
-    cached = _metadata_cache_get(cache_key)
-    if cached is not None:
-        return cached
+
+    if source != "netbox":
+        cached = _metadata_cache_get(cache_key)
+        if cached is not None:
+            return cached
+        cached_db = _try_cached_registry(lambda session: _registry_repo.list_manufacturers(session))
+        if cached_db is not None:
+            payload = {"count": len(cached_db), "results": cached_db}
+            _metadata_cache_set(cache_key, payload)
+            return payload
+
     try:
         data = await mcp_call_tool("netbox_get_manufacturers", params)
-        result = unwrap_result(data)
+        result_raw = unwrap_result(data)
     except HTTPException as e:
         try:
-            result = await nb_get("/api/dcim/manufacturers/", params=params)
+            result_raw = await nb_get("/api/dcim/manufacturers/", params=params)
         except Exception:
             raise e
-    _metadata_cache_set(cache_key, result)
-    return result
+
+    normalized = _normalize_payload_list(result_raw, _normalize_manufacturer_payload)
+    _upsert_registry("manufacturers", normalized.get("results") or [])
+    if source != "netbox":
+        _metadata_cache_set(cache_key, normalized)
+    return normalized
 
 @router.get("/device-types")
-async def list_device_types(limit: int = 200, manufacturer: Optional[str] = None, model_ic: Optional[str] = None):
+async def list_device_types(limit: int = 200, manufacturer: Optional[str] = None, model_ic: Optional[str] = None, source: str = Query("cache")):
     params = _page_params(limit, {"manufacturer": manufacturer, "model__ic": model_ic})
     cache_key = _metadata_cache_key("device_types", params)
-    cached = _metadata_cache_get(cache_key)
-    if cached is not None:
-        return cached
+
+    if source != "netbox":
+        cached = _metadata_cache_get(cache_key)
+        if cached is not None:
+            return cached
+        cached_db = _try_cached_registry(lambda session: _registry_repo.list_device_types(session, manufacturer=manufacturer))
+        if cached_db is not None:
+            payload = {"count": len(cached_db), "results": cached_db}
+            _metadata_cache_set(cache_key, payload)
+            return payload
+
     try:
         data = await mcp_call_tool("netbox_get_device_types", params)
-        result = unwrap_result(data)
+        result_raw = unwrap_result(data)
     except HTTPException as e:
         try:
-            result = await nb_get("/api/dcim/device-types/", params=params)
+            result_raw = await nb_get("/api/dcim/device-types/", params=params)
         except Exception:
             raise e
-    _metadata_cache_set(cache_key, result)
-    return result
+
+    normalized = _normalize_payload_list(result_raw, _normalize_device_type_payload)
+    _upsert_registry("device_types", normalized.get("results") or [])
+    if source != "netbox":
+        _metadata_cache_set(cache_key, normalized)
+    return normalized
+
+
+@router.post("/sync")
+async def sync_netbox_registry():
+    if not is_db_enabled():
+        raise HTTPException(status_code=503, detail="Database caching is disabled; enable USE_DB to sync NetBox registry")
+
+    synced_at = datetime.now(timezone.utc).isoformat()
+    summary: Dict[str, Any] = {"synced_at": synced_at}
+    tasks = [
+        ("sites", "netbox_get_sites", _normalize_site_payload, {"limit": 1000}),
+        ("locations", "netbox_get_locations", _normalize_location_payload, {"limit": 1000}),
+        ("racks", "netbox_get_racks", _normalize_rack_payload, {"limit": 1000}),
+        ("manufacturers", "netbox_get_manufacturers", _normalize_manufacturer_payload, {"limit": 1000}),
+        ("device_roles", "netbox_get_device_roles", _normalize_role_payload, {"limit": 1000}),
+        ("device_types", "netbox_get_device_types", _normalize_device_type_payload, {"limit": 1000}),
+    ]
+
+    for key, tool, normalizer, params in tasks:
+        try:
+            data = await mcp_call_tool(tool, params)
+            _log_mcp_used("/api/netbox/sync", tool)
+            normalized = _normalize_payload_list(unwrap_result(data), normalizer)
+        except Exception as exc:
+            raise HTTPException(status_code=502, detail=f"Failed to sync {key}: {exc}") from exc
+
+        rows = normalized.get("results") or []
+        _upsert_registry(key, rows)
+        summary[key] = len(rows)
+
+        # Prime metadata cache with fresh values
+        cache_key = _metadata_cache_key(key, params or {})
+        _metadata_cache_set(cache_key, normalized)
+
+    return summary
 
 
 async def _fetch_device_type_templates(kind: str, device_type_id: int) -> List[Dict[str, Any]]:
@@ -1351,18 +1579,35 @@ async def list_devices_by_site(site: str, limit: int = 200, include_ports: bool 
 async def list_locations(
     site: Optional[str] = Query(None, description="Site slug or name"),
     limit: Optional[int] = Query(None, ge=1, le=1000),
+    source: str = Query("cache"),
 ):
     """
     List locations for a given site (site can be slug or name).
     Returns a flat list to match the frontend expectation.
     """
     site_key = (site or "").strip()
+    resolved_limit = limit or 500
+    cache_key = _metadata_cache_key("locations", {"site": site_key or "*", "limit": resolved_limit})
+
+    if source != "netbox":
+        cached = _metadata_cache_get(cache_key)
+        if cached is not None:
+            return cached
+        cached_db = _try_cached_registry(lambda session: _registry_repo.list_locations(session, site_key or None))
+        if cached_db is not None:
+            payload = {"count": len(cached_db), "results": cached_db}
+            _metadata_cache_set(cache_key, payload)
+            return payload
+
     if not site_key:
-        logger.warning(
-            "Missing site param for NetBox locations",
-            extra={"event": "netbox.locations_missing_site", "site": site},
-        )
-        raise HTTPException(status_code=400, detail="site is required")
+        if source == "netbox":
+            logger.warning(
+                "Missing site param for NetBox locations",
+                extra={"event": "netbox.locations_missing_site", "site": site},
+            )
+            raise HTTPException(status_code=400, detail="site is required")
+        # If fetching directly from cache failed but we are allowed to hit NetBox, bail gracefully
+        return {"count": 0, "results": []}
 
     try:
         site_id = await _nb_resolve_site_id(site_key)
@@ -1371,9 +1616,12 @@ async def list_locations(
             return []
         raise
 
-    resolved_limit = limit or 500
     rows = await _nb_list_results("/api/dcim/locations/", {"site_id": site_id, "limit": resolved_limit})
-    return rows
+    normalized = _normalize_payload_list(rows, _normalize_location_payload)
+    _upsert_registry("locations", normalized.get("results") or [])
+    if source != "netbox":
+        _metadata_cache_set(cache_key, normalized)
+    return normalized
 
 
 @router.get("/racks")
@@ -1381,11 +1629,24 @@ async def list_racks(
     site: str = Query(..., description="Site slug or name"),
     location_id: Optional[int] = Query(None, description="Location ID"),
     limit: int = Query(200, ge=1, le=1000),
+    source: str = Query("cache"),
 ):
     """
     List racks for a site (optionally filtered by location).
     This is used by frontend fetchNetboxRacks.
     """
+    cache_key = _metadata_cache_key("racks", {"site": site, "location_id": location_id, "limit": limit})
+
+    if source != "netbox":
+        cached = _metadata_cache_get(cache_key)
+        if cached is not None:
+            return cached
+        cached_db = _try_cached_registry(lambda session: _registry_repo.list_racks(session, site, location_id))
+        if cached_db is not None:
+            payload = {"count": len(cached_db), "results": cached_db}
+            _metadata_cache_set(cache_key, payload)
+            return payload
+
     try:
         site_id = await _nb_resolve_site_id(site)
     except HTTPException as exc:
@@ -1398,7 +1659,11 @@ async def list_racks(
         params["location_id"] = location_id
 
     rows = await _nb_list_results("/api/dcim/racks/", params)
-    return rows
+    normalized = _normalize_payload_list(rows, _normalize_rack_payload)
+    _upsert_registry("racks", normalized.get("results") or [])
+    if source != "netbox":
+        _metadata_cache_set(cache_key, normalized)
+    return normalized
 
 @router.post("/locations")
 async def create_location(body: Dict[str, Any]):
