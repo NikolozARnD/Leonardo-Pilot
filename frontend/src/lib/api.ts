@@ -1070,6 +1070,10 @@ export async function createDeviceTypePowerPorts(device_type_id: number, power_p
   });
 }
 
+export async function deleteDeviceTypeComponent(componentId: number) {
+  return http(`/netbox/device-type-components/${componentId}`, { method: "DELETE" });
+}
+
 export async function syncDeviceTypeComponents(
   device_type_id: number,
   plan: { interfaces?: InterfaceInput[]; rear_ports?: RearPortInput[]; front_ports?: (FrontPortInput & { rear_port_name?: string })[]; power_ports?: RearPortInput[] },
@@ -1079,33 +1083,49 @@ export async function syncDeviceTypeComponents(
   const rearByName = new Map((existing.rear_ports || []).map((r: any) => [String(r.name), r]));
   const frontByName = new Map((existing.front_ports || []).map((f: any) => [String(f.name), f]));
   const powerByName = new Map((existing.power_ports || []).map((p: any) => [String(p.name), p]));
+  const toDelete: number[] = [];
 
   const interfaces = (plan.interfaces || []).filter((it) => {
     const hit = ifaceByName.get(it.name);
-    return !hit || _norm(hit.type) !== _norm(it.type) || _norm(hit.description) !== _norm(it.description);
+    const changed = !hit || _norm(hit.type) !== _norm(it.type) || _norm(hit.description) !== _norm(it.description);
+    if (changed && hit?.id != null) toDelete.push(Number(hit.id));
+    return changed;
   });
 
   const rear_ports = (plan.rear_ports || []).filter((rp) => {
     const hit = rearByName.get(rp.name);
-    return !hit || hit.positions !== rp.positions || _norm(hit.type) !== _norm(rp.type) || _norm(hit.description) !== _norm(rp.description);
+    const changed = !hit || hit.positions !== rp.positions || _norm(hit.type) !== _norm(rp.type) || _norm(hit.description) !== _norm(rp.description);
+    if (changed && hit?.id != null) toDelete.push(Number(hit.id));
+    return changed;
   });
 
   const front_ports = (plan.front_ports || []).filter((fp) => {
     const hit = frontByName.get(fp.name);
     const rearName = (fp as any).rear_port_name || (fp as any).rear_port;
     const hitRearName = (hit as any)?.rear_port_template?.name || (hit as any)?.rear_port?.name || (hit as any)?.rear_port;
-    return (
+    const changed =
       !hit ||
       _norm(hit.type) !== _norm(fp.type) ||
       _norm(hit.description) !== _norm(fp.description) ||
-      (_norm(rearName) && _norm(hitRearName) !== _norm(rearName))
-    );
+      (_norm(rearName) && _norm(hitRearName) !== _norm(rearName));
+    if (changed && hit?.id != null) toDelete.push(Number(hit.id));
+    return changed;
   });
 
   const power_ports = (plan.power_ports || []).filter((pp) => {
     const hit = powerByName.get(pp.name);
-    return !hit || _norm(hit.type) !== _norm(pp.type) || _norm(hit.description) !== _norm(pp.description);
+    const changed = !hit || _norm(hit.type) !== _norm(pp.type) || _norm(hit.description) !== _norm(pp.description);
+    if (changed && hit?.id != null) toDelete.push(Number(hit.id));
+    return changed;
   });
+
+  for (const componentId of toDelete) {
+    try {
+      await deleteDeviceTypeComponent(componentId);
+    } catch (err) {
+      console.warn(`[NetBox] failed to delete device type component ${componentId}:`, err);
+    }
+  }
 
   if (interfaces.length) await createDeviceTypeInterfaces(device_type_id, interfaces);
   if (rear_ports.length) await createDeviceTypeRearPorts(device_type_id, rear_ports);
