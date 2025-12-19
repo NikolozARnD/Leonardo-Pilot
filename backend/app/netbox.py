@@ -979,21 +979,26 @@ def _metadata_cache_set(key: Tuple[str, Tuple[Tuple[str, Any], ...]], value: Any
 def _upsert_registry(kind: str, rows: List[Dict[str, Any]]) -> None:
     if not rows or not is_db_enabled():
         return
+
     try:
+        target = "roles" if kind == "device_roles" else kind
         session_factory = get_sessionmaker()
         with session_factory() as session:
-            if kind == "sites":
+            if target == "sites":
                 _registry_repo.upsert_sites(session, rows)
-            elif kind == "locations":
+            elif target == "locations":
                 _registry_repo.upsert_locations(session, rows)
-            elif kind == "racks":
+            elif target == "racks":
                 _registry_repo.upsert_racks(session, rows)
-            elif kind == "manufacturers":
+            elif target == "manufacturers":
                 _registry_repo.upsert_manufacturers(session, rows)
-            elif kind == "roles":
+            elif target == "roles":
+                logger.info("Caching %s NetBox device roles", len(rows))
                 _registry_repo.upsert_device_roles(session, rows)
-            elif kind == "device_types":
+            elif target == "device_types":
                 _registry_repo.upsert_device_types(session, rows)
+            else:
+                logger.warning("Unknown NetBox registry kind '%s' (len=%s)", kind, len(rows))
     except Exception as exc:  # pragma: no cover - cache persistence must not break API
         logger.warning("Failed to upsert NetBox registry cache", exc_info=exc)
 

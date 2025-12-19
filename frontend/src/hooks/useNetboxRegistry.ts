@@ -110,6 +110,7 @@ export function useNetboxRegistry() {
       const current = useStore.getState().netbox.roles;
       if (!force && registryCache.roles.data.length && !isStale(registryCache.roles.lastFetchedAt)) {
         if (!current.length) setNetboxRoles(registryCache.roles.data);
+        console.info("[NetBox] roles cache hit", registryCache.roles.data.length);
         return registryCache.roles.data;
       }
 
@@ -118,6 +119,7 @@ export function useNetboxRegistry() {
         const data = rows || [];
         registryCache.roles = { data, lastFetchedAt: Date.now() };
         setNetboxRoles(data);
+        console.info("[NetBox] roles refreshed", data.length);
         return data;
       });
     },
