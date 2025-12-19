@@ -338,6 +338,16 @@ export default function NetboxExportDeviceModal({
           (t.model || "").toLowerCase() === deviceType.toLowerCase() ||
           (t.slug || "").toLowerCase() === deviceType.toLowerCase()
       );
+      const desiredManufacturer =
+        customManufacturerName.trim() ||
+        manufacturer ||
+        selectedMfgName ||
+        selectedTypeRow?.manufacturer?.name ||
+        (sourceDevice as any)?.__custom_manufacturer ||
+        (sourceDevice as any)?.__nb_manufacturer ||
+        "Leonardo";
+      const ensuredMfg = await ensureNetboxManufacturer({ name: desiredManufacturer, slug: customManufacturerSlug || undefined });
+
       const fallbackColor =
         (sourceDevice as any)?.netboxRoleColor ||
         (sourceDevice as any)?.deviceRoleColor ||
@@ -348,16 +358,6 @@ export default function NetboxExportDeviceModal({
       const desiredRoleName = customRoleName.trim() || (sourceDevice as any)?.__custom_role || selectedRoleRow?.name || role || "device";
       const desiredRoleSlug = customRoleSlug.trim() || selectedRoleRow?.slug || role || undefined;
       const ensuredRole = await ensureNetboxRole(desiredRoleName, desiredRoleSlug, resolvedRoleColor);
-
-      const desiredManufacturer =
-        customManufacturerName.trim() ||
-        manufacturer ||
-        selectedMfgName ||
-        selectedTypeRow?.manufacturer?.name ||
-        (sourceDevice as any)?.__custom_manufacturer ||
-        (sourceDevice as any)?.__nb_manufacturer ||
-        "Leonardo";
-      const ensuredMfg = await ensureNetboxManufacturer({ name: desiredManufacturer, slug: customManufacturerSlug || undefined });
 
       const desiredDeviceType =
         customDeviceTypeName.trim() ||
@@ -429,12 +429,21 @@ export default function NetboxExportDeviceModal({
         return { name: port.name, type: toNbSlug(port.type), description } as InterfaceInput;
       });
 
+      const devicePortPlan = {
+        device_local_id: d.id ? String(d.id) : undefined,
+        rear_ports: rearsWithComments,
+        front_ports: frontsWithComments.map((fp) => ({ ...fp, rear_port_name: (fp as any).rear_port_name })),
+        interfaces: ifacesAll,
+      };
+
       if (ensuredDeviceTypeId) {
         await syncDeviceTypeComponents(ensuredDeviceTypeId, {
-          rear_ports: rearsWithComments,
-          front_ports: frontsWithComments.map((fp) => ({ ...fp, rear_port_name: (fp as any).rear_port_name })),
-          interfaces: ifacesAll,
+          rear_ports: devicePortPlan.rear_ports,
+          front_ports: devicePortPlan.front_ports,
+          interfaces: devicePortPlan.interfaces,
         } as any);
+      } else {
+        console.warn("[NetBox] No device type id resolved; falling back to device-level port sync.");
       }
 
       // 1) Ensure device exists
@@ -485,20 +494,13 @@ export default function NetboxExportDeviceModal({
         }
       }
 
-        const canCreatePorts = !rackValue || positionValue == null || rackPlacementOk;
+      const canCreatePorts = !rackValue || positionValue == null || rackPlacementOk;
 
       // 3) If the canvas device has local port plans, push them now
       if (!canCreatePorts) {
         return;
       }
-      if (!ensuredDeviceTypeId) {
-        await syncDevicePorts(deviceId, {
-          device_local_id: d.id ? String(d.id) : undefined,
-          rear_ports: rearsWithComments,
-          front_ports: frontsWithComments.map((fp) => ({ ...fp, rear_port_name: (fp as any).rear_port_name })),
-          interfaces: ifacesAll,
-        });
-      }
+      await syncDevicePorts(deviceId, devicePortPlan);
 
       onClose();
     } catch (e: any) {
