@@ -10,6 +10,7 @@ import {
   ensureNetboxManufacturer,
   ensureNetboxRole,
   ensureNetboxDevice,
+  syncDeviceTypeComponents,
   updateNetboxDeviceRack,
   syncDevicePorts,
   normalizeHexColor,
@@ -337,6 +338,17 @@ export default function NetboxExportDeviceModal({
           (t.model || "").toLowerCase() === deviceType.toLowerCase() ||
           (t.slug || "").toLowerCase() === deviceType.toLowerCase()
       );
+      const fallbackColor =
+        (sourceDevice as any)?.netboxRoleColor ||
+        (sourceDevice as any)?.deviceRoleColor ||
+        (sourceDevice as any)?.color ||
+        "";
+      const resolvedRoleColor = normalizeHexColor(roleColor || selectedRoleRow?.color || fallbackColor);
+
+      const desiredRoleName = customRoleName.trim() || (sourceDevice as any)?.__custom_role || selectedRoleRow?.name || role || "device";
+      const desiredRoleSlug = customRoleSlug.trim() || selectedRoleRow?.slug || role || undefined;
+      const ensuredRole = await ensureNetboxRole(desiredRoleName, desiredRoleSlug, resolvedRoleColor);
+
       const desiredManufacturer =
         customManufacturerName.trim() ||
         manufacturer ||
@@ -368,16 +380,62 @@ export default function NetboxExportDeviceModal({
         slug: deviceTypeSlug || undefined,
       });
 
-      const fallbackColor =
-        (sourceDevice as any)?.netboxRoleColor ||
-        (sourceDevice as any)?.deviceRoleColor ||
-        (sourceDevice as any)?.color ||
-        "";
-      const resolvedRoleColor = normalizeHexColor(roleColor || selectedRoleRow?.color || fallbackColor);
+      const ensuredDeviceTypeId = extractId((ensuredType as any)?.id) || extractId(selectedTypeRow as any);
 
-      const desiredRoleName = customRoleName.trim() || (sourceDevice as any)?.__custom_role || selectedRoleRow?.name || role || "device";
-      const desiredRoleSlug = customRoleSlug.trim() || selectedRoleRow?.slug || role || undefined;
-      const ensuredRole = await ensureNetboxRole(desiredRoleName, desiredRoleSlug, resolvedRoleColor);
+      const d = sourceDevice as any;
+      const rearsAll: RearPortInput[] = (d.__nb_rear_ports || []) as RearPortInput[];
+      const rearsWithComments = rearsAll.map((rear: any) => {
+        const rawDir = (rear?.__direction as string | undefined)?.toLowerCase();
+        const dir: "IN" | "OUT" = rawDir
+          ? rawDir.startsWith("out")
+            ? "OUT"
+            : "IN"
+          : directionFromText(rear?.name, rear?.description);
+        const comment = portCommentFor(sourceDevice, rear?.name, dir);
+        const dirTag = dir ? `dir=${dir.toLowerCase()}` : undefined;
+        return { ...rear, description: mergeDescription(comment, rear?.description, dirTag) } as RearPortInput;
+      });
+
+      const frontsAll = ((d.__nb_front_ports || []) as (FrontPortInput & { rear_port_name?: string })[]);
+      const frontsWithComments = frontsAll.map((fp: any) => {
+        const rawDir = (fp?.__direction as string | undefined)?.toLowerCase();
+        const dir: "IN" | "OUT" = rawDir
+          ? rawDir.startsWith("out")
+            ? "OUT"
+            : "IN"
+          : directionFromText(fp?.name, fp?.description);
+        const comment = portCommentFor(sourceDevice, fp?.name, dir);
+        const dirTag = dir ? `dir=${dir.toLowerCase()}` : undefined;
+        return { ...fp, description: mergeDescription(comment, fp?.description, dirTag) } as FrontPortInput;
+      });
+
+      const ifacesAll: InterfaceInput[] = ((d.__nb_interfaces || []) as any[]).map((port: any) => {
+        const toNbSlug = (raw: string) => {
+          const s = String(raw || "gen").trim();
+          const paren = s.match(/\(([^)]+)\)/)?.[1]?.trim();
+          if (paren && /^[A-Za-z0-9-]+$/.test(paren)) return paren.toLowerCase();
+          const left = s.includes("(") ? s.slice(0, s.indexOf("(")).trim() : s;
+          return left.toLowerCase().replace(/\s+/g, "-");
+        };
+        const dirRaw = port.__direction as "in" | "out" | undefined;
+        const dir: "IN" | "OUT" = dirRaw
+          ? dirRaw.toLowerCase().startsWith("out")
+            ? "OUT"
+            : "IN"
+          : directionFromText(port.name, port.description);
+        const comment = portCommentFor(sourceDevice, port.name, dir);
+        const dirTag = dir ? `dir=${dir.toLowerCase()}` : undefined;
+        const description = mergeDescription(comment, port.description as string | undefined, dirTag);
+        return { name: port.name, type: toNbSlug(port.type), description } as InterfaceInput;
+      });
+
+      if (ensuredDeviceTypeId) {
+        await syncDeviceTypeComponents(ensuredDeviceTypeId, {
+          rear_ports: rearsWithComments,
+          front_ports: frontsWithComments.map((fp) => ({ ...fp, rear_port_name: (fp as any).rear_port_name })),
+          interfaces: ifacesAll,
+        } as any);
+      }
 
       // 1) Ensure device exists
       const created = await ensureNetboxDevice({
@@ -433,60 +491,14 @@ export default function NetboxExportDeviceModal({
       if (!canCreatePorts) {
         return;
       }
-      const d = sourceDevice as any;
-
-      const rearsAll: RearPortInput[] = (d.__nb_rear_ports || []) as RearPortInput[];
-      const rearsWithComments = rearsAll.map((rear: any) => {
-        const rawDir = (rear?.__direction as string | undefined)?.toLowerCase();
-        const dir: "IN" | "OUT" = rawDir
-          ? rawDir.startsWith("out")
-            ? "OUT"
-            : "IN"
-          : directionFromText(rear?.name, rear?.description);
-        const comment = portCommentFor(sourceDevice, rear?.name, dir);
-        const dirTag = dir ? `dir=${dir.toLowerCase()}` : undefined;
-        return { ...rear, description: mergeDescription(comment, rear?.description, dirTag) } as RearPortInput;
-      });
-
-      const frontsAll = ((d.__nb_front_ports || []) as (FrontPortInput & { rear_port_name?: string })[]);
-      const frontsWithComments = frontsAll.map((fp: any) => {
-        const rawDir = (fp?.__direction as string | undefined)?.toLowerCase();
-        const dir: "IN" | "OUT" = rawDir
-          ? rawDir.startsWith("out")
-            ? "OUT"
-            : "IN"
-          : directionFromText(fp?.name, fp?.description);
-        const comment = portCommentFor(sourceDevice, fp?.name, dir);
-        const dirTag = dir ? `dir=${dir.toLowerCase()}` : undefined;
-        return { ...fp, description: mergeDescription(comment, fp?.description, dirTag) } as FrontPortInput;
-      });
-
-      const ifacesAll: InterfaceInput[] = ((d.__nb_interfaces || []) as any[]).map((port: any) => {
-        const toNbSlug = (raw: string) => {
-          const s = String(raw || "gen").trim();
-          const paren = s.match(/\(([^)]+)\)/)?.[1]?.trim();
-          if (paren && /^[A-Za-z0-9-]+$/.test(paren)) return paren.toLowerCase();
-          const left = s.includes("(") ? s.slice(0, s.indexOf("(")).trim() : s;
-          return left.toLowerCase().replace(/\s+/g, "-");
-        };
-        const dirRaw = port.__direction as "in" | "out" | undefined;
-        const dir: "IN" | "OUT" = dirRaw
-          ? dirRaw.toLowerCase().startsWith("out")
-            ? "OUT"
-            : "IN"
-          : directionFromText(port.name, port.description);
-        const comment = portCommentFor(sourceDevice, port.name, dir);
-        const dirTag = dir ? `dir=${dir.toLowerCase()}` : undefined;
-        const description = mergeDescription(comment, port.description as string | undefined, dirTag);
-        return { name: port.name, type: toNbSlug(port.type), description } as InterfaceInput;
-      });
-
-      await syncDevicePorts(deviceId, {
-        device_local_id: d.id ? String(d.id) : undefined,
-        rear_ports: rearsWithComments,
-        front_ports: frontsWithComments.map((fp) => ({ ...fp, rear_port_name: (fp as any).rear_port_name })),
-        interfaces: ifacesAll,
-      });
+      if (!ensuredDeviceTypeId) {
+        await syncDevicePorts(deviceId, {
+          device_local_id: d.id ? String(d.id) : undefined,
+          rear_ports: rearsWithComments,
+          front_ports: frontsWithComments.map((fp) => ({ ...fp, rear_port_name: (fp as any).rear_port_name })),
+          interfaces: ifacesAll,
+        });
+      }
 
       onClose();
     } catch (e: any) {

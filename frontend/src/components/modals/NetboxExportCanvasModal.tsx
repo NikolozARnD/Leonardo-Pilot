@@ -12,8 +12,10 @@ import {
   ensureNetboxDeviceType,
   ensureNetboxDevice,
   syncDevicePorts,
+  syncDeviceTypeComponents,
   createNetboxCable,
   deleteNetboxCable,
+  patchNetboxCable,
   normalizeHexColor,
   type NetboxSite,
   type RearPortInput,
@@ -342,18 +344,6 @@ export default function NetboxExportCanvasModal({
             : undefined;
 
         push(`Creating device "${finalName}"...`);
-        // Dependency order: role → manufacturer → device type → device → ports → cables
-        const desiredRole =
-          (d as any).__custom_role ||
-          (d as any).__nb_role ||
-          (d as any).role ||
-          "unknown";
-        const desiredRoleSlug = (d as any).customRoleSlug || (d as any).__nb_role || undefined;
-        const roleColorHex = normalizeHexColor((d as any).netboxRoleColor || (d as any).color);
-
-        const ensuredRole = await ensureNetboxRole(desiredRole, desiredRoleSlug, roleColorHex);
-        push(`- role ready: ${ensuredRole?.name || desiredRole}`);
-
         const desiredManufacturer =
           (d as any).__custom_manufacturer ||
           (d as any).__nb_manufacturer ||
@@ -364,6 +354,17 @@ export default function NetboxExportCanvasModal({
           slug: (d as any).customManufacturerSlug || undefined,
         });
         push(`- manufacturer ready: ${ensuredMfg.name}`);
+
+        const desiredRole =
+          (d as any).__custom_role ||
+          (d as any).__nb_role ||
+          (d as any).role ||
+          "unknown";
+        const desiredRoleSlug = (d as any).customRoleSlug || (d as any).__nb_role || undefined;
+        const roleColorHex = normalizeHexColor((d as any).netboxRoleColor || (d as any).color);
+
+        const ensuredRole = await ensureNetboxRole(desiredRole, desiredRoleSlug, roleColorHex);
+        push(`- role ready: ${ensuredRole?.name || desiredRole}`);
 
         const nbDeviceTypeObj = (typeof (d as any).__nb_device_type === "object"
           ? (d as any).__nb_device_type
@@ -396,27 +397,7 @@ export default function NetboxExportCanvasModal({
         });
         push(`- device type ready: ${ensuredType.model}`);
 
-        const created = await ensureNetboxDevice({
-          name: finalName,
-          site: siteSlugForDevice,
-          role: ensuredRole?.slug || ensuredRole?.name || desiredRole,
-          deviceType: ensuredType.slug || ensuredType.model,
-          manufacturer: ensuredMfg.name,
-          status: "active",
-          serial: d.__nb_serial || undefined,
-          rack: rackSlug,
-          position: positionValue,
-          face: faceValue,
-        });
-
-        const ensuredDevice = (created as any)?.device ?? created;
-        let deviceId = extractId(ensuredDevice);
-        if (!deviceId) {
-          const maybe = await fetchNetboxDeviceWithPorts(finalName, siteSlugForDevice);
-          deviceId = extractId((maybe as any)?.device) || extractId(maybe as any);
-        }
-        if (!deviceId) throw new Error("Device created but ID could not be resolved.");
-        nbIdByCanvasId.set(d.id, deviceId);
+        const ensuredDeviceTypeId = extractId(ensuredType as any) || extractId(nbDeviceTypeObj as any);
 
         // Ports/groups from canvas metadata
         const rears: RearPortInput[] = ((d as any).__nb_rear_ports || []) as RearPortInput[];
@@ -472,15 +453,50 @@ export default function NetboxExportCanvasModal({
 
         const ifacesSan = ifacesWithComments.map((it) => ({ ...it, type: toNbSlug(it.type) }));
 
-        await syncDevicePorts(deviceId, {
-          device_local_id: d.id,
-          interfaces: ifacesSan,
-          rear_ports: rearsWithComments,
-          front_ports: frontsWithComments.map((fp) => ({
-            ...fp,
-            rear_port_name: (fp as any).rear_port_name,
-          })),
+        if (ensuredDeviceTypeId) {
+          await syncDeviceTypeComponents(ensuredDeviceTypeId, {
+            interfaces: ifacesSan,
+            rear_ports: rearsWithComments,
+            front_ports: frontsWithComments.map((fp) => ({
+              ...fp,
+              rear_port_name: (fp as any).rear_port_name,
+            })),
+          });
+        }
+
+        const created = await ensureNetboxDevice({
+          name: finalName,
+          site: siteSlugForDevice,
+          role: ensuredRole?.slug || ensuredRole?.name || desiredRole,
+          deviceType: ensuredType.slug || ensuredType.model,
+          manufacturer: ensuredMfg.name,
+          status: "active",
+          serial: d.__nb_serial || undefined,
+          rack: rackSlug,
+          position: positionValue,
+          face: faceValue,
         });
+
+        const ensuredDevice = (created as any)?.device ?? created;
+        let deviceId = extractId(ensuredDevice);
+        if (!deviceId) {
+          const maybe = await fetchNetboxDeviceWithPorts(finalName, siteSlugForDevice);
+          deviceId = extractId((maybe as any)?.device) || extractId(maybe as any);
+        }
+        if (!deviceId) throw new Error("Device created but ID could not be resolved.");
+        nbIdByCanvasId.set(d.id, deviceId);
+
+        if (!ensuredDeviceTypeId) {
+          await syncDevicePorts(deviceId, {
+            device_local_id: d.id,
+            interfaces: ifacesSan,
+            rear_ports: rearsWithComments,
+            front_ports: frontsWithComments.map((fp) => ({
+              ...fp,
+              rear_port_name: (fp as any).rear_port_name,
+            })),
+          });
+        }
         push(`✓ Device "${finalName}" ready with ports.`);
       }
 
@@ -523,6 +539,15 @@ export default function NetboxExportCanvasModal({
           }
         }
         if (matchesExisting) {
+          try {
+            await patchNetboxCable(existingCableId as number, {
+              label: (c.label || "").trim() || undefined,
+              type: cableType,
+            });
+            push(`updated cable ${existingCableId} for ${c.id}`);
+          } catch (e: any) {
+            push(`‼ cable ${c.id} update failed: ${e?.message || String(e)}`);
+          }
           cableCreateSkip++;
           continue;
         }
