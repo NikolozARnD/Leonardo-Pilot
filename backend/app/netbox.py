@@ -1155,6 +1155,31 @@ async def get_device_type_components(device_type_id: int):
     }
 
 
+@router.delete("/device-type-components/{component_id}")
+async def delete_device_type_component(component_id: int):
+    paths = [
+        f"/api/dcim/interface-templates/{component_id}/",
+        f"/api/dcim/rear-port-templates/{component_id}/",
+        f"/api/dcim/front-port-templates/{component_id}/",
+        f"/api/dcim/power-port-templates/{component_id}/",
+    ]
+    last_error: Optional[Exception] = None
+    for path in paths:
+        try:
+            await nb_delete(path)
+            logger.info(
+                "Deleted device type component",
+                extra={"event": "netbox.device_type_component.delete", "component_id": component_id, "path": path},
+            )
+            return {"ok": True, "deleted": component_id, "path": path}
+        except Exception as exc:
+            last_error = exc
+            continue
+    if last_error:
+        raise last_error
+    raise HTTPException(502, "Unable to delete component")
+
+
 async def fetch_device_types(limit: int = 200, manufacturer: Optional[str] = None, model_ic: Optional[str] = None):
     """Helper for internal callers needing the raw device type list."""
 
@@ -1706,7 +1731,7 @@ async def create_device_type(body: Dict[str, Any]):
         pass
 
     payload = {"manufacturer": mfr_id, "model": model, "slug": slug}
-    if u_height:
+    if u_height is not None:
         payload["u_height"] = u_height
 
     try:
@@ -1719,6 +1744,171 @@ async def create_device_type(body: Dict[str, Any]):
             if rows:
                 return rows[0]
         raise
+
+
+async def _device_type_rear_lookup(device_type_id: int) -> Dict[str, int]:
+    """Build a name->id lookup for rear port templates on a device type."""
+
+    try:
+        rows = await _nb_list_results("/api/dcim/rear-port-templates/", {"device_type_id": device_type_id, "limit": 2000})
+    except Exception as exc:  # pragma: no cover - defensive
+        logger.warning(
+            "Failed to load rear port templates",
+            extra={"event": "netbox.rear_port_template_lookup_failed", "device_type_id": device_type_id, "error": str(exc)},
+        )
+        return {}
+
+    lookup: Dict[str, int] = {}
+    for row in rows or []:
+        name = (row.get("name") or "").strip().lower()
+        if name and isinstance(row.get("id"), int):
+            lookup[name] = int(row["id"])
+    return lookup
+
+
+@router.post("/interface-templates")
+async def create_interface_templates(body: Dict[str, Any]):
+    device_type_id = body.get("device_type_id") or body.get("device_type")
+    interfaces = body.get("interfaces") or []
+    if not device_type_id or not isinstance(interfaces, list) or not interfaces:
+        raise HTTPException(400, "device_type_id and interfaces[] are required")
+
+    created, errors = [], []
+    for it in interfaces:
+        payload = {
+            "device_type": device_type_id,
+            "name": it.get("name"),
+            "type": str(it.get("type") or "").lower() or None,
+        }
+        if it.get("description"):
+            payload["description"] = _mark_description(it.get("description"))
+        try:
+            created.append(await nb_post("/api/dcim/interface-templates/", json=payload))
+        except Exception as exc:
+            errors.append({"input": it, "error": getattr(exc, "detail", str(exc))})
+
+    logger.info(
+        "Interface templates created",
+        extra={"event": "netbox.interface_templates.create", "device_type_id": device_type_id, "created": len(created), "errors": len(errors)},
+    )
+
+    if errors and not created:
+        raise HTTPException(502, {"detail": "All interface template creates failed", "errors": errors})
+    return {"ok": True, "created": created, "errors": errors}
+
+
+@router.post("/rear-port-templates")
+async def create_rear_port_templates(body: Dict[str, Any]):
+    device_type_id = body.get("device_type_id") or body.get("device_type")
+    rear_ports = body.get("rear_ports") or []
+    if not device_type_id or not isinstance(rear_ports, list) or not rear_ports:
+        raise HTTPException(400, "device_type_id and rear_ports[] are required")
+
+    created, errors = [], []
+    for rp in rear_ports:
+        payload = {
+            "device_type": device_type_id,
+            "name": rp.get("name"),
+            "type": str(rp.get("type") or "").lower() or None,
+            "positions": rp.get("positions") or 1,
+        }
+        if rp.get("description"):
+            payload["description"] = _mark_description(rp.get("description"))
+        try:
+            created.append(await nb_post("/api/dcim/rear-port-templates/", json=payload))
+        except Exception as exc:
+            errors.append({"input": rp, "error": getattr(exc, "detail", str(exc))})
+
+    logger.info(
+        "Rear port templates created",
+        extra={"event": "netbox.rear_port_templates.create", "device_type_id": device_type_id, "created": len(created), "errors": len(errors)},
+    )
+
+    if errors and not created:
+        raise HTTPException(502, {"detail": "All rear port template creates failed", "errors": errors})
+    return {"ok": True, "created": created, "errors": errors}
+
+
+@router.post("/front-port-templates")
+async def create_front_port_templates(body: Dict[str, Any]):
+    device_type_id = body.get("device_type_id") or body.get("device_type")
+    front_ports = body.get("front_ports") or []
+    if not device_type_id or not isinstance(front_ports, list) or not front_ports:
+        raise HTTPException(400, "device_type_id and front_ports[] are required")
+
+    rear_lookup = await _device_type_rear_lookup(int(device_type_id))
+
+    created, errors = [], []
+    for fp in front_ports:
+        payload = {
+            "device_type": device_type_id,
+            "name": fp.get("name"),
+            "type": str(fp.get("type") or "").lower() or None,
+            "rear_port_position": fp.get("rear_port_position") or fp.get("rear_port_position_id") or 1,
+        }
+
+        rear_port = fp.get("rear_port") or fp.get("rear_port_name")
+        if fp.get("rear_port_id"):
+            payload["rear_port"] = fp.get("rear_port_id")
+        elif isinstance(rear_port, str):
+            lookup_key = rear_port.strip().lower()
+            rear_id = rear_lookup.get(lookup_key)
+            if rear_id:
+                payload["rear_port"] = rear_id
+            else:
+                logger.info(
+                    "Skipping rear_port mapping for front port template",
+                    extra={"event": "netbox.front_port_templates.skip_rear", "device_type_id": device_type_id, "rear_port": rear_port},
+                )
+
+        if fp.get("description"):
+            payload["description"] = _mark_description(fp.get("description"))
+
+        try:
+            created.append(await nb_post("/api/dcim/front-port-templates/", json=payload))
+        except Exception as exc:
+            errors.append({"input": fp, "error": getattr(exc, "detail", str(exc))})
+
+    logger.info(
+        "Front port templates created",
+        extra={"event": "netbox.front_port_templates.create", "device_type_id": device_type_id, "created": len(created), "errors": len(errors)},
+    )
+
+    if errors and not created:
+        raise HTTPException(502, {"detail": "All front port template creates failed", "errors": errors})
+    return {"ok": True, "created": created, "errors": errors}
+
+
+@router.post("/power-port-templates")
+async def create_power_port_templates(body: Dict[str, Any]):
+    device_type_id = body.get("device_type_id") or body.get("device_type")
+    power_ports = body.get("power_ports") or []
+    if not device_type_id or not isinstance(power_ports, list) or not power_ports:
+        raise HTTPException(400, "device_type_id and power_ports[] are required")
+
+    created, errors = [], []
+    for pp in power_ports:
+        payload = {
+            "device_type": device_type_id,
+            "name": pp.get("name"),
+            "type": str(pp.get("type") or "").lower() or None,
+        }
+        if pp.get("description"):
+            payload["description"] = _mark_description(pp.get("description"))
+
+        try:
+            created.append(await nb_post("/api/dcim/power-port-templates/", json=payload))
+        except Exception as exc:
+            errors.append({"input": pp, "error": getattr(exc, "detail", str(exc))})
+
+    logger.info(
+        "Power port templates created",
+        extra={"event": "netbox.power_port_templates.create", "device_type_id": device_type_id, "created": len(created), "errors": len(errors)},
+    )
+
+    if errors and not created:
+        raise HTTPException(502, {"detail": "All power port template creates failed", "errors": errors})
+    return {"ok": True, "created": created, "errors": errors}
 
 @router.post("/roles")
 async def create_device_role(body: Dict[str, Any]):

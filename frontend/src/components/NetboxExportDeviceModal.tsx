@@ -34,6 +34,14 @@ function extractId(v: any): number | null {
   return null;
 }
 
+function slugify(input: string): string {
+  return input
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+}
+
 function toFiniteNumber(value: any): number | null {
   const num = Number(value);
   return Number.isFinite(num) ? num : null;
@@ -89,6 +97,7 @@ export default function NetboxExportDeviceModal({
   const [deviceType, setDeviceType] = useState<string>("");
   const [manufacturer, setManufacturer] = useState<string>(sourceDevice?.manufacturer || "");
   const [serial, setSerial] = useState("");
+  const [uHeight, setUHeight] = useState<number>(1);
   const [rack, setRack] = useState("");
   const [position, setPosition] = useState<number | "">("");
   const [face, setFace] = useState<"" | "front" | "rear">("");
@@ -205,6 +214,18 @@ export default function NetboxExportDeviceModal({
       "";
     setRoleColor(normalizeColorInput(colorFromSource));
     setCustomModel((sourceDevice as any)?.customDeviceModel || (sourceDevice as any)?.__custom_model || "");
+
+    const heightCandidates = [
+      (sourceDevice as any)?.uHeight,
+      (sourceDevice as any)?.u_height,
+      (sourceDevice as any)?.unitHeight,
+      (sourceDevice as any)?.unit_height,
+      (sourceDevice as any)?.__nb_device_type?.u_height,
+      (sourceDevice as any)?.netbox?.deviceType?.u_height,
+      (sourceDevice as any)?.netbox?.u_height,
+    ];
+    const numericHeight = heightCandidates.find((h) => Number(h) > 0);
+    setUHeight(Number(numericHeight) || 1);
   }, [open, sourceDevice]);
 
   // Load option lists
@@ -335,6 +356,9 @@ export default function NetboxExportDeviceModal({
     setSubmitting(true);
     try {
       const isManualMode = mode === "manual";
+      const sanitizedManufacturerSlug = isManualMode && customManufacturerSlug.trim() ? slugify(customManufacturerSlug) : undefined;
+      const sanitizedRoleSlug = isManualMode && customRoleSlug.trim() ? slugify(customRoleSlug) : undefined;
+      const sanitizedDeviceTypeSlug = isManualMode && customDeviceTypeSlug.trim() ? slugify(customDeviceTypeSlug) : undefined;
       const selectedTypeRow = types.find(
         (t: any) =>
           String(t.id) === deviceType ||
@@ -346,7 +370,7 @@ export default function NetboxExportDeviceModal({
         : selectedTypeRow?.manufacturer?.name || selectedMfgName || manufacturer || "";
       const ensuredMfg = await ensureNetboxManufacturer({
         name: desiredManufacturer || "Leonardo",
-        slug: isManualMode ? customManufacturerSlug || undefined : undefined,
+        slug: sanitizedManufacturerSlug,
       });
 
       const fallbackColor =
@@ -360,7 +384,7 @@ export default function NetboxExportDeviceModal({
 
       const desiredRoleName =
         (isManualMode ? customRoleName.trim() : selectedRoleRow?.name || role) || (sourceDevice as any)?.__custom_role || "device";
-      const desiredRoleSlug = (isManualMode ? customRoleSlug.trim() : selectedRoleRow?.slug || role) || undefined;
+      const desiredRoleSlug = isManualMode ? sanitizedRoleSlug : selectedRoleRow?.slug || role || undefined;
       const ensuredRole = await ensureNetboxRole(desiredRoleName, desiredRoleSlug, resolvedRoleColor);
 
       const desiredDeviceType =
@@ -370,7 +394,7 @@ export default function NetboxExportDeviceModal({
         (sourceDevice as any)?.__nb_device_type?.model ||
         "Device";
       const deviceTypeSlug =
-        (isManualMode ? customDeviceTypeSlug.trim() : selectedTypeRow?.slug) ||
+        (isManualMode ? sanitizedDeviceTypeSlug : selectedTypeRow?.slug) ||
         (typeof (sourceDevice as any)?.__nb_device_type === "object"
           ? (sourceDevice as any).__nb_device_type?.slug
           : undefined);
@@ -379,6 +403,7 @@ export default function NetboxExportDeviceModal({
         manufacturerId: ensuredMfg.id,
         model: desiredDeviceType,
         slug: deviceTypeSlug || undefined,
+        u_height: uHeight || 1,
       });
 
       const ensuredDeviceTypeId = extractId((ensuredType as any)?.id) || extractId(selectedTypeRow as any);
@@ -658,6 +683,18 @@ export default function NetboxExportDeviceModal({
             <input
               value={serial}
               onChange={(e) => setSerial(e.target.value)}
+              style={{ width: "100%", marginTop: 6, background: "#0f172a", color: "white", border: "1px solid #334155", borderRadius: 8, padding: "8px 10px" }}
+            />
+          </label>
+
+          {/* Height (U) */}
+          <label>
+            <div style={{ fontSize: 12, color: "#cbd5e1" }}>Height (U)</div>
+            <input
+              type="number"
+              min={1}
+              value={uHeight}
+              onChange={(e) => setUHeight(Math.max(1, Number(e.target.value) || 1))}
               style={{ width: "100%", marginTop: 6, background: "#0f172a", color: "white", border: "1px solid #334155", borderRadius: 8, padding: "8px 10px" }}
             />
           </label>
