@@ -1016,6 +1016,14 @@ export async function ensureNetboxDeviceType(
     if (ensuredMfg?.id != null && hitMfgId != null && Number(hitMfgId) !== Number(ensuredMfg.id)) {
       updates.manufacturer = ensuredMfg.id;
     }
+    const desiredHeight = options?.u_height;
+    if (
+      desiredHeight != null &&
+      desiredHeight > 0 &&
+      (hit.u_height == null || Number(hit.u_height) !== Number(desiredHeight))
+    ) {
+      updates.u_height = desiredHeight;
+    }
     if (options?.description && hit.description !== options.description) updates.description = options.description;
     if (Object.keys(updates).length) {
       try {
@@ -1039,35 +1047,42 @@ export async function ensureNetboxDeviceType(
 }
 
 // Device type components (templates)
+function log404(path: string, payload: any, err: any) {
+  const message = typeof err?.message === "string" ? err.message : String(err ?? "unknown error");
+  if (message.includes("HTTP 404")) {
+    console.error(`[NetBox] 404 calling ${API_ROOT}${path}`, { payload, error: message });
+  }
+}
+
+async function postDeviceTypeComponent(path: string, payload: any) {
+  try {
+    return await http(path, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+  } catch (err) {
+    log404(path, payload, err);
+    throw err;
+  }
+}
+
 export async function createDeviceTypeInterfaces(device_type_id: number, interfaces: InterfaceInput[]) {
-  return http("/netbox/interface-templates", {
-    method: "POST",
-    body: JSON.stringify({ device_type_id, interfaces }),
-  });
+  return postDeviceTypeComponent("/netbox/interface-templates", { device_type_id, interfaces });
 }
 
 export async function createDeviceTypeRearPorts(device_type_id: number, rear_ports: RearPortInput[]) {
-  return http("/netbox/rear-port-templates", {
-    method: "POST",
-    body: JSON.stringify({ device_type_id, rear_ports }),
-  });
+  return postDeviceTypeComponent("/netbox/rear-port-templates", { device_type_id, rear_ports });
 }
 
 export async function createDeviceTypeFrontPorts(
   device_type_id: number,
   front_ports: (FrontPortInput & { rear_port_name?: string })[],
 ) {
-  return http("/netbox/front-port-templates", {
-    method: "POST",
-    body: JSON.stringify({ device_type_id, front_ports }),
-  });
+  return postDeviceTypeComponent("/netbox/front-port-templates", { device_type_id, front_ports });
 }
 
 export async function createDeviceTypePowerPorts(device_type_id: number, power_ports: RearPortInput[]) {
-  return http("/netbox/power-port-templates", {
-    method: "POST",
-    body: JSON.stringify({ device_type_id, power_ports }),
-  });
+  return postDeviceTypeComponent("/netbox/power-port-templates", { device_type_id, power_ports });
 }
 
 export async function deleteDeviceTypeComponent(componentId: number) {
