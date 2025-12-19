@@ -22,6 +22,7 @@ export type AddEquipmentPayload = {
   deviceRoleName?: string;         // optional display name
   deviceRoleColor?: string;        // raw RRGGBB from NetBox, if present
   deviceRoleSlug?: string;
+  locationId?: number;             // NetBox location id
   roleSource?: "netbox" | "custom";
   customRole?: string;
   manufacturerSource?: "netbox" | "custom";
@@ -260,17 +261,21 @@ export default function AddEquipmentModal({ open, onClose, onSubmit }: Props) {
     manufacturers,
     deviceTypes,
     roles,
+    locations,
     refreshSites,
+    refreshLocations,
     refreshManufacturers,
     refreshDeviceTypes,
     refreshRoles,
   } = useNetboxRegistry();
 
   const [selectedSite, setSelectedSite] = useState<string>("");
+  const [selectedLocationId, setSelectedLocationId] = useState<number | "">("");
   const [selectedMfgId, setSelectedMfgId] = useState<number | "">("");
   const [selectedTypeId, setSelectedTypeId] = useState<number | "">("");
   const [selectedRoleId, setSelectedRoleId] = useState<number | "">("");
   const [roleColors, setRoleColors] = useState<string[]>([]);
+  const [loadingLocations, setLoadingLocations] = useState(false);
 
   const [choices, setChoices] = useState<any>(null);
 
@@ -298,6 +303,7 @@ export default function AddEquipmentModal({ open, onClose, onSubmit }: Props) {
     if (!open) return;
     setTab("manual");
     setSelectedRoleId("");
+    setSelectedLocationId("");
     setPortRows([]);
     setCustomManufacturer("");
     setModelText("");
@@ -318,6 +324,34 @@ export default function AddEquipmentModal({ open, onClose, onSubmit }: Props) {
       setSelectedSite(first.slug || first.name || "");
     }
   }, [open, selectedSite, sites]);
+
+  useEffect(() => {
+    if (!open) return;
+    if (!selectedSite) {
+      setSelectedLocationId("");
+      setLoadingLocations(false);
+      return;
+    }
+
+    setLoadingLocations(true);
+    const siteKey = selectedSite;
+    const currentLocationId = selectedLocationId;
+    refreshLocations(siteKey)
+      .then((rows) => {
+        if (siteKey !== selectedSite) return;
+        const nextId = rows?.find((l) => l.id === currentLocationId)?.id
+          || rows?.[0]?.id
+          || "";
+        setSelectedLocationId(nextId as number | "");
+      })
+      .catch(() => {
+        if (siteKey !== selectedSite) return;
+        setSelectedLocationId("");
+      })
+      .finally(() => {
+        if (siteKey === selectedSite) setLoadingLocations(false);
+      });
+  }, [open, refreshLocations, selectedSite]);
 
   useEffect(() => {
     if (!open) return;
@@ -462,6 +496,7 @@ export default function AddEquipmentModal({ open, onClose, onSubmit }: Props) {
     const model = modelText || (isLibrary ? libModel : undefined);
     const deviceTypeIdValue = isLibrary && selectedTypeId ? Number(selectedTypeId) : undefined;
     const manufacturerIdValue = isLibrary && selectedMfgId ? Number(selectedMfgId) : undefined;
+    const locationIdValue = isLibrary && selectedLocationId ? Number(selectedLocationId) : undefined;
     const customRoleValue = customRole.trim();
     const roleSource: "netbox" | "custom" = isLibrary ? "netbox" : "custom";
     const manufacturerSource: "netbox" | "custom" = isLibrary ? "netbox" : "custom";
@@ -493,6 +528,7 @@ export default function AddEquipmentModal({ open, onClose, onSubmit }: Props) {
       deviceRoleName: roleSource === "netbox" ? selectedRole?.name || undefined : customRoleValue || undefined,
       deviceRoleSlug: roleSource === "netbox" ? deviceRoleSlug : undefined,
       deviceRoleColor: roleColor,
+      locationId: locationIdValue,
       roleSource,
       customRole: roleSource === "custom" ? customRoleValue || undefined : undefined,
       manufacturerSource,
@@ -672,7 +708,7 @@ export default function AddEquipmentModal({ open, onClose, onSubmit }: Props) {
 
         {/* Identity rows */}
         <div className="space-y-3 mb-3">
-          <div className="grid grid-cols-3 gap-3">
+          <div className={`grid gap-3 ${tab === "library" ? "grid-cols-4" : "grid-cols-3"}`}>
             <label className="flex flex-col">
               <span className="text-xs text-slate-400">Device ID (first) – optional</span>
               <input
@@ -707,6 +743,36 @@ export default function AddEquipmentModal({ open, onClose, onSubmit }: Props) {
                 </select>
               )}
             </label>
+
+            {tab === "library" ? (
+              <label className="flex flex-col">
+                <span className="text-xs text-slate-400">Location</span>
+                <select
+                  value={selectedLocationId === "" ? "" : String(selectedLocationId)}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    setSelectedLocationId(val ? Number(val) : "");
+                  }}
+                  className="mt-1 bg-slate-800 border border-slate-700 rounded px-2 py-1"
+                  disabled={!selectedSite}
+                >
+                  {!selectedSite ? (
+                    <option value="">Select a site first</option>
+                  ) : loadingLocations ? (
+                    <option value="">Loading locations…</option>
+                  ) : locations.length === 0 ? (
+                    <option value="">(no locations)</option>
+                  ) : (
+                    <option value="">— none —</option>
+                  )}
+                  {locations.map((loc) => (
+                    <option key={loc.id} value={loc.id}>
+                      {loc.name} {loc.slug ? `(${loc.slug})` : ""}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            ) : null}
 
             <label className="flex flex-col">
               <span className="text-xs text-slate-400">Role</span>
@@ -752,7 +818,6 @@ export default function AddEquipmentModal({ open, onClose, onSubmit }: Props) {
                     value={selectedRoleId === "" ? "" : String(selectedRoleId)}
                     onChange={(e) => handleRoleChange(e.target.value)}
                     className="mt-1 bg-slate-800 border border-slate-700 rounded px-2 py-1"
-                    disabled={roles.length === 0}
                   >
                     <option value="">— none —</option>
                     {roles.map((r) => {
