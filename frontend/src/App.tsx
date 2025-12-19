@@ -74,11 +74,7 @@ import { createEmptyRackLayout, type Rack, type RackLayoutState } from "./lib/ra
 import { portDirectionFromText } from "./lib/portDirection";
 
 import {
-  fetchNetboxSites,
   fetchNetboxDevicesBySite,
-  fetchNetboxRoles,
-  fetchNetboxManufacturers,
-  fetchNetboxDeviceTypes,
   fetchNetboxRacks,
   fetchNetboxDeviceWithPorts,
   fetchNetboxChoices,
@@ -2745,41 +2741,51 @@ export default function App() {
       customLocationName?: string;
     }) => void;
   }) {
-    const [sites, setSites] = useState<NetboxSite[]>([]);
+    const { sites, locations, refreshSites, refreshLocations, setNetboxLocations } = useNetboxRegistry();
     const [siteMode, setSiteMode] = useState<"select" | "custom">("select");
     const [siteSlug, setSiteSlug] = useState<string>("");
     const [customSiteName, setCustomSiteName] = useState("");
     const [locMode, setLocMode] = useState<"none" | "select" | "custom">("none");
-    const [locs, setLocs] = useState<any[]>([]);
     const [locationSlug, setLocationSlug] = useState<string>("");
     const [customLocationName, setCustomLocationName] = useState("");
 
     useEffect(() => {
       if (!open) return;
-      (async () => {
-        try {
-          const s = await fetchNetboxSites(500);
-          setSites(s || []);
-          if (s?.length) setSiteSlug(s[0].slug || s[0].name);
-        } catch {
-          setSites([]);
-        }
-      })();
-    }, [open]);
+      void refreshSites();
+    }, [open, refreshSites]);
+
+    useEffect(() => {
+      if (!open) return;
+      if (siteMode !== "select") {
+        setNetboxLocations([]);
+        return;
+      }
+      if (!siteSlug) return;
+      void refreshLocations(siteSlug);
+    }, [open, refreshLocations, setNetboxLocations, siteMode, siteSlug]);
+
+    useEffect(() => {
+      if (!open) return;
+      if (!siteSlug && sites.length) {
+        setSiteSlug(sites[0].slug || sites[0].name);
+      }
+    }, [open, siteSlug, sites]);
+
+    useEffect(() => {
+      if (!open) return;
+      if (locMode !== "select") return;
+      if (locations.length && !locationSlug) {
+        setLocationSlug(locations[0].slug || locations[0].name);
+      }
+    }, [locMode, locationSlug, locations, open]);
 
     // Load locations when site changes AND locMode is "select"
     useEffect(() => {
       if (!open) return;
-      if (siteMode !== "select") { setLocs([]); return; }
-      if (!siteSlug) { setLocs([]); return; }
-      (async () => {
-        try {
-          const rows = await fetchNetboxLocations(siteSlug, 500);
-          setLocs(rows || []);
-          if (rows?.length) setLocationSlug(rows[0].slug || rows[0].name);
-        } catch { setLocs([]); }
-      })();
-    }, [open, siteMode, siteSlug]);
+      if (siteMode !== "select") return;
+      if (!siteSlug) return;
+      void refreshLocations(siteSlug, { force: true });
+    }, [open, refreshLocations, siteMode, siteSlug]);
 
     if (!open) return null;
     return (
@@ -2859,7 +2865,7 @@ export default function App() {
                     onChange={(e) => setLocationSlug(e.target.value)}
                     className="w-full mt-1 bg-slate-800 border border-slate-700 rounded px-2 py-1"
                   >
-                    {locs.map((l: any) => (
+                    {locations.map((l: any) => (
                       <option key={l.id} value={l.slug || l.name}>{l.name} {l.slug ? `(${l.slug})` : ""}</option>
                     ))}
                   </select>

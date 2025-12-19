@@ -2,8 +2,6 @@
 import React, { useEffect, useState } from "react";
 import type { GraphState } from "../../lib/editor";
 import {
-  fetchNetboxSites,
-  fetchNetboxLocations,
   ensureNetboxSite,
   ensureNetboxLocation,
   fetchNetboxDeviceWithPorts,
@@ -23,6 +21,7 @@ import {
   type InterfaceInput,
 } from "../../lib/api";
 import { useSafeAsync } from "../../hooks/useSafeAsync";
+import { useNetboxRegistry } from "../../hooks/useNetboxRegistry";
 
 /* ===== local helpers (copied from App.tsx) ===== */
 function extractId(obj: any): number | undefined {
@@ -109,35 +108,39 @@ export default function NetboxExportCanvasModal({
   };
   const hasGraph = !!graph;
 
+  const { sites: registrySites, locations: registryLocations, refreshSites, refreshLocations } = useNetboxRegistry();
+
+  useEffect(() => setSites(registrySites), [registrySites]);
+  useEffect(() => setLocations(registryLocations), [registryLocations]);
+
   // Load sites when modal opens
   useEffect(() => {
     if (!open) return;
     (async () => {
       try {
-        const s = await fetchNetboxSites(500);
+        const s = await refreshSites({ force: true });
         if (!isAlive()) return;
-        setSites(s);
         if (!siteSel && s.length) setSiteSel(s[0].slug || s[0].name);
       } catch {
         if (isAlive()) setSites([]);
       }
     })();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open]);
+  }, [open, refreshSites, siteSel]);
 
   // Load locations when in existing-site mode
   useEffect(() => {
     if (!open || mode !== "existing-site" || !siteSel) return;
     (async () => {
       try {
-        const rows = await fetchNetboxLocations(siteSel, 500);
+        const rows = await refreshLocations(siteSel, { force: true });
         if (!isAlive()) return;
         setLocations(rows || []);
       } catch {
         if (isAlive()) setLocations([]);
       }
     })();
-  }, [open, mode, siteSel, isAlive]);
+  }, [open, mode, refreshLocations, siteSel, isAlive]);
 
   async function deviceExistsInSite(siteSlug: string, name: string) {
     try {

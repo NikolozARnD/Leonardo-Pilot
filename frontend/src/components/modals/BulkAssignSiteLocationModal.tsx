@@ -1,10 +1,6 @@
 import React, { useEffect, useState } from "react";
-import {
-  fetchNetboxSites,
-  fetchNetboxLocations,
-  type NetboxSite,
-} from "../../lib/api";
 import { useSafeAsync } from "../../hooks/useSafeAsync";
+import { useNetboxRegistry } from "../../hooks/useNetboxRegistry";
 
 /* =========================================================
    Bulk Assign — Site / Location Modal
@@ -31,13 +27,12 @@ export default function BulkAssignSiteLocationModal({
 }) {
   const isAlive = useSafeAsync();
 
-  const [sites, setSites] = useState<NetboxSite[]>([]);
+  const { sites, locations, refreshSites, refreshLocations, setNetboxLocations } = useNetboxRegistry();
   const [siteMode, setSiteMode] = useState<"select" | "custom">("select");
   const [siteSlug, setSiteSlug] = useState<string>("");
   const [customSiteName, setCustomSiteName] = useState("");
 
   const [locMode, setLocMode] = useState<"none" | "select" | "custom">("none");
-  const [locs, setLocs] = useState<any[]>([]);
   const [locationSlug, setLocationSlug] = useState<string>("");
   const [customLocationName, setCustomLocationName] = useState("");
 
@@ -46,39 +41,45 @@ export default function BulkAssignSiteLocationModal({
     if (!open) return;
     (async () => {
       try {
-        const s = await fetchNetboxSites(500);
+        const s = await refreshSites({ force: true });
         if (!isAlive()) return;
-        setSites(s || []);
         if (s?.length) setSiteSlug(s[0].slug || s[0].name);
       } catch {
-        if (isAlive()) setSites([]);
+        if (isAlive()) setNetboxLocations([]);
       }
     })();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open]);
+  }, [open, refreshSites, setNetboxLocations]);
+
+  useEffect(() => {
+    if (!open) return;
+    if (!siteSlug && sites.length) {
+      setSiteSlug(sites[0].slug || sites[0].name);
+    }
+  }, [open, siteSlug, sites]);
 
   // Load locations when site changes AND locMode is "select"
   useEffect(() => {
     if (!open) return;
     if (siteMode !== "select") {
-      setLocs([]);
+      setNetboxLocations([]);
       return;
     }
     if (!siteSlug) {
-      setLocs([]);
+      setNetboxLocations([]);
       return;
     }
     (async () => {
       try {
-        const rows = await fetchNetboxLocations(siteSlug, 500);
+        const rows = await refreshLocations(siteSlug, { force: true });
         if (!isAlive()) return;
-        setLocs(rows || []);
+        setNetboxLocations(rows || []);
         if (rows?.length) setLocationSlug(rows[0].slug || rows[0].name);
       } catch {
-        if (isAlive()) setLocs([]);
+        if (isAlive()) setNetboxLocations([]);
       }
     })();
-  }, [open, siteMode, siteSlug, isAlive]);
+  }, [open, refreshLocations, siteMode, siteSlug, isAlive, setNetboxLocations]);
 
   if (!open) return null;
 
@@ -183,7 +184,7 @@ export default function BulkAssignSiteLocationModal({
                     className="w-full mt-1 bg-slate-800 border border-slate-700 rounded px-2 py-1"
                   >
                     <option value="">— pick —</option>
-                    {locs.map((l: any) => (
+                    {locations.map((l: any) => (
                       <option key={l.id} value={l.slug || l.name}>
                         {l.name} {l.slug ? `(${l.slug})` : ""}
                       </option>

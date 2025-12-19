@@ -1,11 +1,6 @@
 import React, { useEffect, useMemo, useState } from "react";
 import {
-  fetchNetboxSites,
-  fetchNetboxRoles,
   fetchNetboxRoleColors,
-  fetchNetboxManufacturers,
-  fetchNetboxDeviceTypes,
-  fetchNetboxRacks,
   ensureNetboxDeviceType,
   ensureNetboxManufacturer,
   ensureNetboxRole,
@@ -23,6 +18,7 @@ import {
   type RearPortInput,
   type FrontPortInput,
 } from "../lib/api";
+import { useNetboxRegistry } from "../hooks/useNetboxRegistry";
 import { type Device } from "../lib/editor";
 
 /* small helper copied 1:1 from App.tsx usage */
@@ -127,6 +123,25 @@ export default function NetboxExportDeviceModal({
   const [selectedMfgId, setSelectedMfgId] = useState<number | undefined>(undefined);
   const [preferredRoleId, setPreferredRoleId] = useState<number | null>(null);
   const [preferredDeviceTypeId, setPreferredDeviceTypeId] = useState<number | null>(null);
+
+  const {
+    sites: registrySites,
+    roles: registryRoles,
+    manufacturers: registryManufacturers,
+    deviceTypes: registryDeviceTypes,
+    racks: registryRacks,
+    refreshSites,
+    refreshRoles,
+    refreshManufacturers,
+    refreshDeviceTypes,
+    refreshRacks,
+  } = useNetboxRegistry();
+
+  useEffect(() => setSites(registrySites), [registrySites]);
+  useEffect(() => setRoles(registryRoles), [registryRoles]);
+  useEffect(() => setMfgs(registryManufacturers), [registryManufacturers]);
+  useEffect(() => setTypes(registryDeviceTypes), [registryDeviceTypes]);
+  useEffect(() => setRackOptions(registryRacks), [registryRacks]);
 
   // When the modal opens (or device changes), prefill fields from the device
   useEffect(() => {
@@ -233,14 +248,11 @@ export default function NetboxExportDeviceModal({
     if (!open) return;
     (async () => {
       try {
-        const [s, r, ms] = await Promise.all([
-          fetchNetboxSites(500),
-          fetchNetboxRoles(500),
-          fetchNetboxManufacturers(500),
+        const [s, r] = await Promise.all([
+          refreshSites({ force: true }),
+          refreshRoles({ force: true }),
+          refreshManufacturers({ force: true }),
         ]);
-        setSites(s || []);
-        setRoles(r || []);
-        setMfgs(ms || []);
         fetchNetboxRoleColors().then((palette) => setRoleColorPalette(palette || [])).catch(() => setRoleColorPalette([]));
 
         // Default site/role to a matching option if we have one
@@ -251,21 +263,22 @@ export default function NetboxExportDeviceModal({
           if (match) setSite(match.slug || match.name);
         }
 
-        if (r?.length) {
+        const rolesFromFetch = r || roles;
+        if (rolesFromFetch?.length) {
           const matchById = preferredRoleId != null
-            ? r.find((x) => Number(x.id) === Number(preferredRoleId))
+            ? rolesFromFetch.find((x) => Number(x.id) === Number(preferredRoleId))
             : null;
           const matchBySlug = role
-            ? r.find((x) => asSlug(x.slug || x.name) === asSlug(role))
+            ? rolesFromFetch.find((x) => asSlug(x.slug || x.name) === asSlug(role))
             : null;
-          const fallbackRole = matchById || matchBySlug || r[0];
+          const fallbackRole = matchById || matchBySlug || rolesFromFetch[0];
           setRole((fallbackRole?.slug || fallbackRole?.name || ""));
         }
       } catch {
         setSites([]); setRoles([]); setMfgs([]);
       }
     })();
-  }, [open, preferredRoleId]);
+  }, [open, preferredRoleId, refreshManufacturers, refreshRoles, refreshSites, role, roles, site]);
 
   useEffect(() => {
     if (!open) return;
@@ -282,19 +295,15 @@ export default function NetboxExportDeviceModal({
       setRackOptions([]);
       return;
     }
-    fetchNetboxRacks({ site: site.trim(), limit: 500 })
+    refreshRacks(site.trim(), undefined, { force: true })
       .then((rows: NetboxRack[]) => setRackOptions(rows || []))
       .catch(() => setRackOptions([]));
-  }, [open, site]);
+  }, [open, refreshRacks, site]);
 
   // Load device types (optionally by manufacturer)
   useEffect(() => {
-    const params: any = {};
-    if (selectedMfgId) params.manufacturer_id = selectedMfgId;
-    fetchNetboxDeviceTypes(params)
-      .then((rows: any[]) => setTypes(rows || []))
-      .catch(() => setTypes([]));
-  }, [selectedMfgId]);
+    void refreshDeviceTypes({ force: true });
+  }, [refreshDeviceTypes]);
 
   // Align device type selection once types are loaded
   useEffect(() => {
@@ -499,7 +508,7 @@ export default function NetboxExportDeviceModal({
           rackOptions.find(
             (r) => String(r.id) === rackValue || (r.name || "").toLowerCase() === rackValue.toLowerCase(),
           ) ||
-          (await fetchNetboxRacks({ site: site.trim(), limit: 500 })).find(
+          (await refreshRacks(site.trim(), undefined, { force: true })).find(
             (r) => String(r.id) === rackValue || (r.name || "").toLowerCase() === rackValue.toLowerCase(),
           );
         if (!match) {

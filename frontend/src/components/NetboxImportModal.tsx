@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from "react";
-import { fetchNetboxSites, fetchNetboxDevicesBySite, type NetboxSite, type NetboxDevice } from "../lib/api";
+import { fetchNetboxDevicesBySite, type NetboxSite, type NetboxDevice } from "../lib/api";
 import type { GraphState, Device as LDevice } from "../lib/editor";
+import { useNetboxRegistry } from "../hooks/useNetboxRegistry";
 
 type Props = {
   open: boolean;
@@ -10,7 +11,7 @@ type Props = {
 };
 
 export default function NetboxImportModal({ open, onClose, graph, setGraph }: Props) {
-  const [sites, setSites] = useState<NetboxSite[]>([]);
+  const { sites, refreshSites } = useNetboxRegistry();
   const [site, setSite] = useState<string>("");
   const [devices, setDevices] = useState<NetboxDevice[]>([]);
   const [loading, setLoading] = useState(false);
@@ -18,12 +19,15 @@ export default function NetboxImportModal({ open, onClose, graph, setGraph }: Pr
 
   useEffect(() => {
     if (!open) return;
-    (async () => {
-      const s = await fetchNetboxSites(200);
-      setSites(s);
-      if (s.length && !site) setSite(s[0].slug || s[0].name);
-    })();
-  }, [open]);
+    void refreshSites();
+  }, [open, refreshSites]);
+
+  useEffect(() => {
+    if (!open) return;
+    if (!site && sites.length) {
+      setSite(sites[0].slug || sites[0].name);
+    }
+  }, [open, site, sites]);
 
   useEffect(() => {
     if (!open || !site) return;

@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from "react";
-import { fetchNetboxSites, prepareNetboxDevice, createNetboxDeviceFromPayload } from "../lib/api";
+import { prepareNetboxDevice, createNetboxDeviceFromPayload } from "../lib/api";
+import { useNetboxRegistry } from "../hooks/useNetboxRegistry";
 
 type Props = {
   open: boolean;
@@ -8,7 +9,7 @@ type Props = {
 };
 
 export default function NetboxExportModal({ open, onClose, defaultName }: Props) {
-  const [sites, setSites] = useState<{ slug: string; name: string }[]>([]);
+  const { sites, refreshSites } = useNetboxRegistry();
   const [site, setSite] = useState("");
   const [role, setRole] = useState("core-switch");
   const [dtype, setDtype] = useState("c9300-24t");
@@ -18,12 +19,15 @@ export default function NetboxExportModal({ open, onClose, defaultName }: Props)
 
   useEffect(() => {
     if (!open) return;
-    (async () => {
-      const s = await fetchNetboxSites(200);
-      setSites(s);
-      if (s.length) setSite(s[0].slug || s[0].name);
-    })();
-  }, [open]);
+    void refreshSites();
+  }, [open, refreshSites]);
+
+  useEffect(() => {
+    if (!open) return;
+    if (!site && sites.length) {
+      setSite(sites[0].slug || sites[0].name);
+    }
+  }, [open, site, sites]);
 
   const submit = async () => {
     setSubmitting(true);

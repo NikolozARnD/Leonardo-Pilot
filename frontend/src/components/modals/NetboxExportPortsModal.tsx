@@ -1,11 +1,11 @@
 // frontend/src/components/NetboxExportModal.tsx
 import React, { useEffect, useState } from "react";
 import {
-  fetchNetboxSites,
   prepareNetboxDevice,
   createNetboxDeviceFromPayload,
 } from "../../lib/api"; // ← was "./lib/api"; corrected relative path from /components
 import { useSafeAsync } from "../../hooks/useSafeAsync";
+import { useNetboxRegistry } from "../../hooks/useNetboxRegistry";
 
 type Props = {
   open: boolean;
@@ -15,8 +15,8 @@ type Props = {
 
 export default function NetboxExportModal({ open, onClose, defaultName }: Props) {
   const isAlive = useSafeAsync();
+  const { sites, refreshSites } = useNetboxRegistry();
 
-  const [sites, setSites] = useState<{ slug: string; name: string }[]>([]);
   const [site, setSite] = useState("");
   const [role, setRole] = useState("core-switch");
   const [dtype, setDtype] = useState("c9300-24t");
@@ -27,14 +27,16 @@ export default function NetboxExportModal({ open, onClose, defaultName }: Props)
   // Guarded initial sites fetch (prevents state update after unmount)
   useEffect(() => {
     if (!open) return;
-    (async () => {
-      const s = await fetchNetboxSites(200);
-      if (!isAlive()) return;
-      setSites(s);
-      if (s.length) setSite(s[0].slug || s[0].name);
-    })();
+    void refreshSites();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open]);
+  }, [open, refreshSites]);
+
+  useEffect(() => {
+    if (!open) return;
+    if (!site && sites.length) {
+      setSite(sites[0].slug || sites[0].name);
+    }
+  }, [open, site, sites]);
 
   // Guarded submit (don’t update state after onClose() unmounts us)
   const submit = async () => {
