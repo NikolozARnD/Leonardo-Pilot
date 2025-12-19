@@ -133,6 +133,133 @@ class Presence(Base):
     )
 
 
+class NetboxSite(Base):
+    __tablename__ = "netbox_sites"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    netbox_id: Mapped[int] = mapped_column(Integer, nullable=False, unique=True)
+    name: Mapped[str] = mapped_column(String, nullable=False)
+    slug: Mapped[str | None] = mapped_column(String, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        TIMESTAMP(timezone=True), server_default=func.now(), nullable=False
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        TIMESTAMP(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False
+    )
+
+    __table_args__ = (
+        UniqueConstraint("slug", name="uq_netbox_sites_slug"),
+    )
+
+
+class NetboxLocation(Base):
+    __tablename__ = "netbox_locations"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    netbox_id: Mapped[int] = mapped_column(Integer, nullable=False, unique=True)
+    name: Mapped[str] = mapped_column(String, nullable=False)
+    slug: Mapped[str | None] = mapped_column(String, nullable=True)
+    site_netbox_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    site_slug: Mapped[str | None] = mapped_column(String, nullable=True)
+    site_name: Mapped[str | None] = mapped_column(String, nullable=True)
+    parent_netbox_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        TIMESTAMP(timezone=True), server_default=func.now(), nullable=False
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        TIMESTAMP(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False
+    )
+
+    __table_args__ = (
+        UniqueConstraint("slug", "site_netbox_id", name="uq_netbox_locations_slug_site"),
+    )
+
+
+class NetboxRack(Base):
+    __tablename__ = "netbox_racks"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    netbox_id: Mapped[int] = mapped_column(Integer, nullable=False, unique=True)
+    name: Mapped[str] = mapped_column(String, nullable=False)
+    slug: Mapped[str | None] = mapped_column(String, nullable=True)
+    site_netbox_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    location_netbox_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    u_height: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        TIMESTAMP(timezone=True), server_default=func.now(), nullable=False
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        TIMESTAMP(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False
+    )
+
+    __table_args__ = (
+        UniqueConstraint("slug", "site_netbox_id", name="uq_netbox_racks_slug_site"),
+    )
+
+
+class NetboxManufacturer(Base):
+    __tablename__ = "netbox_manufacturers"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    netbox_id: Mapped[int] = mapped_column(Integer, nullable=False, unique=True)
+    name: Mapped[str] = mapped_column(String, nullable=False)
+    slug: Mapped[str | None] = mapped_column(String, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        TIMESTAMP(timezone=True), server_default=func.now(), nullable=False
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        TIMESTAMP(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False
+    )
+
+    __table_args__ = (
+        UniqueConstraint("slug", name="uq_netbox_manufacturers_slug"),
+    )
+
+
+class NetboxDeviceRole(Base):
+    __tablename__ = "netbox_device_roles"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    netbox_id: Mapped[int] = mapped_column(Integer, nullable=False, unique=True)
+    name: Mapped[str] = mapped_column(String, nullable=False)
+    slug: Mapped[str | None] = mapped_column(String, nullable=True)
+    color: Mapped[str | None] = mapped_column(String, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        TIMESTAMP(timezone=True), server_default=func.now(), nullable=False
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        TIMESTAMP(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False
+    )
+
+    __table_args__ = (
+        UniqueConstraint("slug", name="uq_netbox_device_roles_slug"),
+    )
+
+
+class NetboxDeviceType(Base):
+    __tablename__ = "netbox_device_types"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    netbox_id: Mapped[int] = mapped_column(Integer, nullable=False, unique=True)
+    model: Mapped[str] = mapped_column(String, nullable=False)
+    slug: Mapped[str | None] = mapped_column(String, nullable=True)
+    manufacturer_netbox_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    manufacturer_name: Mapped[str | None] = mapped_column(String, nullable=True)
+    manufacturer_slug: Mapped[str | None] = mapped_column(String, nullable=True)
+    u_height: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    subdevice_role: Mapped[str | None] = mapped_column(String, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        TIMESTAMP(timezone=True), server_default=func.now(), nullable=False
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        TIMESTAMP(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False
+    )
+
+    __table_args__ = (
+        UniqueConstraint("slug", name="uq_netbox_device_types_slug"),
+    )
+
+
 # We normalize devices and ports into their own tables so they can be queried
 # independently of the heavy canvas state JSON. Project revisions are incremented on
 # each save so API consumers cannot unknowingly overwrite a newer change set.

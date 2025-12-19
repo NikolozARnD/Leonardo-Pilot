@@ -35,6 +35,8 @@ const registryCache: {
   racksBySiteLocation: new Map(),
 };
 
+const ALL_LOCATIONS_KEY = "__all__";
+
 const inflight = new Map<string, Promise<any>>();
 
 function isStale(lastFetchedAt?: number, ttlMs: number = TTL_MS) {
@@ -174,39 +176,64 @@ export function useNetboxRegistry() {
     [setNetboxDeviceTypes],
   );
 
+  const filterLocationsForSite = useCallback((rows: NetboxLocation[], siteSlug?: string) => {
+    const normalized = (siteSlug || "").trim().toLowerCase();
+    if (!normalized) return rows;
+    const scoped = rows.filter((loc) => {
+      const site = loc.site || (loc as any).site_slug;
+      const slug = typeof site === "string" ? site : (site?.slug || (loc as any).site_slug || "").toString();
+      const id = (loc.site_id != null ? String(loc.site_id) : "") || (site as any)?.id;
+      return (
+        (slug && slug.toLowerCase() === normalized) ||
+        (id && String(id) === normalized) ||
+        (site && typeof site === "object" && (site as any).name?.toLowerCase() === normalized)
+      );
+    });
+    return scoped.length ? scoped : rows;
+  }, []);
+
   const refreshLocations = useCallback(
     async (
-      siteSlug: string,
+      siteSlug?: string,
       { force = false }: { force?: boolean } = {},
     ): Promise<NetboxLocation[]> => {
-      const siteKey = normalizeSiteKey(siteSlug);
-      if (!siteKey) return useStore.getState().netbox.locations;
+      const siteKey = normalizeSiteKey(siteSlug || "");
+      const cacheKey = siteKey || ALL_LOCATIONS_KEY;
 
-      const cacheEntry = registryCache.locationsBySiteSlug.get(siteKey);
+      const cacheEntry = registryCache.locationsBySiteSlug.get(cacheKey);
+      const allCache = registryCache.locationsBySiteSlug.get(ALL_LOCATIONS_KEY);
       const shouldUseCache = cacheEntry && !force && !isStale(cacheEntry.lastFetchedAt);
-      if (shouldUseCache) {
-        if (locationsLoadedForSiteSlug !== siteKey) {
-          setNetboxLocations(cacheEntry.data);
-          setNetboxLocationsLoadedForSiteSlug(siteKey);
+      const canUseAllCache = !shouldUseCache && allCache && !force && !isStale(allCache.lastFetchedAt);
+
+      if (shouldUseCache || canUseAllCache) {
+        const baseRows = shouldUseCache ? cacheEntry!.data : allCache!.data;
+        const filtered = filterLocationsForSite(baseRows, siteKey);
+        if (locationsLoadedForSiteSlug !== cacheKey || !shouldUseCache) {
+          setNetboxLocations(filtered);
+          setNetboxLocationsLoadedForSiteSlug(cacheKey);
         }
-        return cacheEntry.data;
+        return filtered;
       }
 
-      return withInflight(`locations:${siteKey}`, async () => {
+      return withInflight(`locations:${cacheKey}`, async () => {
         const rows = await safeFetch(
-          () => fetchNetboxLocations(siteKey, 500),
-          cacheEntry?.data ?? [],
+          () => fetchNetboxLocations(siteKey || undefined, 500),
+          cacheEntry?.data ?? allCache?.data ?? [],
         );
         const data = rows || [];
-        registryCache.locationsBySiteSlug.set(siteKey, { data, lastFetchedAt: Date.now() });
-        setNetboxLocations(data);
-        setNetboxLocationsLoadedForSiteSlug(siteKey);
+        registryCache.locationsBySiteSlug.set(cacheKey, { data, lastFetchedAt: Date.now() });
+        if (!siteKey) {
+          registryCache.locationsBySiteSlug.set(ALL_LOCATIONS_KEY, { data, lastFetchedAt: Date.now() });
+        }
+        const filtered = filterLocationsForSite(data, siteKey);
+        setNetboxLocations(filtered);
+        setNetboxLocationsLoadedForSiteSlug(cacheKey);
         setNetboxRacks([]);
         setNetboxRacksLoadedForKey(null);
-        return data;
+        return filtered;
       });
     },
-    [locationsLoadedForSiteSlug, setNetboxLocations, setNetboxLocationsLoadedForSiteSlug, setNetboxRacks, setNetboxRacksLoadedForKey],
+    [filterLocationsForSite, locationsLoadedForSiteSlug, setNetboxLocations, setNetboxLocationsLoadedForSiteSlug, setNetboxRacks, setNetboxRacksLoadedForKey],
   );
 
   const refreshRacks = useCallback(
@@ -244,6 +271,28 @@ export function useNetboxRegistry() {
     [racksLoadedForKey, setNetboxRacks, setNetboxRacksLoadedForKey],
   );
 
+  const refreshAll = useCallback(
+    async ({ force = false, siteSlug }: { force?: boolean; siteSlug?: string } = {}) => {
+      const siteKey = siteSlug ?? locationsLoadedForSiteSlug ?? "";
+      const [siteRows, roleRows, manufacturerRows, deviceTypeRows] = await Promise.all([
+        refreshSites({ force }),
+        refreshRoles({ force }),
+        refreshManufacturers({ force }),
+        refreshDeviceTypes({ force }),
+      ]);
+      const locationRows = await refreshLocations(siteKey, { force });
+
+      return {
+        sites: siteRows,
+        roles: roleRows,
+        manufacturers: manufacturerRows,
+        deviceTypes: deviceTypeRows,
+        locations: locationRows,
+      };
+    },
+    [locationsLoadedForSiteSlug, refreshDeviceTypes, refreshLocations, refreshManufacturers, refreshRoles, refreshSites],
+  );
+
   return {
     sites,
     locations,
@@ -257,6 +306,7 @@ export function useNetboxRegistry() {
     refreshRoles,
     refreshManufacturers,
     refreshDeviceTypes,
+    refreshAll,
     setNetboxLocations,
     setNetboxRacks,
     // Backwards compatibility for existing callers

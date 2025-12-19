@@ -467,6 +467,7 @@ export const api = {
   fetchNetboxDevicesBySite,
   fetchNetboxDeviceWithPorts,
   fetchNetboxChoices,
+  netboxSync,
 
   prepareNetboxDevice,
   createNetboxDevice,
@@ -510,6 +511,7 @@ export type NetboxLocation = {
   id: number;
   name: string;
   slug?: string;
+  site_id?: number;
   site?: { id: number; name: string; slug?: string };
   parent?: number | null;
 };
@@ -518,12 +520,14 @@ const _norm = (v: string | undefined | null) =>
   (v ?? "").toString().trim().toLowerCase();
 
 export async function fetchNetboxLocations(
-  siteSlugOrName: string,
+  siteSlugOrName?: string,
   limit = 500,
   signal?: AbortSignal
 ): Promise<NetboxLocation[]> {
+  const params = new URLSearchParams({ limit: String(limit) });
+  if (siteSlugOrName) params.set("site", siteSlugOrName);
   const res = await fetch(
-    `${API_ROOT}/netbox/locations?site=${encodeURIComponent(siteSlugOrName)}&limit=${limit}`,
+    `${API_ROOT}/netbox/locations?${params.toString()}`,
     { headers: authHeaders(), signal }
   );
   if (!res.ok) throw new Error(`fetchNetboxLocations failed: ${res.status}`);
@@ -863,6 +867,10 @@ export async function fetchMcpHealth(): Promise<any> {
 
 export async function fetchMcpTools(): Promise<any> {
   return http("/netbox/mcp/tools");
+}
+
+export async function netboxSync(): Promise<{ [k: string]: any }> {
+  return http("/netbox/sync", { method: "POST" });
 }
 
 export async function createNetboxManufacturer(input: { name: string; slug?: string }) {

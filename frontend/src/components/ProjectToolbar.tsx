@@ -1,8 +1,10 @@
 // frontend/src/components/ProjectToolbar.tsx
 import React, { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { api } from "../lib/api";
 import { createProject, updateProject, type ProjectDTO } from "../lib/projects";
 import { getSessionProjectId, setSessionProjectId } from "../lib/projectSession";
+import { useNetboxRegistry } from "../hooks/useNetboxRegistry";
 import LocalProjectsModal from "./modals/LocalProjectsModal";
 import ProjectNameModal from "./modals/ProjectNameModal";
 import type { LayerId } from "../state/editorSlice";
@@ -32,10 +34,12 @@ export default function ProjectToolbar({
   currentProjectName,
   currentProjectId,
 }: Props) {
+  const { refreshAll } = useNetboxRegistry();
   const [projectId, setProjectId] = useState<string | null>(getSessionProjectId());
   const [libraryOpen, setLibraryOpen] = useState(false);
   const [nameModal, setNameModal] = useState<null | { mode: "new" | "saveAs" | "rename" }>(null);
   const [toast, setToast] = useState<Toast | null>(null);
+  const [syncingNetbox, setSyncingNetbox] = useState(false);
   const toastTimeout = useRef<number | null>(null);
   const currentProjectRef = useRef<ProjectDTO | null>(null);
 
@@ -120,6 +124,28 @@ export default function ProjectToolbar({
     setNameModal({ mode: "rename" });
   }
 
+  async function handleSyncNetbox() {
+    setSyncingNetbox(true);
+    try {
+      const result = await api.netboxSync();
+      await refreshAll({ force: true });
+      const parts = [
+        `sites ${result.sites ?? 0}`,
+        `locations ${result.locations ?? 0}`,
+        `racks ${result.racks ?? 0}`,
+        `manufacturers ${result.manufacturers ?? 0}`,
+        `roles ${result.device_roles ?? result.roles ?? 0}`,
+        `device types ${result.device_types ?? 0}`,
+      ];
+      showToast(`Synced: ${parts.join(", ")}`, "success");
+    } catch (e: any) {
+      console.warn("NetBox sync failed", e);
+      showToast(e?.message || "NetBox sync failed", "error");
+    } finally {
+      setSyncingNetbox(false);
+    }
+  }
+
   return (
     <div className="flex items-center gap-2 relative">
       <button
@@ -162,6 +188,15 @@ export default function ProjectToolbar({
         disabled={!projectId}
       >
         Rename
+      </button>
+
+      <button
+        onClick={handleSyncNetbox}
+        className="ml-4 px-2 py-1 rounded bg-slate-700 hover:bg-slate-600 text-xs disabled:opacity-50"
+        type="button"
+        disabled={syncingNetbox}
+      >
+        {syncingNetbox ? "Syncing…" : "Sync NetBox"}
       </button>
 
       <LocalProjectsModal
