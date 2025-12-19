@@ -3955,7 +3955,7 @@ export default function App() {
 
                           {/* Custom Manufacturer / Model inputs */}
                           {(dev as any).devTypeMode === "custom" && (
-                            <div className="grid grid-cols-2 gap-2 mt-2 items-start">
+                            <div className="mt-2 space-y-2">
                               <label className="flex flex-col gap-1">
                                 <div className="text-xs text-slate-400">Custom Manufacturer</div>
                                 <input
@@ -3974,7 +3974,7 @@ export default function App() {
                                   className="w-full bg-slate-800 border border-slate-700 rounded px-2 py-1"
                                 />
                               </label>
-                              <label className="flex flex-col gap-1 col-span-2">
+                              <label className="flex flex-col gap-1">
                                 <div className="text-xs text-slate-400">Custom Device Type Slug (optional)</div> {/* ✅ NEW */}
                                 <input
                                   value={(dev as any).customDeviceTypeSlug || ""}
