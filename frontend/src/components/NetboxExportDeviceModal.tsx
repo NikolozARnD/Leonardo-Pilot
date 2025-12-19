@@ -103,6 +103,7 @@ export default function NetboxExportDeviceModal({
   const [roleColor, setRoleColor] = useState("");
   const [roleColorPalette, setRoleColorPalette] = useState<string[]>([]);
   const [customModel, setCustomModel] = useState("");
+  const [mode, setMode] = useState<"netbox" | "manual">("netbox");
 
   const normalizeColorInput = (raw?: string | null) => {
     const hex = normalizeHexColor(raw);
@@ -313,63 +314,63 @@ export default function NetboxExportDeviceModal({
     return undefined;
   }, [preferredRoleId, role, roles]);
 
+  const isManualMode = mode === "manual";
+  const disabledStyle = (disabled: boolean) => (disabled ? { opacity: 0.6, cursor: "not-allowed" } : undefined);
+
   // Submit: prepare -> create device -> optionally create ports (from local device’s port plan)
   const submit = async () => {
     if (!name.trim()) return alert("Enter device name.");
     if (!site.trim()) return alert("Select a site.");
-    if (!(customRoleName.trim() || role.trim())) return alert("Select a role or enter a custom role.");
-    if (
-      !(
-        customDeviceTypeName.trim() ||
-        customModel.trim() ||
-        deviceType.trim() ||
-        (sourceDevice as any)?.__custom_device_type ||
-        (sourceDevice as any)?.__custom_model
-      )
-    ) {
-      return alert("Select a device type or enter a custom device type/model.");
+    const isManualMode = mode === "manual";
+    if (isManualMode) {
+      if (!customManufacturerName.trim()) return alert("Enter a custom manufacturer for Manual mode.");
+      if (!customRoleName.trim()) return alert("Enter a custom role for Manual mode.");
+      if (!customDeviceTypeName.trim() && !customModel.trim())
+        return alert("Enter a custom device type or model for Manual mode.");
+    } else {
+      if (!role.trim()) return alert("Select a role.");
+      if (!deviceType.trim()) return alert("Select a device type.");
     }
 
     setSubmitting(true);
     try {
+      const isManualMode = mode === "manual";
       const selectedTypeRow = types.find(
         (t: any) =>
           String(t.id) === deviceType ||
           (t.model || "").toLowerCase() === deviceType.toLowerCase() ||
           (t.slug || "").toLowerCase() === deviceType.toLowerCase()
       );
-      const desiredManufacturer =
-        customManufacturerName.trim() ||
-        manufacturer ||
-        selectedMfgName ||
-        selectedTypeRow?.manufacturer?.name ||
-        (sourceDevice as any)?.__custom_manufacturer ||
-        (sourceDevice as any)?.__nb_manufacturer ||
-        "Leonardo";
-      const ensuredMfg = await ensureNetboxManufacturer({ name: desiredManufacturer, slug: customManufacturerSlug || undefined });
+      const desiredManufacturer = isManualMode
+        ? customManufacturerName.trim()
+        : selectedTypeRow?.manufacturer?.name || selectedMfgName || manufacturer || "";
+      const ensuredMfg = await ensureNetboxManufacturer({
+        name: desiredManufacturer || "Leonardo",
+        slug: isManualMode ? customManufacturerSlug || undefined : undefined,
+      });
 
       const fallbackColor =
         (sourceDevice as any)?.netboxRoleColor ||
         (sourceDevice as any)?.deviceRoleColor ||
         (sourceDevice as any)?.color ||
         "";
-      const resolvedRoleColor = normalizeHexColor(roleColor || selectedRoleRow?.color || fallbackColor);
+      const resolvedRoleColor = normalizeHexColor(
+        isManualMode ? roleColor || fallbackColor : selectedRoleRow?.color || roleColor || fallbackColor,
+      );
 
-      const desiredRoleName = customRoleName.trim() || (sourceDevice as any)?.__custom_role || selectedRoleRow?.name || role || "device";
-      const desiredRoleSlug = customRoleSlug.trim() || selectedRoleRow?.slug || role || undefined;
+      const desiredRoleName =
+        (isManualMode ? customRoleName.trim() : selectedRoleRow?.name || role) || (sourceDevice as any)?.__custom_role || "device";
+      const desiredRoleSlug = (isManualMode ? customRoleSlug.trim() : selectedRoleRow?.slug || role) || undefined;
       const ensuredRole = await ensureNetboxRole(desiredRoleName, desiredRoleSlug, resolvedRoleColor);
 
       const desiredDeviceType =
-        customDeviceTypeName.trim() ||
-        customModel.trim() ||
+        (isManualMode ? customDeviceTypeName.trim() || customModel.trim() : deviceType || selectedTypeRow?.model || selectedTypeRow?.slug) ||
         (sourceDevice as any)?.__custom_device_type ||
         (sourceDevice as any)?.__custom_model ||
-        deviceType ||
         (sourceDevice as any)?.__nb_device_type?.model ||
         "Device";
       const deviceTypeSlug =
-        customDeviceTypeSlug.trim() ||
-        selectedTypeRow?.slug ||
+        (isManualMode ? customDeviceTypeSlug.trim() : selectedTypeRow?.slug) ||
         (typeof (sourceDevice as any)?.__nb_device_type === "object"
           ? (sourceDevice as any).__nb_device_type?.slug
           : undefined);
@@ -520,6 +521,27 @@ export default function NetboxExportDeviceModal({
           <button onClick={onClose} style={{ background: "transparent", color: "#ccc" }}>✕</button>
         </div>
 
+        <div className="mt-3 flex gap-4 text-sm text-slate-200">
+          <label className="flex items-center gap-2">
+            <input
+              type="radio"
+              checked={!isManualMode}
+              onChange={() => setMode("netbox")}
+              className="accent-green-500"
+            />
+            Use NetBox
+          </label>
+          <label className="flex items-center gap-2">
+            <input
+              type="radio"
+              checked={isManualMode}
+              onChange={() => setMode("manual")}
+              className="accent-green-500"
+            />
+            Use Manual
+          </label>
+        </div>
+
         <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12, marginTop: 12 }}>
           {/* Name */}
           <label>
@@ -559,7 +581,17 @@ export default function NetboxExportDeviceModal({
                 const hex = normalizeColorInput(match?.color);
                 if (hex) setRoleColor(hex);
               }}
-              style={{ width: "100%", marginTop: 6, background: "#0f172a", color: "white", border: "1px solid #334155", borderRadius: 8, padding: "8px 10px" }}
+              disabled={isManualMode}
+              style={{
+                width: "100%",
+                marginTop: 6,
+                background: "#0f172a",
+                color: "white",
+                border: "1px solid #334155",
+                borderRadius: 8,
+                padding: "8px 10px",
+                ...disabledStyle(isManualMode),
+              }}
             >
               {roles.map((r) => (
                 <option key={r.slug || r.name} value={r.slug || r.name}>
@@ -575,7 +607,17 @@ export default function NetboxExportDeviceModal({
             <select
               value={String(selectedMfgId ?? "")}
               onChange={(e) => setSelectedMfgId(e.target.value ? Number(e.target.value) : undefined)}
-              style={{ width: "100%", marginTop: 6, background: "#0f172a", color: "white", border: "1px solid #334155", borderRadius: 8, padding: "8px 10px" }}
+              disabled={isManualMode}
+              style={{
+                width: "100%",
+                marginTop: 6,
+                background: "#0f172a",
+                color: "white",
+                border: "1px solid #334155",
+                borderRadius: 8,
+                padding: "8px 10px",
+                ...disabledStyle(isManualMode),
+              }}
             >
               <option value="">—</option>
               {mfgs.map((m) => (
@@ -590,7 +632,17 @@ export default function NetboxExportDeviceModal({
             <select
               value={deviceType}
               onChange={(e) => setDeviceType(e.target.value)}
-              style={{ width: "100%", marginTop: 6, background: "#0f172a", color: "white", border: "1px solid #334155", borderRadius: 8, padding: "8px 10px" }}
+              disabled={isManualMode}
+              style={{
+                width: "100%",
+                marginTop: 6,
+                background: "#0f172a",
+                color: "white",
+                border: "1px solid #334155",
+                borderRadius: 8,
+                padding: "8px 10px",
+                ...disabledStyle(isManualMode),
+              }}
             >
               {types.map((t: any) => (
                 <option key={t.id ?? `${t.model}-${t.slug ?? ""}`} value={t.model || t.slug || ""}>
@@ -661,7 +713,9 @@ export default function NetboxExportDeviceModal({
                 value={customManufacturerName}
                 onChange={(e) => setCustomManufacturerName(e.target.value)}
                 placeholder="e.g. SONY"
+                disabled={!isManualMode}
                 className="w-full bg-slate-800 border border-slate-700 rounded px-2 py-1 text-sm"
+                style={disabledStyle(!isManualMode)}
               />
             </label>
             <label className="flex flex-col gap-1">
@@ -670,7 +724,9 @@ export default function NetboxExportDeviceModal({
                 value={customManufacturerSlug}
                 onChange={(e) => setCustomManufacturerSlug(e.target.value)}
                 placeholder="auto-from-name if empty"
+                disabled={!isManualMode}
                 className="w-full bg-slate-800 border border-slate-700 rounded px-2 py-1 text-sm"
+                style={disabledStyle(!isManualMode)}
               />
             </label>
             <label className="flex flex-col gap-1">
@@ -679,7 +735,9 @@ export default function NetboxExportDeviceModal({
                 value={customDeviceTypeName}
                 onChange={(e) => setCustomDeviceTypeName(e.target.value)}
                 placeholder="e.g. HDC3500"
+                disabled={!isManualMode}
                 className="w-full bg-slate-800 border border-slate-700 rounded px-2 py-1 text-sm"
+                style={disabledStyle(!isManualMode)}
               />
             </label>
             <label className="flex flex-col gap-1">
@@ -688,7 +746,9 @@ export default function NetboxExportDeviceModal({
                 value={customDeviceTypeSlug}
                 onChange={(e) => setCustomDeviceTypeSlug(e.target.value)}
                 placeholder="auto-from-name if empty"
+                disabled={!isManualMode}
                 className="w-full bg-slate-800 border border-slate-700 rounded px-2 py-1 text-sm"
+                style={disabledStyle(!isManualMode)}
               />
             </label>
             <label className="flex flex-col gap-1 col-span-2">
@@ -697,7 +757,9 @@ export default function NetboxExportDeviceModal({
                 value={customModel}
                 onChange={(e) => setCustomModel(e.target.value)}
                 placeholder="Display model (kept locally)"
+                disabled={!isManualMode}
                 className="w-full bg-slate-800 border border-slate-700 rounded px-2 py-1 text-sm"
+                style={disabledStyle(!isManualMode)}
               />
             </label>
           </div>
@@ -708,7 +770,9 @@ export default function NetboxExportDeviceModal({
                 value={customRoleName}
                 onChange={(e) => setCustomRoleName(e.target.value)}
                 placeholder="e.g. camera"
+                disabled={!isManualMode}
                 className="w-full bg-slate-800 border border-slate-700 rounded px-2 py-1 text-sm"
+                style={disabledStyle(!isManualMode)}
               />
             </label>
             <label className="flex flex-col gap-1">
@@ -717,7 +781,9 @@ export default function NetboxExportDeviceModal({
                 value={customRoleSlug}
                 onChange={(e) => setCustomRoleSlug(e.target.value)}
                 placeholder="auto-from-name if empty"
+                disabled={!isManualMode}
                 className="w-full bg-slate-800 border border-slate-700 rounded px-2 py-1 text-sm"
+                style={disabledStyle(!isManualMode)}
               />
             </label>
             <div className="flex flex-col gap-1 col-span-2">
@@ -731,6 +797,7 @@ export default function NetboxExportDeviceModal({
                       key={hex}
                       type="button"
                       onClick={() => setRoleColor(hex)}
+                      disabled={!isManualMode}
                       className={`w-6 h-6 rounded border ${roleColor === hex ? "border-white" : "border-slate-600"}`}
                       style={{ background: hex }}
                       title={hex}
@@ -741,7 +808,9 @@ export default function NetboxExportDeviceModal({
                   type="color"
                   value={roleColor || "#334155"}
                   onChange={(e) => setRoleColor(e.target.value)}
+                  disabled={!isManualMode}
                   className="h-8 w-12 bg-slate-800 border border-slate-700 rounded"
+                  style={disabledStyle(!isManualMode)}
                   title="Role color"
                 />
               </div>
