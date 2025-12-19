@@ -1,6 +1,7 @@
 // frontend/src/lib/editor.ts
 import { DEFAULT_ROUTE_STYLE, type RouteShape, type RouteStyle } from "./routes";
 import type { LayerId } from "../state/editorSlice";
+import { portDirectionFromText } from "./portDirection";
 
 export type PortDirection = "IN" | "OUT";
 export type PortType = string;
@@ -418,6 +419,35 @@ export function normalizePorts(ports: Partial<Port>[]): Port[] {
     rearPortPosition: (p as any).rearPortPosition ?? null,
     positions: (p as any).positions ?? null,
   }));
+}
+
+export function normalizeVisualPorts(
+  ports: Array<
+    Partial<Port> & {
+      description?: string | null;
+      rearPortName?: string | null;
+      rearPortPosition?: number | null;
+      positions?: number | null;
+      netboxTemplateId?: number | null;
+      kind?: Port["kind"] | null;
+      netboxObjectType?: Port["netboxObjectType"] | null;
+      source?: Port["source"] | null;
+    }
+  >
+): Port[] {
+  return normalizePorts(
+    ports.map((p) => {
+      const dir = (p.direction as PortDirection) || portDirectionFromText(p.name, (p as any).description);
+      const kind = (p as any).kind ?? (p as any).netboxObjectType ?? null;
+      return {
+        ...p,
+        direction: dir || "IN",
+        kind,
+        netboxObjectType: (p as any).netboxObjectType ?? kind,
+        source: (p as any).source ?? "leonardo",
+      };
+    })
+  );
 }
 
 export function withPortIds(state: GraphState): GraphState {

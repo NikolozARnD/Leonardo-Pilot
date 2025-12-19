@@ -52,6 +52,7 @@ import {
   deserializeGraph,
   serializeGraph,
   normalizePorts,
+  normalizeVisualPorts,
   withPortIds,
   type GraphState,
   type Device,
@@ -2211,7 +2212,7 @@ export default function App() {
         id?: string;
         name: string;
         type?: string;
-        direction: "IN" | "OUT";
+        direction?: "IN" | "OUT";
         kind: "interface" | "rear_port" | "front_port" | "power_port";
         source?: "netbox" | "leonardo";
         netboxTemplateId?: number;
@@ -2227,11 +2228,13 @@ export default function App() {
       if (Array.isArray(p.ports) && p.ports.length) {
         for (const row of p.ports) {
           if (!row?.name) continue;
+          const dirRaw = (row.direction as any) || undefined;
+          const dir = typeof dirRaw === "string" ? dirRaw.toUpperCase() : undefined;
           portRows.push({
             id: row.id,
             name: row.name,
             type: row.type,
-            direction: ((row.direction as any) || "IN").toUpperCase() === "OUT" ? "OUT" : "IN",
+            direction: dir === "OUT" ? "OUT" : dir === "IN" ? "IN" : undefined,
             kind: row.kind,
             source: row.source || "leonardo",
             netboxTemplateId: row.netboxTemplateId,
@@ -2313,22 +2316,24 @@ export default function App() {
       }
 
       const buildVisualPorts = () =>
-        portRows.map((port) => ({
-          id: mkUid(),
-          name: port.name,
-          type: String(port.type || "GEN").toUpperCase(),
-          direction: port.direction,
-          kind: port.kind,
-          source: port.source || "leonardo",
-          netboxObjectType: port.kind,
-          netboxObjectId: undefined,
-          netboxTemplateId: port.netboxTemplateId,
-          description: port.description,
-          label: port.label,
-          rearPortName: port.rearPortName,
-          rearPortPosition: port.rearPortPosition,
-          positions: port.positions,
-        }));
+        normalizeVisualPorts(
+          portRows.map((port) => ({
+            id: port.id || mkUid(),
+            name: port.name,
+            type: String(port.type || "GEN").toUpperCase(),
+            direction: port.direction,
+            kind: port.kind,
+            source: port.source || "leonardo",
+            netboxObjectType: port.kind,
+            netboxObjectId: undefined,
+            netboxTemplateId: port.netboxTemplateId,
+            description: port.description,
+            label: port.label,
+            rearPortName: port.rearPortName,
+            rearPortPosition: port.rearPortPosition,
+            positions: port.positions,
+          }))
+        );
 
       const addDir = (desc: string | undefined, dir: string | undefined) => {
         const tag = dir ? `dir=${dir.toLowerCase()}` : "";
@@ -2398,7 +2403,7 @@ export default function App() {
       // Add devices one-by-one so we can rename the first one if requested
       for (let i = 0; i < qty; i++) {
         // Convert the modal's port rows into the device shape the canvas expects
-        const visualPorts = normalizePorts(buildVisualPorts());
+        const visualPorts = buildVisualPorts();
 
         const payload: any = {
           type: baseType,
