@@ -2311,22 +2311,23 @@ export default function App() {
         }
       }
 
-      const visualPorts: any[] = portRows.map((port) => ({
-        id: port.id || mkUid(),
-        name: port.name,
-        type: String(port.type || "GEN").toUpperCase(),
-        direction: port.direction,
-        kind: port.kind,
-        source: port.source || "leonardo",
-        netboxObjectType: port.kind,
-        netboxObjectId: undefined,
-        netboxTemplateId: port.netboxTemplateId,
-        description: port.description,
-        label: port.label,
-        rearPortName: port.rearPortName,
-        rearPortPosition: port.rearPortPosition,
-        positions: port.positions,
-      }));
+      const buildVisualPorts = () =>
+        portRows.map((port) => ({
+          id: mkUid(),
+          name: port.name,
+          type: String(port.type || "GEN").toUpperCase(),
+          direction: port.direction,
+          kind: port.kind,
+          source: port.source || "leonardo",
+          netboxObjectType: port.kind,
+          netboxObjectId: undefined,
+          netboxTemplateId: port.netboxTemplateId,
+          description: port.description,
+          label: port.label,
+          rearPortName: port.rearPortName,
+          rearPortPosition: port.rearPortPosition,
+          positions: port.positions,
+        }));
 
       const addDir = (desc: string | undefined, dir: string | undefined) => {
         const tag = dir ? `dir=${dir.toLowerCase()}` : "";
@@ -2395,49 +2396,49 @@ export default function App() {
 
       // Add devices one-by-one so we can rename the first one if requested
       for (let i = 0; i < qty; i++) {
-          const payload: any = {
-            type: baseType,
-            count: 1, // add one at a time
-            customNameBase: p.customNameBase,
-            w: W,
-            h: H,
-            color,
-            role: deviceRoleForDisplay || undefined,
-            roleMode: roleSource === "custom" ? "custom" : "select",
-            manufacturer: customManufacturerValue ?? nbManufacturerValue ?? p.manufacturer,
-            model: customModelValue ?? p.model,
-            deviceTypeId:
-              deviceTypeSource === "netbox" && p.deviceTypeId ? String(p.deviceTypeId) : undefined,
-            deviceTypeRole: typeRole,
-            uHeight: typeHeight,
-            deviceBays:
-              typeRole === "parent"
-                ? bayTemplates.map((b) => ({
-                id: b.id || mkUid(),
-                name: b.name,
-                position: b.position,
-                installedDeviceId: undefined,
-              }))
+        const payload: any = {
+          type: baseType,
+          count: 1, // add one at a time
+          customNameBase: p.customNameBase,
+          w: W,
+          h: H,
+          color,
+          role: deviceRoleForDisplay || undefined,
+          roleMode: roleSource === "custom" ? "custom" : "select",
+          manufacturer: customManufacturerValue ?? nbManufacturerValue ?? p.manufacturer,
+          model: customModelValue ?? p.model,
+          deviceTypeId:
+            deviceTypeSource === "netbox" && p.deviceTypeId ? String(p.deviceTypeId) : undefined,
+          deviceTypeRole: typeRole,
+          uHeight: typeHeight,
+          deviceBays:
+            typeRole === "parent"
+              ? bayTemplates.map((b) => ({
+                  id: b.id || mkUid(),
+                  name: b.name,
+                  position: b.position,
+                  installedDeviceId: undefined,
+                }))
               : undefined,
-          defaultPorts: visualPorts,   // what Leonardo renders
+          defaultPorts: buildVisualPorts(), // what Leonardo renders
           site: p.site || undefined,
-            netbox: {
-              siteSlug: p.site || undefined,
-              manufacturerId:
-                manufacturerSource === "netbox" ? p.manufacturerId ?? undefined : undefined,
-              deviceTypeId:
-                deviceTypeSource === "netbox" && p.deviceTypeId ? Number(p.deviceTypeId) : undefined,
-              deviceRoleId: roleSource === "netbox" ? p.deviceRoleId ?? undefined : undefined,
-              role: roleSource === "netbox" && (p.deviceRoleId || p.deviceRoleName)
-                ? {
+          netbox: {
+            siteSlug: p.site || undefined,
+            manufacturerId:
+              manufacturerSource === "netbox" ? p.manufacturerId ?? undefined : undefined,
+            deviceTypeId:
+              deviceTypeSource === "netbox" && p.deviceTypeId ? Number(p.deviceTypeId) : undefined,
+            deviceRoleId: roleSource === "netbox" ? p.deviceRoleId ?? undefined : undefined,
+            role: roleSource === "netbox" && (p.deviceRoleId || p.deviceRoleName)
+              ? {
                   id: p.deviceRoleId ?? undefined,
                   name: p.deviceRoleName ?? undefined,
                   slug: p.deviceRoleSlug ?? undefined,
                   color: roleColorRaw || undefined,
                 }
-                : undefined,
-            },
-          };
+              : undefined,
+          },
+        };
 
         const before = next.devices.length;
         next = addDevice(next, payload);
