@@ -518,45 +518,52 @@ export default function App() {
   );
 
   const refreshNbSites = useCallback(async (force = false) => {
+    const previous = nbSites;
     try {
       const sites = await reloadRegistrySites(force);
-      setNbSites(sites || []);
-      setNbSitesList(sites || []);
-      return sites;
-    } catch {
-      setNbSites([]);
-      setNbSitesList([]);
-      return [] as NetboxSite[];
+      if (sites) {
+        setNbSites(sites);
+        setNbSitesList(sites);
+      }
+      return sites ?? previous;
+    } catch (err) {
+      console.warn("[NetBox] control sites refresh failed", err);
+      return previous;
     }
-  }, [reloadRegistrySites]);
+  }, [nbSites, reloadRegistrySites]);
 
   const refreshNbRoles = useCallback(async (force = false) => {
+    const previous = nbRoles;
     try {
       const roles = await reloadRegistryRoles(force);
-      setNbRoles(roles || []);
-      setNbRolesList(roles || []);
-      return roles;
-    } catch {
-      setNbRoles([]);
-      setNbRolesList([]);
-      return [] as NetboxRole[];
+      if (roles) {
+        setNbRoles(roles);
+        setNbRolesList(roles);
+      }
+      return roles ?? previous;
+    } catch (err) {
+      console.warn("[NetBox] control roles refresh failed", err);
+      return previous;
     }
-  }, [reloadRegistryRoles]);
+  }, [nbRoles, reloadRegistryRoles]);
 
   const refreshNbManufacturers = useCallback(async (force = false) => {
+    const previous = nbManufacturers;
     try {
       const mfgs = await reloadRegistryManufacturers(force);
-      setNbManufacturers(mfgs || []);
-      setNbMfgsList(mfgs || []);
-      return mfgs;
-    } catch {
-      setNbManufacturers([]);
-      setNbMfgsList([]);
-      return [] as NetboxManufacturer[];
+      if (mfgs) {
+        setNbManufacturers(mfgs);
+        setNbMfgsList(mfgs);
+      }
+      return mfgs ?? previous;
+    } catch (err) {
+      console.warn("[NetBox] control manufacturers refresh failed", err);
+      return previous;
     }
-  }, [reloadRegistryManufacturers]);
+  }, [nbManufacturers, reloadRegistryManufacturers]);
 
   const refreshNbTypes = useCallback(async (force = false) => {
+    const previous = nbTypes as NetboxDeviceType[];
     try {
       const extras = loadDeviceTypeExtrasMap();
       setDeviceTypeExtras(extras);
@@ -564,13 +571,12 @@ export default function App() {
       const merged = mergeExtras(types || [], extras);
       setNbTypes(merged as NetboxDeviceType[]);
       setNbTypesList(merged as NetboxDeviceType[]);
-      return merged as NetboxDeviceType[];
-    } catch {
-      setNbTypes([]);
-      setNbTypesList([]);
-      return [] as NetboxDeviceType[];
+      return (merged as NetboxDeviceType[]) ?? previous;
+    } catch (err) {
+      console.warn("[NetBox] control device types refresh failed", err);
+      return previous;
     }
-  }, [reloadRegistryDeviceTypes]);
+  }, [nbTypes, reloadRegistryDeviceTypes]);
 
   useEffect(() => {
     if (registrySites?.length) {
@@ -603,15 +609,18 @@ export default function App() {
 
   const refreshNbRacks = useCallback(async (siteSlug: string) => {
     if (!siteSlug) return [] as NetboxRack[];
+    const previous = nbRacksBySite[siteSlug] ?? [];
     try {
       const racks = await reloadRegistryRacks({ site: siteSlug, limit: 500 });
-      setNbRacksBySite((prev) => ({ ...prev, [siteSlug]: racks || [] }));
-      return racks || [];
-    } catch {
-      setNbRacksBySite((prev) => ({ ...prev, [siteSlug]: [] }));
-      return [] as NetboxRack[];
+      if (racks) {
+        setNbRacksBySite((prev) => ({ ...prev, [siteSlug]: racks }));
+      }
+      return racks ?? previous;
+    } catch (err) {
+      console.warn("[NetBox] control racks refresh failed", err);
+      return previous;
     }
-  }, [reloadRegistryRacks]);
+  }, [nbRacksBySite, reloadRegistryRacks]);
 
   const [clipboard, setClipboard] = useState<Device[]>([]);
   const undoStack = useRef<MultiCanvasState[]>([]);
@@ -5032,8 +5041,16 @@ export default function App() {
       <RegistryRackModal
         open={registryRackOpen}
         onClose={() => setRegistryRackOpen(false)}
-        onCreated={() => {
+        onCreated={(rack) => {
           refreshNbSites(true);
+          const rackSiteSlug =
+            (rack as any)?.site?.slug ||
+            (rack as any)?.site?.name ||
+            (rack as any)?.site ||
+            null;
+          if (rackSiteSlug) {
+            void refreshNbRacks(String(rackSiteSlug));
+          }
         }}
       />
 
