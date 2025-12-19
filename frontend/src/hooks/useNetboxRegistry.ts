@@ -1,4 +1,4 @@
-import { useCallback } from "react";
+import { useCallback, useEffect, useRef } from "react";
 import {
   fetchNetboxDeviceTypes,
   fetchNetboxLocations,
@@ -13,7 +13,7 @@ import {
   type NetboxRole,
   type NetboxSite,
 } from "../lib/api";
-import { useStore } from "../store/useStore";
+import { initialNetboxSavedAt, useStore } from "../store/useStore";
 
 type DatasetCache<T> = { data: T[]; lastFetchedAt: number };
 
@@ -39,19 +39,61 @@ const ALL_LOCATIONS_KEY = "__all__";
 
 const inflight = new Map<string, Promise<any>>();
 
+let cachePrimedFromStore = false;
+
+function primeCacheFromStore() {
+  if (cachePrimedFromStore) return;
+  cachePrimedFromStore = true;
+  const { netbox } = useStore.getState();
+  const hydratedAt = initialNetboxSavedAt || Date.now();
+
+  if (netbox.sites.length) {
+    registryCache.sites = { data: netbox.sites, lastFetchedAt: hydratedAt };
+  }
+  if (netbox.roles.length) {
+    registryCache.roles = { data: netbox.roles, lastFetchedAt: hydratedAt };
+  }
+  if (netbox.manufacturers.length) {
+    registryCache.manufacturers = { data: netbox.manufacturers, lastFetchedAt: hydratedAt };
+  }
+  if (netbox.deviceTypes.length) {
+    registryCache.deviceTypes = { data: netbox.deviceTypes, lastFetchedAt: hydratedAt };
+  }
+  if (netbox.locations.length && netbox.locationsLoadedForSiteSlug) {
+    registryCache.locationsBySiteSlug.set(netbox.locationsLoadedForSiteSlug, {
+      data: netbox.locations,
+      lastFetchedAt: hydratedAt,
+    });
+    if (netbox.locationsLoadedForSiteSlug !== ALL_LOCATIONS_KEY) {
+      registryCache.locationsBySiteSlug.set(ALL_LOCATIONS_KEY, {
+        data: netbox.locations,
+        lastFetchedAt: hydratedAt,
+      });
+    }
+  }
+  if (netbox.racks.length && netbox.racksLoadedForKey) {
+    registryCache.racksBySiteLocation.set(netbox.racksLoadedForKey, {
+      data: netbox.racks,
+      lastFetchedAt: hydratedAt,
+    });
+  }
+}
+
 function isStale(lastFetchedAt?: number, ttlMs: number = TTL_MS) {
   if (!lastFetchedAt) return true;
   return Date.now() - lastFetchedAt > ttlMs;
 }
 
-async function safeFetch<T>(fn: () => Promise<T[]>, fallback: T[] = []): Promise<T[]> {
+type SafeFetchResult<T> = { data: T[]; ok: boolean };
+
+async function safeFetch<T>(fn: () => Promise<T[]>, fallback: T[] = []): Promise<SafeFetchResult<T>> {
   try {
     const rows = await fn();
-    return rows || fallback;
+    return { data: rows || fallback, ok: true };
   } catch (e) {
-    if ((e as any)?.name === "AbortError") return fallback;
+    if ((e as any)?.name === "AbortError") return { data: fallback, ok: false };
     console.warn("[NetBox] registry reload failed", e);
-    return fallback;
+    return { data: fallback, ok: false };
   }
 }
 
@@ -66,6 +108,8 @@ function withInflight<T>(key: string, fn: () => Promise<T>): Promise<T> {
 const normalizeSiteKey = (site: string) => (site || "").trim();
 
 export function useNetboxRegistry() {
+  primeCacheFromStore();
+
   const sites = useStore((s) => s.netbox.sites);
   const locations = useStore((s) => s.netbox.locations);
   const racks = useStore((s) => s.netbox.racks);
@@ -86,6 +130,8 @@ export function useNetboxRegistry() {
   );
   const setNetboxRacksLoadedForKey = useStore((s) => s.setNetboxRacksLoadedForKey);
 
+  const initializedRef = useRef(false);
+
   const refreshSites = useCallback(
     async ({ force = false }: { force?: boolean } = {}): Promise<NetboxSite[]> => {
       const current = useStore.getState().netbox.sites;
@@ -95,8 +141,17 @@ export function useNetboxRegistry() {
       }
 
       return withInflight("sites", async () => {
-        const rows = await safeFetch(() => fetchNetboxSites(500), registryCache.sites.data);
-        const data = rows || [];
+        const currentState = useStore.getState().netbox.sites;
+        const { data, ok } = await safeFetch(
+          () => fetchNetboxSites(500),
+          registryCache.sites.data.length ? registryCache.sites.data : currentState,
+        );
+        if (!ok) {
+          if (!data.length) return currentState;
+          console.warn("[NetBox] sites refresh failed");
+          setNetboxSites(data);
+          return data;
+        }
         registryCache.sites = { data, lastFetchedAt: Date.now() };
         setNetboxSites(data);
         return data;
@@ -115,8 +170,17 @@ export function useNetboxRegistry() {
       }
 
       return withInflight("roles", async () => {
-        const rows = await safeFetch(() => fetchNetboxRoles(500), registryCache.roles.data);
-        const data = rows || [];
+        const currentState = useStore.getState().netbox.roles;
+        const { data, ok } = await safeFetch(
+          () => fetchNetboxRoles(500),
+          registryCache.roles.data.length ? registryCache.roles.data : currentState,
+        );
+        if (!ok) {
+          if (!data.length) return currentState;
+          console.warn("[NetBox] roles refresh failed");
+          setNetboxRoles(data);
+          return data;
+        }
         registryCache.roles = { data, lastFetchedAt: Date.now() };
         setNetboxRoles(data);
         console.info("[NetBox] roles refreshed", data.length);
@@ -139,11 +203,19 @@ export function useNetboxRegistry() {
       }
 
       return withInflight("manufacturers", async () => {
-        const rows = await safeFetch(
+        const currentState = useStore.getState().netbox.manufacturers;
+        const { data, ok } = await safeFetch(
           () => fetchNetboxManufacturers(500),
-          registryCache.manufacturers.data,
+          registryCache.manufacturers.data.length
+            ? registryCache.manufacturers.data
+            : currentState,
         );
-        const data = rows || [];
+        if (!ok) {
+          if (!data.length) return currentState;
+          console.warn("[NetBox] manufacturers refresh failed");
+          setNetboxManufacturers(data);
+          return data;
+        }
         registryCache.manufacturers = { data, lastFetchedAt: Date.now() };
         setNetboxManufacturers(data);
         return data;
@@ -165,11 +237,19 @@ export function useNetboxRegistry() {
       }
 
       return withInflight("deviceTypes", async () => {
-        const rows = await safeFetch(
+        const currentState = useStore.getState().netbox.deviceTypes as NetboxDeviceType[];
+        const { data, ok } = await safeFetch(
           () => fetchNetboxDeviceTypes({}),
-          registryCache.deviceTypes.data as NetboxDeviceType[],
+          (registryCache.deviceTypes.data as NetboxDeviceType[]).length
+            ? (registryCache.deviceTypes.data as NetboxDeviceType[])
+            : currentState,
         );
-        const data = (rows as NetboxDeviceType[]) || [];
+        if (!ok) {
+          if (!data.length) return currentState;
+          console.warn("[NetBox] device types refresh failed");
+          setNetboxDeviceTypes(data);
+          return data;
+        }
         registryCache.deviceTypes = { data, lastFetchedAt: Date.now() };
         setNetboxDeviceTypes(data);
         return data;
@@ -218,16 +298,24 @@ export function useNetboxRegistry() {
       }
 
       return withInflight(`locations:${cacheKey}`, async () => {
-        const rows = await safeFetch(
+        const currentLocations = useStore.getState().netbox.locations;
+        const { data, ok } = await safeFetch(
           () => fetchNetboxLocations(siteKey || undefined, 500),
-          cacheEntry?.data ?? allCache?.data ?? [],
+          cacheEntry?.data ?? allCache?.data ?? currentLocations,
         );
-        const data = rows || [];
+        const filtered = filterLocationsForSite(data, siteKey);
+        if (!ok) {
+          if (filtered.length) {
+            setNetboxLocations(filtered);
+            setNetboxLocationsLoadedForSiteSlug(cacheKey);
+          }
+          console.warn("[NetBox] locations refresh failed");
+          return filtered.length ? filtered : currentLocations;
+        }
         registryCache.locationsBySiteSlug.set(cacheKey, { data, lastFetchedAt: Date.now() });
         if (!siteKey) {
           registryCache.locationsBySiteSlug.set(ALL_LOCATIONS_KEY, { data, lastFetchedAt: Date.now() });
         }
-        const filtered = filterLocationsForSite(data, siteKey);
         setNetboxLocations(filtered);
         setNetboxLocationsLoadedForSiteSlug(cacheKey);
         setNetboxRacks([]);
@@ -259,11 +347,19 @@ export function useNetboxRegistry() {
       }
 
       return withInflight(`racks:${key}`, async () => {
-        const rows = await safeFetch(
+        const currentRacks = useStore.getState().netbox.racks;
+        const { data, ok } = await safeFetch(
           () => fetchNetboxRacks({ site: siteKey, location_id: locationId, limit: 500 }),
-          cacheEntry?.data ?? [],
+          cacheEntry?.data ?? currentRacks,
         );
-        const data = rows || [];
+        if (!ok) {
+          if (data.length) {
+            setNetboxRacks(data);
+            setNetboxRacksLoadedForKey(key);
+          }
+          console.warn("[NetBox] racks refresh failed");
+          return data.length ? data : currentRacks;
+        }
         registryCache.racksBySiteLocation.set(key, { data, lastFetchedAt: Date.now() });
         setNetboxRacks(data);
         setNetboxRacksLoadedForKey(key);
@@ -294,6 +390,35 @@ export function useNetboxRegistry() {
     },
     [locationsLoadedForSiteSlug, refreshDeviceTypes, refreshLocations, refreshManufacturers, refreshRoles, refreshSites],
   );
+
+  useEffect(() => {
+    primeCacheFromStore();
+    if (initializedRef.current) return;
+    initializedRef.current = true;
+
+    void refreshSites();
+    void refreshRoles();
+    void refreshManufacturers();
+    void refreshDeviceTypes();
+    if (locationsLoadedForSiteSlug) {
+      void refreshLocations(locationsLoadedForSiteSlug);
+    }
+    if (racksLoadedForKey) {
+      const [sitePart, locationPart] = racksLoadedForKey.split(":");
+      if (sitePart) {
+        void refreshRacks(sitePart, locationPart ? Number(locationPart) : undefined);
+      }
+    }
+  }, [
+    locationsLoadedForSiteSlug,
+    racksLoadedForKey,
+    refreshDeviceTypes,
+    refreshLocations,
+    refreshManufacturers,
+    refreshRacks,
+    refreshRoles,
+    refreshSites,
+  ]);
 
   return {
     sites,

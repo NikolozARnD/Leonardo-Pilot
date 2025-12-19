@@ -10,6 +10,7 @@ import type {
   NetboxSite,
 } from "../lib/api";
 import { loadUiState, saveUiState } from "../state/uiPersistence";
+import { loadNetboxState, saveNetboxState } from "../state/netboxPersistence";
 
 type Listener = () => void;
 
@@ -63,6 +64,17 @@ export type ChatMessage = {
   timestamp: number;
 };
 
+export type NetboxState = {
+  sites: NetboxSite[];
+  locations: NetboxLocation[];
+  racks: NetboxRack[];
+  roles: NetboxRole[];
+  manufacturers: NetboxManufacturer[];
+  deviceTypes: NetboxDeviceType[];
+  locationsLoadedForSiteSlug: string | null;
+  racksLoadedForKey: string | null;
+};
+
 interface State {
   devices: any[];
   addDevice: (device: any) => void;
@@ -79,16 +91,7 @@ interface State {
   setAiExpanded: (expanded: boolean) => void;
   setShowModelOutput: (show: boolean) => void;
   setHideVertexLines: (hide: boolean) => void;
-  netbox: {
-    sites: NetboxSite[];
-    locations: NetboxLocation[];
-    racks: NetboxRack[];
-    roles: NetboxRole[];
-    manufacturers: NetboxManufacturer[];
-    deviceTypes: NetboxDeviceType[];
-    locationsLoadedForSiteSlug: string | null;
-    racksLoadedForKey: string | null;
-  };
+  netbox: NetboxState;
   setNetboxSites: (sites: NetboxSite[]) => void;
   setNetboxLocations: (locations: NetboxLocation[]) => void;
   setNetboxRacks: (racks: NetboxRack[]) => void;
@@ -100,7 +103,20 @@ interface State {
 }
 
 const persistedUi = typeof window !== "undefined" ? loadUiState() : null;
+const persistedNetbox = typeof window !== "undefined" ? loadNetboxState() : null;
 const initialUiState: UiState = { ...defaultUiState, ...(persistedUi ?? {}) };
+const initialNetboxState: NetboxState =
+  persistedNetbox?.netbox ?? {
+    sites: [],
+    locations: [],
+    racks: [],
+    roles: [],
+    manufacturers: [],
+    deviceTypes: [],
+    locationsLoadedForSiteSlug: null,
+    racksLoadedForKey: null,
+  };
+export const initialNetboxSavedAt = persistedNetbox?.savedAt ?? 0;
 
 export const useStore = create<State>((set) => ({
   devices: [],
@@ -123,16 +139,7 @@ export const useStore = create<State>((set) => ({
     set((state) => ({ ui: { ...state.ui, showModelOutput: show } })),
   setHideVertexLines: (hide) =>
     set((state) => ({ ui: { ...state.ui, hideVertexLines: hide } })),
-  netbox: {
-    sites: [],
-    locations: [],
-    racks: [],
-    roles: [],
-    manufacturers: [],
-    deviceTypes: [],
-    locationsLoadedForSiteSlug: null,
-    racksLoadedForKey: null,
-  },
+  netbox: initialNetboxState,
   setNetboxSites: (sites) => set((state) => ({ netbox: { ...state.netbox, sites } })),
   setNetboxLocations: (locations) =>
     set((state) => ({ netbox: { ...state.netbox, locations } })),
@@ -152,5 +159,6 @@ if (typeof window !== "undefined") {
   useStore.subscribe(() => {
     const state = useStore.getState();
     saveUiState(state.ui);
+    saveNetboxState(state.netbox);
   });
 }
