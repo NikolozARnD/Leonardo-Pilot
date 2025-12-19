@@ -283,6 +283,16 @@ export async function createNetboxRole(input: { name: string; slug?: string; col
   return res.json();
 }
 
+export async function patchNetboxRole(roleId: number, payload: Partial<{ name: string; slug: string; color?: string }>) {
+  const res = await fetch(`${API_ROOT}/netbox/roles/${roleId}`, {
+    method: "PATCH",
+    headers: authHeaders({ "Content-Type": "application/json" }),
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) throw new Error(`patchNetboxRole failed: ${res.status}`);
+  return res.json();
+}
+
 export async function ensureNetboxRole(name: string, slug?: string, color?: string): Promise<NetboxRole> {
   const roles = await fetchNetboxRoles(500);
   const wantSlug = _norm(slug);
@@ -292,7 +302,22 @@ export async function ensureNetboxRole(name: string, slug?: string, color?: stri
     roles.find((r: any) => wantSlug && _norm(r.slug || r.name) === wantSlug) ||
     roles.find((r: any) => _norm(r.name) === wantName);
 
-  if (hit) return hit as NetboxRole;
+  if (hit) {
+    const updates: any = {};
+    if (slug && _norm(hit.slug || hit.name) !== wantSlug) updates.slug = slug;
+    if (name && hit.name !== name) updates.name = name;
+    const normalizedColor = color ? normalizeHexColor(color) : undefined;
+    const existingColor = normalizeHexColor(hit.color);
+    if (normalizedColor && normalizedColor !== existingColor) updates.color = `#${normalizedColor}`;
+    if (Object.keys(updates).length) {
+      try {
+        return await patchNetboxRole(hit.id, updates);
+      } catch {
+        // fall through to returning the existing role
+      }
+    }
+    return hit as NetboxRole;
+  }
 
   return await createNetboxRole({ name, slug, color });
 }
@@ -850,6 +875,19 @@ export async function createNetboxManufacturer(input: { name: string; slug?: str
   return res.json();
 }
 
+export async function patchNetboxManufacturer(
+  manufacturerId: number,
+  payload: Partial<{ name: string; slug: string }>,
+) {
+  const res = await fetch(`${API_ROOT}/netbox/manufacturers/${manufacturerId}`, {
+    method: "PATCH",
+    headers: authHeaders({ "Content-Type": "application/json" }),
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) throw new Error(`patchNetboxManufacturer failed: ${res.status}`);
+  return res.json();
+}
+
 export async function ensureNetboxManufacturer(name: string | { name: string; slug?: string }, slug?: string) {
   const input = typeof name === "string" ? { name, slug } : name;
   const desiredName = (input.name || "").trim();
@@ -858,7 +896,19 @@ export async function ensureNetboxManufacturer(name: string | { name: string; sl
   const hit =
     rows.find((m) => desiredSlug && _norm(m.slug || m.name) === _norm(desiredSlug)) ||
     rows.find((m) => _norm(m.name) === _norm(desiredName));
-  if (hit) return hit;
+  if (hit) {
+    const updates: any = {};
+    if (desiredName && hit.name !== desiredName) updates.name = desiredName;
+    if (desiredSlug && _norm(hit.slug || hit.name) !== _norm(desiredSlug)) updates.slug = desiredSlug;
+    if (Object.keys(updates).length) {
+      try {
+        return await patchNetboxManufacturer(hit.id, updates);
+      } catch {
+        // fall through
+      }
+    }
+    return hit;
+  }
   return await createNetboxManufacturer({ name: desiredName, slug: desiredSlug || undefined });
 }
 
@@ -877,6 +927,19 @@ export async function createNetboxDeviceType(input: {
     body: JSON.stringify(input),
   });
   if (!res.ok) throw new Error(`createNetboxDeviceType failed: ${res.status}`);
+  return res.json();
+}
+
+export async function patchNetboxDeviceType(
+  deviceTypeId: number,
+  payload: Partial<{ manufacturer: number | string; model: string; slug: string; description?: string | null }>,
+) {
+  const res = await fetch(`${API_ROOT}/netbox/device-types/${deviceTypeId}`, {
+    method: "PATCH",
+    headers: authHeaders({ "Content-Type": "application/json" }),
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) throw new Error(`patchNetboxDeviceType failed: ${res.status}`);
   return res.json();
 }
 
@@ -945,8 +1008,24 @@ export async function ensureNetboxDeviceType(
         : false;
       return sameMfg && (byModel || bySlug);
     }) || null;
-
-  if (hit) return hit;
+  if (hit) {
+    const updates: any = {};
+    if (slugValue && _norm(hit.slug || hit.model) !== desiredSlugNorm) updates.slug = slugValue;
+    if (modelValue && hit.model !== modelValue) updates.model = modelValue;
+    const hitMfgId = typeof hit.manufacturer === "object" ? (hit.manufacturer as any)?.id : (hit as any)?.manufacturer;
+    if (ensuredMfg?.id != null && hitMfgId != null && Number(hitMfgId) !== Number(ensuredMfg.id)) {
+      updates.manufacturer = ensuredMfg.id;
+    }
+    if (options?.description && hit.description !== options.description) updates.description = options.description;
+    if (Object.keys(updates).length) {
+      try {
+        return await patchNetboxDeviceType(hit.id, updates);
+      } catch {
+        // fall back to existing
+      }
+    }
+    return hit;
+  }
 
   const created = await createNetboxDeviceType({
     manufacturer: ensuredMfg.name,
@@ -957,6 +1036,81 @@ export async function ensureNetboxDeviceType(
     description: options?.description,
   });
   return created;
+}
+
+// Device type components (templates)
+export async function createDeviceTypeInterfaces(device_type_id: number, interfaces: InterfaceInput[]) {
+  return http("/netbox/interface-templates", {
+    method: "POST",
+    body: JSON.stringify({ device_type_id, interfaces }),
+  });
+}
+
+export async function createDeviceTypeRearPorts(device_type_id: number, rear_ports: RearPortInput[]) {
+  return http("/netbox/rear-port-templates", {
+    method: "POST",
+    body: JSON.stringify({ device_type_id, rear_ports }),
+  });
+}
+
+export async function createDeviceTypeFrontPorts(
+  device_type_id: number,
+  front_ports: (FrontPortInput & { rear_port_name?: string })[],
+) {
+  return http("/netbox/front-port-templates", {
+    method: "POST",
+    body: JSON.stringify({ device_type_id, front_ports }),
+  });
+}
+
+export async function createDeviceTypePowerPorts(device_type_id: number, power_ports: RearPortInput[]) {
+  return http("/netbox/power-port-templates", {
+    method: "POST",
+    body: JSON.stringify({ device_type_id, power_ports }),
+  });
+}
+
+export async function syncDeviceTypeComponents(
+  device_type_id: number,
+  plan: { interfaces?: InterfaceInput[]; rear_ports?: RearPortInput[]; front_ports?: (FrontPortInput & { rear_port_name?: string })[]; power_ports?: RearPortInput[] },
+) {
+  const existing = await fetchNetboxDeviceTypeComponents(device_type_id);
+  const ifaceByName = new Map((existing.interfaces || []).map((i: any) => [String(i.name), i]));
+  const rearByName = new Map((existing.rear_ports || []).map((r: any) => [String(r.name), r]));
+  const frontByName = new Map((existing.front_ports || []).map((f: any) => [String(f.name), f]));
+  const powerByName = new Map((existing.power_ports || []).map((p: any) => [String(p.name), p]));
+
+  const interfaces = (plan.interfaces || []).filter((it) => {
+    const hit = ifaceByName.get(it.name);
+    return !hit || _norm(hit.type) !== _norm(it.type) || _norm(hit.description) !== _norm(it.description);
+  });
+
+  const rear_ports = (plan.rear_ports || []).filter((rp) => {
+    const hit = rearByName.get(rp.name);
+    return !hit || hit.positions !== rp.positions || _norm(hit.type) !== _norm(rp.type) || _norm(hit.description) !== _norm(rp.description);
+  });
+
+  const front_ports = (plan.front_ports || []).filter((fp) => {
+    const hit = frontByName.get(fp.name);
+    const rearName = (fp as any).rear_port_name || (fp as any).rear_port;
+    const hitRearName = (hit as any)?.rear_port_template?.name || (hit as any)?.rear_port?.name || (hit as any)?.rear_port;
+    return (
+      !hit ||
+      _norm(hit.type) !== _norm(fp.type) ||
+      _norm(hit.description) !== _norm(fp.description) ||
+      (_norm(rearName) && _norm(hitRearName) !== _norm(rearName))
+    );
+  });
+
+  const power_ports = (plan.power_ports || []).filter((pp) => {
+    const hit = powerByName.get(pp.name);
+    return !hit || _norm(hit.type) !== _norm(pp.type) || _norm(hit.description) !== _norm(pp.description);
+  });
+
+  if (interfaces.length) await createDeviceTypeInterfaces(device_type_id, interfaces);
+  if (rear_ports.length) await createDeviceTypeRearPorts(device_type_id, rear_ports);
+  if (front_ports.length) await createDeviceTypeFrontPorts(device_type_id, front_ports);
+  if (power_ports.length) await createDeviceTypePowerPorts(device_type_id, power_ports);
 }
 
 export async function ensureNetboxDeviceRole(input: { name: string; slug?: string; color?: string }) {
@@ -1062,6 +1216,19 @@ export async function deleteNetboxCable(cableId: number | string) {
   if (!res.ok) {
     const txt = await res.text().catch(() => "");
     throw new Error(`deleteNetboxCable failed: ${res.status} ${txt}`);
+  }
+  return res.json();
+}
+
+export async function patchNetboxCable(cableId: number, payload: Partial<{ label?: string; type?: string }>) {
+  const res = await fetch(`${API_ROOT}/netbox/cables/${cableId}`, {
+    method: "PATCH",
+    headers: authHeaders({ "Content-Type": "application/json" }),
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) {
+    const txt = await res.text().catch(() => "");
+    throw new Error(`patchNetboxCable failed: ${res.status} ${txt}`);
   }
   return res.json();
 }
