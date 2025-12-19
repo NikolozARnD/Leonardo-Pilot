@@ -70,6 +70,9 @@ uvicorn backend.app.main:app --reload
 ### Tests (manual)
 - Validate NetBox connectivity
 - Validate schema against /schema endpoints
+- NetBox registry smoke test:
+  - `curl -X POST http://localhost:8000/api/netbox/sync`
+  - `curl http://localhost:8000/api/netbox/roles | jq '.results | length'` should report the synced role count
 
 ## 5. Folder Structure
 ```
