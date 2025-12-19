@@ -1,15 +1,14 @@
 import React, { useEffect, useMemo, useState } from "react";
 import {
-  fetchNetboxSites,
   fetchNetboxDevicesBySite,
-  fetchNetboxManufacturers,
-  fetchNetboxDeviceTypes,
   fetchNetboxChoices,
-  fetchNetboxRoles,
   fetchNetboxDeviceTypeComponents,
   fetchNetboxRoleColors,
   type NetboxRole,
+  type NetboxDeviceType,
+  type NetboxManufacturer,
 } from "../lib/api";
+import { useNetboxRegistry } from "../hooks/useNetboxRegistry";
 
 // Payload your App.tsx will receive
 export type AddEquipmentPayload = {
@@ -75,8 +74,8 @@ type Props = {
   onSubmit: (p: AddEquipmentPayload) => void;
 };
 
-type NBManufacturer = { id: number; name: string };
-type NBDeviceType = { id: number; model: string; manufacturer?: number | { id: number } };
+type NBManufacturer = Pick<NetboxManufacturer, "id" | "name">;
+type NBDeviceType = Pick<NetboxDeviceType, "id" | "model" | "manufacturer">;
 type PortKind = "interface" | "rear_port" | "front_port" | "power_port";
 type PortRow = {
   id: string;
@@ -256,17 +255,20 @@ export default function AddEquipmentModal({ open, onClose, onSubmit }: Props) {
   const [portSeeds, setPortSeeds] = useState<Record<string, { base: string; qty: number; type?: string }>>({});
   const [loadingPorts, setLoadingPorts] = useState(false);
 
-  // NetBox catalog
-  const [sites, setSites] = useState<{ name: string; slug: string }[]>([]);
+  const {
+    sites,
+    manufacturers,
+    deviceTypes,
+    roles,
+    refreshSites,
+    refreshManufacturers,
+    refreshDeviceTypes,
+    refreshRoles,
+  } = useNetboxRegistry();
+
   const [selectedSite, setSelectedSite] = useState<string>("");
-
-  const [mfgs, setMfgs] = useState<NBManufacturer[]>([]);
   const [selectedMfgId, setSelectedMfgId] = useState<number | "">("");
-
-  const [types, setTypes] = useState<NBDeviceType[]>([]);
   const [selectedTypeId, setSelectedTypeId] = useState<number | "">("");
-
-  const [roles, setRoles] = useState<NetboxRole[]>([]);
   const [selectedRoleId, setSelectedRoleId] = useState<number | "">("");
   const [roleColors, setRoleColors] = useState<string[]>([]);
 
@@ -300,20 +302,29 @@ export default function AddEquipmentModal({ open, onClose, onSubmit }: Props) {
     setCustomManufacturer("");
     setModelText("");
     setCustomRole("");
-    // Sites
-    fetchNetboxSites(200).then((s) => {
-      const list = (s || []).map((r: any) => ({ name: r.name || r.slug, slug: r.slug || r.name }));
-      setSites(list);
-      if (!selectedSite && list.length) setSelectedSite(list[0].slug);
-    }).catch(() => {});
-    // Manufacturers
-    fetchNetboxManufacturers().then(setMfgs).catch(() => setMfgs([]));
+    void refreshSites();
+    void refreshManufacturers();
+    void refreshDeviceTypes();
+    void refreshRoles();
     // Choices (interfaces/rear ports etc.)
     fetchNetboxChoices().then(setChoices).catch(() => setChoices(null));
-    // Roles
-    fetchNetboxRoles(500).then(setRoles).catch(() => setRoles([]));
     fetchNetboxRoleColors().then(setRoleColors).catch(() => setRoleColors([]));
-  }, [open]);
+  }, [open, refreshDeviceTypes, refreshManufacturers, refreshRoles, refreshSites]);
+
+  useEffect(() => {
+    if (!open) return;
+    if (!selectedSite && sites.length) {
+      const first = sites[0];
+      setSelectedSite(first.slug || first.name || "");
+    }
+  }, [open, selectedSite, sites]);
+
+  useEffect(() => {
+    if (!open) return;
+    if (!selectedMfgId && manufacturers.length) {
+      setSelectedMfgId(manufacturers[0].id);
+    }
+  }, [manufacturers, open, selectedMfgId]);
 
   // When site changes, discover which device types are already present at that site
   useEffect(() => {
@@ -335,14 +346,35 @@ export default function AddEquipmentModal({ open, onClose, onSubmit }: Props) {
       .catch(() => setSiteTypeIds(new Set()));
   }, [selectedSite]);
 
-  // Load device types (optionally by manufacturer)
+  const filteredDeviceTypes = useMemo(() => {
+    const mfgId = selectedMfgId ? Number(selectedMfgId) : null;
+    return (deviceTypes || []).filter((dt) => {
+      if (!mfgId) return true;
+      const manufacturerId = typeof dt.manufacturer === "number"
+        ? dt.manufacturer
+        : (dt.manufacturer as any)?.id;
+      return manufacturerId == null || manufacturerId === mfgId;
+    });
+  }, [deviceTypes, selectedMfgId]);
+
   useEffect(() => {
-    const params: any = {};
-    if (selectedMfgId) params.manufacturer_id = selectedMfgId;
-    fetchNetboxDeviceTypes(params)
-      .then((rows: any[]) => setTypes(rows || []))
-      .catch(() => setTypes([]));
-  }, [selectedMfgId]);
+    if (!open) return;
+    if (filteredDeviceTypes.length === 0) {
+      setSelectedTypeId("");
+      return;
+    }
+    const exists = selectedTypeId && filteredDeviceTypes.some((dt) => dt.id === selectedTypeId);
+    if (!selectedTypeId || !exists) {
+      setSelectedTypeId(filteredDeviceTypes[0].id);
+    }
+  }, [filteredDeviceTypes, open, selectedTypeId]);
+
+  useEffect(() => {
+    if (!open) return;
+    if (!selectedRoleId && roles.length) {
+      setSelectedRoleId(roles[0].id || "");
+    }
+  }, [open, roles, selectedRoleId]);
 
   useEffect(() => {
     if (!open) return;
@@ -388,15 +420,15 @@ export default function AddEquipmentModal({ open, onClose, onSubmit }: Props) {
   // Derived “library” submission values
   const libManufacturer = useMemo(() => {
     if (!selectedMfgId) return undefined;
-    const row = mfgs.find((m) => m.id === selectedMfgId);
+    const row = manufacturers.find((m) => m.id === selectedMfgId);
     return row?.name;
-  }, [selectedMfgId, mfgs]);
+  }, [manufacturers, selectedMfgId]);
 
   const libModel = useMemo(() => {
     if (!selectedTypeId) return undefined;
-    const row = types.find((t) => t.id === selectedTypeId);
+    const row = filteredDeviceTypes.find((t) => t.id === selectedTypeId);
     return row?.model;
-  }, [selectedTypeId, types]);
+  }, [filteredDeviceTypes, selectedTypeId]);
 
   useEffect(() => {
     if (!open) return;
@@ -486,9 +518,10 @@ export default function AddEquipmentModal({ open, onClose, onSubmit }: Props) {
 
   // Filtered device-type list for library tab
   const filteredTypes = useMemo(() => {
-    if (!filterToSiteTypes || siteTypeIds.size === 0) return types;
-    return types.filter((t) => siteTypeIds.has(t.id));
-  }, [types, filterToSiteTypes, siteTypeIds]);
+    const base = filteredDeviceTypes;
+    if (!filterToSiteTypes || siteTypeIds.size === 0) return base;
+    return base.filter((t) => siteTypeIds.has(t.id));
+  }, [filteredDeviceTypes, filterToSiteTypes, siteTypeIds]);
 
   const normalizeRoleColor = (raw?: string | null) => {
     const trimmed = (raw || "").trim().replace(/^#/, "");
@@ -788,7 +821,7 @@ export default function AddEquipmentModal({ open, onClose, onSubmit }: Props) {
                   className="mt-1 bg-slate-800 border border-slate-700 rounded px-2 py-1"
                 >
                   <option value="">— any —</option>
-                  {mfgs.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}
+                  {manufacturers.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}
                 </select>
               </label>
 
