@@ -635,6 +635,19 @@ export async function fetchNetboxRackDevices(rackId: number): Promise<NetboxRack
   return res.json();
 }
 
+export async function fetchNetboxDeviceType(deviceTypeId: number): Promise<any> {
+  const res = await fetch(`${API_ROOT}/netbox/device-types/${deviceTypeId}`, {
+    headers: authHeaders({ "Content-Type": "application/json" }),
+  });
+  if (!res.ok) {
+    const text = await res.text().catch(() => "");
+    const err: any = new Error(`fetchNetboxDeviceType failed: ${res.status} ${text}`);
+    err.status = res.status;
+    throw err;
+  }
+  return res.json();
+}
+
 export type SyncRackDevicePayload = {
   name: string;
   role?: string | null;

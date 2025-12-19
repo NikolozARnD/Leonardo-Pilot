@@ -8,6 +8,7 @@ import {
   patchNetboxRack,
   applyNetboxRack,
   fetchNetboxRackDevices,
+  fetchNetboxDeviceType,
   unrackNetboxDevice,
   type NetboxLocation,
   type NetboxRackDevice,
@@ -799,7 +800,54 @@ const MasterCanvasInner: React.FC<Props> = ({
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [selectedDeviceId, onAssignDeviceToLayer]);
 
-  const applyImportedRackDevices = (rackId: string, payload: NetboxRackDevicesResponse) => {
+  const deviceTypeHeightCache = useRef<Map<string, number | null>>(new Map());
+
+  const parseDeviceHeight = (raw: any): number | null => {
+    const heightValue =
+      raw?.u_height ?? raw?.unit_height ?? raw?.height ?? raw?.u ?? raw?.uHeight ?? raw?.unitHeight ?? null;
+    const numericHeight = heightValue == null ? NaN : Number(heightValue);
+    if (Number.isFinite(numericHeight) && numericHeight > 0) return numericHeight;
+    const displayValue = raw?.display;
+    if (displayValue && typeof displayValue === "string") {
+      const match = displayValue.match(/(\d+(?:\.\d+)?)\s*[uU]\b/);
+      if (match) {
+        const parsed = Number(match[1]);
+        if (Number.isFinite(parsed) && parsed > 0) return parsed;
+      }
+    }
+    return null;
+  };
+
+  const resolveNetboxDeviceHeight = async (nbDevice: any) => {
+    const deviceHeight = parseDeviceHeight(nbDevice);
+    if (deviceHeight != null) return deviceHeight;
+    const deviceTypeRaw = nbDevice?.device_type ?? null;
+    const typeHeight = parseDeviceHeight(deviceTypeRaw);
+    if (typeHeight != null) return typeHeight;
+
+    const deviceTypeId =
+      deviceTypeRaw?.id ??
+      deviceTypeRaw?.device_type_id ??
+      nbDevice?.device_type_id ??
+      nbDevice?.device_type;
+    if (deviceTypeId == null) return null;
+
+    const cacheKey = String(deviceTypeId);
+    if (!deviceTypeHeightCache.current.has(cacheKey)) {
+      try {
+        const fetched = await fetchNetboxDeviceType(Number(deviceTypeId));
+        const fetchedHeight = parseDeviceHeight(fetched?.device_type ?? fetched);
+        deviceTypeHeightCache.current.set(cacheKey, fetchedHeight ?? null);
+      } catch (err) {
+        console.warn("Failed to fetch NetBox device type height", err);
+        deviceTypeHeightCache.current.set(cacheKey, null);
+      }
+    }
+
+    return deviceTypeHeightCache.current.get(cacheKey) ?? null;
+  };
+
+  const applyImportedRackDevices = async (rackId: string, payload: NetboxRackDevicesResponse) => {
     try {
       const rackMeta = payload.rack || {};
       const rackVersion = payload.version ?? rackMeta.version ?? rackMeta.last_updated ?? null;
@@ -966,21 +1014,28 @@ const MasterCanvasInner: React.FC<Props> = ({
         }
 
         let deviceId = matched?.id;
-        const rawSlotHeight =
-          nbDevice.u_height ?? (nbDevice.device_type as any)?.u_height ?? (matched ? getDeviceUnitHeight(matched) : null);
-        const numericSlotHeight = rawSlotHeight == null ? NaN : Number(rawSlotHeight);
+        const deviceTypeRaw = nbDevice.device_type ?? matched?.netbox?.deviceType ?? (matched as any)?.__nb_device_type;
+        const resolvedHeightRaw =
+          (await resolveNetboxDeviceHeight({ ...nbDevice, device_type: deviceTypeRaw })) ??
+          (matched ? getDeviceUnitHeight(matched) : null);
+        const numericSlotHeight = resolvedHeightRaw == null ? NaN : Number(resolvedHeightRaw);
         const slotHeight = Number.isFinite(numericSlotHeight) && numericSlotHeight > 0 ? numericSlotHeight : 1;
         const face = normalizeRackFace(nbDevice.face ?? matched?.netbox?.face ?? matched?.netbox?.placement?.face);
         const placementEnd = position + slotHeight - 1;
         const normalizedRole = normalizeNetboxRole(nbDevice.role ?? matched?.netbox?.role ?? (matched as any)?.__nb_role);
         const normalizedManufacturer = normalizeNetboxManufacturer(
           nbDevice.manufacturer ??
-          nbDevice.device_type?.manufacturer ??
+          deviceTypeRaw?.manufacturer ??
           matched?.netbox?.manufacturer ??
           (matched as any)?.__nb_manufacturer,
         );
+        const deviceTypeHeight = resolvedHeightRaw ?? parseDeviceHeight(deviceTypeRaw);
+        const deviceTypeWithHeight =
+          deviceTypeRaw && typeof deviceTypeRaw === "object" && deviceTypeHeight != null
+            ? { ...deviceTypeRaw, u_height: deviceTypeHeight, unit_height: deviceTypeHeight }
+            : deviceTypeRaw;
         const normalizedDeviceType = normalizeNetboxDeviceType(
-          nbDevice.device_type ?? matched?.netbox?.deviceType ?? (matched as any)?.__nb_device_type,
+          deviceTypeWithHeight ?? matched?.netbox?.deviceType ?? (matched as any)?.__nb_device_type,
         );
         const deviceName = nbDevice.name || (nbDevice as any)?.display || (nbDevice as any)?.label || null;
         const portMapping = mapNetboxPorts(entry);
@@ -1054,7 +1109,8 @@ const MasterCanvasInner: React.FC<Props> = ({
           __nb_front_ports: portMapping.nbFrontPorts,
           __nb_power_ports: portMapping.nbPowerPorts,
           __nb_role: normalizedRole?.slug ?? normalizedRole?.name ?? (matched as any)?.__nb_role,
-          __nb_device_type: nbDevice.device_type ?? normalizedDeviceType ?? (matched as any)?.__nb_device_type,
+          __nb_device_type:
+            deviceTypeWithHeight ?? normalizedDeviceType ?? (matched as any)?.__nb_device_type ?? deviceTypeRaw,
           __nb_manufacturer:
             normalizedManufacturer?.name ??
             normalizedManufacturer?.slug ??
@@ -1192,7 +1248,7 @@ const MasterCanvasInner: React.FC<Props> = ({
     setRefreshingRackId(rack.id);
     try {
       const payload = await fetchNetboxRackDevices(Number(rack.netboxRackId));
-      const applied = applyImportedRackDevices(rack.id, payload);
+      const applied = await applyImportedRackDevices(rack.id, payload);
       if (!applied) return;
       setRackConflict((prev) => (prev?.rackId === rack.id ? null : prev));
       showRackNotice("Rack refreshed from NetBox", "success");
