@@ -7,6 +7,7 @@ import {
   fetchNetboxChoices,
   fetchNetboxRoles,
   fetchNetboxDeviceTypeComponents,
+  fetchNetboxRoleColors,
   type NetboxRole,
 } from "../lib/api";
 
@@ -14,7 +15,6 @@ import {
 export type AddEquipmentPayload = {
   quantity: number;
   // Naming
-  customNameBase?: string;         // e.g. "CAM.01" (suffixes auto-applied if quantity>1)
   deviceIdOverride?: string;       // force the first device id (optional)
 
   deviceTypeId?: number;           // NetBox device type id
@@ -238,7 +238,6 @@ export default function AddEquipmentModal({ open, onClose, onSubmit }: Props) {
 
   // Common (both tabs)
   const [quantity, setQuantity] = useState(1);
-  const [customNameBase, setCustomNameBase] = useState("");
   const [deviceIdOverride, setDeviceIdOverride] = useState("");
 
   const [color, setColor] = useState("#334155");
@@ -251,6 +250,7 @@ export default function AddEquipmentModal({ open, onClose, onSubmit }: Props) {
   const [manualType, setManualType] = useState("Device");
   const [customManufacturer, setCustomManufacturer] = useState("");
   const [modelText, setModelText] = useState("");
+  const [customRole, setCustomRole] = useState("");
 
   const [portRows, setPortRows] = useState<PortRow[]>([]);
   const [portSeeds, setPortSeeds] = useState<Record<string, { base: string; qty: number; type?: string }>>({});
@@ -268,6 +268,7 @@ export default function AddEquipmentModal({ open, onClose, onSubmit }: Props) {
 
   const [roles, setRoles] = useState<NetboxRole[]>([]);
   const [selectedRoleId, setSelectedRoleId] = useState<number | "">("");
+  const [roleColors, setRoleColors] = useState<string[]>([]);
 
   const [choices, setChoices] = useState<any>(null);
 
@@ -298,6 +299,7 @@ export default function AddEquipmentModal({ open, onClose, onSubmit }: Props) {
     setPortRows([]);
     setCustomManufacturer("");
     setModelText("");
+    setCustomRole("");
     // Sites
     fetchNetboxSites(200).then((s) => {
       const list = (s || []).map((r: any) => ({ name: r.name || r.slug, slug: r.slug || r.name }));
@@ -310,6 +312,7 @@ export default function AddEquipmentModal({ open, onClose, onSubmit }: Props) {
     fetchNetboxChoices().then(setChoices).catch(() => setChoices(null));
     // Roles
     fetchNetboxRoles(500).then(setRoles).catch(() => setRoles([]));
+    fetchNetboxRoleColors().then(setRoleColors).catch(() => setRoleColors([]));
   }, [open]);
 
   // When site changes, discover which device types are already present at that site
@@ -367,6 +370,8 @@ export default function AddEquipmentModal({ open, onClose, onSubmit }: Props) {
               description: item.description || "",
               label: item.label || "",
               rearPortName: item.rear_port?.name || item.rear_port_template?.name,
+              rearPortPosition: item.rear_port_position ?? item.rear_port?.position ?? undefined,
+              positions: item.positions ?? (kind === "rear_port" ? 1 : undefined),
             });
           }
         };
@@ -425,7 +430,8 @@ export default function AddEquipmentModal({ open, onClose, onSubmit }: Props) {
     const model = modelText || (isLibrary ? libModel : undefined);
     const deviceTypeIdValue = isLibrary && selectedTypeId ? Number(selectedTypeId) : undefined;
     const manufacturerIdValue = isLibrary && selectedMfgId ? Number(selectedMfgId) : undefined;
-    const roleSource: "netbox" | "custom" = "netbox";
+    const customRoleValue = customRole.trim();
+    const roleSource: "netbox" | "custom" = isLibrary ? "netbox" : "custom";
     const manufacturerSource: "netbox" | "custom" = isLibrary ? "netbox" : "custom";
     const deviceTypeSource: "netbox" | "custom" = isLibrary ? "netbox" : "custom";
     const deviceRoleSlug = selectedRole?.slug || selectedRole?.name;
@@ -438,23 +444,25 @@ export default function AddEquipmentModal({ open, onClose, onSubmit }: Props) {
         ...p,
         name: p.name.trim(),
         direction: (p.direction || "IN") as "IN" | "OUT", // default to IN when unassigned
+        positions: p.kind === "rear_port" ? p.positions ?? 1 : p.positions,
       }));
 
-    const roleColorRaw = selectedRole?.color?.replace(/^#/, "");
+    const roleColorRaw = roleSource === "netbox"
+      ? selectedRole?.color?.replace(/^#/, "")
+      : color.replace(/^#/, "");
     const roleColor = roleColorRaw && /^[0-9a-fA-F]{6}$/.test(roleColorRaw) ? roleColorRaw : undefined;
 
     onSubmit({
       quantity,
-      customNameBase: customNameBase || undefined,
       deviceIdOverride: deviceIdOverride || undefined,
       deviceTypeId: deviceTypeIdValue,
       manufacturerId: manufacturerIdValue,
       deviceRoleId: roleSource === "netbox" && selectedRoleId ? Number(selectedRoleId) : undefined,
-      deviceRoleName: selectedRole?.name || undefined,
-      deviceRoleSlug,
+      deviceRoleName: roleSource === "netbox" ? selectedRole?.name || undefined : customRoleValue || undefined,
+      deviceRoleSlug: roleSource === "netbox" ? deviceRoleSlug : undefined,
       deviceRoleColor: roleColor,
       roleSource,
-      customRole: undefined,
+      customRole: roleSource === "custom" ? customRoleValue || undefined : undefined,
       manufacturerSource,
       customManufacturer: manufacturerSource === "custom" ? customManufacturer || undefined : undefined,
       deviceTypeSource,
@@ -629,143 +637,203 @@ export default function AddEquipmentModal({ open, onClose, onSubmit }: Props) {
           </button>
         </div>
 
-        {/* Site + Role + Color (top row, both tabs) */}
-        <div className="grid grid-cols-3 gap-3 mb-3">
-          <label className="flex flex-col">
-            <span className="text-xs text-slate-400">Site</span>
-            {tab === "manual" ? (
-              <input
-                value={manualSite}
-                onChange={(e) => setManualSite(e.target.value)}
-                placeholder="SITE-LOCAL"
-                className="mt-1 bg-slate-800 border border-slate-700 rounded px-2 py-1"
-              />
-            ) : (
-              <select
-                value={selectedSite}
-                onChange={(e) => setSelectedSite(e.target.value)}
-                className="mt-1 bg-slate-800 border border-slate-700 rounded px-2 py-1"
-              >
-                {sites.length === 0 && <option value="">(no sites)</option>}
-                {sites.map((s) => (
-                  <option key={s.slug} value={s.slug}>
-                    {s.name} ({s.slug})
-                  </option>
-                ))}
-              </select>
-            )}
-          </label>
-
-          <label className="flex flex-col">
-            <span className="text-xs text-slate-400">Role</span>
-            <select
-              value={selectedRoleId === "" ? "" : String(selectedRoleId)}
-              onChange={(e) => handleRoleChange(e.target.value)}
-              className="mt-1 bg-slate-800 border border-slate-700 rounded px-2 py-1"
-              disabled={roles.length === 0}
-            >
-              <option value="">— none —</option>
-              {roles.map((r) => {
-                const hex = normalizeRoleColor(r.color);
-                return (
-                  <option key={r.id} value={r.id} style={hex ? { color: hex } : undefined}>
-                    {hex ? "⬤ " : ""}
-                    {r.name}
-                    {hex ? ` (${hex})` : ""}
-                  </option>
-                );
-              })}
-            </select>
-          </label>
-
-          <label className="flex flex-col">
-            <span className="text-xs text-slate-400">Color</span>
-            <input
-              type="color"
-              value={color}
-              onChange={(e) => setColor(e.target.value)}
-              className="mt-1 h-9 bg-slate-800 border border-slate-700 rounded"
-            />
-          </label>
-        </div>
-
         {/* Identity rows */}
-        {tab === "manual" ? (
-          <div className="grid grid-cols-2 gap-3 mb-3">
+        <div className="space-y-3 mb-3">
+          <div className="grid grid-cols-3 gap-3">
             <label className="flex flex-col">
-              <span className="text-xs text-slate-400">Type</span>
-              <input value={manualType} onChange={(e) => setManualType(e.target.value)} className="mt-1 bg-slate-800 border border-slate-700 rounded px-2 py-1" />
-            </label>
-            <label className="flex flex-col">
-              <span className="text-xs text-slate-400">Manufacturer</span>
+              <span className="text-xs text-slate-400">Device ID (first) – optional</span>
               <input
-                value={customManufacturer}
-                onChange={(e) => {
-                  setCustomManufacturer(e.target.value);
-                }}
+                value={deviceIdOverride}
+                onChange={(e) => setDeviceIdOverride(e.target.value)}
+                placeholder="DEV.001 (optional)"
                 className="mt-1 bg-slate-800 border border-slate-700 rounded px-2 py-1"
               />
             </label>
+
             <label className="flex flex-col">
-              <span className="text-xs text-slate-400">Model</span>
-              <input
-                value={modelText}
-                onChange={(e) => {
-                  setModelText(e.target.value);
-                }}
-                className="mt-1 bg-slate-800 border border-slate-700 rounded px-2 py-1"
-              />
+              <span className="text-xs text-slate-400">Site</span>
+              {tab === "manual" ? (
+                <input
+                  value={manualSite}
+                  onChange={(e) => setManualSite(e.target.value)}
+                  placeholder="SITE-LOCAL"
+                  className="mt-1 bg-slate-800 border border-slate-700 rounded px-2 py-1"
+                />
+              ) : (
+                <select
+                  value={selectedSite}
+                  onChange={(e) => setSelectedSite(e.target.value)}
+                  className="mt-1 bg-slate-800 border border-slate-700 rounded px-2 py-1"
+                >
+                  {sites.length === 0 && <option value="">(no sites)</option>}
+                  {sites.map((s) => (
+                    <option key={s.slug} value={s.slug}>
+                      {s.name} ({s.slug})
+                    </option>
+                  ))}
+                </select>
+              )}
+            </label>
+
+            <label className="flex flex-col">
+              <span className="text-xs text-slate-400">Role</span>
+              {tab === "manual" ? (
+                <>
+                  <div className="mt-1 flex items-center gap-2">
+                    <input
+                      value={customRole}
+                      onChange={(e) => setCustomRole(e.target.value)}
+                      placeholder="e.g. camera"
+                      className="flex-1 bg-slate-800 border border-slate-700 rounded px-2 py-1"
+                    />
+                    <input
+                      type="color"
+                      value={color}
+                      onChange={(e) => setColor(e.target.value)}
+                      className="h-9 w-14 bg-slate-800 border border-slate-700 rounded"
+                    />
+                  </div>
+                  {roleColors.length ? (
+                    <div className="mt-2 flex flex-wrap gap-1">
+                      {roleColors.map((c) => {
+                        const hex = `#${(c || "").replace(/^#/, "")}`;
+                        return (
+                          <button
+                            key={c}
+                            type="button"
+                            onClick={() => setColor(hex)}
+                            className="h-5 w-5 rounded border border-slate-600"
+                            style={{ backgroundColor: hex }}
+                            title={hex}
+                          >
+                            <span className="sr-only">{hex}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  ) : null}
+                </>
+              ) : (
+                <>
+                  <select
+                    value={selectedRoleId === "" ? "" : String(selectedRoleId)}
+                    onChange={(e) => handleRoleChange(e.target.value)}
+                    className="mt-1 bg-slate-800 border border-slate-700 rounded px-2 py-1"
+                    disabled={roles.length === 0}
+                  >
+                    <option value="">— none —</option>
+                    {roles.map((r) => {
+                      const hex = normalizeRoleColor(r.color);
+                      return (
+                        <option key={r.id} value={r.id} style={hex ? { color: hex } : undefined}>
+                          {hex ? "⬤ " : ""}
+                          {r.name}
+                          {hex ? ` (${hex})` : ""}
+                        </option>
+                      );
+                    })}
+                  </select>
+                  <div className="mt-2 flex items-center gap-2 text-[11px] text-slate-400">
+                    <span>Color</span>
+                    <span
+                      className="inline-block h-5 w-5 rounded border border-slate-500"
+                      style={{ backgroundColor: normalizeRoleColor(selectedRole?.color) || color }}
+                    />
+                    <input
+                      type="color"
+                      value={color}
+                      onChange={(e) => setColor(e.target.value)}
+                      className="h-8 w-14 bg-slate-800 border border-slate-700 rounded"
+                    />
+                  </div>
+                </>
+              )}
             </label>
           </div>
-        ) : (
-          <div className="grid grid-cols-2 gap-3 mb-3">
-            <label className="flex flex-col">
-              <span className="text-xs text-slate-400">Manufacturer</span>
-              <select
-                value={selectedMfgId}
-                onChange={(e) => setSelectedMfgId(e.target.value ? Number(e.target.value) : "")}
-                className="mt-1 bg-slate-800 border border-slate-700 rounded px-2 py-1"
-              >
-                <option value="">— any —</option>
-                {mfgs.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}
-              </select>
-            </label>
 
-            <label className="flex flex-col">
-              <span className="text-xs text-slate-400">Device Type (model)</span>
-              <select
-                value={selectedTypeId}
-                onChange={(e) => setSelectedTypeId(e.target.value ? Number(e.target.value) : "")}
-                className="mt-1 bg-slate-800 border border-slate-700 rounded px-2 py-1"
-                disabled={!selectedSite}
-              >
-                <option value="">— choose —</option>
-                {(filterToSiteTypes ? filteredTypes : types).map((t) => (
-                  <option key={t.id} value={t.id}>
-                    {t.model}
-                  </option>
-                ))}
-              </select>
-              <label className="flex items-center gap-2 mt-1 text-[12px] text-slate-400">
-                <input
-                  type="checkbox"
-                  checked={filterToSiteTypes}
-                  onChange={(e) => setFilterToSiteTypes(e.target.checked)}
-                />
-                Only show device types present at selected site
+          {tab === "manual" ? (
+            <div className="grid grid-cols-3 gap-3">
+              <label className="flex flex-col">
+                <span className="text-xs text-slate-400">Type</span>
+                <input value={manualType} onChange={(e) => setManualType(e.target.value)} className="mt-1 bg-slate-800 border border-slate-700 rounded px-2 py-1" />
               </label>
-              <label className="flex flex-col mt-2">
-                <span className="text-xs text-slate-400">Model</span>
+              <label className="flex flex-col">
+                <span className="text-xs text-slate-400">Manufacturer</span>
                 <input
-                  value={modelText}
-                  onChange={(e) => setModelText(e.target.value)}
-                  placeholder="Model (optional)"
+                  value={customManufacturer}
+                  onChange={(e) => {
+                    setCustomManufacturer(e.target.value);
+                  }}
                   className="mt-1 bg-slate-800 border border-slate-700 rounded px-2 py-1"
                 />
               </label>
-            </label>
-          </div>
-        )}
+              <label className="flex flex-col">
+                <span className="text-xs text-slate-400">Model</span>
+                <input
+                  value={modelText}
+                  onChange={(e) => {
+                    setModelText(e.target.value);
+                  }}
+                  className="mt-1 bg-slate-800 border border-slate-700 rounded px-2 py-1"
+                />
+              </label>
+            </div>
+          ) : (
+            <div className="grid grid-cols-3 gap-3">
+              <label className="flex flex-col">
+                <span className="text-xs text-slate-400">Manufacturer</span>
+                <select
+                  value={selectedMfgId}
+                  onChange={(e) => setSelectedMfgId(e.target.value ? Number(e.target.value) : "")}
+                  className="mt-1 bg-slate-800 border border-slate-700 rounded px-2 py-1"
+                >
+                  <option value="">— any —</option>
+                  {mfgs.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}
+                </select>
+              </label>
+
+              <label className="flex flex-col">
+                <span className="text-xs text-slate-400">Device Type (model)</span>
+                <select
+                  value={selectedTypeId}
+                  onChange={(e) => setSelectedTypeId(e.target.value ? Number(e.target.value) : "")}
+                  className="mt-1 bg-slate-800 border border-slate-700 rounded px-2 py-1"
+                  disabled={!selectedSite}
+                >
+                  <option value="">— select type —</option>
+                  {filteredTypes.map((t) => (
+                    <option key={t.id} value={t.id}>
+                      {t.manufacturer && typeof t.manufacturer !== "number" ? `${t.manufacturer?.name} — ` : ""}
+                      {t.model} (id {t.id})
+                      {siteTypeIds.has(t.id) ? " — at site" : ""}
+                    </option>
+                  ))}
+                </select>
+
+                <label className="mt-2 flex items-center gap-2 text-[11px] text-slate-400">
+                  <input
+                    type="checkbox"
+                    checked={filterToSiteTypes}
+                    onChange={(e) => setFilterToSiteTypes(e.target.checked)}
+                    className="rounded border-slate-600 bg-slate-800"
+                  />
+                  <span>
+                    Only show device types already present at this site ({selectedSite || ""})
+                  </span>
+                </label>
+              </label>
+
+              <label className="flex flex-col">
+                <span className="text-xs text-slate-400">Model</span>
+                <input
+                  value={libModel || ""}
+                  readOnly
+                  className="mt-1 bg-slate-800 border border-slate-700 rounded px-2 py-1 text-slate-400"
+                />
+              </label>
+            </div>
+          )}
+        </div>
 
         {/* Sizing + quantity */}
         <div className="grid grid-cols-3 gap-3 mb-3">
@@ -782,19 +850,6 @@ export default function AddEquipmentModal({ open, onClose, onSubmit }: Props) {
             <input type="number" min={1} value={quantity} onChange={(e) => setQuantity(Math.max(1, Number(e.target.value || 1)))} className="mt-1 bg-slate-800 border border-slate-700 rounded px-2 py-1" />
           </label>
         </div>
-
-        {/* Names */}
-        <div className="grid grid-cols-2 gap-3 mb-3">
-          <label className="flex flex-col">
-            <span className="text-xs text-slate-400">Device ID (first) – optional</span>
-            <input value={deviceIdOverride} onChange={(e) => setDeviceIdOverride(e.target.value)} placeholder="DEV.001 (optional)" className="mt-1 bg-slate-800 border border-slate-700 rounded px-2 py-1" />
-          </label>
-          <label className="flex flex-col">
-            <span className="text-xs text-slate-400">Name base</span>
-            <input value={customNameBase} onChange={(e) => setCustomNameBase(e.target.value)} placeholder="e.g. CAM.01" className="mt-1 bg-slate-800 border border-slate-700 rounded px-2 py-1" />
-          </label>
-        </div>
-
         {/* Ports (NetBox) */}
         <div className="rounded-xl border border-slate-700 p-3 bg-slate-900/40 mt-3">
           <div className="flex items-center justify-between mb-2">
