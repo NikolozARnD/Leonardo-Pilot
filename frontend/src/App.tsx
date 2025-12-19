@@ -51,6 +51,7 @@ import {
   saveProject,
   deserializeGraph,
   serializeGraph,
+  normalizePorts,
   withPortIds,
   type GraphState,
   type Device,
@@ -2396,6 +2397,9 @@ export default function App() {
 
       // Add devices one-by-one so we can rename the first one if requested
       for (let i = 0; i < qty; i++) {
+        // Convert the modal's port rows into the device shape the canvas expects
+        const visualPorts = normalizePorts(buildVisualPorts());
+
         const payload: any = {
           type: baseType,
           count: 1, // add one at a time
@@ -2420,7 +2424,7 @@ export default function App() {
                   installedDeviceId: undefined,
                 }))
               : undefined,
-          defaultPorts: buildVisualPorts(), // what Leonardo renders
+          defaultPorts: visualPorts, // what Leonardo renders
           site: p.site || undefined,
           netbox: {
             siteSlug: p.site || undefined,
@@ -2469,6 +2473,7 @@ export default function App() {
             idx === lastIdx
               ? {
                 ...dev,
+                ports: visualPorts,
                 // NEW: keep the site tag from the Add modal so Export can default it
                 site: p.site || dev.site,
                 role: deviceRoleForDisplay || dev.role,
