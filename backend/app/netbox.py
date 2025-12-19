@@ -2059,7 +2059,12 @@ async def create_interface_templates(body: Dict[str, Any]):
 
     logger.info(
         "Interface templates created",
-        extra={"event": "netbox.interface_templates.create", "device_type_id": device_type_id, "created": len(created), "errors": len(errors)},
+        extra={
+            "event": "netbox.interface_templates.create",
+            "device_type_id": device_type_id,
+            "created_count": len(created),
+            "errors": len(errors),
+        },
     )
 
     if errors and not created:

@@ -488,6 +488,10 @@ export default function App() {
   const [nbTypes, setNbTypes] = useState<NetboxDeviceType[]>([]);
   const [nbRacksBySite, setNbRacksBySite] = useState<Record<string, NetboxRack[]>>({});
   const {
+    sites: registrySites,
+    roles: registryRoles,
+    manufacturers: registryManufacturers,
+    deviceTypes: registryDeviceTypes,
     reloadSites: reloadRegistrySites,
     reloadRoles: reloadRegistryRoles,
     reloadManufacturers: reloadRegistryManufacturers,
@@ -567,6 +571,35 @@ export default function App() {
       return [] as NetboxDeviceType[];
     }
   }, [reloadRegistryDeviceTypes]);
+
+  useEffect(() => {
+    if (registrySites?.length) {
+      setNbSites(registrySites);
+      setNbSitesList(registrySites);
+    }
+  }, [registrySites]);
+
+  useEffect(() => {
+    if (registryRoles?.length) {
+      setNbRoles(registryRoles);
+      setNbRolesList(registryRoles);
+    }
+  }, [registryRoles]);
+
+  useEffect(() => {
+    if (registryManufacturers?.length) {
+      setNbManufacturers(registryManufacturers);
+      setNbMfgsList(registryManufacturers);
+    }
+  }, [registryManufacturers]);
+
+  useEffect(() => {
+    if (registryDeviceTypes?.length) {
+      setDeviceTypeExtras(loadDeviceTypeExtrasMap());
+      setNbTypes(registryDeviceTypes as NetboxDeviceType[]);
+      setNbTypesList(registryDeviceTypes as NetboxDeviceType[]);
+    }
+  }, [registryDeviceTypes]);
 
   const refreshNbRacks = useCallback(async (siteSlug: string) => {
     if (!siteSlug) return [] as NetboxRack[];
