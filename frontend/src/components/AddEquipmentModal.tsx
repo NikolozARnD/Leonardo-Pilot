@@ -118,7 +118,7 @@ const PortRowEditor: React.FC<PortRowEditorProps> = ({ row, onChange, onRemove, 
     <select
       value={row.type || ""}
       onChange={(e) => onChange({ type: e.target.value })}
-      className="bg-slate-800 border border-slate-700 rounded px-2 py-1 text-xs"
+      className="bg-slate-800 border border-slate-700 rounded px-2 py-1 text-xs min-w-[160px]"
     >
       <option value="">— type —</option>
       {typeOptions.map((opt: any) => (
@@ -130,23 +130,23 @@ const PortRowEditor: React.FC<PortRowEditorProps> = ({ row, onChange, onRemove, 
       value={row.type || ""}
       onChange={(e) => onChange({ type: e.target.value })}
       placeholder="type"
-      className="bg-slate-800 border border-slate-700 rounded px-2 py-1 text-xs"
+      className="bg-slate-800 border border-slate-700 rounded px-2 py-1 text-xs min-w-[160px]"
     />
   );
 
   return (
-    <div className="grid grid-cols-[1.3fr,1.1fr,0.9fr,auto,auto] items-center gap-2 text-xs bg-slate-800/50 border border-slate-700 rounded p-2">
+    <div className="grid grid-cols-[1.5fr,1.2fr,1fr,0.8fr,auto] items-center gap-3 text-xs bg-slate-800/50 border border-slate-700 rounded p-2">
       <input
         value={row.name}
         onChange={(e) => onChange({ name: e.target.value })}
         placeholder="Name"
-        className="bg-slate-900 border border-slate-700 rounded px-2 py-1 flex-1"
+        className="bg-slate-900 border border-slate-700 rounded px-2 py-1 flex-1 min-w-[220px]"
       />
       {typeControl}
       <select
         value={row.direction || ""}
         onChange={(e) => onChange({ direction: (e.target.value || null) as any })}
-        className="bg-slate-800 border border-slate-700 rounded px-2 py-1"
+        className="bg-slate-800 border border-slate-700 rounded px-2 py-1 min-w-[110px]"
       >
         <option value="">Unassigned</option>
         <option value="IN">IN</option>
@@ -615,7 +615,7 @@ export default function AddEquipmentModal({ open, onClose, onSubmit }: Props) {
 
   return (
     <div className="fixed inset-0 bg-black/60 flex items-start justify-center z-50">
-      <div className="mt-10 w-[1280px] max-h-[90vh] overflow-y-auto rounded-xl border border-slate-700 bg-slate-800 p-4 shadow-lg">
+      <div className="mt-10 w-[1500px] max-w-[95vw] max-h-[90vh] overflow-y-auto rounded-xl border border-slate-700 bg-slate-800 p-4 shadow-lg">
         <div className="flex items-center justify-between mb-3">
           <h3 className="text-slate-200 font-semibold">Add Equipment (Local)</h3>
           <button onClick={onClose} className="text-slate-300 hover:text-white">✕</button>
