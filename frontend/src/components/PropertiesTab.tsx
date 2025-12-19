@@ -39,10 +39,36 @@ export default function PropertiesTab({
   const unitHeight = getDisplayUnitHeight(selectedDevice);
 
   const [baySelections, setBaySelections] = React.useState<Record<string, string>>({});
+  const [customManufacturer, setCustomManufacturer] = React.useState("");
+  const [customDeviceType, setCustomDeviceType] = React.useState("");
+  const [customRole, setCustomRole] = React.useState("");
 
   React.useEffect(() => {
     setBaySelections({});
   }, [selectedDeviceId]);
+
+  React.useEffect(() => {
+    if (!selectedDevice) {
+      setCustomManufacturer("");
+      setCustomDeviceType("");
+      setCustomRole("");
+      return;
+    }
+
+    const asAny = selectedDevice as any;
+    setCustomManufacturer(
+      asAny.__custom_manufacturer || asAny.customManufacturerName || asAny.manufacturer || ""
+    );
+    setCustomDeviceType(
+      asAny.__custom_device_type || asAny.__custom_model || asAny.customDeviceModel || asAny.model || ""
+    );
+    setCustomRole(asAny.__custom_role || asAny.role || "");
+  }, [selectedDeviceId, selectedDevice]);
+
+  const updateDeviceCustomFields = (updates: Record<string, unknown>) => {
+    if (!selectedDevice) return;
+    Object.assign(selectedDevice as any, updates);
+  };
 
   if (!selectedDevice) {
     return (
@@ -75,6 +101,65 @@ export default function PropertiesTab({
       <div className="px-3">
         <div className="text-xs uppercase tracking-wide text-slate-400 mb-1">Unit size</div>
         <div className="text-sm font-semibold text-slate-100">{unitHeight ? `${unitHeight}U` : "—"}</div>
+      </div>
+
+      <div className="px-3">
+        <div className="text-xs uppercase tracking-wide text-slate-400 mb-1">Custom fields</div>
+        <div className="flex flex-col gap-2">
+          <label className="flex flex-col gap-1">
+            <div className="text-xs text-slate-400">Custom Manufacturer</div>
+            <input
+              value={customManufacturer}
+              onChange={(e) => {
+                const val = e.target.value;
+                setCustomManufacturer(val);
+                updateDeviceCustomFields({
+                  __custom_manufacturer: val || undefined,
+                  customManufacturerName: val || undefined,
+                  manufacturer: val || undefined,
+                });
+              }}
+              placeholder="e.g. SONY"
+              className="w-full bg-slate-800 border border-slate-700 rounded px-2 py-1"
+            />
+          </label>
+
+          <label className="flex flex-col gap-1">
+            <div className="text-xs text-slate-400">Custom Device Type</div>
+            <input
+              value={customDeviceType}
+              onChange={(e) => {
+                const val = e.target.value;
+                setCustomDeviceType(val);
+                updateDeviceCustomFields({
+                  __custom_device_type: val || undefined,
+                  __custom_model: val || undefined,
+                  customDeviceModel: val || undefined,
+                  model: val || undefined,
+                });
+              }}
+              placeholder="e.g. HDC3500"
+              className="w-full bg-slate-800 border border-slate-700 rounded px-2 py-1"
+            />
+          </label>
+
+          <label className="flex flex-col gap-1">
+            <div className="text-xs text-slate-400">Custom Role</div>
+            <input
+              value={customRole}
+              onChange={(e) => {
+                const val = e.target.value;
+                setCustomRole(val);
+                updateDeviceCustomFields({
+                  __custom_role: val || undefined,
+                  role: val || undefined,
+                });
+              }}
+              placeholder="e.g. Studio Camera"
+              className="w-full bg-slate-800 border border-slate-700 rounded px-2 py-1"
+            />
+          </label>
+        </div>
       </div>
 
       {netboxMeta ? (
