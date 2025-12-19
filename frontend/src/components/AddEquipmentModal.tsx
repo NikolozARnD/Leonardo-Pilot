@@ -375,13 +375,6 @@ export default function AddEquipmentModal({ open, onClose, onSubmit }: Props) {
     setSelectedLocationId(filteredLocations[0].id as number);
   }, [filteredLocations, open, selectedLocationId]);
 
-  useEffect(() => {
-    if (!open) return;
-    if (!selectedMfgId && manufacturers.length) {
-      setSelectedMfgId(manufacturers[0].id);
-    }
-  }, [manufacturers, open, selectedMfgId]);
-
   // When site changes, discover which device types are already present at that site
   useEffect(() => {
     if (!selectedSite) {

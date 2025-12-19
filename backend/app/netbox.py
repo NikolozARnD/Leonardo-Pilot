@@ -2096,7 +2096,12 @@ async def create_rear_port_templates(body: Dict[str, Any]):
 
     logger.info(
         "Rear port templates created",
-        extra={"event": "netbox.rear_port_templates.create", "device_type_id": device_type_id, "created": len(created), "errors": len(errors)},
+        extra={
+            "event": "netbox.rear_port_templates.create",
+            "device_type_id": device_type_id,
+            "created_count": len(created),
+            "errors": len(errors),
+        },
     )
 
     if errors and not created:
@@ -2146,7 +2151,12 @@ async def create_front_port_templates(body: Dict[str, Any]):
 
     logger.info(
         "Front port templates created",
-        extra={"event": "netbox.front_port_templates.create", "device_type_id": device_type_id, "created": len(created), "errors": len(errors)},
+        extra={
+            "event": "netbox.front_port_templates.create",
+            "device_type_id": device_type_id,
+            "created_count": len(created),
+            "errors": len(errors),
+        },
     )
 
     if errors and not created:
@@ -2178,7 +2188,12 @@ async def create_power_port_templates(body: Dict[str, Any]):
 
     logger.info(
         "Power port templates created",
-        extra={"event": "netbox.power_port_templates.create", "device_type_id": device_type_id, "created": len(created), "errors": len(errors)},
+        extra={
+            "event": "netbox.power_port_templates.create",
+            "device_type_id": device_type_id,
+            "created_count": len(created),
+            "errors": len(errors),
+        },
     )
 
     if errors and not created:
@@ -4170,7 +4185,46 @@ async def apply_rack_state(rack_id: int, body: RackApplyBody, _user: User = Depe
     current_devices = await _nb_list_results("/api/dcim/devices/", {"rack_id": rack_id, "limit": 2000})
     current_version = _compute_rack_version(rack_obj, current_devices)
 
+    existing_by_id = {d.get("id"): d for d in current_devices if d.get("id")}
+    existing_by_name = {d.get("name"): d for d in current_devices if d.get("name")}
+
+    def _find_existing(device: RackApplyDevice) -> Optional[Dict[str, Any]]:
+        if device.netbox_device_id and device.netbox_device_id in existing_by_id:
+            return existing_by_id[device.netbox_device_id]
+        if device.name and device.name in existing_by_name:
+            return existing_by_name[device.name]
+        return None
+
+    def _matches_current(device: RackApplyDevice, existing: Dict[str, Any]) -> bool:
+        desired_face = (device.face or "front").lower()
+        current_face = (existing.get("face") or "front").lower()
+        desired_pos = device.position
+        current_pos = existing.get("position")
+        current_rack = (existing.get("rack") or {}).get("id") or existing.get("rack")
+        return current_rack == rack_id and desired_face == current_face and desired_pos == current_pos
+
     if body.last_seen_version and not body.force and body.last_seen_version != current_version:
+        if body.devices and all((existing := _find_existing(dev)) and _matches_current(dev, existing) for dev in body.devices):
+            resolved_devices = [
+                {
+                    "localId": dev.local_id,
+                    "name": dev.name,
+                    "netboxId": (_find_existing(dev) or {}).get("id"),
+                    "created": False,
+                    "device": _find_existing(dev),
+                }
+                for dev in body.devices
+                if _find_existing(dev)
+            ]
+            return {
+                "rack": rack_obj,
+                "rackVersion": current_version,
+                "created": [],
+                "updated": [],
+                "resolvedDevices": resolved_devices,
+                "warnings": [],
+            }
+
         raise HTTPException(
             status_code=409,
             detail={
