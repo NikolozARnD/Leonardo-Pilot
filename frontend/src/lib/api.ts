@@ -530,8 +530,9 @@ export async function fetchNetboxLocations(
   limit = 500,
   signal?: AbortSignal
 ): Promise<NetboxLocation[]> {
+  const siteKey = (siteSlugOrName || "").split(":")[0].trim();
   const params = new URLSearchParams({ limit: String(limit) });
-  if (siteSlugOrName) params.set("site", siteSlugOrName);
+  if (siteKey) params.set("site", siteKey);
   const res = await fetch(
     `${API_ROOT}/netbox/locations?${params.toString()}`,
     { headers: authHeaders(), signal }
