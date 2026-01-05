@@ -35,7 +35,7 @@ export default function ProjectToolbar({
   currentProjectName,
   currentProjectId,
 }: Props) {
-  const { refreshAll } = useNetboxRegistry();
+  const { refreshAll, locationsLoadedForSiteSlug } = useNetboxRegistry();
   const [projectId, setProjectId] = useState<string | null>(getSessionProjectId());
   const [libraryOpen, setLibraryOpen] = useState(false);
   const [nameModal, setNameModal] = useState<null | { mode: "new" | "saveAs" | "rename" }>(null);
@@ -246,7 +246,7 @@ export default function ProjectToolbar({
         onSynced={async (result) => {
           setSyncingNetbox(true);
           try {
-            await refreshAll({ force: true });
+            await refreshAll({ force: true, siteSlug: locationsLoadedForSiteSlug ?? undefined });
 
             const parts = [
               `sites ${result.sites ?? 0}`,

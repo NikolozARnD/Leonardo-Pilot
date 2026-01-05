@@ -93,17 +93,27 @@ function primeCacheFromStore() {
   if (netbox.deviceTypes.length) {
     registryCache.deviceTypes = { data: netbox.deviceTypes, lastFetchedAt: hydratedAt };
   }
-  if (netbox.locations.length && netbox.locationsLoadedForSiteSlug) {
-    registryCache.locationsBySiteSlug.set(netbox.locationsLoadedForSiteSlug, {
+  const normalizedLocationsKey = netbox.locationsLoadedForSiteSlug
+    ? normalizeSiteKey(netbox.locationsLoadedForSiteSlug)
+    : null;
+
+  if (netbox.locations.length && normalizedLocationsKey) {
+    registryCache.locationsBySiteSlug.set(normalizedLocationsKey, {
       data: netbox.locations,
       lastFetchedAt: hydratedAt,
     });
-    if (netbox.locationsLoadedForSiteSlug !== ALL_LOCATIONS_KEY) {
+    if (normalizedLocationsKey !== ALL_LOCATIONS_KEY) {
       registryCache.locationsBySiteSlug.set(ALL_LOCATIONS_KEY, {
         data: netbox.locations,
         lastFetchedAt: hydratedAt,
       });
     }
+  }
+  if (normalizedLocationsKey && normalizedLocationsKey !== netbox.locationsLoadedForSiteSlug) {
+    useStore.setState((state) => ({
+      ...state,
+      netbox: { ...state.netbox, locationsLoadedForSiteSlug: normalizedLocationsKey },
+    }));
   }
   if (netbox.racks.length && netbox.racksLoadedForKey) {
     registryCache.racksBySiteLocation.set(netbox.racksLoadedForKey, {
@@ -139,7 +149,12 @@ function withInflight<T>(key: string, fn: () => Promise<T>): Promise<T> {
   return task as Promise<T>;
 }
 
-const normalizeSiteKey = (site: string) => (site || "").trim();
+const normalizeSiteKey = (site: string) => {
+  const raw = (site || "").trim();
+  if (!raw) return "";
+  const [slug] = raw.split(":");
+  return (slug || raw).trim();
+};
 
 export function useNetboxRegistry() {
   primeCacheFromStore();
@@ -405,7 +420,12 @@ export function useNetboxRegistry() {
 
   const refreshAll = useCallback(
     async ({ force = false, siteSlug }: { force?: boolean; siteSlug?: string } = {}) => {
-      const siteKey = siteSlug ?? locationsLoadedForSiteSlug ?? "";
+      const siteKey = normalizeSiteKey(siteSlug ?? locationsLoadedForSiteSlug ?? "");
+      if (force) {
+        resetRegistryCache();
+        setNetboxLocationsLoadedForSiteSlug(null);
+        setNetboxRacksLoadedForKey(null);
+      }
       const [siteRows, roleRows, manufacturerRows, deviceTypeRows] = await Promise.all([
         refreshSites({ force }),
         refreshRoles({ force }),
@@ -422,7 +442,16 @@ export function useNetboxRegistry() {
         locations: locationRows,
       };
     },
-    [locationsLoadedForSiteSlug, refreshDeviceTypes, refreshLocations, refreshManufacturers, refreshRoles, refreshSites],
+    [
+      locationsLoadedForSiteSlug,
+      refreshDeviceTypes,
+      refreshLocations,
+      refreshManufacturers,
+      refreshRoles,
+      refreshSites,
+      setNetboxLocationsLoadedForSiteSlug,
+      setNetboxRacksLoadedForKey,
+    ],
   );
 
   useEffect(() => {
@@ -470,6 +499,8 @@ export function useNetboxRegistry() {
     refreshAll,
     setNetboxLocations,
     setNetboxRacks,
+    locationsLoadedForSiteSlug,
+    racksLoadedForKey,
     // Backwards compatibility for existing callers
     reloadSites: refreshSites,
     reloadLocations: (site: string) => refreshLocations(site),
