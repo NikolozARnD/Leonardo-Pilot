@@ -15,7 +15,7 @@ from typing import Any, Dict, Iterable, List, Optional, Tuple
 from uuid import uuid4
 
 import httpx
-from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field, root_validator
 
 from . import graph_engine
@@ -178,13 +178,13 @@ def _normalize_payload_list(payload: Any, normalizer) -> Dict[str, Any]:
     return {"count": len(normalized), "results": normalized}
 
 
-def _try_cached_registry(loader):
+def _try_cached_registry(loader, project_id: Optional[str] = None):
     if not is_db_enabled():
         return None
     try:
         session_factory = get_sessionmaker()
         with session_factory() as session:
-            return loader(session)
+            return loader(session, project_id)
     except Exception as exc:  # pragma: no cover - cache should never block requests
         logger.warning("Failed to read NetBox registry cache", exc_info=exc)
         return None
@@ -976,7 +976,28 @@ def _metadata_cache_set(key: Tuple[str, Tuple[Tuple[str, Any], ...]], value: Any
     _METADATA_CACHE[key] = (_time.time(), copy.deepcopy(value))
 
 
-def _upsert_registry(kind: str, rows: List[Dict[str, Any]]) -> None:
+def _project_from_request(request: Request, explicit: Optional[str] = None) -> Optional[str]:
+    if explicit:
+        return explicit
+    if request:
+        header_val = request.headers.get("X-Project-Id")
+        if header_val:
+            return header_val
+    return None
+
+
+def _clear_registry(project_id: Optional[str]) -> None:
+    if not project_id or not is_db_enabled():
+        return
+    try:
+        session_factory = get_sessionmaker()
+        with session_factory() as session:
+            _registry_repo.clear_project(session, project_id)
+    except Exception as exc:  # pragma: no cover - cache should never break requests
+        logger.warning("Failed to clear NetBox registry cache", exc_info=exc)
+
+
+def _upsert_registry(kind: str, rows: List[Dict[str, Any]], project_id: Optional[str] = None) -> None:
     if not rows or not is_db_enabled():
         return
 
@@ -985,18 +1006,18 @@ def _upsert_registry(kind: str, rows: List[Dict[str, Any]]) -> None:
         session_factory = get_sessionmaker()
         with session_factory() as session:
             if target == "sites":
-                _registry_repo.upsert_sites(session, rows)
+                _registry_repo.upsert_sites(session, rows, project_id=project_id)
             elif target == "locations":
-                _registry_repo.upsert_locations(session, rows)
+                _registry_repo.upsert_locations(session, rows, project_id=project_id)
             elif target == "racks":
-                _registry_repo.upsert_racks(session, rows)
+                _registry_repo.upsert_racks(session, rows, project_id=project_id)
             elif target == "manufacturers":
-                _registry_repo.upsert_manufacturers(session, rows)
+                _registry_repo.upsert_manufacturers(session, rows, project_id=project_id)
             elif target == "roles":
                 logger.info("Caching %s NetBox device roles", len(rows))
-                _registry_repo.upsert_device_roles(session, rows)
+                _registry_repo.upsert_device_roles(session, rows, project_id=project_id)
             elif target == "device_types":
-                _registry_repo.upsert_device_types(session, rows)
+                _registry_repo.upsert_device_types(session, rows, project_id=project_id)
             else:
                 logger.warning("Unknown NetBox registry kind '%s' (len=%s)", kind, len(rows))
     except Exception as exc:  # pragma: no cover - cache persistence must not break API
@@ -1059,19 +1080,26 @@ async def _pick_mcp_tool(*names: str) -> str | None:
     return None
 
 @router.get("/sites")
-async def list_sites(limit: int = 200, name_ic: Optional[str] = None, source: str = Query("cache")):
+async def list_sites(
+    request: Request,
+    limit: int = 200,
+    name_ic: Optional[str] = None,
+    source: str = Query("cache"),
+    project_id: Optional[str] = Query(None),
+):
     """
     MCP-first: try 'netbox_get_sites', then fall back to direct NetBox REST.
     By default, read from the persisted cache unless `source=netbox` is provided.
     """
+    project_id = _project_from_request(request, project_id)
     params = _page_params(limit, {"name__ic": name_ic})
-    cache_key = _metadata_cache_key("sites", params)
+    cache_key = _metadata_cache_key("sites", {**params, "project_id": project_id or "global"})
 
     if source != "netbox":
         cached = _metadata_cache_get(cache_key)
         if cached is not None:
             return cached
-        cached_db = _try_cached_registry(lambda session: _registry_repo.list_sites(session))
+        cached_db = _try_cached_registry(lambda session, pid=None: _registry_repo.list_sites(session, pid), project_id)
         if cached_db is not None:
             payload = {"count": len(cached_db), "results": cached_db}
             _metadata_cache_set(cache_key, payload)
@@ -1091,7 +1119,7 @@ async def list_sites(limit: int = 200, name_ic: Optional[str] = None, source: st
             raise
 
     normalized = _normalize_payload_list(result_raw, _normalize_site_payload)
-    _upsert_registry("sites", normalized.get("results") or [])
+    _upsert_registry("sites", normalized.get("results") or [], project_id)
     if source != "netbox":
         _metadata_cache_set(cache_key, normalized)
     return normalized
@@ -1152,15 +1180,24 @@ async def create_site(body: Dict[str, Any]):
         raise
 
 @router.get("/roles")
-async def list_device_roles(limit: int = 200, name_ic: Optional[str] = None, source: str = Query("cache")):
+async def list_device_roles(
+    request: Request,
+    limit: int = 200,
+    name_ic: Optional[str] = None,
+    source: str = Query("cache"),
+    project_id: Optional[str] = Query(None),
+):
     params = _page_params(limit, {"name__ic": name_ic})
-    cache_key = _metadata_cache_key("device_roles", params)
+    project_id = _project_from_request(request, project_id)
+    cache_key = _metadata_cache_key("device_roles", {**params, "project_id": project_id or "global"})
 
     if source != "netbox":
         cached = _metadata_cache_get(cache_key)
         if cached is not None:
             return cached
-        cached_db = _try_cached_registry(lambda session: _registry_repo.list_device_roles(session))
+        cached_db = _try_cached_registry(
+            lambda session, pid=None: _registry_repo.list_device_roles(session, pid), project_id
+        )
         if cached_db is not None:
             payload = {"count": len(cached_db), "results": cached_db}
             _metadata_cache_set(cache_key, payload)
@@ -1176,7 +1213,7 @@ async def list_device_roles(limit: int = 200, name_ic: Optional[str] = None, sou
             raise e
 
     normalized = _normalize_payload_list(result_raw, _normalize_role_payload)
-    _upsert_registry("roles", normalized.get("results") or [])
+    _upsert_registry("roles", normalized.get("results") or [], project_id)
     if source != "netbox":
         _metadata_cache_set(cache_key, normalized)
     return normalized
@@ -1220,15 +1257,24 @@ async def list_device_role_colors():
     ]
 
 @router.get("/manufacturers")
-async def list_manufacturers(limit: int = 200, name_ic: Optional[str] = None, source: str = Query("cache")):
+async def list_manufacturers(
+    request: Request,
+    limit: int = 200,
+    name_ic: Optional[str] = None,
+    source: str = Query("cache"),
+    project_id: Optional[str] = Query(None),
+):
     params = _page_params(limit, {"name__ic": name_ic})
-    cache_key = _metadata_cache_key("manufacturers", params)
+    project_id = _project_from_request(request, project_id)
+    cache_key = _metadata_cache_key("manufacturers", {**params, "project_id": project_id or "global"})
 
     if source != "netbox":
         cached = _metadata_cache_get(cache_key)
         if cached is not None:
             return cached
-        cached_db = _try_cached_registry(lambda session: _registry_repo.list_manufacturers(session))
+        cached_db = _try_cached_registry(
+            lambda session, pid=None: _registry_repo.list_manufacturers(session, pid), project_id
+        )
         if cached_db is not None:
             payload = {"count": len(cached_db), "results": cached_db}
             _metadata_cache_set(cache_key, payload)
@@ -1244,21 +1290,32 @@ async def list_manufacturers(limit: int = 200, name_ic: Optional[str] = None, so
             raise e
 
     normalized = _normalize_payload_list(result_raw, _normalize_manufacturer_payload)
-    _upsert_registry("manufacturers", normalized.get("results") or [])
+    _upsert_registry("manufacturers", normalized.get("results") or [], project_id)
     if source != "netbox":
         _metadata_cache_set(cache_key, normalized)
     return normalized
 
 @router.get("/device-types")
-async def list_device_types(limit: int = 200, manufacturer: Optional[str] = None, model_ic: Optional[str] = None, source: str = Query("cache")):
+async def list_device_types(
+    request: Request,
+    limit: int = 200,
+    manufacturer: Optional[str] = None,
+    model_ic: Optional[str] = None,
+    source: str = Query("cache"),
+    project_id: Optional[str] = Query(None),
+):
     params = _page_params(limit, {"manufacturer": manufacturer, "model__ic": model_ic})
-    cache_key = _metadata_cache_key("device_types", params)
+    project_id = _project_from_request(request, project_id)
+    cache_key = _metadata_cache_key("device_types", {**params, "project_id": project_id or "global"})
 
     if source != "netbox":
         cached = _metadata_cache_get(cache_key)
         if cached is not None:
             return cached
-        cached_db = _try_cached_registry(lambda session: _registry_repo.list_device_types(session, manufacturer=manufacturer))
+        cached_db = _try_cached_registry(
+            lambda session, pid=None: _registry_repo.list_device_types(session, manufacturer=manufacturer, project_id=pid),
+            project_id,
+        )
         if cached_db is not None:
             payload = {"count": len(cached_db), "results": cached_db}
             _metadata_cache_set(cache_key, payload)
@@ -1274,19 +1331,38 @@ async def list_device_types(limit: int = 200, manufacturer: Optional[str] = None
             raise e
 
     normalized = _normalize_payload_list(result_raw, _normalize_device_type_payload)
-    _upsert_registry("device_types", normalized.get("results") or [])
+    _upsert_registry("device_types", normalized.get("results") or [], project_id)
     if source != "netbox":
         _metadata_cache_set(cache_key, normalized)
     return normalized
 
 
+class NetboxSyncBody(BaseModel):
+    siteSlugs: Optional[List[str]] = Field(default=None, alias="siteSlugs")
+    includeDevices: bool = True
+    includeCables: bool = True
+    projectId: Optional[str] = Field(default=None, alias="projectId")
+
+    class Config:
+        allow_population_by_field_name = True
+
+
 @router.post("/sync")
-async def sync_netbox_registry():
+async def sync_netbox_registry(
+    request: Request, body: NetboxSyncBody = Body(default_factory=NetboxSyncBody)
+):
     if not is_db_enabled():
         raise HTTPException(status_code=503, detail="Database caching is disabled; enable USE_DB to sync NetBox registry")
 
+    project_id = _project_from_request(request, body.projectId)
+    site_filter = {str(s).strip().lower() for s in (body.siteSlugs or []) if str(s).strip()}
+
+    if project_id:
+        _clear_registry(project_id)
+
     synced_at = datetime.now(timezone.utc).isoformat()
     summary: Dict[str, Any] = {"synced_at": synced_at}
+    allowed_site_ids: set[int] = set()
     tasks = [
         ("sites", "netbox_get_sites", _normalize_site_payload, {"limit": 1000}),
         ("locations", "netbox_get_locations", _normalize_location_payload, {"limit": 1000}),
@@ -1305,14 +1381,163 @@ async def sync_netbox_registry():
             raise HTTPException(status_code=502, detail=f"Failed to sync {key}: {exc}") from exc
 
         rows = normalized.get("results") or []
-        _upsert_registry(key, rows)
+        if site_filter:
+            if key == "sites":
+                rows = [
+                    r
+                    for r in rows
+                    if ((r.get("slug") or r.get("name") or "")).strip().lower() in site_filter
+                ]
+                allowed_site_ids = {r.get("id") for r in rows if r.get("id") is not None}
+            elif key == "locations":
+                rows = [
+                    r
+                    for r in rows
+                    if (
+                        ((r.get("site") or {}).get("slug") or "").strip().lower() in site_filter
+                        or (allowed_site_ids and r.get("site_id") in allowed_site_ids)
+                    )
+                ]
+            elif key == "racks":
+                rows = [r for r in rows if not allowed_site_ids or r.get("site_id") in allowed_site_ids]
+        filtered_payload = {"count": len(rows), "results": rows}
+        _upsert_registry(key, rows, project_id)
         summary[key] = len(rows)
 
         # Prime metadata cache with fresh values
-        cache_key = _metadata_cache_key(key, params or {})
-        _metadata_cache_set(cache_key, normalized)
+        cache_key = _metadata_cache_key(key, {**(params or {}), "project_id": project_id or "global"})
+        _metadata_cache_set(cache_key, filtered_payload)
 
     return summary
+
+
+@router.get("/preview-sync")
+async def preview_sync(
+    request: Request,
+    project_id: Optional[str] = Query(None),
+) -> Dict[str, Any]:
+    project_id = _project_from_request(request, project_id)
+
+    async def _fetch(tool: str, path: str, normalizer) -> List[Dict[str, Any]]:
+        params = {"limit": 1000}
+        try:
+            data = await mcp_call_tool(tool, params)
+            _log_mcp_used("/api/netbox/preview-sync", tool)
+            normalized = _normalize_payload_list(unwrap_result(data), normalizer)
+            return normalized.get("results") or []
+        except Exception as exc:
+            try:
+                raw = await nb_get(path, params=params)
+                normalized = _normalize_payload_list(raw, normalizer)
+                return normalized.get("results") or []
+            except Exception:
+                raise HTTPException(status_code=502, detail=f"Failed to preview {path}: {exc}")
+
+    sites = await _fetch("netbox_get_sites", "/api/dcim/sites/", _normalize_site_payload)
+    locations = await _fetch("netbox_get_locations", "/api/dcim/locations/", _normalize_location_payload)
+    racks = await _fetch("netbox_get_racks", "/api/dcim/racks/", _normalize_rack_payload)
+    manufacturers = await _fetch(
+        "netbox_get_manufacturers", "/api/dcim/manufacturers/", _normalize_manufacturer_payload
+    )
+    roles = await _fetch("netbox_get_device_roles", "/api/dcim/device-roles/", _normalize_role_payload)
+    device_types = await _fetch(
+        "netbox_get_device_types", "/api/dcim/device-types/", _normalize_device_type_payload
+    )
+
+    try:
+        devices = await _nb_list_results("/api/dcim/devices/", {"limit": 2000})
+    except Exception:
+        devices = []
+    try:
+        cables = await _nb_list_results("/api/dcim/cables/", {"limit": 2000})
+    except Exception:
+        cables = []
+
+    def _site_key_from_obj(obj: Dict[str, Any]) -> Optional[tuple]:
+        site_obj = obj.get("site") if isinstance(obj, dict) else None
+        if isinstance(site_obj, dict):
+            sid = site_obj.get("id")
+            slug = site_obj.get("slug")
+            name = site_obj.get("name")
+            if sid or slug or name:
+                return (sid, slug, name)
+        return None
+
+    by_site: Dict[str, Dict[str, Any]] = {}
+    for s in sites:
+        key = (s.get("slug") or s.get("name") or str(s.get("id")) or "").strip() or str(s.get("id"))
+        by_site[key] = {
+            "site": {"id": s.get("id"), "slug": s.get("slug"), "name": s.get("name")},
+            "counts": {"locations": 0, "racks": 0, "devices": 0, "cables": 0},
+            "locations": [],
+        }
+
+    def _ensure_bucket(obj: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+        key_tuple = _site_key_from_obj(obj)
+        if not key_tuple:
+            return None
+        sid, slug, name = key_tuple
+        key = (slug or name or str(sid) or "").strip() or str(sid)
+        bucket = by_site.get(key)
+        if not bucket:
+            bucket = {
+                "site": {"id": sid, "slug": slug, "name": name},
+                "counts": {"locations": 0, "racks": 0, "devices": 0, "cables": 0},
+                "locations": [],
+            }
+            by_site[key] = bucket
+        return bucket
+
+    for loc in locations or []:
+        bucket = None
+        if loc.get("site"):
+            bucket = _ensure_bucket({"site": loc.get("site")})
+        if bucket:
+            bucket["counts"]["locations"] += 1
+            bucket["locations"].append(loc)
+
+    for rack in racks or []:
+        bucket = None
+        if rack.get("site"):
+            bucket = _ensure_bucket({"site": rack.get("site")})
+        elif rack.get("site_id"):
+            bucket = _ensure_bucket({"site": {"id": rack.get("site_id")}})
+        if bucket:
+            bucket["counts"]["racks"] += 1
+
+    for dev in devices or []:
+        if not isinstance(dev, dict):
+            continue
+        bucket = _ensure_bucket(dev)
+        if bucket:
+            bucket["counts"]["devices"] += 1
+
+    for cable in cables or []:
+        if not isinstance(cable, dict):
+            continue
+        terminations = cable.get("terminations") or cable.get("a_terminations") or []
+        site_obj = None
+        if terminations and isinstance(terminations, list):
+            first = terminations[0] if terminations else None
+            site_obj = (first or {}).get("site") if isinstance(first, dict) else None
+        bucket = _ensure_bucket({"site": site_obj or {}})
+        if bucket:
+            bucket["counts"]["cables"] += 1
+
+    return {
+        "project_id": project_id,
+        "sites": list(by_site.values()),
+        "totals": {
+            "sites": len(sites),
+            "locations": len(locations),
+            "racks": len(racks),
+            "manufacturers": len(manufacturers),
+            "roles": len(roles),
+            "device_types": len(device_types),
+            "devices": len(devices),
+            "cables": len(cables),
+        },
+    }
 
 
 async def _fetch_device_type_templates(kind: str, device_type_id: int) -> List[Dict[str, Any]]:
@@ -1582,23 +1807,31 @@ async def list_devices_by_site(site: str, limit: int = 200, include_ports: bool 
 
 @router.get("/locations")
 async def list_locations(
+    request: Request,
     site: Optional[str] = Query(None, description="Site slug or name"),
     limit: Optional[int] = Query(None, ge=1, le=1000),
     source: str = Query("cache"),
+    project_id: Optional[str] = Query(None),
 ):
     """
     List locations for a given site (site can be slug or name).
     Returns a flat list to match the frontend expectation.
     """
+    project_id = _project_from_request(request, project_id)
     site_key = (site or "").strip()
     resolved_limit = limit or 500
-    cache_key = _metadata_cache_key("locations", {"site": site_key or "*", "limit": resolved_limit})
+    cache_key = _metadata_cache_key(
+        "locations", {"site": site_key or "*", "limit": resolved_limit, "project_id": project_id or "global"}
+    )
 
     if source != "netbox":
         cached = _metadata_cache_get(cache_key)
         if cached is not None:
             return cached
-        cached_db = _try_cached_registry(lambda session: _registry_repo.list_locations(session, site_key or None))
+        cached_db = _try_cached_registry(
+            lambda session, pid=None: _registry_repo.list_locations(session, site_key or None, project_id=pid),
+            project_id,
+        )
         if cached_db is not None:
             payload = {"count": len(cached_db), "results": cached_db}
             _metadata_cache_set(cache_key, payload)
@@ -1623,7 +1856,7 @@ async def list_locations(
 
     rows = await _nb_list_results("/api/dcim/locations/", {"site_id": site_id, "limit": resolved_limit})
     normalized = _normalize_payload_list(rows, _normalize_location_payload)
-    _upsert_registry("locations", normalized.get("results") or [])
+    _upsert_registry("locations", normalized.get("results") or [], project_id)
     if source != "netbox":
         _metadata_cache_set(cache_key, normalized)
     return normalized
@@ -1631,22 +1864,30 @@ async def list_locations(
 
 @router.get("/racks")
 async def list_racks(
+    request: Request,
     site: str = Query(..., description="Site slug or name"),
     location_id: Optional[int] = Query(None, description="Location ID"),
     limit: int = Query(200, ge=1, le=1000),
     source: str = Query("cache"),
+    project_id: Optional[str] = Query(None),
 ):
     """
     List racks for a site (optionally filtered by location).
     This is used by frontend fetchNetboxRacks.
     """
-    cache_key = _metadata_cache_key("racks", {"site": site, "location_id": location_id, "limit": limit})
+    project_id = _project_from_request(request, project_id)
+    cache_key = _metadata_cache_key(
+        "racks", {"site": site, "location_id": location_id, "limit": limit, "project_id": project_id or "global"}
+    )
 
     if source != "netbox":
         cached = _metadata_cache_get(cache_key)
         if cached is not None:
             return cached
-        cached_db = _try_cached_registry(lambda session: _registry_repo.list_racks(session, site, location_id))
+        cached_db = _try_cached_registry(
+            lambda session, pid=None: _registry_repo.list_racks(session, site, location_id, project_id=pid),
+            project_id,
+        )
         if cached_db is not None:
             payload = {"count": len(cached_db), "results": cached_db}
             _metadata_cache_set(cache_key, payload)
@@ -1665,7 +1906,7 @@ async def list_racks(
 
     rows = await _nb_list_results("/api/dcim/racks/", params)
     normalized = _normalize_payload_list(rows, _normalize_rack_payload)
-    _upsert_registry("racks", normalized.get("results") or [])
+    _upsert_registry("racks", normalized.get("results") or [], project_id)
     if source != "netbox":
         _metadata_cache_set(cache_key, normalized)
     return normalized

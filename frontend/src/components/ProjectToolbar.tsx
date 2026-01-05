@@ -8,6 +8,7 @@ import { useNetboxRegistry } from "../hooks/useNetboxRegistry";
 import LocalProjectsModal from "./modals/LocalProjectsModal";
 import ProjectNameModal from "./modals/ProjectNameModal";
 import type { LayerId } from "../state/editorSlice";
+import NetboxSyncModal from "./modals/NetboxSyncModal";
 
 type Props = {
   onProjectLoaded?: (p: ProjectDTO) => void; // hydrate your editor with proj.state
@@ -40,6 +41,7 @@ export default function ProjectToolbar({
   const [nameModal, setNameModal] = useState<null | { mode: "new" | "saveAs" | "rename" }>(null);
   const [toast, setToast] = useState<Toast | null>(null);
   const [syncingNetbox, setSyncingNetbox] = useState(false);
+  const [syncModalOpen, setSyncModalOpen] = useState(false);
   const toastTimeout = useRef<number | null>(null);
   const currentProjectRef = useRef<ProjectDTO | null>(null);
 
@@ -124,28 +126,6 @@ export default function ProjectToolbar({
     setNameModal({ mode: "rename" });
   }
 
-  async function handleSyncNetbox() {
-    setSyncingNetbox(true);
-    try {
-      const result = await api.netboxSync();
-      await refreshAll({ force: true });
-      const parts = [
-        `sites ${result.sites ?? 0}`,
-        `locations ${result.locations ?? 0}`,
-        `racks ${result.racks ?? 0}`,
-        `manufacturers ${result.manufacturers ?? 0}`,
-        `roles ${result.device_roles ?? result.roles ?? 0}`,
-        `device types ${result.device_types ?? 0}`,
-      ];
-      showToast(`Synced: ${parts.join(", ")}`, "success");
-    } catch (e: any) {
-      console.warn("NetBox sync failed", e);
-      showToast(e?.message || "NetBox sync failed", "error");
-    } finally {
-      setSyncingNetbox(false);
-    }
-  }
-
   return (
     <div className="flex items-center gap-2 relative">
       <button
@@ -191,7 +171,7 @@ export default function ProjectToolbar({
       </button>
 
       <button
-        onClick={handleSyncNetbox}
+        onClick={() => setSyncModalOpen(true)}
         className="ml-4 px-2 py-1 rounded bg-slate-700 hover:bg-slate-600 text-xs disabled:opacity-50"
         type="button"
         disabled={syncingNetbox}
@@ -258,6 +238,37 @@ export default function ProjectToolbar({
             document.body,
           )
         : null}
+      <NetboxSyncModal
+        open={syncModalOpen}
+        onClose={() => {
+          if (!syncingNetbox) setSyncModalOpen(false);
+        }}
+        onSynced={async (result) => {
+          setSyncingNetbox(true);
+          try {
+            await refreshAll({ force: true });
+
+            const parts = [
+              `sites ${result.sites ?? 0}`,
+              `locations ${result.locations ?? 0}`,
+              `racks ${result.racks ?? 0}`,
+              `manufacturers ${result.manufacturers ?? 0}`,
+              `roles ${result.device_roles ?? result.roles ?? 0}`,
+              `device types ${result.device_types ?? 0}`,
+              result.devices != null ? `devices ${result.devices}` : null,
+              result.cables != null ? `cables ${result.cables}` : null,
+            ].filter(Boolean);
+
+            showToast(`Synced: ${parts.join(", ")}`, "success");
+          } catch (e: any) {
+            console.warn("NetBox sync refresh failed", e);
+            showToast(e?.message || "NetBox sync failed", "error");
+          } finally {
+            setSyncingNetbox(false);
+            setSyncModalOpen(false);
+          }
+        }}
+      />
     </div>
   );
 }

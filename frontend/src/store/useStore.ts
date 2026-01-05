@@ -11,6 +11,7 @@ import type {
 } from "../lib/api";
 import { loadUiState, saveUiState } from "../state/uiPersistence";
 import { loadNetboxState, saveNetboxState } from "../state/netboxPersistence";
+import { getSessionProjectId } from "../lib/projectSession";
 
 type Listener = () => void;
 
@@ -103,7 +104,7 @@ interface State {
 }
 
 const persistedUi = typeof window !== "undefined" ? loadUiState() : null;
-const persistedNetbox = typeof window !== "undefined" ? loadNetboxState() : null;
+const persistedNetbox = typeof window !== "undefined" ? loadNetboxState(getSessionProjectId()) : null;
 const initialUiState: UiState = { ...defaultUiState, ...(persistedUi ?? {}) };
 const initialNetboxState: NetboxState =
   persistedNetbox?.netbox ?? {
@@ -159,6 +160,6 @@ if (typeof window !== "undefined") {
   useStore.subscribe(() => {
     const state = useStore.getState();
     saveUiState(state.ui);
-    saveNetboxState(state.netbox);
+    saveNetboxState(state.netbox, getSessionProjectId());
   });
 }

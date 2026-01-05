@@ -137,7 +137,10 @@ class NetboxSite(Base):
     __tablename__ = "netbox_sites"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
-    netbox_id: Mapped[int] = mapped_column(Integer, nullable=False, unique=True)
+    project_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("projects.id", ondelete="CASCADE"), nullable=True, index=True
+    )
+    netbox_id: Mapped[int] = mapped_column(Integer, nullable=False)
     name: Mapped[str] = mapped_column(String, nullable=False)
     slug: Mapped[str | None] = mapped_column(String, nullable=True)
     created_at: Mapped[datetime] = mapped_column(
@@ -148,7 +151,8 @@ class NetboxSite(Base):
     )
 
     __table_args__ = (
-        UniqueConstraint("slug", name="uq_netbox_sites_slug"),
+        UniqueConstraint("project_id", "netbox_id", name="uq_netbox_sites_project_netbox"),
+        UniqueConstraint("project_id", "slug", name="uq_netbox_sites_project_slug"),
     )
 
 
@@ -156,7 +160,10 @@ class NetboxLocation(Base):
     __tablename__ = "netbox_locations"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
-    netbox_id: Mapped[int] = mapped_column(Integer, nullable=False, unique=True)
+    project_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("projects.id", ondelete="CASCADE"), nullable=True, index=True
+    )
+    netbox_id: Mapped[int] = mapped_column(Integer, nullable=False)
     name: Mapped[str] = mapped_column(String, nullable=False)
     slug: Mapped[str | None] = mapped_column(String, nullable=True)
     site_netbox_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
@@ -171,7 +178,8 @@ class NetboxLocation(Base):
     )
 
     __table_args__ = (
-        UniqueConstraint("slug", "site_netbox_id", name="uq_netbox_locations_slug_site"),
+        UniqueConstraint("project_id", "netbox_id", name="uq_netbox_locations_project_netbox"),
+        UniqueConstraint("project_id", "slug", "site_netbox_id", name="uq_netbox_locations_slug_site"),
     )
 
 
@@ -179,7 +187,10 @@ class NetboxRack(Base):
     __tablename__ = "netbox_racks"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
-    netbox_id: Mapped[int] = mapped_column(Integer, nullable=False, unique=True)
+    project_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("projects.id", ondelete="CASCADE"), nullable=True, index=True
+    )
+    netbox_id: Mapped[int] = mapped_column(Integer, nullable=False)
     name: Mapped[str] = mapped_column(String, nullable=False)
     slug: Mapped[str | None] = mapped_column(String, nullable=True)
     site_netbox_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
@@ -193,7 +204,8 @@ class NetboxRack(Base):
     )
 
     __table_args__ = (
-        UniqueConstraint("slug", "site_netbox_id", name="uq_netbox_racks_slug_site"),
+        UniqueConstraint("project_id", "netbox_id", name="uq_netbox_racks_project_netbox"),
+        UniqueConstraint("project_id", "slug", "site_netbox_id", name="uq_netbox_racks_slug_site"),
     )
 
 
@@ -201,7 +213,10 @@ class NetboxManufacturer(Base):
     __tablename__ = "netbox_manufacturers"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
-    netbox_id: Mapped[int] = mapped_column(Integer, nullable=False, unique=True)
+    project_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("projects.id", ondelete="CASCADE"), nullable=True, index=True
+    )
+    netbox_id: Mapped[int] = mapped_column(Integer, nullable=False)
     name: Mapped[str] = mapped_column(String, nullable=False)
     slug: Mapped[str | None] = mapped_column(String, nullable=True)
     created_at: Mapped[datetime] = mapped_column(
@@ -212,7 +227,8 @@ class NetboxManufacturer(Base):
     )
 
     __table_args__ = (
-        UniqueConstraint("slug", name="uq_netbox_manufacturers_slug"),
+        UniqueConstraint("project_id", "netbox_id", name="uq_netbox_manufacturers_project_netbox"),
+        UniqueConstraint("project_id", "slug", name="uq_netbox_manufacturers_slug"),
     )
 
 
@@ -220,7 +236,10 @@ class NetboxDeviceRole(Base):
     __tablename__ = "netbox_device_roles"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
-    netbox_id: Mapped[int] = mapped_column(Integer, nullable=False, unique=True)
+    project_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("projects.id", ondelete="CASCADE"), nullable=True, index=True
+    )
+    netbox_id: Mapped[int] = mapped_column(Integer, nullable=False)
     name: Mapped[str] = mapped_column(String, nullable=False)
     slug: Mapped[str | None] = mapped_column(String, nullable=True)
     color: Mapped[str | None] = mapped_column(String, nullable=True)
@@ -232,7 +251,8 @@ class NetboxDeviceRole(Base):
     )
 
     __table_args__ = (
-        UniqueConstraint("slug", name="uq_netbox_device_roles_slug"),
+        UniqueConstraint("project_id", "netbox_id", name="uq_netbox_device_roles_project_netbox"),
+        UniqueConstraint("project_id", "slug", name="uq_netbox_device_roles_slug"),
     )
 
 
@@ -240,7 +260,10 @@ class NetboxDeviceType(Base):
     __tablename__ = "netbox_device_types"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
-    netbox_id: Mapped[int] = mapped_column(Integer, nullable=False, unique=True)
+    project_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("projects.id", ondelete="CASCADE"), nullable=True, index=True
+    )
+    netbox_id: Mapped[int] = mapped_column(Integer, nullable=False)
     model: Mapped[str] = mapped_column(String, nullable=False)
     slug: Mapped[str | None] = mapped_column(String, nullable=True)
     manufacturer_netbox_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
@@ -256,7 +279,8 @@ class NetboxDeviceType(Base):
     )
 
     __table_args__ = (
-        UniqueConstraint("slug", name="uq_netbox_device_types_slug"),
+        UniqueConstraint("project_id", "netbox_id", name="uq_netbox_device_types_project_netbox"),
+        UniqueConstraint("project_id", "slug", name="uq_netbox_device_types_slug"),
     )
 
 
