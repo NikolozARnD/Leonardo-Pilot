@@ -31,6 +31,8 @@ type Props = {
   onAssignDeviceToLayer?: (deviceId: string, layer: LayerId) => void;
   projectId?: string | null;
   onDeviceSelected?: (deviceId: string | null) => void;
+  netboxSelection?: { siteSlug: string | null; locationId: string | null } | null;
+  onNetboxSelectionChange?: (selection: { siteSlug: string | null; locationId: string | null }) => void;
 };
 
 type MasterViewMode = "layout" | "elevations";
@@ -246,6 +248,8 @@ const MasterCanvasInner: React.FC<Props> = ({
   onAssignDeviceToLayer,
   projectId,
   onDeviceSelected,
+  netboxSelection,
+  onNetboxSelectionChange,
 }) => {
   const devices = graphs.master.devices || [];
   const {
@@ -394,6 +398,29 @@ const MasterCanvasInner: React.FC<Props> = ({
     [selectedLocation],
   );
 
+  useEffect(() => {
+    if (!netboxSelection) return;
+    const desiredSiteSlug = netboxSelection.siteSlug;
+    if (desiredSiteSlug) {
+      const match = netboxSites.find(
+        (s) => s.slug === desiredSiteSlug || s.name === desiredSiteSlug,
+      );
+      if (match && selectedSiteId !== String(match.id)) {
+        setSelectedSiteId(String(match.id));
+      }
+    }
+
+    if (netboxSelection.locationId !== undefined) {
+      const desiredLocationId =
+        netboxSelection.locationId !== null ? String(netboxSelection.locationId) : null;
+      const currentLocationId =
+        selectedLocationId && selectedLocationId !== "" ? selectedLocationId : null;
+      if (desiredLocationId !== currentLocationId) {
+        setSelectedLocationId(desiredLocationId);
+      }
+    }
+  }, [netboxSelection, netboxSites, selectedLocationId, selectedSiteId]);
+
   const selectRack = (rackId: string | null) => {
     setActiveRackId(rackId);
     setRackLayout((prev) => ({
@@ -534,6 +561,23 @@ const MasterCanvasInner: React.FC<Props> = ({
   const rackOptions: NetboxRack[] = selectedLocationId
     ? (netboxRacks ?? []).filter((rack) => String(rack.location?.id ?? rack.location_id ?? "") === selectedLocationId)
     : [];
+
+  useEffect(() => {
+    if (!selectedLocationId) return;
+    if (!netboxLocations.length) return;
+    const stillExists = netboxLocations.some((loc) => String(loc.id) === selectedLocationId);
+    if (!stillExists) setSelectedLocationId(null);
+  }, [netboxLocations, selectedLocationId]);
+
+  useEffect(() => {
+    if (!onNetboxSelectionChange) return;
+    const normalizedLocationId =
+      selectedLocationId && selectedLocationId !== "" ? selectedLocationId : null;
+    onNetboxSelectionChange({
+      siteSlug: selectedSiteSlug ?? null,
+      locationId: normalizedLocationId,
+    });
+  }, [onNetboxSelectionChange, selectedLocationId, selectedSiteSlug]);
 
   useEffect(() => {
     if (!selectionStorageKey || typeof window === "undefined") return;

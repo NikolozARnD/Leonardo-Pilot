@@ -487,6 +487,11 @@ export default function App() {
   const [nbManufacturers, setNbManufacturers] = useState<NetboxManufacturer[]>([]);
   const [nbTypes, setNbTypes] = useState<NetboxDeviceType[]>([]);
   const [nbRacksBySite, setNbRacksBySite] = useState<Record<string, NetboxRack[]>>({});
+  type NetboxSelection = { siteSlug: string | null; locationId: string | null };
+  const [netboxSelection, setNetboxSelection] = useState<NetboxSelection>({
+    siteSlug: null,
+    locationId: null,
+  });
   const {
     sites: registrySites,
     roles: registryRoles,
@@ -504,6 +509,28 @@ export default function App() {
   );
 
   // -- Control tab NetBox lists --
+  const updateNetboxSelection = useCallback(
+    (next: Partial<NetboxSelection>) => {
+      setNetboxSelection((prev) => {
+        const merged = {
+          siteSlug: next.siteSlug === undefined ? prev.siteSlug : next.siteSlug,
+          locationId: next.locationId === undefined ? prev.locationId : next.locationId,
+        };
+        return prev.siteSlug === merged.siteSlug && prev.locationId === merged.locationId ? prev : merged;
+      });
+    },
+    [],
+  );
+  const handleNetboxSelectionChange = useCallback(
+    (selection: NetboxSelection) => {
+      updateNetboxSelection({
+        siteSlug: selection.siteSlug ?? null,
+        locationId: selection.locationId ?? null,
+      });
+    },
+    [updateNetboxSelection],
+  );
+
   const [nbSitesList, setNbSitesList] = useState<NetboxSite[]>([]);
   const [nbRolesList, setNbRolesList] = useState<NetboxRole[]>([]);
   const [nbMfgsList, setNbMfgsList] = useState<NetboxManufacturer[]>([]);
@@ -3502,6 +3529,8 @@ export default function App() {
                 onAssignDeviceToLayer={assignDeviceToLayerFromMaster}
                 projectId={currentProjectId}
                 onDeviceSelected={handleMasterDeviceSelected}
+                netboxSelection={netboxSelection}
+                onNetboxSelectionChange={handleNetboxSelectionChange}
               />
             ) : (
               <>
@@ -5041,9 +5070,12 @@ export default function App() {
       <RegistryRackModal
         open={registryRackOpen}
         onClose={() => setRegistryRackOpen(false)}
-        onCreated={(rack) => {
+        defaultSiteSlug={netboxSelection.siteSlug ?? undefined}
+        defaultLocationId={netboxSelection.locationId ?? undefined}
+        onCreated={(rack, selection) => {
           refreshNbSites(true);
           const rackSiteSlug =
+            selection?.siteSlug ||
             (rack as any)?.site?.slug ||
             (rack as any)?.site?.name ||
             (rack as any)?.site ||
@@ -5051,6 +5083,13 @@ export default function App() {
           if (rackSiteSlug) {
             void refreshNbRacks(String(rackSiteSlug));
           }
+          updateNetboxSelection({
+            siteSlug: rackSiteSlug ?? null,
+            locationId:
+              selection?.locationId != null
+                ? String(selection.locationId)
+                : netboxSelection.locationId,
+          });
         }}
       />
 
