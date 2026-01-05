@@ -310,8 +310,12 @@ class NetboxRegistryRepository:
             stmt = stmt.where((NetboxRack.project_id == project) | (NetboxRack.project_id.is_(None)))
         normalized_site = (site_key or "").strip().lower()
         if normalized_site:
-            stmt = stmt.where(
-                (NetboxRack.site_slug.ilike(normalized_site))
+            join_on = NetboxRack.site_netbox_id == NetboxSite.netbox_id
+            if project is not None:
+                join_on = join_on & ((NetboxSite.project_id == project) | (NetboxSite.project_id.is_(None)))
+            stmt = stmt.join(NetboxSite, join_on).where(
+                ((NetboxSite.slug != None) & NetboxSite.slug.ilike(normalized_site))  # noqa: E711
+                | NetboxSite.name.ilike(normalized_site)
                 | (NetboxRack.site_netbox_id == _coerce_int(normalized_site))
             )
         if location_id is not None:
