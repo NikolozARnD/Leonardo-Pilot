@@ -367,12 +367,10 @@ export function useNetboxRegistry() {
         }
         setNetboxLocations(filtered);
         setNetboxLocationsLoadedForSiteSlug(cacheKey);
-        setNetboxRacks([]);
-        setNetboxRacksLoadedForKey(null);
         return filtered;
       });
     },
-    [filterLocationsForSite, locationsLoadedForSiteSlug, setNetboxLocations, setNetboxLocationsLoadedForSiteSlug, setNetboxRacks, setNetboxRacksLoadedForKey],
+    [filterLocationsForSite, locationsLoadedForSiteSlug, setNetboxLocations, setNetboxLocationsLoadedForSiteSlug],
   );
 
   const refreshRacks = useCallback(

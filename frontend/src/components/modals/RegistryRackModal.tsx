@@ -6,10 +6,46 @@ import { useNetboxRegistry } from "../../hooks/useNetboxRegistry";
 type Props = {
   open: boolean;
   onClose: () => void;
-  onCreated?: (rack: { id?: number; name: string; slug?: string }) => void;
+  onCreated?: (
+    rack: { id?: number; name: string; slug?: string },
+    selection?: { siteSlug?: string; locationId?: number | null },
+  ) => void;
+  defaultSiteSlug?: string | null;
+  defaultLocationId?: string | null;
 };
 
-export default function RegistryRackModal({ open, onClose, onCreated }: Props) {
+const normalizeSiteKey = (site?: string | null) => {
+  const raw = (site || "").trim();
+  if (!raw) return "";
+  const [slug] = raw.split(":");
+  return (slug || raw).trim();
+};
+
+const locationMatchesSite = (loc: any, siteSlug?: string) => {
+  if (!siteSlug) return true;
+  const normalizedSite = normalizeSiteKey(siteSlug).toLowerCase();
+  const locSite = loc?.site;
+  const locSlug =
+    (typeof locSite === "object" ? locSite?.slug : locSite) ||
+    (loc as any)?.site_slug ||
+    (loc as any)?.siteSlug ||
+    null;
+  const locName = typeof locSite === "object" ? locSite?.name : null;
+  const locSiteId = loc?.site_id ?? (typeof locSite === "object" ? locSite?.id : null);
+  return (
+    (locSlug && normalizeSiteKey(locSlug).toLowerCase() === normalizedSite) ||
+    (locName && locName.trim().toLowerCase() === normalizedSite) ||
+    (locSiteId != null && String(locSiteId) === normalizedSite)
+  );
+};
+
+export default function RegistryRackModal({
+  open,
+  onClose,
+  onCreated,
+  defaultSiteSlug,
+  defaultLocationId,
+}: Props) {
   const isAlive = useSafeAsync();
   const {
     sites,
@@ -17,7 +53,7 @@ export default function RegistryRackModal({ open, onClose, onCreated }: Props) {
     refreshSites,
     refreshLocations,
     refreshRacks,
-    setNetboxLocations,
+    locationsLoadedForSiteSlug,
   } = useNetboxRegistry();
 
   const [siteSlug, setSiteSlug] = useState<string>("");
@@ -31,32 +67,58 @@ export default function RegistryRackModal({ open, onClose, onCreated }: Props) {
     if (!open) return;
     refreshSites().then((s) => {
       if (!isAlive()) return;
-      if (!siteSlug && (s?.length ?? 0) > 0) {
-        setSiteSlug(s[0].slug || s[0].name);
-      }
+      const preferredSite =
+        defaultSiteSlug ||
+        siteSlug ||
+        (s && s.length ? s[0].slug || s[0].name || "" : "");
+      if (preferredSite) setSiteSlug(preferredSite);
     });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open]);
+  }, [defaultSiteSlug, open, refreshSites, siteSlug, isAlive]);
 
   useEffect(() => {
     if (!open) return;
-    if (!siteSlug) {
-      setNetboxLocations([]);
-      setLocationId("");
-      return;
+    if (siteSlug && locationsLoadedForSiteSlug !== normalizeSiteKey(siteSlug)) {
+      void refreshLocations(siteSlug);
     }
-    refreshLocations(siteSlug).then((locs) => {
-      if (!isAlive()) return;
-      if (locs?.length && !locationId) setLocationId(String(locs[0].id));
-    });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, siteSlug]);
+  }, [open, refreshLocations, siteSlug, locationsLoadedForSiteSlug]);
 
   useEffect(() => {
-    if (!locationId && locations.length) {
-      setLocationId(String(locations[0].id));
+    if (!open) return;
+    if (defaultLocationId != null) {
+      setLocationId(String(defaultLocationId));
     }
-  }, [locationId, locations]);
+  }, [defaultLocationId, open]);
+
+  useEffect(() => {
+    if (!open || !siteSlug) return;
+
+    if (locationId) {
+      if (!locations.length) return;
+      const exists = locations.some(
+        (loc) => String(loc.id) === locationId && locationMatchesSite(loc, siteSlug),
+      );
+      if (!exists) setLocationId("");
+      return;
+    }
+
+    const firstForSite = locations.find((loc) => locationMatchesSite(loc, siteSlug));
+    if (firstForSite) setLocationId(String(firstForSite.id));
+  }, [locationId, locations, open, siteSlug]);
+
+  const handleSiteChange = (nextSiteSlug: string) => {
+    setSiteSlug(nextSiteSlug);
+    if (nextSiteSlug && locationsLoadedForSiteSlug !== normalizeSiteKey(nextSiteSlug)) {
+      void refreshLocations(nextSiteSlug);
+    }
+    if (locationId) {
+      const stillValid = locations.some(
+        (loc) => String(loc.id) === locationId && locationMatchesSite(loc, nextSiteSlug),
+      );
+      if (!stillValid) setLocationId("");
+    }
+  };
+
+  const locationOptions = locations.filter((loc) => locationMatchesSite(loc, siteSlug));
 
   if (!open) return null;
 
@@ -95,7 +157,7 @@ export default function RegistryRackModal({ open, onClose, onCreated }: Props) {
               <div className="text-xs text-slate-400">Site</div>
               <select
                 value={siteSlug}
-                onChange={(e) => setSiteSlug(e.target.value)}
+                onChange={(e) => handleSiteChange(e.target.value)}
                 className="w-full mt-1 bg-slate-800 border border-slate-700 rounded px-2 py-1"
                 onFocus={() => refreshSites()}
                 onMouseDown={() => refreshSites()}
@@ -118,7 +180,7 @@ export default function RegistryRackModal({ open, onClose, onCreated }: Props) {
                 onMouseDown={() => siteSlug && refreshLocations(siteSlug)}
               >
                 <option value="">—</option>
-                {locations.map((l) => (
+                {locationOptions.map((l) => (
                   <option key={l.id} value={String(l.id)}>
                     {l.name} {l.slug ? `(${l.slug})` : ""}
                   </option>
@@ -193,7 +255,10 @@ export default function RegistryRackModal({ open, onClose, onCreated }: Props) {
                 await refreshRacks(siteSlug, locationId ? Number(locationId) : undefined, {
                   force: true,
                 });
-                onCreated?.(rack);
+                onCreated?.(rack, {
+                  siteSlug,
+                  locationId: locationId ? Number(locationId) : null,
+                });
                 onClose();
                 if (isAlive()) {
                   alert(`Rack ready: ${rack.name}${rack.slug ? ` (${rack.slug})` : ""}`);
