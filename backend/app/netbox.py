@@ -148,13 +148,17 @@ def _normalize_rack_payload(row: Any) -> Dict[str, Any]:
         return {}
     site_obj = row.get("site") if isinstance(row.get("site"), dict) else None
     location_obj = row.get("location") if isinstance(row.get("location"), dict) else None
+    site_id = row.get("site_id") or (site_obj or {}).get("id")
+    site_slug = _safe_slug(row.get("site_slug") or (site_obj or {}).get("slug"))
+    site_name = (row.get("site_name") or (site_obj or {}).get("name") or None)
     return {
         "id": row.get("id") or row.get("netbox_id"),
         "name": row.get("name") or row.get("slug"),
         "slug": _safe_slug(row.get("slug") or row.get("name")),
-        "site_id": row.get("site_id") or (site_obj or {}).get("id"),
+        "site_id": site_id,
         "location_id": row.get("location_id") or (location_obj or {}).get("id"),
         "u_height": row.get("u_height"),
+        "site": {"id": site_id, "slug": site_slug, "name": site_name} if site_id or site_slug or site_name else None,
     }
 
 
@@ -1453,35 +1457,62 @@ async def preview_sync(
     except Exception:
         cables = []
 
-    def _site_key_from_obj(obj: Dict[str, Any]) -> Optional[tuple]:
-        site_obj = obj.get("site") if isinstance(obj, dict) else None
-        if isinstance(site_obj, dict):
-            sid = site_obj.get("id")
-            slug = site_obj.get("slug")
-            name = site_obj.get("name")
-            if sid or slug or name:
-                return (sid, slug, name)
-        return None
+    site_map: Dict[int, Dict[str, Any]] = {}
+    for s in sites:
+        if not isinstance(s, dict):
+            continue
+        sid = s.get("id")
+        if sid is not None:
+            site_map[sid] = {"id": sid, "slug": s.get("slug"), "name": s.get("name")}
+
+    def _canonical_site(obj: Dict[str, Any] | None) -> Optional[Dict[str, Any]]:
+        if not isinstance(obj, dict):
+            return None
+        sid = obj.get("id")
+        cached = site_map.get(sid) if sid is not None else None
+        slug = obj.get("slug") or (cached or {}).get("slug")
+        name = obj.get("name") or (cached or {}).get("name")
+        if sid is None and cached:
+            sid = cached.get("id")
+        if sid is None and not (slug or name):
+            return None
+        return {"id": sid, "slug": slug, "name": name}
+
+    def _site_key(site_obj: Dict[str, Any]) -> Optional[str]:
+        canonical = _canonical_site(site_obj)
+        if not canonical:
+            return None
+        key = canonical.get("slug") or canonical.get("name") or canonical.get("id")
+        if key is None:
+            return None
+        return str(key).strip() or None
 
     by_site: Dict[str, Dict[str, Any]] = {}
     for s in sites:
-        key = (s.get("slug") or s.get("name") or str(s.get("id")) or "").strip() or str(s.get("id"))
+        canonical = _canonical_site(s)
+        if not canonical:
+            continue
+        key = _site_key(canonical)
+        if not key:
+            continue
         by_site[key] = {
-            "site": {"id": s.get("id"), "slug": s.get("slug"), "name": s.get("name")},
+            "site": canonical,
             "counts": {"locations": 0, "racks": 0, "devices": 0, "cables": 0},
             "locations": [],
         }
 
     def _ensure_bucket(obj: Dict[str, Any]) -> Optional[Dict[str, Any]]:
-        key_tuple = _site_key_from_obj(obj)
-        if not key_tuple:
+        site_obj = obj.get("site") if isinstance(obj, dict) else None
+        canonical = _canonical_site(site_obj)
+        if not canonical:
             return None
-        sid, slug, name = key_tuple
-        key = (slug or name or str(sid) or "").strip() or str(sid)
+        key = _site_key(canonical)
+        if not key:
+            return None
         bucket = by_site.get(key)
         if not bucket:
             bucket = {
-                "site": {"id": sid, "slug": slug, "name": name},
+                "site": canonical,
                 "counts": {"locations": 0, "racks": 0, "devices": 0, "cables": 0},
                 "locations": [],
             }
@@ -1491,7 +1522,11 @@ async def preview_sync(
     for loc in locations or []:
         bucket = None
         if loc.get("site"):
-            bucket = _ensure_bucket({"site": loc.get("site")})
+            canonical_site = _canonical_site(loc.get("site"))
+            if canonical_site:
+                bucket = _ensure_bucket({"site": canonical_site})
+        elif loc.get("site_id"):
+            bucket = _ensure_bucket({"site": {"id": loc.get("site_id")}})
         if bucket:
             bucket["counts"]["locations"] += 1
             bucket["locations"].append(loc)
@@ -1499,7 +1534,9 @@ async def preview_sync(
     for rack in racks or []:
         bucket = None
         if rack.get("site"):
-            bucket = _ensure_bucket({"site": rack.get("site")})
+            canonical_site = _canonical_site(rack.get("site"))
+            if canonical_site:
+                bucket = _ensure_bucket({"site": canonical_site})
         elif rack.get("site_id"):
             bucket = _ensure_bucket({"site": {"id": rack.get("site_id")}})
         if bucket:

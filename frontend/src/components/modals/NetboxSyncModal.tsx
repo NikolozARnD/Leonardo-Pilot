@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import {
   api,
   type NetboxPreviewSiteSummary,
@@ -20,6 +20,17 @@ export default function NetboxSyncModal({ open, onClose, onSynced }: NetboxSyncM
   const [loading, setLoading] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [selected, setSelected] = useState<Record<string, boolean>>({});
+  const selectionInitializedRef = useRef(false);
+
+  useEffect(() => {
+    if (!open) {
+      selectionInitializedRef.current = false;
+      setPreview(null);
+      setSelected({});
+      return;
+    }
+    selectionInitializedRef.current = false;
+  }, [open]);
 
   useEffect(() => {
     if (!open) return;
@@ -30,12 +41,15 @@ export default function NetboxSyncModal({ open, onClose, onSynced }: NetboxSyncM
       .then((res) => {
         if (!isAlive()) return;
         setPreview(res);
-        const defaults: Record<string, boolean> = {};
-        for (const s of res.sites || []) {
-          const key = siteKey(s);
-          if (key) defaults[key] = true;
+        if (!selectionInitializedRef.current) {
+          const defaults: Record<string, boolean> = {};
+          for (const s of res.sites || []) {
+            const key = siteKey(s);
+            if (key) defaults[key] = true;
+          }
+          setSelected(defaults);
+          selectionInitializedRef.current = true;
         }
-        setSelected(defaults);
       })
       .catch((e: any) => {
         if (!isAlive()) return;

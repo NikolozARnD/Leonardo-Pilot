@@ -570,6 +570,15 @@ const MasterCanvasInner: React.FC<Props> = ({
   }, [netboxLocations, selectedLocationId]);
 
   useEffect(() => {
+    if (!selectedRackId) return;
+    if (!netboxRacks.length) return;
+    const stillExists = netboxRacks.some(
+      (rack) => String(rack.id ?? (rack as any)?.netbox_id ?? "") === selectedRackId,
+    );
+    if (!stillExists) setSelectedRackId(null);
+  }, [netboxRacks, selectedRackId]);
+
+  useEffect(() => {
     if (!onNetboxSelectionChange) return;
     const normalizedLocationId =
       selectedLocationId && selectedLocationId !== "" ? selectedLocationId : null;
