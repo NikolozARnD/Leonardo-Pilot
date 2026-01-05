@@ -79,7 +79,7 @@ function primeCacheFromStore() {
     useStore.setState((state) => ({ ...state, netbox: persisted.netbox }));
   }
   const netbox = persisted?.netbox ?? useStore.getState().netbox;
-  const hydratedAt = persisted?.savedAt ?? initialNetboxSavedAt || Date.now();
+  const hydratedAt = (persisted?.savedAt ?? initialNetboxSavedAt) || Date.now();
 
   if (netbox.sites.length) {
     registryCache.sites = { data: netbox.sites, lastFetchedAt: hydratedAt };
