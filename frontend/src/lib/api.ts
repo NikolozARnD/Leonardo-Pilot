@@ -1,5 +1,6 @@
 // frontend/src/lib/api.ts
 import { API_ROOT, authHeaders } from "../components/lib/auth";
+import { getSessionProjectId } from "./projectSession";
 
 type Json = Record<string, any>;
 
@@ -35,6 +36,10 @@ async function http<T = Json>(path: string, init?: RequestInit): Promise<T> {
   const baseHeaders = new Headers(init?.headers || undefined);
   if (typeof init?.body === "string" && !baseHeaders.has("Content-Type")) {
     baseHeaders.set("Content-Type", "application/json");
+  }
+  const projectId = getSessionProjectId();
+  if (projectId && !baseHeaders.has("X-Project-Id")) {
+    baseHeaders.set("X-Project-Id", projectId);
   }
 
   const res = await fetch(`${API_ROOT}${path}`, {
@@ -468,6 +473,7 @@ export const api = {
   fetchNetboxDeviceWithPorts,
   fetchNetboxChoices,
   netboxSync,
+  netboxPreviewSync,
 
   prepareNetboxDevice,
   createNetboxDevice,
@@ -869,8 +875,60 @@ export async function fetchMcpTools(): Promise<any> {
   return http("/netbox/mcp/tools");
 }
 
-export async function netboxSync(): Promise<{ [k: string]: any }> {
-  return http("/netbox/sync", { method: "POST" });
+export type NetboxSyncResult = {
+  sites?: number;
+  locations?: number;
+  racks?: number;
+  manufacturers?: number;
+  roles?: number;
+  device_roles?: number;
+  device_types?: number;
+  devices?: number;
+  cables?: number;
+  synced_at?: string;
+};
+
+export async function netboxSync(options?: {
+  siteSlugs?: string[];
+  includeDevices?: boolean;
+  includeCables?: boolean;
+}): Promise<NetboxSyncResult> {
+  const payload = options
+    ? {
+        siteSlugs: options.siteSlugs ?? undefined,
+        includeDevices: options.includeDevices ?? true,
+        includeCables: options.includeCables ?? true,
+      }
+    : undefined;
+  return http("/netbox/sync", {
+    method: "POST",
+    body: payload ? JSON.stringify(payload) : undefined,
+  });
+}
+
+export type NetboxPreviewSiteSummary = {
+  site: { id?: number; slug?: string; name?: string };
+  counts: { locations: number; racks: number; devices: number; cables: number };
+  locations: NetboxLocation[];
+};
+
+export type NetboxPreviewSyncSummary = {
+  project_id?: string | null;
+  sites: NetboxPreviewSiteSummary[];
+  totals: {
+    sites: number;
+    locations: number;
+    racks: number;
+    manufacturers: number;
+    roles: number;
+    device_types: number;
+    devices: number;
+    cables: number;
+  };
+};
+
+export async function netboxPreviewSync(): Promise<NetboxPreviewSyncSummary> {
+  return http("/netbox/preview-sync");
 }
 
 export async function createNetboxManufacturer(input: { name: string; slug?: string }) {

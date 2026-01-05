@@ -13,7 +13,9 @@ import {
   type NetboxRole,
   type NetboxSite,
 } from "../lib/api";
-import { initialNetboxSavedAt, useStore } from "../store/useStore";
+import { initialNetboxSavedAt, useStore, type NetboxState } from "../store/useStore";
+import { getSessionProjectId } from "../lib/projectSession";
+import { loadNetboxState } from "../state/netboxPersistence";
 
 type DatasetCache<T> = { data: T[]; lastFetchedAt: number };
 
@@ -40,12 +42,44 @@ const ALL_LOCATIONS_KEY = "__all__";
 const inflight = new Map<string, Promise<any>>();
 
 let cachePrimedFromStore = false;
+let cacheProjectId: string | null = null;
+
+const EMPTY_NETBOX_STATE = {
+  sites: [],
+  locations: [],
+  racks: [],
+  roles: [],
+  manufacturers: [],
+  deviceTypes: [],
+  locationsLoadedForSiteSlug: null,
+  racksLoadedForKey: null,
+} satisfies NetboxState;
+
+function resetRegistryCache() {
+  registryCache.sites = { data: [], lastFetchedAt: 0 };
+  registryCache.roles = { data: [], lastFetchedAt: 0 };
+  registryCache.manufacturers = { data: [], lastFetchedAt: 0 };
+  registryCache.deviceTypes = { data: [], lastFetchedAt: 0 };
+  registryCache.locationsBySiteSlug.clear();
+  registryCache.racksBySiteLocation.clear();
+}
 
 function primeCacheFromStore() {
+  const currentProjectId = getSessionProjectId();
+  if (cacheProjectId !== currentProjectId) {
+    resetRegistryCache();
+    cachePrimedFromStore = false;
+    cacheProjectId = currentProjectId;
+    useStore.setState((state) => ({ ...state, netbox: EMPTY_NETBOX_STATE }));
+  }
   if (cachePrimedFromStore) return;
   cachePrimedFromStore = true;
-  const { netbox } = useStore.getState();
-  const hydratedAt = initialNetboxSavedAt || Date.now();
+  const persisted = loadNetboxState(currentProjectId);
+  if (persisted) {
+    useStore.setState((state) => ({ ...state, netbox: persisted.netbox }));
+  }
+  const netbox = persisted?.netbox ?? useStore.getState().netbox;
+  const hydratedAt = persisted?.savedAt ?? initialNetboxSavedAt || Date.now();
 
   if (netbox.sites.length) {
     registryCache.sites = { data: netbox.sites, lastFetchedAt: hydratedAt };
