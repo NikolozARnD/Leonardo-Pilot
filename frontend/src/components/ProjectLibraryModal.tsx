@@ -16,18 +16,6 @@ function formatTs(ts?: string | null) {
   } catch {
     return ts;
   }
-
-  async function handleDelete(id: string) {
-    if (!confirm("Delete this project? This cannot be undone.")) return;
-    setError(null);
-    try {
-      await deleteProject(id);
-      setProjects((prev) => prev.filter((p) => p.id !== id));
-      setSelectedId((prev) => (prev === id ? null : prev));
-    } catch (err: any) {
-      setError(err?.message || "Delete failed");
-    }
-  }
 }
 
 type Props = {
@@ -87,6 +75,18 @@ export default function ProjectLibraryModal({ open, onClose, onOpen }: Props) {
       );
     } catch (err: any) {
       setError(err?.message || "Rename failed");
+    }
+  }
+
+  async function handleDelete(id: string) {
+    if (!confirm("Delete this project? This cannot be undone.")) return;
+    setError(null);
+    try {
+      await deleteProject(id);
+      setProjects((prev) => prev.filter((p) => p.id !== id));
+      setSelectedId((prev) => (prev === id ? null : prev));
+    } catch (err: any) {
+      setError(err?.message || "Delete failed");
     }
   }
 

@@ -1,4 +1,12 @@
-import { useCallback, useEffect, useRef } from "react";
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  type ReactNode,
+} from "react";
 import {
   fetchNetboxDeviceTypes,
   fetchNetboxLocations,
@@ -43,7 +51,7 @@ const inflight = new Map<string, Promise<any>>();
 
 let cachePrimedFromStore = false;
 let cacheProjectId: string | null = null;
-let registryInitialized = false;
+let registryInitializedFor: string | null = null;
 let registryInitializer: Promise<void> | null = null;
 
 const EMPTY_NETBOX_STATE = {
@@ -160,7 +168,11 @@ const normalizeSiteKey = (site: string) => {
   return (slug || raw).trim();
 };
 
-export function useNetboxRegistry() {
+type RegistryContextValue = ReturnType<typeof buildRegistryApi>;
+
+const NetboxRegistryContext = createContext<RegistryContextValue | null>(null);
+
+function buildRegistryApi() {
   primeCacheFromStore();
 
   const sites = useStore((s) => s.netbox.sites);
@@ -184,6 +196,7 @@ export function useNetboxRegistry() {
   const setNetboxRacksLoadedForKey = useStore((s) => s.setNetboxRacksLoadedForKey);
 
   const initializedRef = useRef(false);
+  const projectInitializedRef = useRef<string | null>(registryInitializedFor);
 
   const refreshSites = useCallback(
     async ({ force = false }: { force?: boolean } = {}): Promise<NetboxSite[]> => {
@@ -456,66 +469,144 @@ export function useNetboxRegistry() {
     ],
   );
 
-  useEffect(() => {
-    primeCacheFromStore();
-    const currentProjectId = cacheProjectId;
-    if (registryInitialized && registryInitializer) return;
-    initializedRef.current = true;
-    registryInitialized = true;
-    registryInitializer = (async () => {
-      await Promise.all([
-        refreshSites(),
-        refreshRoles(),
-        refreshManufacturers(),
-        refreshDeviceTypes(),
-      ]);
-      if (!currentProjectId || cacheProjectId !== currentProjectId) return;
-      if (locationsLoadedForSiteSlug) {
-        await refreshLocations(locationsLoadedForSiteSlug);
+  const loadInitialForProject = useCallback(
+    async (projectId: string | null, opts?: { force?: boolean }) => {
+      const targetProject = projectId || cacheProjectId || getSessionProjectId();
+      if (!targetProject) {
+        registryInitializedFor = null;
+        initializedRef.current = false;
+        return;
       }
-      if (racksLoadedForKey) {
-        const [sitePart, locationPart] = racksLoadedForKey.split(":");
-        if (sitePart) {
-          await refreshRacks(sitePart, locationPart ? Number(locationPart) : undefined);
-        }
-      }
-    })();
-  }, [
-    locationsLoadedForSiteSlug,
-    racksLoadedForKey,
-    refreshDeviceTypes,
-    refreshLocations,
-    refreshManufacturers,
-    refreshRacks,
-    refreshRoles,
-    refreshSites,
-  ]);
 
-  return {
-    sites,
-    locations,
-    racks,
-    roles,
-    manufacturers,
-    deviceTypes,
-    refreshSites,
-    refreshLocations,
-    refreshRacks,
-    refreshRoles,
-    refreshManufacturers,
-    refreshDeviceTypes,
-    refreshAll,
-    setNetboxLocations,
-    setNetboxRacks,
-    locationsLoadedForSiteSlug,
-    racksLoadedForKey,
-    // Backwards compatibility for existing callers
-    reloadSites: refreshSites,
-    reloadLocations: (site: string) => refreshLocations(site),
-    reloadRacks: (params: { site: string; location_id?: number }) =>
-      refreshRacks(params.site, params.location_id),
-    reloadRoles: refreshRoles,
-    reloadManufacturers: refreshManufacturers,
-    reloadDeviceTypes: refreshDeviceTypes,
-  };
+      if (!opts?.force && projectInitializedRef.current === targetProject && registryInitializedFor === targetProject) {
+        return;
+      }
+
+      if (opts?.force || projectInitializedRef.current !== targetProject) {
+        resetRegistryCache();
+        setNetboxLocationsLoadedForSiteSlug(null);
+        setNetboxRacksLoadedForKey(null);
+      }
+
+      projectInitializedRef.current = targetProject;
+      registryInitializedFor = targetProject;
+
+      if (registryInitializer) {
+        await registryInitializer.catch(() => {});
+      }
+
+      registryInitializer = (async () => {
+        await Promise.all([
+          refreshSites({ force: opts?.force }),
+          refreshRoles({ force: opts?.force }),
+          refreshManufacturers({ force: opts?.force }),
+          refreshDeviceTypes({ force: opts?.force }),
+        ]);
+        if (locationsLoadedForSiteSlug) {
+          await refreshLocations(locationsLoadedForSiteSlug, { force: opts?.force });
+        }
+        if (racksLoadedForKey) {
+          const [sitePart, locationPart] = racksLoadedForKey.split(":");
+          if (sitePart) {
+            await refreshRacks(sitePart, locationPart ? Number(locationPart) : undefined, {
+              force: opts?.force,
+            });
+          }
+        }
+      })();
+
+      return registryInitializer;
+    },
+    [
+      locationsLoadedForSiteSlug,
+      racksLoadedForKey,
+      refreshDeviceTypes,
+      refreshLocations,
+      refreshManufacturers,
+      refreshRacks,
+      refreshRoles,
+      refreshSites,
+      setNetboxLocationsLoadedForSiteSlug,
+      setNetboxRacksLoadedForKey,
+      projectInitializedRef,
+    ],
+  );
+
+  const api = useMemo(
+    () => ({
+      sites,
+      locations,
+      racks,
+      roles,
+      manufacturers,
+      deviceTypes,
+      refreshSites,
+      refreshLocations,
+      refreshRacks,
+      refreshRoles,
+      refreshManufacturers,
+      refreshDeviceTypes,
+      refreshAll,
+      loadInitialForProject,
+      setNetboxLocations,
+      setNetboxRacks,
+      locationsLoadedForSiteSlug,
+      racksLoadedForKey,
+      reloadSites: refreshSites,
+      reloadLocations: (site: string, opts?: { force?: boolean }) => refreshLocations(site, opts),
+      reloadRacks: (params: { site: string; location_id?: number; force?: boolean }) =>
+        refreshRacks(params.site, params.location_id, { force: params.force }),
+      reloadRoles: refreshRoles,
+      reloadManufacturers: refreshManufacturers,
+      reloadDeviceTypes: refreshDeviceTypes,
+    }),
+    [
+      deviceTypes,
+      loadInitialForProject,
+      locations,
+      locationsLoadedForSiteSlug,
+      manufacturers,
+      racks,
+      racksLoadedForKey,
+      refreshDeviceTypes,
+      refreshLocations,
+      refreshManufacturers,
+      refreshRacks,
+      refreshRoles,
+      refreshSites,
+      refreshAll,
+      roles,
+      setNetboxLocations,
+      setNetboxRacks,
+      sites,
+    ],
+  );
+
+  return api;
+}
+
+export function NetboxRegistryProvider({
+  children,
+  projectId,
+  forceReload,
+}: {
+  children: ReactNode;
+  projectId: string | null;
+  forceReload?: boolean;
+}) {
+  const api = buildRegistryApi();
+
+  useEffect(() => {
+    void api.loadInitialForProject(projectId, { force: forceReload });
+  }, [api, forceReload, projectId]);
+
+  return <NetboxRegistryContext.Provider value={api}>{children}</NetboxRegistryContext.Provider>;
+}
+
+export function useNetboxRegistry() {
+  const ctx = useContext(NetboxRegistryContext);
+  if (!ctx) {
+    throw new Error("useNetboxRegistry must be used within a NetboxRegistryProvider");
+  }
+  return ctx;
 }
