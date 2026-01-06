@@ -667,7 +667,7 @@ function buildRegistryApi() {
       expected: NetboxSyncTotals,
       opts?: { siteSlug?: string; timeoutMs?: number; pollIntervalMs?: number },
     ): Promise<boolean> => {
-      const { siteSlug, timeoutMs = 20_000, pollIntervalMs = 500 } = opts ?? {};
+      const { siteSlug, timeoutMs = 90_000, pollIntervalMs = 1_000 } = opts ?? {};
       const started = Date.now();
 
       for (;;) {
@@ -703,20 +703,24 @@ function buildRegistryApi() {
         const deviceCount = (deviceRows ?? []).length ?? 0;
         const cableCount = (cableRows ?? []).length ?? 0;
 
+        console.debug("[NetBox] waitForRegistryTotals poll", {
+          expected,
+          siteSlug,
+          siteCount,
+          locationCount,
+          rackCount,
+          deviceCount,
+          cableCount,
+          elapsedMs: Date.now() - started,
+        });
+
         const ready =
           siteCount >= expected.sites &&
           locationCount >= expected.locations &&
           rackCount >= expected.racks &&
           deviceCount >= expected.devices &&
           cableCount >= expected.cables &&
-          expected.sites > 0 &&
-          expected.locations >= 0 &&
-          expected.racks >= 0 &&
-          siteCount > 0 &&
-          (expected.locations === 0 || locationCount > 0) &&
-          (expected.racks === 0 || rackCount > 0) &&
-          (expected.devices === 0 || deviceCount > 0) &&
-          (expected.cables === 0 || cableCount > 0);
+          expected.sites > 0;
 
         if (ready) {
           return true;

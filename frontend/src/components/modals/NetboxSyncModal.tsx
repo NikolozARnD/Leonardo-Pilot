@@ -125,7 +125,11 @@ export default function NetboxSyncModal({ open, onClose, onSynced }: NetboxSyncM
       }
 
       const primarySiteSlug = selectedRows[0]?.site?.slug || selectedRows[0]?.site?.name;
-      const ready = await waitForRegistryTotals(expected, { siteSlug: primarySiteSlug });
+      const ready = await waitForRegistryTotals(expected, {
+        siteSlug: primarySiteSlug,
+        timeoutMs: 90_000, // wait up to 90 seconds for registry hydration
+        pollIntervalMs: 1_000, // poll every second
+      });
       if (!ready) {
         setImportError("Waiting for NetBox registry to hydrate timed out. Please try again.");
         return;
