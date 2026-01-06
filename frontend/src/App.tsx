@@ -102,15 +102,15 @@ import {
   type FrontPortInput,
 } from "./lib/api";
 import { loadDeviceTypeExtrasMap, mergeExtras, type DeviceTypeExtras } from "./lib/deviceTypeRegistry";
-import { fetchPresence, getProject, heartbeatPresence, sanitizeProjectStateForApi } from "./lib/projects";
+import { getProject, sanitizeProjectStateForApi } from "./lib/projects";
 import { API_ROOT, AuthUser, authHeaders, loadAuthUser, setCurrentUser } from "./components/lib/auth";
 import { getSessionProjectId, setSessionProjectId } from "./lib/projectSession";
 import { viewportCssTransform } from "./lib/viewport";
 import { safeJsonStringify } from "./lib/assertSerializable";
 import { loadUiView, saveUiView } from "./lib/uiPersistence";
-import { useNetboxRegistry } from "./hooks/useNetboxRegistry";
+import { NetboxRegistryProvider, useNetboxRegistry } from "./hooks/useNetboxRegistry";
 import { loadLastProject, saveLastProject } from "./lib/lastProject";
-import { usePollingLoop } from "./hooks/usePollingLoop";
+import { useProjectPresence } from "./hooks/useProjectPresence";
 
 type Mode =
   | "selectAll"
@@ -209,12 +209,21 @@ function nextEvenT(existing: RouteAnchor[], segIndex: number) {
 /* =========================================================
    App
 ========================================================= */
-export default function App() {
-  const [user, setUser] = useState<AuthUser | null>(() => loadAuthUser());
-  const initialProjectId: string | null = loadLastProject();
-  const [currentProjectId, setCurrentProjectId] = useState<string | null>(
-    initialProjectId ?? getSessionProjectId()
-  );
+type AppProps = {
+  user: AuthUser | null;
+  setUser: (user: AuthUser | null) => void;
+  initialProjectId: string | null;
+  currentProjectId: string | null;
+  setCurrentProjectId: (id: string | null) => void;
+};
+
+function LeonardoApp({
+  user,
+  setUser,
+  initialProjectId,
+  currentProjectId,
+  setCurrentProjectId,
+}: AppProps) {
   const [projectStorage, setProjectStorage] = useState<"remote" | "local">("remote");
   const [currentProjectVersion, setCurrentProjectVersion] = useState<number | null>(null);
   const [isDirty, setIsDirty] = useState(false);
@@ -910,7 +919,7 @@ export default function App() {
   }, [graphs, rackLayout, routes, routeStyle, currentProjectId, isDirty, projectName, updateProjectRemote]);
 
   const syncProjectFromServer = useCallback(
-    async (shouldContinue: () => boolean) => {
+    async (shouldContinue: () => boolean = () => true) => {
       if (document.visibilityState !== "visible") return;
       if (!currentProjectId) return;
 
@@ -965,32 +974,23 @@ export default function App() {
     [currentProjectId, setCanvasView],
   );
 
-  const handlePresenceAndProjectPoll = useCallback(
-    async (shouldContinue: () => boolean) => {
-      if (!currentProjectId || !user) return;
-      try {
-        await heartbeatPresence(currentProjectId);
-        const list = await fetchPresence(currentProjectId);
-        if (shouldContinue()) {
-          setPresentUsers(list.map((p) => p.userId));
-        }
-      } catch {
-        /* ignore presence errors */
-      }
+  const handlePresenceAndProjectPoll = useCallback(async () => {
+    if (!currentProjectId || !user) return;
+    if (!projectPollingEnabledRef.current) return;
+    const now = Date.now();
+    if (now - lastProjectPollRef.current < PROJECT_REFRESH_COOLDOWN_MS) return;
+    lastProjectPollRef.current = now;
+    await syncProjectFromServer(() => true);
+  }, [currentProjectId, syncProjectFromServer, user?.id]);
 
-      if (!projectPollingEnabledRef.current) return;
-      const now = Date.now();
-      if (now - lastProjectPollRef.current < PROJECT_REFRESH_COOLDOWN_MS) return;
-      lastProjectPollRef.current = now;
-      await syncProjectFromServer(shouldContinue);
-    },
-    [currentProjectId, syncProjectFromServer, user?.id],
-  );
-
-  usePollingLoop({
+  useProjectPresence({
+    projectId: currentProjectId,
     enabled: presencePollingEnabled,
-    intervalMs: 4000,
-    callback: handlePresenceAndProjectPoll,
+    intervalMs: 4500,
+    onPresence: setPresentUsers,
+    onProjectRefresh: handlePresenceAndProjectPoll,
+    projectRefreshIntervalMs: PROJECT_REFRESH_COOLDOWN_MS,
+    userId: user?.id,
   });
 
   useEffect(() => {
@@ -5208,5 +5208,25 @@ export default function App() {
         })()}
       />
     </div>
+  );
+}
+
+export default function App() {
+  const [user, setUser] = useState<AuthUser | null>(() => loadAuthUser());
+  const initialProjectId = useMemo(() => loadLastProject(), []);
+  const [currentProjectId, setCurrentProjectId] = useState<string | null>(
+    () => initialProjectId ?? getSessionProjectId(),
+  );
+
+  return (
+    <NetboxRegistryProvider projectId={currentProjectId}>
+      <LeonardoApp
+        user={user}
+        setUser={setUser}
+        initialProjectId={initialProjectId}
+        currentProjectId={currentProjectId}
+        setCurrentProjectId={setCurrentProjectId}
+      />
+    </NetboxRegistryProvider>
   );
 }
