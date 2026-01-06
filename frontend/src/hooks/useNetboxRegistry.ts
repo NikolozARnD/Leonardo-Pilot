@@ -1,3 +1,4 @@
+import React, { useEffect, useContext, ReactNode } from "react";
 import {
   createContext,
   useCallback,
@@ -600,7 +601,11 @@ export function NetboxRegistryProvider({
     void api.loadInitialForProject(projectId, { force: forceReload });
   }, [api, forceReload, projectId]);
 
-  return <NetboxRegistryContext.Provider value={api}>{children}</NetboxRegistryContext.Provider>;
+  return React.createElement(
+    NetboxRegistryContext.Provider,
+    { value: api },
+    children,
+  }; 
 }
 
 export function useNetboxRegistry() {
