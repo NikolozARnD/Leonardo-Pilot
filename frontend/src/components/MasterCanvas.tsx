@@ -271,7 +271,6 @@ const MasterCanvasInner: React.FC<Props> = ({
     refreshRoles,
     refreshDeviceTypes,
     racksLoadedForKey,
-    isSyncingNetbox,
   } = useNetboxRegistry();
   const roleColorLookup = useMemo(() => {
     const byId = new Map<string, string>();
@@ -2400,12 +2399,6 @@ const MasterCanvasInner: React.FC<Props> = ({
           Rack elevations
         </button>
       </div>
-
-      {isSyncingNetbox && (
-        <div className="rounded bg-slate-800 px-3 py-2 text-xs text-slate-200">
-          NetBox registry is syncing… Sites / locations / racks will appear as soon as they are ready.
-        </div>
-      )}
 
       {rackNotice ? (
         <div

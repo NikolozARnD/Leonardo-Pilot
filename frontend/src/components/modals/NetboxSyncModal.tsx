@@ -6,7 +6,7 @@ import {
   type NetboxSyncResult,
 } from "../../lib/api";
 import { useSafeAsync } from "../../hooks/useSafeAsync";
-import { useNetboxRegistry } from "../../hooks/useNetboxRegistry";
+import { useNetboxRegistry, type NetboxSyncTotals } from "../../hooks/useNetboxRegistry";
 
 type NetboxSyncModalProps = {
   open: boolean;
@@ -20,15 +20,17 @@ export default function NetboxSyncModal({ open, onClose, onSynced }: NetboxSyncM
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [isImporting, setIsImporting] = useState(false);
+  const [importError, setImportError] = useState<string | null>(null);
   const [selected, setSelected] = useState<Record<string, boolean>>({});
   const selectionInitializedRef = useRef(false);
-  const { waitForRegistryCountsAfterSync, isSyncingNetbox } = useNetboxRegistry();
+  const { syncNetbox, waitForRegistryTotals } = useNetboxRegistry();
 
   useEffect(() => {
     if (!open) {
       selectionInitializedRef.current = false;
       setPreview(null);
       setSelected({});
+      setImportError(null);
       return;
     }
     selectionInitializedRef.current = false;
@@ -62,8 +64,6 @@ export default function NetboxSyncModal({ open, onClose, onSynced }: NetboxSyncM
       });
   }, [open, isAlive]);
 
-  if (!open) return null;
-
   const toggle = (site: NetboxPreviewSiteSummary) => {
     const key = siteKey(site);
     if (!key) return;
@@ -85,34 +85,52 @@ export default function NetboxSyncModal({ open, onClose, onSynced }: NetboxSyncM
     [preview?.sites, selected],
   );
 
-  const computeExpectedRegistryCounts = () => {
-    return selectedRows.reduce(
-      (acc, row) => {
-        acc.sites += 1;
-        acc.locations += row.counts.locations ?? 0;
-        acc.racks += row.counts.racks ?? 0;
-        return acc;
-      },
-      { sites: 0, locations: 0, racks: 0 },
+  const hasAnySelection = selectedRows.length > 0;
+
+  const buildExpectedTotals = (): NetboxSyncTotals => {
+    return selectedRows.reduce<NetboxSyncTotals>(
+      (acc, row) => ({
+        sites: acc.sites + 1,
+        locations: acc.locations + (row.counts.locations ?? 0),
+        racks: acc.racks + (row.counts.racks ?? 0),
+        devices: acc.devices + (row.counts.devices ?? 0),
+        cables: acc.cables + (row.counts.cables ?? 0),
+      }),
+      { sites: 0, locations: 0, racks: 0, devices: 0, cables: 0 },
     );
   };
 
   const handleImport = async () => {
-    if (!preview) return;
+    if (!preview || isImporting) return;
     const siteSlugs = selectedRows
       .map((s) => s.site.slug || s.site.name)
       .filter(Boolean) as string[];
     if (!siteSlugs.length) return;
+    setImportError(null);
     setIsImporting(true);
     setError(null);
     try {
-      const expected = computeExpectedRegistryCounts();
-      const result = await api.netboxSync({ siteSlugs });
-      await waitForRegistryCountsAfterSync({
-        sites: expected.sites,
-        locations: expected.locations,
-        racks: expected.racks,
-      });
+      const expected = buildExpectedTotals();
+      const result = await syncNetbox({ siteSlugs });
+      if (
+        expected.sites === 0 &&
+        expected.locations === 0 &&
+        expected.racks === 0 &&
+        expected.devices === 0 &&
+        expected.cables === 0
+      ) {
+        console.warn("[NetBox] sync skipped because no totals were selected", expected);
+        setImportError("Select at least one site with non-zero totals to sync.");
+        return;
+      }
+
+      const primarySiteSlug = selectedRows[0]?.site?.slug || selectedRows[0]?.site?.name;
+      const ready = await waitForRegistryTotals(expected, { siteSlug: primarySiteSlug });
+      if (!ready) {
+        setImportError("Waiting for NetBox registry to hydrate timed out. Please try again.");
+        return;
+      }
+
       await onSynced(result);
       onClose();
     } catch (e: any) {
@@ -122,6 +140,8 @@ export default function NetboxSyncModal({ open, onClose, onSynced }: NetboxSyncM
       setIsImporting(false);
     }
   };
+
+  if (!open) return null;
 
   return (
     <div className="fixed inset-0 z-50 grid place-items-center bg-black/70">
@@ -140,6 +160,9 @@ export default function NetboxSyncModal({ open, onClose, onSynced }: NetboxSyncM
 
         {loading ? <div className="text-slate-200">Loading preview…</div> : null}
         {error ? <div className="mb-3 rounded bg-red-800/60 px-3 py-2 text-sm text-red-100">{error}</div> : null}
+        {importError ? (
+          <div className="mb-3 rounded bg-amber-800/60 px-3 py-2 text-sm text-amber-100">{importError}</div>
+        ) : null}
 
         {!loading && preview ? (
           <>
@@ -149,6 +172,7 @@ export default function NetboxSyncModal({ open, onClose, onSynced }: NetboxSyncM
                   className="rounded border border-slate-600 px-2 py-1 hover:bg-slate-800"
                   onClick={() => toggleAll(true)}
                   type="button"
+                  disabled={isImporting}
                 >
                   Select all
                 </button>
@@ -156,6 +180,7 @@ export default function NetboxSyncModal({ open, onClose, onSynced }: NetboxSyncM
                   className="rounded border border-slate-600 px-2 py-1 hover:bg-slate-800"
                   onClick={() => toggleAll(false)}
                   type="button"
+                  disabled={isImporting}
                 >
                   Deselect all
                 </button>
@@ -211,11 +236,12 @@ export default function NetboxSyncModal({ open, onClose, onSynced }: NetboxSyncM
           </>
         ) : null}
 
-        {(isImporting || isSyncingNetbox) && (
+        {isImporting && (
           <div className="mt-3 flex items-center gap-2 text-xs text-slate-300">
             <span className="inline-block h-3 w-3 animate-spin rounded-full border border-slate-600 border-t-transparent" />
             <span>
-              Syncing NetBox and waiting for registry counts to match (sites / locations / racks)…
+              Importing from NetBox and waiting for Leonardo to hydrate registry (sites, locations, racks, devices,
+              cables)… Please wait.
             </span>
           </div>
         )}
@@ -225,7 +251,7 @@ export default function NetboxSyncModal({ open, onClose, onSynced }: NetboxSyncM
             className="rounded border border-slate-600 px-3 py-1 text-slate-200 hover:bg-slate-800"
             onClick={onClose}
             type="button"
-            disabled={isImporting || isSyncingNetbox}
+            disabled={isImporting}
           >
             Cancel
           </button>
@@ -233,14 +259,9 @@ export default function NetboxSyncModal({ open, onClose, onSynced }: NetboxSyncM
             className="rounded bg-emerald-600 px-4 py-1 text-white hover:bg-emerald-500 disabled:opacity-50"
             onClick={handleImport}
             type="button"
-            disabled={
-              isImporting ||
-              isSyncingNetbox ||
-              !preview ||
-              preview.sites.every((s) => !selected[siteKey(s) || ""])
-            }
+            disabled={isImporting || !preview || !hasAnySelection}
           >
-            {isImporting || isSyncingNetbox ? "Importing…" : "Import"}
+            {isImporting ? "Importing…" : "Import"}
           </button>
         </div>
       </div>
