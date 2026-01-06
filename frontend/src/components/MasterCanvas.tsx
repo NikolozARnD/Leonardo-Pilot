@@ -576,8 +576,13 @@ const MasterCanvasInner: React.FC<Props> = ({
   const siteOptions: NetboxSite[] = netboxSites ?? [];
   const locationOptions: NetboxLocation[] = selectedSiteId
     ? (netboxLocations ?? []).filter((loc) => {
-        const locSiteId = loc.site?.id;
-        return locSiteId == null || String(locSiteId) === selectedSiteId;
+        const locSiteId =
+          (loc as any).site_id ??
+          loc.site?.id ??
+          null;
+
+        if (!locSiteId) return false;
+        return String(locSiteId) === selectedSiteId;
       })
     : [];
   const rackOptions: NetboxRack[] = selectedLocationId
@@ -1707,6 +1712,7 @@ const MasterCanvasInner: React.FC<Props> = ({
           name: rack.name || rack.id,
           location_id: locationId ?? undefined,
           slug: rack.id,
+          u_height: rack.uHeight || 42,
         });
       }
 
@@ -1716,13 +1722,20 @@ const MasterCanvasInner: React.FC<Props> = ({
       }
 
       const patchPayload: Partial<{ name: string; location: number | null; u_height: number | null }> = {};
-      if (rack.name && rackRecord.name && rack.name !== rackRecord.name) {
+      if (rack.name && rack.name !== rackRecord.name) {
         patchPayload.name = rack.name;
       }
-      if (rack.uHeight && rackRecord.u_height && rack.uHeight !== rackRecord.u_height) {
+      if (
+        typeof rack.uHeight === "number" &&
+        rack.uHeight > 0 &&
+        rack.uHeight !== (rackRecord as any).u_height
+      ) {
         patchPayload.u_height = rack.uHeight;
       }
-      if (locationId != null && rackRecord.location?.id !== Number(locationId)) {
+      if (
+        locationId !== undefined &&
+        (rackRecord.location?.id ?? null) !== (locationId ?? null)
+      ) {
         patchPayload.location = Number(locationId);
       }
 
