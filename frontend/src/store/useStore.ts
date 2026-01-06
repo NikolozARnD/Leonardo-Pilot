@@ -142,8 +142,24 @@ export const useStore = create<State>((set) => ({
     set((state) => ({ ui: { ...state.ui, hideVertexLines: hide } })),
   netbox: initialNetboxState,
   setNetboxSites: (sites) => set((state) => ({ netbox: { ...state.netbox, sites } })),
-  setNetboxLocations: (locations) =>
-    set((state) => ({ netbox: { ...state.netbox, locations } })),
+  setNetboxLocations: (rows: NetboxLocation[]) =>
+    set((state) => {
+      const seen = new Set<string>();
+      const deduped = rows.filter((loc) => {
+        const key = String(loc.id ?? loc.slug ?? loc.name);
+        if (seen.has(key)) return false;
+        seen.add(key);
+        return true;
+      });
+
+      return {
+        ...state,
+        netbox: {
+          ...state.netbox,
+          locations: deduped, // REPLACE existing list, not append
+        },
+      };
+    }),
   setNetboxRacks: (racks) => set((state) => ({ netbox: { ...state.netbox, racks } })),
   setNetboxRoles: (roles) => set((state) => ({ netbox: { ...state.netbox, roles } })),
   setNetboxManufacturers: (rows) =>
