@@ -100,6 +100,20 @@ def _normalize_location_payload(row: Any) -> Dict[str, Any]:
     }
 
 
+def _dedupe_locations(rows: Iterable[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    seen: set[tuple[Any, Any]] = set()
+    unique: List[Dict[str, Any]] = []
+    for row in rows or []:
+        if not isinstance(row, dict):
+            continue
+        key = (row.get("site_id"), row.get("id"))
+        if key in seen:
+            continue
+        seen.add(key)
+        unique.append(row)
+    return unique
+
+
 def _normalize_role_payload(row: Any) -> Dict[str, Any]:
     if not isinstance(row, dict):
         return {}
@@ -1870,7 +1884,8 @@ async def list_locations(
             project_id,
         )
         if cached_db is not None:
-            payload = {"count": len(cached_db), "results": cached_db}
+            deduped_cached = _dedupe_locations(cached_db)
+            payload = {"count": len(deduped_cached), "results": deduped_cached}
             _metadata_cache_set(cache_key, payload)
             return payload
 
@@ -1893,9 +1908,30 @@ async def list_locations(
 
     rows = await _nb_list_results("/api/dcim/locations/", {"site_id": site_id, "limit": resolved_limit})
     normalized = _normalize_payload_list(rows, _normalize_location_payload)
-    _upsert_registry("locations", normalized.get("results") or [], project_id)
+    deduped = _dedupe_locations(normalized.get("results") or [])
+    payload = {"count": len(deduped), "results": deduped}
+    _upsert_registry("locations", payload.get("results") or [], project_id)
     if source != "netbox":
-        _metadata_cache_set(cache_key, normalized)
+        _metadata_cache_set(cache_key, payload)
+    return payload
+
+
+async def _fetch_racks_from_netbox(site: str, site_id: int, location_id: Optional[int], limit: int) -> Dict[str, Any]:
+    params: Dict[str, Any] = {"site_id": site_id, "limit": limit}
+    if location_id is not None:
+        params["location_id"] = location_id
+
+    try:
+        data = await mcp_call_tool("netbox_get_racks", {**params, "site": site})
+        normalized = _normalize_payload_list(unwrap_result(data), _normalize_rack_payload)
+        _log_mcp_used("/api/netbox/racks[GET]", "netbox_get_racks")
+    except Exception as exc:
+        _log_rest_fallback("/api/netbox/racks[GET]", str(exc))
+        try:
+            rows = await _nb_list_results("/api/dcim/racks/", params)
+            normalized = _normalize_payload_list(rows, _normalize_rack_payload)
+        except Exception as err:
+            raise HTTPException(status_code=502, detail=f"Failed to fetch racks: {err}") from err
     return normalized
 
 
@@ -1925,7 +1961,7 @@ async def list_racks(
             lambda session, pid=None: _registry_repo.list_racks(session, site, location_id, project_id=pid),
             project_id,
         )
-        if cached_db is not None:
+        if cached_db:
             payload = {"count": len(cached_db), "results": cached_db}
             _metadata_cache_set(cache_key, payload)
             return payload
@@ -1937,12 +1973,7 @@ async def list_racks(
             return []
         raise
 
-    params: Dict[str, Any] = {"site_id": site_id, "limit": limit}
-    if location_id is not None:
-        params["location_id"] = location_id
-
-    rows = await _nb_list_results("/api/dcim/racks/", params)
-    normalized = _normalize_payload_list(rows, _normalize_rack_payload)
+    normalized = await _fetch_racks_from_netbox(site, site_id, location_id, limit)
     _upsert_registry("racks", normalized.get("results") or [], project_id)
     if source != "netbox":
         _metadata_cache_set(cache_key, normalized)
