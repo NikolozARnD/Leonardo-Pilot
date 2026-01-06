@@ -4,6 +4,7 @@ import uuid
 from datetime import datetime
 from typing import Any
 
+import sqlalchemy as sa
 from sqlalchemy import (
     TIMESTAMP,
     Boolean,
@@ -204,8 +205,11 @@ class NetboxRack(Base):
     )
 
     __table_args__ = (
-        UniqueConstraint("project_id", "netbox_id", name="uq_netbox_racks_project_netbox"),
-        UniqueConstraint("project_id", "slug", "site_netbox_id", name="uq_netbox_racks_slug_site"),
+        sa.UniqueConstraint(
+            "project_id",
+            "netbox_id",
+            name="uq_netbox_racks_project_netbox_id",
+        ),
     )
 
 

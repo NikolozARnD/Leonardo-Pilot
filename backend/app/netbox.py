@@ -17,6 +17,7 @@ from uuid import uuid4
 import httpx
 from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field, root_validator
+from sqlalchemy.exc import IntegrityError
 
 from . import graph_engine
 from .audit import AuditEntry, now_iso, write_audit
@@ -1019,10 +1020,10 @@ def _upsert_registry(kind: str, rows: List[Dict[str, Any]], project_id: Optional
     if not rows or not is_db_enabled():
         return
 
-    try:
-        target = "roles" if kind == "device_roles" else kind
-        session_factory = get_sessionmaker()
-        with session_factory() as session:
+    target = "roles" if kind == "device_roles" else kind
+    session_factory = get_sessionmaker()
+    with session_factory() as session:
+        try:
             if target == "sites":
                 _registry_repo.upsert_sites(session, rows, project_id=project_id)
             elif target == "locations":
@@ -1038,8 +1039,26 @@ def _upsert_registry(kind: str, rows: List[Dict[str, Any]], project_id: Optional
                 _registry_repo.upsert_device_types(session, rows, project_id=project_id)
             else:
                 logger.warning("Unknown NetBox registry kind '%s' (len=%s)", kind, len(rows))
-    except Exception as exc:  # pragma: no cover - cache persistence must not break API
-        logger.warning("Failed to upsert NetBox registry cache", exc_info=exc)
+            session.commit()
+        except IntegrityError as exc:
+            session.rollback()
+            logger.error(
+                "Failed to upsert NetBox registry cache (integrity error)",
+                exc_info=exc,
+                extra={"event": "netbox.registry.upsert_failed", "kind": kind},
+            )
+            raise HTTPException(
+                status_code=500,
+                detail="Failed to update NetBox registry cache (integrity error)",
+            ) from exc
+        except Exception:
+            session.rollback()
+            logger.error(
+                "Failed to upsert NetBox registry cache",
+                exc_info=True,
+                extra={"event": "netbox.registry.upsert_failed", "kind": kind},
+            )
+            raise
 
 @router.get("/mcp/tools")
 async def mcp_tools():
