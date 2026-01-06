@@ -2403,7 +2403,7 @@ const MasterCanvasInner: React.FC<Props> = ({
 
       {isSyncingNetbox && (
         <div className="rounded bg-slate-800 px-3 py-2 text-xs text-slate-200">
-          Syncing NetBox data… Sites, locations and racks will appear in a moment.
+          NetBox registry is syncing… Sites / locations / racks will appear as soon as they are ready.
         </div>
       )}
 
