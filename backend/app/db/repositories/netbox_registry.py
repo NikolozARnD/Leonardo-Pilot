@@ -6,6 +6,7 @@ import uuid
 from typing import Iterable, List, Optional
 
 from sqlalchemy import select
+from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.orm import Session
 
 from ..models import (
@@ -112,8 +113,11 @@ class NetboxRegistryRepository:
         return count
 
     def upsert_racks(self, session: Session, rows: Iterable[dict], project_id: Optional[object] = None) -> int:
+        """
+        Idempotently upsert NetBox racks for a project keyed by (project_id, netbox_id).
+        """
         project = self._project(project_id)
-        count = 0
+        payload = []
         for row in rows or []:
             nb_id = _coerce_int(row.get("id") or row.get("netbox_id"))
             if nb_id is None:
@@ -125,37 +129,35 @@ class NetboxRegistryRepository:
             location_obj = row.get("location") if isinstance(row.get("location"), dict) else None
             location_id = _coerce_int(row.get("location_id") or (location_obj or {}).get("id"))
             u_height = _coerce_int(row.get("u_height"))
+            payload.append(
+                {
+                    "project_id": project,
+                    "netbox_id": nb_id,
+                    "name": name,
+                    "slug": slug,
+                    "site_netbox_id": site_id,
+                    "location_netbox_id": location_id,
+                    "u_height": u_height,
+                }
+            )
 
-            stmt = select(NetboxRack).where(NetboxRack.netbox_id == nb_id)
-            if project is None:
-                stmt = stmt.where(NetboxRack.project_id.is_(None))
-            else:
-                stmt = stmt.where(NetboxRack.project_id == project)
-            existing = session.scalar(stmt)
-            if existing:
-                existing.name = name
-                existing.slug = slug
-                existing.site_netbox_id = site_id
-                existing.location_netbox_id = location_id
-                existing.u_height = u_height
-                existing.project_id = project
-                existing.updated_at = datetime.utcnow()
-                session.add(existing)
-            else:
-                session.add(
-                    NetboxRack(
-                        netbox_id=nb_id,
-                        name=name,
-                        slug=slug,
-                        site_netbox_id=site_id,
-                        location_netbox_id=location_id,
-                        u_height=u_height,
-                        project_id=project,
-                    )
-                )
-            count += 1
-        session.commit()
-        return count
+        if not payload:
+            return 0
+
+        stmt = pg_insert(NetboxRack).values(payload)
+        stmt = stmt.on_conflict_do_update(
+            index_elements=[NetboxRack.project_id, NetboxRack.netbox_id],
+            set_={
+                "name": stmt.excluded.name,
+                "slug": stmt.excluded.slug,
+                "site_netbox_id": stmt.excluded.site_netbox_id,
+                "location_netbox_id": stmt.excluded.location_netbox_id,
+                "u_height": stmt.excluded.u_height,
+            },
+        )
+
+        session.execute(stmt)
+        return len(payload)
 
     def upsert_manufacturers(self, session: Session, rows: Iterable[dict], project_id: Optional[object] = None) -> int:
         project = self._project(project_id)
