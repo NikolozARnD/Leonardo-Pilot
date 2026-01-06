@@ -127,6 +127,13 @@ function getDeviceDisplayMeta(device?: Device | null) {
 
 const safeUpper = (s?: string | null) => (s ?? "").toUpperCase();
 
+const normalizeSiteKey = (site?: string | null) => {
+  const raw = (site || "").trim();
+  if (!raw) return "";
+  const [slug] = raw.split(":");
+  return (slug || raw).trim();
+};
+
 const normalizeNetboxRole = (role: any) => {
   if (!role) return null;
   if (typeof role === "string") return { name: role, slug: role };
@@ -263,6 +270,7 @@ const MasterCanvasInner: React.FC<Props> = ({
     refreshRacks,
     refreshRoles,
     refreshDeviceTypes,
+    racksLoadedForKey,
     setNetboxLocations,
     setNetboxRacks,
   } = useNetboxRegistry();
@@ -561,6 +569,11 @@ const MasterCanvasInner: React.FC<Props> = ({
   const rackOptions: NetboxRack[] = selectedLocationId
     ? (netboxRacks ?? []).filter((rack) => String(rack.location?.id ?? rack.location_id ?? "") === selectedLocationId)
     : [];
+  const racksKeyForSelection = useMemo(
+    () => (selectedSiteSlug ? `${normalizeSiteKey(selectedSiteSlug)}:${selectedLocationId ?? ""}` : null),
+    [selectedLocationId, selectedSiteSlug],
+  );
+  const racksLoadedForSelection = Boolean(racksKeyForSelection && racksLoadedForKey === racksKeyForSelection);
 
   useEffect(() => {
     if (!selectedLocationId) return;
@@ -571,12 +584,11 @@ const MasterCanvasInner: React.FC<Props> = ({
 
   useEffect(() => {
     if (!selectedRackId) return;
-    if (!netboxRacks.length) return;
-    const stillExists = netboxRacks.some(
-      (rack) => String(rack.id ?? (rack as any)?.netbox_id ?? "") === selectedRackId,
-    );
+    if (!selectedSiteSlug || !selectedLocationId) return;
+    if (!racksLoadedForSelection) return;
+    const stillExists = rackOptions.some((rack) => String(rack.id) === selectedRackId);
     if (!stillExists) setSelectedRackId(null);
-  }, [netboxRacks, selectedRackId]);
+  }, [rackOptions, racksLoadedForSelection, selectedLocationId, selectedRackId, selectedSiteSlug]);
 
   useEffect(() => {
     if (!onNetboxSelectionChange) return;
@@ -636,7 +648,7 @@ const MasterCanvasInner: React.FC<Props> = ({
   }>>({});
 
   const selectedNetboxRack = selectedRackId
-    ? netboxRacks.find((r) => String(r.id) === selectedRackId)
+    ? rackOptions.find((r) => String(r.id) === selectedRackId)
     : undefined;
 
   useEffect(() => {
