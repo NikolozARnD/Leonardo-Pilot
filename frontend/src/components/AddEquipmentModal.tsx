@@ -262,6 +262,7 @@ export default function AddEquipmentModal({ open, onClose, onSubmit }: Props) {
     deviceTypes,
     roles,
     locations,
+    locationsLoadedForSiteSlug,
     refreshSites,
     refreshLocations,
     refreshManufacturers,
@@ -320,14 +321,24 @@ export default function AddEquipmentModal({ open, onClose, onSubmit }: Props) {
     setCustomManufacturer("");
     setModelText("");
     setCustomRole("");
-    void refreshSites();
-    void refreshManufacturers();
-    void refreshDeviceTypes();
-    void refreshRoles();
+    if (!sites.length) void refreshSites();
+    if (!manufacturers.length) void refreshManufacturers();
+    if (!deviceTypes.length) void refreshDeviceTypes();
+    if (!roles.length) void refreshRoles();
     // Choices (interfaces/rear ports etc.)
     fetchNetboxChoices().then(setChoices).catch(() => setChoices(null));
     fetchNetboxRoleColors().then(setRoleColors).catch(() => setRoleColors([]));
-  }, [open, refreshDeviceTypes, refreshManufacturers, refreshRoles, refreshSites]);
+  }, [
+    deviceTypes.length,
+    manufacturers.length,
+    open,
+    refreshDeviceTypes,
+    refreshManufacturers,
+    refreshRoles,
+    refreshSites,
+    roles.length,
+    sites.length,
+  ]);
 
   useEffect(() => {
     if (!open) return;
@@ -348,12 +359,18 @@ export default function AddEquipmentModal({ open, onClose, onSubmit }: Props) {
     setLoadingLocations(true);
     const siteKey = selectedSite;
     const currentLocationId = selectedLocationId;
-    refreshLocations(siteKey)
+    const normalizedLoadedKey = (locationsLoadedForSiteSlug || "").toLowerCase();
+    const normalizedSiteKey = siteKey.toLowerCase();
+    const shouldUseCache =
+      normalizedLoadedKey === normalizedSiteKey ||
+      (locationsLoadedForSiteSlug && normalizedLoadedKey === normalizedSiteKey.split(":")[0]);
+
+    (shouldUseCache ? Promise.resolve(locations) : refreshLocations(siteKey))
       .then((rows) => {
         if (siteKey !== selectedSite) return;
-        const matching = rows?.find((l) => l.id === currentLocationId)?.id;
-        const filtered = rows || [];
-        const nextId = matching || filtered?.[0]?.id || "";
+        const safeRows = rows || [];
+        const matching = safeRows.find((l) => l.id === currentLocationId)?.id;
+        const nextId = matching || safeRows?.[0]?.id || "";
         setSelectedLocationId(nextId as number | "");
       })
       .catch(() => {
@@ -363,7 +380,13 @@ export default function AddEquipmentModal({ open, onClose, onSubmit }: Props) {
       .finally(() => {
         if (siteKey === selectedSite) setLoadingLocations(false);
       });
-  }, [open, refreshLocations, selectedLocationId, selectedSite]);
+  }, [
+    locations,
+    locationsLoadedForSiteSlug,
+    open,
+    refreshLocations,
+    selectedSite,
+  ]);
 
   useEffect(() => {
     if (!open) return;
@@ -377,7 +400,7 @@ export default function AddEquipmentModal({ open, onClose, onSubmit }: Props) {
 
   // When site changes, discover which device types are already present at that site
   useEffect(() => {
-    if (!selectedSite) {
+    if (!open || !selectedSite) {
       setSiteTypeIds(new Set());
       return;
     }
@@ -393,7 +416,7 @@ export default function AddEquipmentModal({ open, onClose, onSubmit }: Props) {
         setSiteTypeIds(setIds);
       })
       .catch(() => setSiteTypeIds(new Set()));
-  }, [selectedSite]);
+  }, [open, selectedSite]);
 
   const filteredDeviceTypes = useMemo(() => {
     const mfgId = selectedMfgId ? Number(selectedMfgId) : null;

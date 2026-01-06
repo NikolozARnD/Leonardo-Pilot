@@ -27,7 +27,13 @@ export default function BulkAssignSiteLocationModal({
 }) {
   const isAlive = useSafeAsync();
 
-  const { sites, locations, refreshSites, refreshLocations, setNetboxLocations } = useNetboxRegistry();
+  const {
+    sites,
+    locations,
+    refreshSites,
+    refreshLocations,
+    locationsLoadedForSiteSlug,
+  } = useNetboxRegistry();
   const [siteMode, setSiteMode] = useState<"select" | "custom">("select");
   const [siteSlug, setSiteSlug] = useState<string>("");
   const [customSiteName, setCustomSiteName] = useState("");
@@ -41,15 +47,14 @@ export default function BulkAssignSiteLocationModal({
     if (!open) return;
     (async () => {
       try {
-        const s = await refreshSites({ force: true });
+        const s = sites.length ? sites : await refreshSites();
         if (!isAlive()) return;
-        if (s?.length) setSiteSlug(s[0].slug || s[0].name);
+        if (s?.length) setSiteSlug((prev) => prev || s[0].slug || s[0].name);
       } catch {
-        if (isAlive()) setNetboxLocations([]);
+        /* handled by registry */
       }
     })();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, refreshSites, setNetboxLocations]);
+  }, [isAlive, open, refreshSites, sites]);
 
   useEffect(() => {
     if (!open) return;
@@ -61,25 +66,30 @@ export default function BulkAssignSiteLocationModal({
   // Load locations when site changes AND locMode is "select"
   useEffect(() => {
     if (!open) return;
-    if (siteMode !== "select") {
-      setNetboxLocations([]);
-      return;
-    }
-    if (!siteSlug) {
-      setNetboxLocations([]);
-      return;
-    }
+    if (siteMode !== "select") return;
+    if (!siteSlug) return;
+
     (async () => {
       try {
-        const rows = await refreshLocations(siteSlug, { force: true });
+        const alreadyLoaded =
+          locationsLoadedForSiteSlug &&
+          (locationsLoadedForSiteSlug === siteSlug || locationsLoadedForSiteSlug === siteSlug.split(":")[0]);
+        const rows = alreadyLoaded ? locations : await refreshLocations(siteSlug);
         if (!isAlive()) return;
-        setNetboxLocations(rows || []);
         if (rows?.length) setLocationSlug(rows[0].slug || rows[0].name);
       } catch {
-        if (isAlive()) setNetboxLocations([]);
+        /* handled by registry */
       }
     })();
-  }, [open, refreshLocations, siteMode, siteSlug, isAlive, setNetboxLocations]);
+  }, [
+    isAlive,
+    locations,
+    locationsLoadedForSiteSlug,
+    open,
+    refreshLocations,
+    siteMode,
+    siteSlug,
+  ]);
 
   if (!open) return null;
 
