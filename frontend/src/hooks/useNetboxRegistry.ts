@@ -8,6 +8,7 @@ import React, {
   useState,
   type ReactNode,
 } from "react";
+import { API_ROOT, authHeaders } from "../components/lib/auth";
 import {
   fetchNetboxDeviceTypes,
   fetchNetboxLocations,
@@ -27,6 +28,12 @@ import { getSessionProjectId } from "../lib/projectSession";
 import { loadNetboxState } from "../state/netboxPersistence";
 
 type DatasetCache<T> = { data: T[]; lastFetchedAt: number };
+
+type RegistryExpectedCounts = {
+  sites?: number;
+  locations?: number;
+  racks?: number;
+};
 
 const TTL_MS = 30_000;
 
@@ -196,6 +203,14 @@ function buildRegistryApi() {
   );
   const setNetboxRacksLoadedForKey = useStore((s) => s.setNetboxRacksLoadedForKey);
   const [isSyncingNetbox, setIsSyncingNetbox] = useState(false);
+  const buildAuthedHeaders = useCallback(() => {
+    const headers = new Headers(authHeaders());
+    const projectId = getSessionProjectId();
+    if (projectId && !headers.has("X-Project-Id")) {
+      headers.set("X-Project-Id", projectId);
+    }
+    return headers;
+  }, []);
 
   const initializedRef = useRef(false);
   const projectInitializedRef = useRef<string | null>(registryInitializedFor);
@@ -555,6 +570,66 @@ function buildRegistryApi() {
     [refreshSites, refreshLocations, refreshRacks, refreshRoles, refreshDeviceTypes],
   );
 
+  const waitForRegistryCountsAfterSync = useCallback(
+    async (
+      expected: RegistryExpectedCounts,
+      opts?: { timeoutMs?: number; pollIntervalMs?: number },
+    ) => {
+      const timeoutMs = opts?.timeoutMs ?? 45_000;
+      const pollIntervalMs = opts?.pollIntervalMs ?? 1_000;
+      const start = Date.now();
+
+      setIsSyncingNetbox(true);
+      try {
+        while (Date.now() - start < timeoutMs) {
+          const headers = buildAuthedHeaders();
+          const [sitesRes, locationsRes, racksRes] = await Promise.all([
+            fetch(`${API_ROOT}/netbox/sites?limit=500`, { headers }),
+            fetch(`${API_ROOT}/netbox/locations?limit=500&site=__all__`, { headers }),
+            fetch(`${API_ROOT}/netbox/racks?limit=500&site=__all__`, { headers }),
+          ]);
+
+          const [sitesData, locationsData, racksData] = await Promise.all([
+            sitesRes.json().catch(() => ({})),
+            locationsRes.json().catch(() => ({})),
+            racksRes.json().catch(() => ({})),
+          ]);
+
+          const sitesCount =
+            (sitesData as any)?.count ??
+            ((sitesData as any)?.results?.length ?? (Array.isArray(sitesData) ? sitesData.length : 0));
+          const locationsCount =
+            (locationsData as any)?.count ??
+            ((locationsData as any)?.results?.length ?? (Array.isArray(locationsData) ? locationsData.length : 0));
+          const racksCount =
+            (racksData as any)?.count ??
+            ((racksData as any)?.results?.length ?? (Array.isArray(racksData) ? racksData.length : 0));
+
+          const sitesOk = expected.sites == null || sitesCount >= expected.sites;
+          const locationsOk =
+            expected.locations == null || locationsCount >= expected.locations;
+          const racksOk = expected.racks == null || racksCount >= expected.racks;
+
+          if (sitesOk && locationsOk && racksOk) {
+            await Promise.all([
+              refreshSites({ force: true } as any),
+              refreshLocations("__all__", { force: true } as any),
+              refreshRacks("__all__", undefined as any, { force: true } as any),
+            ]);
+            return;
+          }
+
+          await new Promise((resolve) => setTimeout(resolve, pollIntervalMs));
+        }
+
+        console.warn("[NetBox] waitForRegistryCountsAfterSync timed out", expected);
+      } finally {
+        setIsSyncingNetbox(false);
+      }
+    },
+    [buildAuthedHeaders, refreshLocations, refreshRacks, refreshSites],
+  );
+
   const api = useMemo(
     () => ({
       sites,
@@ -576,6 +651,7 @@ function buildRegistryApi() {
       locationsLoadedForSiteSlug,
       racksLoadedForKey,
       isSyncingNetbox,
+      waitForRegistryCountsAfterSync,
       refreshAllAfterSync,
       reloadSites: refreshSites,
       reloadLocations: (site: string, opts?: { force?: boolean }) => refreshLocations(site, opts),
@@ -603,6 +679,7 @@ function buildRegistryApi() {
       roles,
       refreshAllAfterSync,
       isSyncingNetbox,
+      waitForRegistryCountsAfterSync,
       setNetboxLocations,
       setNetboxRacks,
       sites,
