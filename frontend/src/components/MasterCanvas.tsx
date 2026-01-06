@@ -331,18 +331,18 @@ const MasterCanvasInner: React.FC<Props> = ({
     locationId?: string | null;
     rackId?: string | null;
   } | null>(null);
+  const persistedSelectionKeyRef = useRef<string | null>(null);
 
-  if (!persistedSelectionRef.current) {
-    if (typeof window !== "undefined" && selectionStorageKey) {
-      try {
-        persistedSelectionRef.current = JSON.parse(
-          window.localStorage.getItem(selectionStorageKey) || "null",
-        );
-      } catch (e) {
-        console.warn("Failed to parse NetBox selection", e);
-        persistedSelectionRef.current = null;
-      }
+  if (typeof window !== "undefined" && selectionStorageKey && persistedSelectionKeyRef.current !== selectionStorageKey) {
+    try {
+      persistedSelectionRef.current = JSON.parse(
+        window.localStorage.getItem(selectionStorageKey) || "null",
+      );
+    } catch (e) {
+      console.warn("Failed to parse NetBox selection", e);
+      persistedSelectionRef.current = null;
     }
+    persistedSelectionKeyRef.current = selectionStorageKey;
   }
 
   const initialSelection = persistedSelectionRef.current;
