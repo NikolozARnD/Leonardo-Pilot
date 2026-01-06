@@ -370,6 +370,25 @@ const MasterCanvasInner: React.FC<Props> = ({
     const initial = initialSelection?.rackId ?? null;
     return initial != null ? String(initial) : null;
   });
+
+  // When switching projects, reset NetBox selection + hydration flags so
+  // site/location/rack state does not leak from the previous project.
+  useEffect(() => {
+    if (!projectId) return;
+
+    // reset hydration / change tracking
+    didHydrateSelection.current = false;
+    didHydrateFromNetboxSelection.current = false;
+    userChangedSelectionRef.current = false;
+    prevSiteIdRef.current = null;
+    prevLocationIdRef.current = null;
+
+    // clear current selection; the hydration effect below will re-derive
+    // the correct values from localStorage / defaults / netboxSelection
+    setSelectedSiteId(null);
+    setSelectedLocationId(null);
+    setSelectedRackId(null);
+  }, [projectId]);
   const [activeRackId, setActiveRackId] = useState<string | null>(
     rackLayout.ui?.activeRackId ?? rackLayout.selectedRackId ?? null,
   );
