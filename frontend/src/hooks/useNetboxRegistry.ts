@@ -43,6 +43,8 @@ const inflight = new Map<string, Promise<any>>();
 
 let cachePrimedFromStore = false;
 let cacheProjectId: string | null = null;
+let registryInitialized = false;
+let registryInitializer: Promise<void> | null = null;
 
 const EMPTY_NETBOX_STATE = {
   sites: [],
@@ -70,6 +72,8 @@ function primeCacheFromStore() {
     resetRegistryCache();
     cachePrimedFromStore = false;
     cacheProjectId = currentProjectId;
+    registryInitialized = false;
+    registryInitializer = null;
     useStore.setState((state) => ({ ...state, netbox: EMPTY_NETBOX_STATE }));
   }
   if (cachePrimedFromStore) return;
@@ -454,22 +458,28 @@ export function useNetboxRegistry() {
 
   useEffect(() => {
     primeCacheFromStore();
-    if (initializedRef.current) return;
+    const currentProjectId = cacheProjectId;
+    if (registryInitialized && registryInitializer) return;
     initializedRef.current = true;
-
-    void refreshSites();
-    void refreshRoles();
-    void refreshManufacturers();
-    void refreshDeviceTypes();
-    if (locationsLoadedForSiteSlug) {
-      void refreshLocations(locationsLoadedForSiteSlug);
-    }
-    if (racksLoadedForKey) {
-      const [sitePart, locationPart] = racksLoadedForKey.split(":");
-      if (sitePart) {
-        void refreshRacks(sitePart, locationPart ? Number(locationPart) : undefined);
+    registryInitialized = true;
+    registryInitializer = (async () => {
+      await Promise.all([
+        refreshSites(),
+        refreshRoles(),
+        refreshManufacturers(),
+        refreshDeviceTypes(),
+      ]);
+      if (!currentProjectId || cacheProjectId !== currentProjectId) return;
+      if (locationsLoadedForSiteSlug) {
+        await refreshLocations(locationsLoadedForSiteSlug);
       }
-    }
+      if (racksLoadedForKey) {
+        const [sitePart, locationPart] = racksLoadedForKey.split(":");
+        if (sitePart) {
+          await refreshRacks(sitePart, locationPart ? Number(locationPart) : undefined);
+        }
+      }
+    })();
   }, [
     locationsLoadedForSiteSlug,
     racksLoadedForKey,

@@ -497,6 +497,7 @@ export default function App() {
     roles: registryRoles,
     manufacturers: registryManufacturers,
     deviceTypes: registryDeviceTypes,
+    refreshAll: refreshRegistryAll,
     reloadSites: reloadRegistrySites,
     reloadRoles: reloadRegistryRoles,
     reloadManufacturers: reloadRegistryManufacturers,
@@ -507,6 +508,16 @@ export default function App() {
   const [deviceTypeExtras, setDeviceTypeExtras] = useState<Record<string, DeviceTypeExtras>>(() =>
     loadDeviceTypeExtrasMap()
   );
+  const lastRegistryProjectId = useRef<string | null>(null);
+  useEffect(() => {
+    if (!currentProjectId) {
+      lastRegistryProjectId.current = null;
+      return;
+    }
+    if (lastRegistryProjectId.current === currentProjectId) return;
+    lastRegistryProjectId.current = currentProjectId;
+    void refreshRegistryAll({ force: true });
+  }, [currentProjectId, refreshRegistryAll]);
 
   // -- Control tab NetBox lists --
   const updateNetboxSelection = useCallback(
@@ -802,34 +813,22 @@ export default function App() {
   }, [graph]);
 
   const presencePollingEnabled = Boolean(currentProjectId && user && projectStorage === "remote");
+  const projectPollingEnabled = Boolean(currentProjectId && projectStorage === "remote" && !isDirty);
+  const projectPollingEnabledRef = useRef(projectPollingEnabled);
+  const lastProjectPollRef = useRef(0);
+  const PROJECT_REFRESH_COOLDOWN_MS = 12000;
+  useEffect(() => {
+    projectPollingEnabledRef.current = projectPollingEnabled;
+  }, [projectPollingEnabled]);
+  useEffect(() => {
+    lastProjectPollRef.current = 0;
+  }, [currentProjectId]);
 
   useEffect(() => {
     if (!presencePollingEnabled) {
       setPresentUsers(user?.id ? [user.id] : []);
     }
   }, [presencePollingEnabled, user?.id]);
-
-  const handlePresencePoll = useCallback(
-    async (shouldContinue: () => boolean) => {
-      if (!currentProjectId || !user) return;
-      try {
-        await heartbeatPresence(currentProjectId);
-        const list = await fetchPresence(currentProjectId);
-        if (shouldContinue()) {
-          setPresentUsers(list.map((p) => p.userId));
-        }
-      } catch {
-        /* ignore presence errors */
-      }
-    },
-    [currentProjectId, user?.id],
-  );
-
-  usePollingLoop({
-    enabled: presencePollingEnabled,
-    intervalMs: 10000,
-    callback: handlePresencePoll,
-  });
 
   const updateProjectRemote = useCallback(
     async (
@@ -910,9 +909,7 @@ export default function App() {
     };
   }, [graphs, rackLayout, routes, routeStyle, currentProjectId, isDirty, projectName, updateProjectRemote]);
 
-  const projectPollingEnabled = Boolean(currentProjectId && projectStorage === "remote" && !isDirty);
-
-  const handleProjectPoll = useCallback(
+  const syncProjectFromServer = useCallback(
     async (shouldContinue: () => boolean) => {
       if (document.visibilityState !== "visible") return;
       if (!currentProjectId) return;
@@ -968,10 +965,32 @@ export default function App() {
     [currentProjectId, setCanvasView],
   );
 
+  const handlePresenceAndProjectPoll = useCallback(
+    async (shouldContinue: () => boolean) => {
+      if (!currentProjectId || !user) return;
+      try {
+        await heartbeatPresence(currentProjectId);
+        const list = await fetchPresence(currentProjectId);
+        if (shouldContinue()) {
+          setPresentUsers(list.map((p) => p.userId));
+        }
+      } catch {
+        /* ignore presence errors */
+      }
+
+      if (!projectPollingEnabledRef.current) return;
+      const now = Date.now();
+      if (now - lastProjectPollRef.current < PROJECT_REFRESH_COOLDOWN_MS) return;
+      lastProjectPollRef.current = now;
+      await syncProjectFromServer(shouldContinue);
+    },
+    [currentProjectId, syncProjectFromServer, user?.id],
+  );
+
   usePollingLoop({
-    enabled: projectPollingEnabled,
-    intervalMs: 5000,
-    callback: handleProjectPoll,
+    enabled: presencePollingEnabled,
+    intervalMs: 4000,
+    callback: handlePresenceAndProjectPoll,
   });
 
   useEffect(() => {

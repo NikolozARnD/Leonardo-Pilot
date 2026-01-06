@@ -3,6 +3,7 @@ import {
   getProject,
   importProjectFromJSON,
   listProjects,
+  deleteProject,
   updateProject,
   type ProjectDTO,
   type ProjectSummary,
@@ -14,6 +15,18 @@ function formatTs(ts?: string | null) {
     return new Date(ts).toLocaleString();
   } catch {
     return ts;
+  }
+
+  async function handleDelete(id: string) {
+    if (!confirm("Delete this project? This cannot be undone.")) return;
+    setError(null);
+    try {
+      await deleteProject(id);
+      setProjects((prev) => prev.filter((p) => p.id !== id));
+      setSelectedId((prev) => (prev === id ? null : prev));
+    } catch (err: any) {
+      setError(err?.message || "Delete failed");
+    }
   }
 }
 
@@ -139,7 +152,7 @@ export default function ProjectLibraryModal({ open, onClose, onOpen }: Props) {
                     <th className="text-left p-2">Owner</th>
                     <th className="text-left p-2">Updated</th>
                     <th className="text-left p-2">Summary</th>
-                    <th className="p-2" />
+                    <th className="p-2 text-right">Actions</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -166,6 +179,15 @@ export default function ProjectLibraryModal({ open, onClose, onOpen }: Props) {
                           }}
                         >
                           Rename
+                        </button>
+                        <button
+                          className="ml-2 text-xs px-2 py-1 rounded bg-red-800 hover:bg-red-700"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            handleDelete(p.id);
+                          }}
+                        >
+                          Delete
                         </button>
                       </td>
                     </tr>
