@@ -1,5 +1,4 @@
-import React, { useEffect, useContext, ReactNode } from "react";
-import {
+import React, {
   createContext,
   useCallback,
   useContext,
@@ -81,7 +80,7 @@ function primeCacheFromStore() {
     resetRegistryCache();
     cachePrimedFromStore = false;
     cacheProjectId = currentProjectId;
-    registryInitialized = false;
+    registryInitializedFor = false;
     registryInitializer = null;
     useStore.setState((state) => ({ ...state, netbox: EMPTY_NETBOX_STATE }));
   }
@@ -605,7 +604,7 @@ export function NetboxRegistryProvider({
     NetboxRegistryContext.Provider,
     { value: api },
     children,
-  }; 
+  ); 
 }
 
 export function useNetboxRegistry() {
