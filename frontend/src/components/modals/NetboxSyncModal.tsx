@@ -6,6 +6,7 @@ import {
   type NetboxSyncResult,
 } from "../../lib/api";
 import { useSafeAsync } from "../../hooks/useSafeAsync";
+import { useNetboxRegistry } from "../../hooks/useNetboxRegistry";
 
 type NetboxSyncModalProps = {
   open: boolean;
@@ -18,9 +19,10 @@ export default function NetboxSyncModal({ open, onClose, onSynced }: NetboxSyncM
   const [preview, setPreview] = useState<NetboxPreviewSyncSummary | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
-  const [submitting, setSubmitting] = useState(false);
+  const [isImporting, setIsImporting] = useState(false);
   const [selected, setSelected] = useState<Record<string, boolean>>({});
   const selectionInitializedRef = useRef(false);
+  const { refreshAllAfterSync, isSyncingNetbox } = useNetboxRegistry();
 
   useEffect(() => {
     if (!open) {
@@ -84,16 +86,19 @@ export default function NetboxSyncModal({ open, onClose, onSynced }: NetboxSyncM
       .filter((s) => selected[siteKey(s) || ""])
       .map((s) => s.site.slug || s.site.name)
       .filter(Boolean) as string[];
-    setSubmitting(true);
+    if (!siteSlugs.length) return;
+    setIsImporting(true);
     setError(null);
     try {
       const result = await api.netboxSync({ siteSlugs });
+      const primarySiteSlug = siteSlugs[0] ?? "__all__";
+      await refreshAllAfterSync({ siteSlug: primarySiteSlug, locationId: undefined });
       await onSynced(result);
     } catch (e: any) {
       console.warn("NetBox sync failed", e);
       setError(e?.message || "NetBox sync failed");
     } finally {
-      setSubmitting(false);
+      setIsImporting(false);
     }
   };
 
@@ -105,7 +110,7 @@ export default function NetboxSyncModal({ open, onClose, onSynced }: NetboxSyncM
           <button
             className="text-slate-300 hover:text-white"
             onClick={onClose}
-            disabled={submitting}
+            disabled={isImporting}
             type="button"
           >
             ✕
@@ -164,7 +169,7 @@ export default function NetboxSyncModal({ open, onClose, onSynced }: NetboxSyncM
                               className="accent-emerald-500"
                               checked={checked}
                               onChange={() => toggle(site)}
-                              disabled={submitting}
+                              disabled={isImporting}
                             />
                             <span>
                               {site.site.name || site.site.slug || site.site.id}
@@ -185,12 +190,19 @@ export default function NetboxSyncModal({ open, onClose, onSynced }: NetboxSyncM
           </>
         ) : null}
 
+        {(isImporting || isSyncingNetbox) && (
+          <div className="mt-3 flex items-center gap-2 text-xs text-slate-300">
+            <span className="inline-block h-3 w-3 animate-spin rounded-full border border-slate-600 border-t-transparent" />
+            <span>Syncing NetBox and loading registry…</span>
+          </div>
+        )}
+
         <div className="mt-4 flex justify-end gap-3">
           <button
             className="rounded border border-slate-600 px-3 py-1 text-slate-200 hover:bg-slate-800"
             onClick={onClose}
             type="button"
-            disabled={submitting}
+            disabled={isImporting}
           >
             Cancel
           </button>
@@ -198,9 +210,11 @@ export default function NetboxSyncModal({ open, onClose, onSynced }: NetboxSyncM
             className="rounded bg-emerald-600 px-4 py-1 text-white hover:bg-emerald-500 disabled:opacity-50"
             onClick={handleImport}
             type="button"
-            disabled={submitting || !preview || preview.sites.every((s) => !selected[siteKey(s) || ""])}
+            disabled={
+              isImporting || !preview || preview.sites.every((s) => !selected[siteKey(s) || ""])
+            }
           >
-            {submitting ? "Syncing…" : "Import"}
+            {isImporting || isSyncingNetbox ? "Importing…" : "Import"}
           </button>
         </div>
       </div>

@@ -5,6 +5,7 @@ import React, {
   useEffect,
   useMemo,
   useRef,
+  useState,
   type ReactNode,
 } from "react";
 import {
@@ -194,6 +195,7 @@ function buildRegistryApi() {
     (s) => s.setNetboxLocationsLoadedForSiteSlug,
   );
   const setNetboxRacksLoadedForKey = useStore((s) => s.setNetboxRacksLoadedForKey);
+  const [isSyncingNetbox, setIsSyncingNetbox] = useState(false);
 
   const initializedRef = useRef(false);
   const projectInitializedRef = useRef<string | null>(registryInitializedFor);
@@ -532,6 +534,27 @@ function buildRegistryApi() {
     ],
   );
 
+  const refreshAllAfterSync = useCallback(
+    async (opts?: { siteSlug?: string | null; locationId?: number | null }) => {
+      setIsSyncingNetbox(true);
+      try {
+        const promises: Promise<unknown>[] = [refreshSites(), refreshRoles(), refreshDeviceTypes()];
+
+        const siteSlug = opts?.siteSlug ?? "__all__";
+        promises.push(refreshLocations(siteSlug));
+
+        if (opts?.siteSlug && opts.locationId != null) {
+          promises.push(refreshRacks(opts.siteSlug, opts.locationId));
+        }
+
+        await Promise.all(promises);
+      } finally {
+        setIsSyncingNetbox(false);
+      }
+    },
+    [refreshSites, refreshLocations, refreshRacks, refreshRoles, refreshDeviceTypes],
+  );
+
   const api = useMemo(
     () => ({
       sites,
@@ -552,6 +575,8 @@ function buildRegistryApi() {
       setNetboxRacks,
       locationsLoadedForSiteSlug,
       racksLoadedForKey,
+      isSyncingNetbox,
+      refreshAllAfterSync,
       reloadSites: refreshSites,
       reloadLocations: (site: string, opts?: { force?: boolean }) => refreshLocations(site, opts),
       reloadRacks: (params: { site: string; location_id?: number; force?: boolean }) =>
@@ -576,6 +601,8 @@ function buildRegistryApi() {
       refreshSites,
       refreshAll,
       roles,
+      refreshAllAfterSync,
+      isSyncingNetbox,
       setNetboxLocations,
       setNetboxRacks,
       sites,
