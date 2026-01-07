@@ -46,6 +46,24 @@ type RegistryExpectedCounts = {
 };
 
 const TTL_MS = 30_000;
+const NETBOX_REGISTRY_WAIT_INTERVAL_MS = 1_000;
+const NETBOX_REGISTRY_WAIT_TIMEOUT_MS = 180_000;
+
+type RegistryTotals = {
+  siteCount: number;
+  locationCount: number;
+  rackCount: number;
+};
+
+type WaitForRegistryTotalsArgs = {
+  projectId: string;
+  expectedSiteCount: number;
+  expectedLocationCount: number;
+  expectedRackCount: number;
+  siteSlug?: string;
+  timeoutMs?: number;
+  intervalMs?: number;
+};
 
 const registryCache: {
   sites: DatasetCache<NetboxSite>;
@@ -581,26 +599,6 @@ function buildRegistryApi() {
     [],
   );
 
-  const refreshAllAfterSync = useCallback(
-    async (opts?: { siteSlug?: string | null; locationId?: number | null }) => {
-      setIsSyncingNetbox(true);
-      try {
-        const promises: Promise<unknown>[] = [refreshSites(), refreshRoles(), refreshDeviceTypes()];
-
-        const siteSlug = opts?.siteSlug ?? "__all__";
-        promises.push(refreshLocations(siteSlug));
-
-        if (opts?.siteSlug && opts.locationId != null) {
-          promises.push(refreshRacks(opts.siteSlug, opts.locationId));
-        }
-
-        await Promise.all(promises);
-      } finally {
-        setIsSyncingNetbox(false);
-      }
-    },
-    [refreshSites, refreshLocations, refreshRacks, refreshRoles, refreshDeviceTypes],
-  );
 
   const waitForRegistryCountsAfterSync = useCallback(
     async (
@@ -663,86 +661,122 @@ function buildRegistryApi() {
   );
 
   const waitForRegistryTotals = useCallback(
-    async (
-      expected: NetboxSyncTotals,
-      opts?: { siteSlug?: string; timeoutMs?: number; pollIntervalMs?: number },
-    ): Promise<boolean> => {
-      const { siteSlug, timeoutMs = 90_000, pollIntervalMs = 1_000 } = opts ?? {};
-      const started = Date.now();
+    async ({
+      projectId,
+      expectedSiteCount,
+      expectedLocationCount,
+      expectedRackCount,
+      siteSlug,
+      timeoutMs = NETBOX_REGISTRY_WAIT_TIMEOUT_MS,
+      intervalMs = NETBOX_REGISTRY_WAIT_INTERVAL_MS,
+    }: WaitForRegistryTotalsArgs): Promise<{ totals: RegistryTotals; timedOut: boolean }> => {
+      const start = Date.now();
 
-      for (;;) {
-        await Promise.all([
-          refreshSites(),
-          refreshLocations(siteSlug ?? "__all__"),
-          refreshRacks(siteSlug ?? "__all__"),
+      const refreshAndComputeTotals = async (): Promise<RegistryTotals> => {
+        const [sitesResult, locationsResult, racksResult] = await Promise.all([
+          refreshSites({ force: true }),
+          refreshLocations(siteSlug ?? ALL_LOCATIONS_KEY, { force: true }),
+          siteSlug ? refreshRacks(siteSlug, undefined, { force: true }) : Promise.resolve([]),
         ]);
 
-        const netboxState = useStore.getState().netbox as any;
-        const siteRows = Array.isArray(netboxState?.sites) ? netboxState.sites : [];
-        const locationRows = Array.isArray(netboxState?.locations) ? netboxState.locations : [];
-        const rackRows = Array.isArray(netboxState?.racks) ? netboxState.racks : [];
-        const deviceRows = Array.isArray(netboxState?.devices) ? netboxState.devices : [];
-        const cableRows = Array.isArray(netboxState?.cables) ? netboxState.cables : [];
+        const siteCount =
+          (sitesResult as any)?.data?.results?.length ??
+          (sitesResult as any)?.data?.count ??
+          (Array.isArray(sitesResult) ? sitesResult.length : 0);
 
-        const siteCount = siteRows.length;
+        const locationCount =
+          (locationsResult as any)?.data?.results?.length ??
+          (locationsResult as any)?.data?.count ??
+          (Array.isArray(locationsResult) ? locationsResult.length : 0);
 
-        const locationCount = locationRows.filter((loc: any) => {
-          if (!siteSlug) return true;
-          const slugFromSite = (loc.site as any)?.slug;
-          const slugFromField = (loc as any).site_slug;
-          return slugFromSite === siteSlug || slugFromField === siteSlug;
-        }).length;
-
-        const rackCount = rackRows.filter((rack: any) => {
-          if (!siteSlug) return true;
-          const slugFromSite = (rack.site as any)?.slug;
-          const slugFromField = (rack as any).site_slug;
-          return slugFromSite === siteSlug || slugFromField === siteSlug;
-        }).length;
-
-        const deviceCount = (deviceRows ?? []).length ?? 0;
-        const cableCount = (cableRows ?? []).length ?? 0;
+        const rackCount =
+          (racksResult as any)?.data?.results?.length ??
+          (racksResult as any)?.data?.count ??
+          (Array.isArray(racksResult) ? racksResult.length : 0);
 
         console.debug("[NetBox] waitForRegistryTotals poll", {
-          expected,
+          projectId,
           siteSlug,
           siteCount,
           locationCount,
           rackCount,
-          deviceCount,
-          cableCount,
-          elapsedMs: Date.now() - started,
+          expectedSiteCount,
+          expectedLocationCount,
+          expectedRackCount,
         });
 
-        const ready =
-          siteCount >= expected.sites &&
-          locationCount >= expected.locations &&
-          rackCount >= expected.racks &&
-          deviceCount >= expected.devices &&
-          cableCount >= expected.cables &&
-          expected.sites > 0;
+        return { siteCount, locationCount, rackCount };
+      };
 
-        if (ready) {
-          return true;
-        }
+      let lastTotals: RegistryTotals = { siteCount: 0, locationCount: 0, rackCount: 0 };
 
-        if (Date.now() - started > timeoutMs) {
-          console.warn("[NetBox] waitForRegistryTotals timed out", {
-            expected,
+      for (;;) {
+        lastTotals = await refreshAndComputeTotals();
+
+        const siteOk = lastTotals.siteCount >= expectedSiteCount;
+        const locationsOk = lastTotals.locationCount >= expectedLocationCount;
+        const racksOk = lastTotals.rackCount >= expectedRackCount;
+
+        if (siteOk && locationsOk && racksOk) {
+          console.info("[NetBox] waitForRegistryTotals hydrated", {
+            projectId,
             siteSlug,
-            siteCount,
-            locationCount,
-            rackCount,
-            deviceCount,
-            cableCount,
+            totals: lastTotals,
           });
-          return false;
+          return { totals: lastTotals, timedOut: false };
         }
 
-        await new Promise((resolve) => setTimeout(resolve, pollIntervalMs));
+        const elapsed = Date.now() - start;
+        if (elapsed >= timeoutMs) {
+          console.warn("[NetBox] waitForRegistryTotals timed out", {
+            projectId,
+            siteSlug,
+            expectedSiteCount,
+            expectedLocationCount,
+            expectedRackCount,
+            siteCount: lastTotals.siteCount,
+            locationCount: lastTotals.locationCount,
+            rackCount: lastTotals.rackCount,
+            timeoutMs,
+          });
+          return { totals: lastTotals, timedOut: true };
+        }
+
+        await new Promise((resolve) => setTimeout(resolve, intervalMs));
       }
     },
     [refreshLocations, refreshRacks, refreshSites],
+  );
+
+  const refreshAllAfterSync = useCallback(
+    async ({
+      projectId,
+      siteSlug,
+      expectedSiteCount,
+      expectedLocationCount,
+      expectedRackCount,
+    }: {
+      projectId: string;
+      siteSlug?: string;
+      expectedSiteCount: number;
+      expectedLocationCount: number;
+      expectedRackCount: number;
+    }): Promise<{ timedOut: boolean }> => {
+      setIsSyncingNetbox(true);
+      try {
+        const { timedOut } = await waitForRegistryTotals({
+          projectId,
+          siteSlug,
+          expectedSiteCount,
+          expectedLocationCount,
+          expectedRackCount,
+        });
+        return { timedOut };
+      } finally {
+        setIsSyncingNetbox(false);
+      }
+    },
+    [waitForRegistryTotals],
   );
 
   const api = useMemo(

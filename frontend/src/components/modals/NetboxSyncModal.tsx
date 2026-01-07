@@ -5,6 +5,7 @@ import {
   type NetboxPreviewSyncSummary,
   type NetboxSyncResult,
 } from "../../lib/api";
+import { getSessionProjectId } from "../../lib/projectSession";
 import { useSafeAsync } from "../../hooks/useSafeAsync";
 import { useNetboxRegistry, type NetboxSyncTotals } from "../../hooks/useNetboxRegistry";
 
@@ -21,9 +22,10 @@ export default function NetboxSyncModal({ open, onClose, onSynced }: NetboxSyncM
   const [loading, setLoading] = useState(false);
   const [isImporting, setIsImporting] = useState(false);
   const [importError, setImportError] = useState<string | null>(null);
+  const [waitTimedOut, setWaitTimedOut] = useState(false);
   const [selected, setSelected] = useState<Record<string, boolean>>({});
   const selectionInitializedRef = useRef(false);
-  const { syncNetbox, waitForRegistryTotals } = useNetboxRegistry();
+  const { syncNetbox, refreshAllAfterSync } = useNetboxRegistry();
 
   useEffect(() => {
     if (!open) {
@@ -31,6 +33,7 @@ export default function NetboxSyncModal({ open, onClose, onSynced }: NetboxSyncM
       setPreview(null);
       setSelected({});
       setImportError(null);
+      setWaitTimedOut(false);
       return;
     }
     selectionInitializedRef.current = false;
@@ -107,11 +110,13 @@ export default function NetboxSyncModal({ open, onClose, onSynced }: NetboxSyncM
       .filter(Boolean) as string[];
     if (!siteSlugs.length) return;
     setImportError(null);
+    setWaitTimedOut(false);
     setIsImporting(true);
     setError(null);
     try {
       const expected = buildExpectedTotals();
       const result = await syncNetbox({ siteSlugs });
+      const projectId = preview.project_id ?? getSessionProjectId() ?? "";
       if (
         expected.sites === 0 &&
         expected.locations === 0 &&
@@ -125,13 +130,15 @@ export default function NetboxSyncModal({ open, onClose, onSynced }: NetboxSyncM
       }
 
       const primarySiteSlug = selectedRows[0]?.site?.slug || selectedRows[0]?.site?.name;
-      const ready = await waitForRegistryTotals(expected, {
+      const { timedOut } = await refreshAllAfterSync({
+        projectId,
         siteSlug: primarySiteSlug,
-        timeoutMs: 90_000, // wait up to 90 seconds for registry hydration
-        pollIntervalMs: 1_000, // poll every second
+        expectedSiteCount: expected.sites,
+        expectedLocationCount: expected.locations,
+        expectedRackCount: expected.racks,
       });
-      if (!ready) {
-        setImportError("Waiting for NetBox registry to hydrate timed out. Please try again.");
+      if (timedOut) {
+        setWaitTimedOut(true);
         return;
       }
 
@@ -166,6 +173,11 @@ export default function NetboxSyncModal({ open, onClose, onSynced }: NetboxSyncM
         {error ? <div className="mb-3 rounded bg-red-800/60 px-3 py-2 text-sm text-red-100">{error}</div> : null}
         {importError ? (
           <div className="mb-3 rounded bg-amber-800/60 px-3 py-2 text-sm text-amber-100">{importError}</div>
+        ) : null}
+        {waitTimedOut ? (
+          <div className="mb-3 rounded bg-amber-800/60 px-3 py-2 text-sm text-amber-100">
+            Waiting for NetBox registry to hydrate timed out. Please try again.
+          </div>
         ) : null}
 
         {!loading && preview ? (
