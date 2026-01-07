@@ -11,7 +11,7 @@ import re
 import time
 import time as _time
 from datetime import datetime, timezone
-from typing import Any, Dict, Iterable, List, Optional, Tuple
+from typing import Any, Dict, Iterable, List, Mapping, Optional, Tuple
 from uuid import uuid4
 
 import httpx
@@ -3576,6 +3576,73 @@ class EnsureDeviceBody(BaseModel):
         return data
 
 
+def _is_position_occupied_error(detail: Mapping[str, Any]) -> bool:
+    """
+    Return True if the NetBox error payload indicates that the requested
+    device position is already occupied or cannot fit.
+    """
+    position_errors = detail.get("position") or []
+    if not isinstance(position_errors, list):
+        position_errors = [position_errors]
+
+    for msg in position_errors:
+        try:
+            text = str(msg).lower()
+        except Exception:
+            continue
+        if "already occupied" in text or "sufficient space" in text:
+            return True
+
+    return False
+
+
+def _unwrap_netbox_error_detail(detail: Any) -> Mapping[str, Any] | None:
+    if not isinstance(detail, dict):
+        return None
+    inner_detail: Any = detail.get("detail", detail)
+    if isinstance(inner_detail, dict):
+        if inner_detail.get("upstream") == "netbox" and isinstance(inner_detail.get("detail"), dict):
+            return inner_detail["detail"]
+        return inner_detail
+    if detail.get("upstream") == "netbox" and isinstance(detail.get("detail"), dict):
+        return detail["detail"]
+    return None
+
+
+async def _find_existing_device_for_slot(
+    *,
+    site_id: int | None,
+    rack_id: int | None,
+    position: float | int | None,
+    face: str | None,
+) -> Dict[str, Any] | None:
+    """
+    Query NetBox /dcim/devices/ for the device currently occupying the given
+    site/rack/position/face. Returns the first matching device or None.
+    """
+    params: Dict[str, Any] = {"limit": 1}
+    if site_id is not None:
+        params["site_id"] = site_id
+    if rack_id is not None:
+        params["rack_id"] = rack_id
+    if position is not None:
+        params["position"] = position
+    if face:
+        params["face"] = face
+
+    results = await _nb_list_results("/api/dcim/devices/", params)
+    return results[0] if results else None
+
+
+def _extract_device_type_id(device: Dict[str, Any]) -> Optional[int]:
+    device_type = device.get("device_type")
+    if isinstance(device_type, dict):
+        return device_type.get("id")
+    if isinstance(device_type, int):
+        return device_type
+    return None
+
+
 @router.post("/devices/ensure")
 async def ensure_device(body: EnsureDeviceBody):
     raw = body.model_dump(exclude_none=True)
@@ -3606,8 +3673,38 @@ async def ensure_device(body: EnsureDeviceBody):
     if existing:
         return {"created": False, "device": existing[0]}
 
-    created = await create_device({"payload": payload})
-    return {"created": True, "device": created}
+    try:
+        created = await create_device({"payload": payload})
+        return {"created": True, "device": created}
+    except HTTPException as exc:
+        status = getattr(exc, "status_code", None)
+        if status == 400:
+            detail = _unwrap_netbox_error_detail(getattr(exc, "detail", None))
+            if detail and _is_position_occupied_error(detail):
+                existing_device = await _find_existing_device_for_slot(
+                    site_id=payload.get("site"),
+                    rack_id=payload.get("rack"),
+                    position=payload.get("position"),
+                    face=payload.get("face"),
+                )
+                if existing_device is not None:
+                    requested_type = payload.get("device_type")
+                    existing_type = _extract_device_type_id(existing_device)
+                    if requested_type is not None and existing_type is not None and requested_type != existing_type:
+                        raise
+                    logger.info(
+                        "Reusing device occupying requested rack position",
+                        extra={
+                            "event": "netbox.device.position_conflict_reused",
+                            "existing_device_id": existing_device.get("id"),
+                            "existing_name": existing_device.get("name"),
+                            "rack_id": payload.get("rack"),
+                            "position": payload.get("position"),
+                            "face": payload.get("face"),
+                        },
+                    )
+                    return {"created": False, "device": existing_device}
+        raise
 
 
 async def _persist_port_refs(device_local_id: Optional[str], refs: List[Tuple[str, str, Optional[int]]]):
