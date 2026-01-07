@@ -1,6 +1,6 @@
 import pytest
 
-from .netbox import _disambiguate_ports, _infer_direction, SyncRackPort
+from .netbox import _disambiguate_ports, _infer_direction, _normalize_face, SyncRackPort
 
 
 @pytest.mark.parametrize(
@@ -40,3 +40,9 @@ def test_disambiguate_ports_handles_duplicates_per_direction():
 
     assert any(name.endswith("-2") for name in names)
 
+
+def test_normalize_face_handles_string_and_dict():
+    assert _normalize_face(None) == "front"
+    assert _normalize_face("FRONT") == "front"
+    assert _normalize_face({"value": "rear", "label": "Rear"}) == "rear"
+    assert _normalize_face({"label": "Front"}) == "front"

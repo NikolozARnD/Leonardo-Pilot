@@ -4507,6 +4507,30 @@ async def _resolve_manufacturer_id(value: Optional[str | int]) -> Optional[int]:
     return obj.get("id") if obj else None
 
 
+def _normalize_face(value: Any) -> str:
+    """
+    Normalize a NetBox 'face' field into a lowercase string.
+
+    Handles:
+    - None                     -> "front" (default)
+    - "front" / "rear"         -> lowercased string
+    - {"value": "front", ...}  -> value/label/name lowercased
+    """
+    if value is None:
+        return "front"
+
+    if isinstance(value, str):
+        return value.lower()
+
+    if isinstance(value, dict):
+        for key in ("value", "label", "name"):
+            v = value.get(key)
+            if isinstance(v, str):
+                return v.lower()
+
+    return "front"
+
+
 @router.post("/racks/{rack_id}/apply")
 async def apply_rack_state(rack_id: int, body: RackApplyBody, _user: User = Depends(get_current_user)):
     rack_obj = await nb_get(f"/api/dcim/racks/{rack_id}/")
@@ -4524,8 +4548,9 @@ async def apply_rack_state(rack_id: int, body: RackApplyBody, _user: User = Depe
         return None
 
     def _matches_current(device: RackApplyDevice, existing: Dict[str, Any]) -> bool:
-        desired_face = (device.face or "front").lower()
-        current_face = (existing.get("face") or "front").lower()
+        desired_face_raw = getattr(device, "face", None)
+        desired_face = _normalize_face(desired_face_raw)
+        current_face = _normalize_face(existing.get("face"))
         desired_pos = device.position
         current_pos = existing.get("position")
         current_rack = (existing.get("rack") or {}).get("id") or existing.get("rack")
