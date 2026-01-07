@@ -2834,9 +2834,23 @@ async def device_with_ports(device: str, site: Optional[str] = None):
                 raise e
     else:
         # Resolve by name (+ optional site)
-        dev_obj = await _find_device_by_name_and_site(device, site)
+        resolved_name: Optional[str] = None
+        for candidate in _device_name_variants(device):
+            dev_obj = await _find_device_by_name_and_site(candidate, site)
+            if dev_obj:
+                resolved_name = candidate
+                break
         if not dev_obj:
             raise HTTPException(404, f"Device not found: {device} (site={site or '-'})")
+        logger.info(
+            "Resolved device name for device-with-ports",
+            extra={
+                "event": "netbox.device_with_ports.resolved_name",
+                "raw_name": device,
+                "resolved_name": resolved_name or dev_obj.get("name"),
+                "site": site,
+            },
+        )
 
     dev_id = dev_obj["id"]
 
@@ -3635,22 +3649,40 @@ def _unwrap_netbox_error_detail(detail: Any) -> Mapping[str, Any] | None:
     return None
 
 
-def _device_name_candidates(name: str) -> List[str]:
-    candidates: List[str] = []
-    base = (name or "").strip()
-    if not base:
-        return candidates
-    candidates.append(base)
-    if " " in base:
-        _, tail = base.split(" ", 1)
-        tail = tail.strip()
-        if tail and tail not in candidates:
-            candidates.append(tail)
-    for candidate in list(candidates):
-        upper = candidate.upper()
-        if upper not in candidates:
-            candidates.append(upper)
-    return candidates
+def _device_name_variants(raw: str) -> List[str]:
+    """
+    Generate name variants for NetBox lookups, in priority order.
+
+    Examples:
+      "S CCU.01-2" -> ["S CCU.01-2", "CCU.01-2", "S CCU.01", "CCU.01"]
+      "s router-3" -> ["s router-3", "router-3", "s router", "router"]
+    """
+    raw = (raw or "").strip()
+    variants: List[str] = []
+    if not raw:
+        return variants
+
+    def add(name: str) -> None:
+        name = name.strip()
+        if name and name not in variants:
+            variants.append(name)
+
+    add(raw)
+
+    match = re.match(r"^[Ss]\s+(.+)$", raw)
+    if match:
+        add(match.group(1))
+
+    base_variants = list(variants)
+    for name in base_variants:
+        m2 = re.match(r"^(.*?)-\d+$", name)
+        if m2:
+            add(m2.group(1))
+
+    for name in list(variants):
+        add(name.upper())
+
+    return variants
 
 
 def _device_lookup_params(name: str, site: Optional[str]) -> Dict[str, Any]:
@@ -3665,19 +3697,16 @@ def _device_lookup_params(name: str, site: Optional[str]) -> Dict[str, Any]:
 
 
 async def _find_device_by_name_and_site(name: str, site: Optional[str]) -> Dict[str, Any] | None:
-    for candidate in _device_name_candidates(name):
-        params = _device_lookup_params(candidate, site)
+    params = _device_lookup_params(name, site)
+    try:
+        data = await mcp_call_tool("netbox_get_devices", params)
+        lst = (unwrap_result(data) or {}).get("results") or []
+    except HTTPException as e:
         try:
-            data = await mcp_call_tool("netbox_get_devices", params)
-            lst = (unwrap_result(data) or {}).get("results") or []
-        except HTTPException as e:
-            try:
-                lst = await _nb_list_results("/api/dcim/devices/", params)
-            except Exception:
-                raise e
-        if lst:
-            return lst[0]
-    return None
+            lst = await _nb_list_results("/api/dcim/devices/", params)
+        except Exception:
+            raise e
+    return lst[0] if lst else None
 
 
 async def _find_existing_device_for_slot(
