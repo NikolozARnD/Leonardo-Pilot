@@ -3215,30 +3215,70 @@ async def apply_export(body: ApplyExportIn, user: User = Depends(get_current_use
         if not dtype:
             raise HTTPException(status_code=400, detail=f"Device '{device.name}' is missing a device_type")
 
-        prepare_body = {
+        netbox_config = raw_device.get("netbox")
+        if not isinstance(netbox_config, dict):
+            netbox_config = {}
+
+        rack_value = _pick_first(raw_device, "rack", "rack_id", "rackId")
+        if rack_value is None and netbox_config:
+            rack_value = _pick_first(netbox_config, "rack", "rack_id", "rackId")
+
+        position_value = getattr(device, "position", None)
+        if position_value is None:
+            position_value = _pick_first(raw_device, "position", "rack_position", "rackPosition")
+            if position_value is None and netbox_config:
+                position_value = _pick_first(netbox_config, "position", "rack_position", "rackPosition")
+
+        face_value = getattr(device, "face", None)
+        if face_value is None:
+            face_value = _pick_first(raw_device, "face", "rack_face", "rackFace")
+            if face_value is None and netbox_config:
+                face_value = _pick_first(netbox_config, "face", "rack_face", "rackFace")
+        if face_value is None and (rack_value is not None or position_value is not None):
+            face_value = "front"
+
+        u_height_value = getattr(device, "u_height", None)
+        if u_height_value is None:
+            u_height_value = _pick_first(raw_device, "u_height", "uHeight")
+            if u_height_value is None and netbox_config:
+                u_height_value = _pick_first(netbox_config, "u_height", "uHeight")
+
+        status_value = getattr(device, "status", None)
+        if status_value is None:
+            status_value = _coerce(raw_device.get("status") or netbox_config.get("status"))
+        status_value = status_value or "active"
+
+        tags_value = raw_device.get("tags")
+        if tags_value is None and netbox_config:
+            tags_value = netbox_config.get("tags")
+
+        custom_fields_value = _pick_first(raw_device, "custom_fields", "customFields")
+        if custom_fields_value is None and netbox_config:
+            custom_fields_value = _pick_first(netbox_config, "custom_fields", "customFields")
+
+        tenant_value = _pick_first(raw_device, "tenant")
+        if tenant_value is None and netbox_config:
+            tenant_value = _pick_first(netbox_config, "tenant")
+
+        ensure_body: Dict[str, Any] = {
             "name": device.name,
             "site": site_key,
             "role": role,
             "device_type": dtype,
+            "rack": rack_value,
+            "position": position_value,
+            "face": face_value,
+            "u_height": u_height_value,
+            "status": status_value,
+            "tags": tags_value,
+            "custom_fields": custom_fields_value,
+            "tenant": tenant_value,
         }
-        manufacturer = _coerce(
-            raw_device.get("manufacturer")
-            or (raw_device.get("netbox") or {}).get("manufacturer")
-        )
-        if manufacturer:
-            prepare_body["manufacturer"] = manufacturer
-
-        try:
-            prepared = await prepare_device(prepare_body)
-        except HTTPException as exc:
-            NETBOX_FAILURES.labels(operation="prepare_device").inc()
-            raise
-        payload = dict(prepared.get("payload") or {})
         if location_obj:
-            payload["location"] = location_obj.get("id")
+            ensure_body["location"] = location_obj.get("id")
 
         try:
-            await create_device({"payload": payload})
+            await ensure_device(EnsureDeviceBody(**ensure_body))
         except HTTPException as exc:
             NETBOX_FAILURES.labels(operation="create_device").inc()
             raise HTTPException(
@@ -3359,10 +3399,13 @@ async def prepare_device(body: Dict[str, Any]):
     site_input = _pick_first(normalized, "site")
     role_input = _pick_first(normalized, "role", "device_role", "deviceRole")
     dtype_input = _pick_first(normalized, "device_type", "deviceType")
+    custom_fields_input = _pick_first(normalized, "custom_fields", "customFields")
 
     normalized["site"] = site_input
     normalized["role"] = role_input
     normalized["device_type"] = dtype_input
+    if custom_fields_input is not None:
+        normalized["custom_fields"] = custom_fields_input
 
     required = ["name", "site", "role", "device_type"]
     missing = [k for k in required if not normalized.get(k)]
@@ -3452,7 +3495,7 @@ async def prepare_device(body: Dict[str, Any]):
         payload["device_role"] = role_id
 
     # Optional passthroughs
-    for key in ("serial",):
+    for key in ("serial", "tenant", "tags", "custom_fields", "location"):
         if normalized.get(key) is not None:
             payload[key] = normalized[key]
 
@@ -3607,9 +3650,14 @@ class EnsureDeviceBody(BaseModel):
     device_type: str = Field(alias="deviceType")
     manufacturer: Optional[str] = None
     status: Optional[str] = None
+    tenant: Optional[str | int] = None
+    tags: Optional[List[Any]] = None
+    custom_fields: Optional[Dict[str, Any]] = Field(default=None, alias="customFields")
+    location: Optional[int] = None
     rack: Optional[int] = None
     position: Optional[int] = None
     face: Optional[str] = None
+    u_height: Optional[int] = Field(default=None, alias="uHeight")
     serial: Optional[str] = None
 
     class Config:
