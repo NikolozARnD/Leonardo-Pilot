@@ -11,6 +11,7 @@ import {
   ensureNetboxDevice,
   syncDevicePorts,
   syncDeviceTypeComponents,
+  netboxApplyExport,
   createNetboxCable,
   deleteNetboxCable,
   patchNetboxCable,
@@ -20,6 +21,7 @@ import {
   type FrontPortInput,
   type InterfaceInput,
 } from "../../lib/api";
+import { getSessionProjectId } from "../../lib/projectSession";
 import { useSafeAsync } from "../../hooks/useSafeAsync";
 import { useNetboxRegistry } from "../../hooks/useNetboxRegistry";
 
@@ -265,6 +267,61 @@ export default function NetboxExportCanvasModal({
     if (n.includes("smf") || n.includes("single-mode")) return "smf";
     if (n.includes("mmf") || n.includes("multi-mode") || n.includes("om3") || n.includes("om4")) return "mmf";
     return undefined;
+  }
+
+  function buildApplyExportConfig(options: {
+    siteMode: "new" | "existing";
+    siteSel: any | null;
+    newSiteName: string;
+    locMode: "none" | "existing" | "new";
+    locSel: any | null;
+    newLocationName: string;
+    autoPrefix: boolean;
+  }) {
+    const {
+      siteMode,
+      siteSel: siteSelection,
+      newSiteName: siteName,
+      locMode: locationMode,
+      locSel: locationSelection,
+      newLocationName: locationName,
+      autoPrefix: autoPrefixDeviceNames,
+    } = options;
+
+    let site: string | undefined;
+    if (siteMode === "new") {
+      site = siteName.trim() || undefined;
+    } else if (siteSelection) {
+      site =
+        typeof siteSelection === "string"
+          ? siteSelection
+          : siteSelection.slug || siteSelection.name || undefined;
+    }
+
+    let location: string | undefined;
+    if (locationMode === "existing" && locationSelection) {
+      location =
+        typeof locationSelection === "string"
+          ? locationSelection
+          : locationSelection.slug || locationSelection.name || undefined;
+    } else if (locationMode === "new") {
+      location = locationName.trim() || undefined;
+    }
+
+    const config: any = {
+      site,
+      location,
+      autoPrefixDeviceNames: autoPrefixDeviceNames,
+      source: "canvas-export",
+    };
+
+    Object.keys(config).forEach((key) => {
+      if (config[key as keyof typeof config] === undefined) {
+        delete config[key as keyof typeof config];
+      }
+    });
+
+    return config;
   }
 
   const run = async () => {
@@ -558,86 +615,66 @@ export default function NetboxExportCanvasModal({
         push(`✓ Device "${finalName}" ready with ports.`);
       }
 
-      // 3) Create cables by resolving name→termination on each NetBox device
-      let cableCreateOk = 0;
-      let cableCreateSkip = 0;
+      // 3) Export cables via backend apply-export
+      push("Building export payload for backend apply-export...");
 
-      for (const c of graph.connections) {
-        const aDevId = nbIdByCanvasId.get(c.aDeviceId);
-        const bDevId = nbIdByCanvasId.get(c.bDeviceId);
-        const aName = c.aPortName || c.aPortId || "";
-        const bName = c.bPortName || c.bPortId || "";
+      const projectId = getSessionProjectId();
 
-        if (!aDevId || !bDevId || !aName || !bName) {
-          push(`skip cable ${c.id}: missing endpoint info`);
-          continue;
-        }
+      const configPayload = buildApplyExportConfig({
+        siteMode: mode === "new-site" ? "new" : "existing",
+        siteSel: siteSel || null,
+        newSiteName,
+        locMode,
+        locSel: locSel || null,
+        newLocationName: locNewName,
+        autoPrefix: autoPrefix,
+      });
 
-        const aTerm = await resolveTerminationByName(aDevId, aName);
-        const bTerm = await resolveTerminationByName(bDevId, bName);
+      const graphPayload = graph;
 
-        if (!aTerm || !bTerm) {
-          push(
-            `skip cable ${c.id}: could not resolve A("${aName}") or B("${bName}") on NB devices`
-          );
-          continue;
-        }
+      push(
+        `Calling /api/netbox/apply-export for site "${configPayload.site || "?"}"` +
+          (configPayload.location ? `, location "${configPayload.location}"` : "") +
+          (projectId ? ` (projectId=${projectId})` : "")
+      );
 
-        const existingCableId = (aTerm as any)?.cableId || (bTerm as any)?.cableId;
-        const matchesExisting =
-          ((aTerm as any)?.peerDeviceId && (aTerm as any)?.peerDeviceId === bDevId) ||
-          ((bTerm as any)?.peerDeviceId && (bTerm as any)?.peerDeviceId === aDevId);
+      try {
+        const res = await netboxApplyExport({
+          graph: graphPayload,
+          config: configPayload,
+          projectId,
+        });
 
-        if (existingCableId && !matchesExisting) {
-          try {
-            await deleteNetboxCable(existingCableId);
-            push(`- removed outdated cable ${existingCableId} before recreating ${c.id}`);
-          } catch {
-            push(`‼ could not remove cable ${existingCableId} before recreating ${c.id}`);
+        const summary = res?.plan_summary || res?.summary || res?.result || {};
+
+        const createdDevices = summary.created_devices_count ?? summary.devices_created ?? 0;
+        const createdPorts = summary.created_ports_count ?? summary.ports_created ?? 0;
+        const createdCables = summary.created_cables_count ?? summary.cables_created ?? 0;
+
+        push(
+          `Backend apply-export completed: devices=${createdDevices}, ports=${createdPorts}, cables=${createdCables}`
+        );
+
+        if (summary.conflicts && summary.conflicts.length) {
+          push("Conflicts detected:");
+          for (const c of summary.conflicts) {
+            push(`- ${typeof c === "string" ? c : JSON.stringify(c)}`);
           }
         }
-        if (matchesExisting) {
-          try {
-            await patchNetboxCable(existingCableId as number, {
-              label: (c.label || "").trim() || undefined,
-              type: cableType,
-            });
-            push(`updated cable ${existingCableId} for ${c.id}`);
-          } catch (e: any) {
-            push(`‼ cable ${c.id} update failed: ${e?.message || String(e)}`);
+
+        if (res.ok === false) {
+          push("apply-export returned ok=false");
+          if (res.errors && Array.isArray(res.errors)) {
+            for (const e of res.errors) {
+              push(`Error: ${typeof e === "string" ? e : JSON.stringify(e)}`);
+            }
           }
-          cableCreateSkip++;
-          continue;
+        } else {
+          alert("Canvas export to NetBox completed via backend apply-export.");
+          onClose();
         }
-
-        // Try to choose a cable type
-        const cableType =
-          mapCableTypeSlug((c as any).connectionType) ??
-          mapCableTypeSlug((aTerm as any)?.name) ??
-          mapCableTypeSlug((bTerm as any)?.name);
-
-        try {
-          const cableInput = {
-            a: { kind: aTerm.kind as any, id: aTerm.id as number, position: (aTerm as any).position },
-            b: { kind: bTerm.kind as any, id: bTerm.id as number, position: (bTerm as any).position },
-            label: (c.label || "").trim() || undefined,
-            type: cableType,
-            status: "connected",
-          };
-          await createNetboxCable(cableInput as any);
-          cableCreateOk++;
-        } catch (e: any) {
-          cableCreateSkip++;
-          console.error("Cable create failed", e);
-          push(`‼ cable ${c.id} failed: ${e?.message || String(e)}`);
-        }
-      }
-
-      push(`Cables created: ${cableCreateOk} (skipped: ${cableCreateSkip}).`);
-      push("Export complete.");
-      if (isAlive()) {
-        alert("Canvas export completed (site + devices + ports + cables). See log for details.");
-        onClose();
+      } catch (err: any) {
+        push(`Backend apply-export failed: ${err?.message || String(err)}`);
       }
     } catch (e: any) {
       console.error(e);
