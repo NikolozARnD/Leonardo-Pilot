@@ -493,6 +493,32 @@ if (typeof window !== "undefined") window.leonardoApi = api;
 
 // ---------- Canvas Export helpers ----------
 
+export async function netboxApplyExport(input: {
+  graph: any;
+  config: any;
+  projectId?: string | null;
+}): Promise<any> {
+  const res = await fetch(`${API_ROOT}/api/netbox/apply-export`, {
+    method: "POST",
+    headers: {
+      ...authHeaders(),
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify(input),
+  });
+
+  const data = await res.json().catch(() => null);
+
+  if (!res.ok) {
+    const msg =
+      (data && (data.detail || data.error || data.message)) ||
+      `NetBox apply-export failed with status ${res.status}`;
+    throw new Error(msg);
+  }
+
+  return data;
+}
+
 export async function createNetboxSite(input: { name: string; slug?: string }) {
   const res = await fetch(`${API_ROOT}/netbox/sites`, {
     method: "POST",
