@@ -710,6 +710,10 @@ class ExportPlannerClient:
         self.device_cache: Dict[Tuple[Optional[int], str], Dict[str, Any]] = {}
         self.interface_list_cache: Dict[int, List[Dict[str, Any]]] = {}
         self.interface_cache: Dict[Tuple[int, str], Optional[Dict[str, Any]]] = {}
+        self.rear_port_list_cache: Dict[int, List[Dict[str, Any]]] = {}
+        self.front_port_list_cache: Dict[int, List[Dict[str, Any]]] = {}
+        self.rear_port_cache: Dict[Tuple[int, str], Optional[Dict[str, Any]]] = {}
+        self.front_port_cache: Dict[Tuple[int, str], Optional[Dict[str, Any]]] = {}
         self.cable_label_cache: Dict[str, Dict[str, Any]] = {}
 
     async def get_site(self, key: str) -> Optional[Dict[str, Any]]:
@@ -823,6 +827,72 @@ class ExportPlannerClient:
                 self.interface_cache[cache_key] = interface
                 return interface
         self.interface_cache[cache_key] = None
+        return None
+
+    async def get_rear_ports(self, device_id: int) -> List[Dict[str, Any]]:
+        if device_id in self.rear_port_list_cache:
+            return self.rear_port_list_cache[device_id]
+        params = {"device_id": device_id, "limit": 2000}
+        try:
+            rows = await self._try_lookup("netbox_get_rear_ports", "/api/dcim/rear-ports/", params)
+        except HTTPException as exc:
+            status = getattr(exc, "status_code", None)
+            if status not in (400, 404):
+                raise
+            rows = []
+        self.rear_port_list_cache[device_id] = rows
+        for port in rows:
+            name = (port.get("name") or "").strip()
+            if name:
+                self.rear_port_cache[(device_id, name)] = port
+        return rows
+
+    async def get_rear_port(self, device_id: int, name: str) -> Optional[Dict[str, Any]]:
+        normalized = (name or "").strip()
+        if not normalized:
+            return None
+        cache_key = (device_id, normalized)
+        if cache_key in self.rear_port_cache:
+            return self.rear_port_cache[cache_key]
+        rows = await self.get_rear_ports(device_id)
+        for port in rows:
+            if (port.get("name") or "").strip() == normalized:
+                self.rear_port_cache[cache_key] = port
+                return port
+        self.rear_port_cache[cache_key] = None
+        return None
+
+    async def get_front_ports(self, device_id: int) -> List[Dict[str, Any]]:
+        if device_id in self.front_port_list_cache:
+            return self.front_port_list_cache[device_id]
+        params = {"device_id": device_id, "limit": 2000}
+        try:
+            rows = await self._try_lookup("netbox_get_front_ports", "/api/dcim/front-ports/", params)
+        except HTTPException as exc:
+            status = getattr(exc, "status_code", None)
+            if status not in (400, 404):
+                raise
+            rows = []
+        self.front_port_list_cache[device_id] = rows
+        for port in rows:
+            name = (port.get("name") or "").strip()
+            if name:
+                self.front_port_cache[(device_id, name)] = port
+        return rows
+
+    async def get_front_port(self, device_id: int, name: str) -> Optional[Dict[str, Any]]:
+        normalized = (name or "").strip()
+        if not normalized:
+            return None
+        cache_key = (device_id, normalized)
+        if cache_key in self.front_port_cache:
+            return self.front_port_cache[cache_key]
+        rows = await self.get_front_ports(device_id)
+        for port in rows:
+            if (port.get("name") or "").strip() == normalized:
+                self.front_port_cache[cache_key] = port
+                return port
+        self.front_port_cache[cache_key] = None
         return None
 
     async def get_cable_by_label(self, label: str) -> Optional[Dict[str, Any]]:
@@ -942,7 +1012,7 @@ async def _nb_resolve_device_id(name_or_id: Any) -> int:
         return rows[0]["id"]
     raise HTTPException(404, f"Device not found: {key}")
 
-async def _nb_find_port(device_id: int, family: str, port_name: str) -> Dict[str, Any]:
+async def _nb_find_port(device_id: int, family: str, port_name: str, device_key: Optional[str] = None) -> Dict[str, Any]:
     """
     family in {"interface","rear","front"} -> returns {"id": <int>, "ctype": "<ct>"} where
     ctype is one of: "dcim.interface", "dcim.rearport", "dcim.frontport"
@@ -951,17 +1021,28 @@ async def _nb_find_port(device_id: int, family: str, port_name: str) -> Dict[str
     fam = (family or "").strip().lower()
     if fam == "interface":
         rows = await _nb_list_results("/api/dcim/interfaces/", {"device_id": device_id, "name": name, "limit": 1})
-        if not rows: raise HTTPException(404, f"Interface not found: {name}")
+        if not rows:
+            detail = {"detail": "Interface not found", "device": device_key or device_id, "family": fam, "port": name}
+            logger.warning("Termination not found", extra={"event": "netbox.termination_missing", **detail})
+            raise HTTPException(404, detail)
         return {"id": rows[0]["id"], "ctype": "dcim.interface"}
     if fam == "rear":
         rows = await _nb_list_results("/api/dcim/rear-ports/", {"device_id": device_id, "name": name, "limit": 1})
-        if not rows: raise HTTPException(404, f"Rear port not found: {name}")
+        if not rows:
+            detail = {"detail": "Rear port not found", "device": device_key or device_id, "family": fam, "port": name}
+            logger.warning("Termination not found", extra={"event": "netbox.termination_missing", **detail})
+            raise HTTPException(404, detail)
         return {"id": rows[0]["id"], "ctype": "dcim.rearport"}
     if fam == "front":
         rows = await _nb_list_results("/api/dcim/front-ports/", {"device_id": device_id, "name": name, "limit": 1})
-        if not rows: raise HTTPException(404, f"Front port not found: {name}")
+        if not rows:
+            detail = {"detail": "Front port not found", "device": device_key or device_id, "family": fam, "port": name}
+            logger.warning("Termination not found", extra={"event": "netbox.termination_missing", **detail})
+            raise HTTPException(404, detail)
         return {"id": rows[0]["id"], "ctype": "dcim.frontport"}
-    raise HTTPException(400, f"Unknown port family: {family}")
+    detail = {"detail": "Unknown port family", "device": device_key or device_id, "family": fam, "port": name}
+    logger.warning("Unknown termination family", extra={"event": "netbox.termination_family_unknown", **detail})
+    raise HTTPException(400, detail)
 
 # ---------------------------
 # Readers (sites, roles, manufacturers, device types)
@@ -2604,6 +2685,7 @@ async def create_cable(body: Dict[str, Any]):
     label = (body.get("label") or "").strip() or None
     ctype = (body.get("type") or "").strip() or None
     status = (body.get("status") or "").strip() or "connected"
+    comments = (body.get("comments") or "").strip() or None
 
     # --- A) Direct NetBox payload fast-path ---
     if all(k in body for k in ("termination_a_type", "termination_a_id",
@@ -2622,6 +2704,7 @@ async def create_cable(body: Dict[str, Any]):
             payload_v3["termination_b_position"] = int(body["termination_b_position"])
         if label: payload_v3["label"] = label
         if ctype: payload_v3["type"]  = ctype
+        if comments: payload_v3["comments"] = comments
 
         # Helper to build v4-shape from body
         def _term(obj_type: str, obj_id: int, pos: Optional[int]):
@@ -2642,6 +2725,7 @@ async def create_cable(body: Dict[str, Any]):
         }
         if label: payload_v4["label"] = label
         if ctype: payload_v4["type"]  = ctype
+        if comments: payload_v4["comments"] = comments
 
         # 1) MCP first
         try:
@@ -2685,8 +2769,8 @@ async def create_cable(body: Dict[str, Any]):
     a_dev = await _nb_resolve_device_id(a["device"])
     b_dev = await _nb_resolve_device_id(b["device"])
 
-    a_term = await _nb_find_port(a_dev, a["family"], a["port"])
-    b_term = await _nb_find_port(b_dev, b["family"], b["port"])
+    a_term = await _nb_find_port(a_dev, a["family"], a["port"], a.get("device"))
+    b_term = await _nb_find_port(b_dev, b["family"], b["port"], b.get("device"))
 
     payload: Dict[str, Any] = {
         "termination_a_type": a_term["ctype"],
@@ -2697,6 +2781,7 @@ async def create_cable(body: Dict[str, Any]):
     }
     if label: payload["label"] = label
     if ctype: payload["type"]  = ctype
+    if comments: payload["comments"] = comments
 
     try:
         created = await mcp_call_tool("netbox_create_cable", payload)
@@ -3338,11 +3423,13 @@ async def apply_export(body: ApplyExportIn, user: User = Depends(get_current_use
         if cable.exists:
             continue
         payload: Dict[str, Any] = {
-            "a": {"device": cable.a_device, "port": cable.a_port, "family": "interface"},
-            "b": {"device": cable.b_device, "port": cable.b_port, "family": "interface"},
+            "a": {"device": cable.a_device, "port": cable.a_port, "family": cable.a_family or "interface"},
+            "b": {"device": cable.b_device, "port": cable.b_port, "family": cable.b_family or "interface"},
         }
         if cable.label:
             payload["label"] = cable.label
+        if cable.comments:
+            payload["comments"] = cable.comments
         try:
             await create_cable(payload)
         except HTTPException as exc:

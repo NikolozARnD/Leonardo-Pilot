@@ -128,6 +128,10 @@ export interface ConnectionEnd {
   portName: string;
   /** Stable internal port id for robust matching; optional for backwards compat */
   portId?: string | null;
+  /** Optional NetBox termination family hint */
+  nbFamily?: "interface" | "rear" | "front" | null;
+  /** Alternate legacy hint for backend inference */
+  portKind?: "interface" | "rear" | "front" | null;
 }
 
 export interface Connection {
@@ -668,6 +672,18 @@ function resolvePort(
   return undefined;
 }
 
+function inferNetboxFamily(port: Port | undefined): ConnectionEnd["nbFamily"] {
+  if (!port) return null;
+  const kind = (port.kind || port.netboxObjectType || "").toString().toLowerCase();
+  if (kind.includes("rear")) return "rear";
+  if (kind.includes("front")) return "front";
+  if (kind.includes("interface")) return "interface";
+  const family = (port.family || "").toString().toUpperCase();
+  if (family === "SDI") return "rear";
+  if (family) return "interface";
+  return null;
+}
+
 // Connections: OUT→IN only, no fan-out, no multi-in duplicates.
 export function addConnection(
   state: GraphState,
@@ -699,12 +715,16 @@ export function addConnection(
     deviceId: from.deviceId,
     portName: from.portName || fromPort.name,
     portId: fromKeyId,
+    nbFamily: from.nbFamily ?? inferNetboxFamily(fromPort),
+    portKind: from.portKind ?? inferNetboxFamily(fromPort),
   };
 
   const toNorm: ConnectionEnd = {
     deviceId: to.deviceId,
     portName: to.portName || toPort.name,
     portId: toKeyId,
+    nbFamily: to.nbFamily ?? inferNetboxFamily(toPort),
+    portKind: to.portKind ?? inferNetboxFamily(toPort),
   };
 
   // prevent duplicates
@@ -850,11 +870,15 @@ export function createConnectionsFromVertexMapping(
         deviceId: actualFromDevice.id,
         portName: actualFromPort.name,
         portId: actualFromPort.id,
+        nbFamily: inferNetboxFamily(actualFromPort),
+        portKind: inferNetboxFamily(actualFromPort),
       },
       {
         deviceId: actualToDevice.id,
         portName: actualToPort.name,
         portId: actualToPort.id,
+        nbFamily: inferNetboxFamily(actualToPort),
+        portKind: inferNetboxFamily(actualToPort),
       },
       null,
       {

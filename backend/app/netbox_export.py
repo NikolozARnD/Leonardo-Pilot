@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import logging
-from typing import Any, Dict, Iterable, List, Optional, Protocol, Tuple
+from typing import Any, Dict, Iterable, List, Literal, Optional, Protocol, Tuple
 
 from fastapi import HTTPException
 from pydantic import BaseModel
@@ -52,6 +52,9 @@ class PlannedCable(BaseModel):
     b_device: str
     b_port: str
     family: Optional[str] = None
+    a_family: Literal["interface", "rear", "front"] = "interface"
+    b_family: Literal["interface", "rear", "front"] = "interface"
+    comments: Optional[str] = None
     exists: bool = False
     conflicts: List[str] = []
 
@@ -76,6 +79,12 @@ class NetBoxAdapter(Protocol):
         ...
 
     async def get_interface(self, device_id: int, name: str) -> Optional[Dict[str, Any]]:
+        ...
+
+    async def get_rear_port(self, device_id: int, name: str) -> Optional[Dict[str, Any]]:
+        ...
+
+    async def get_front_port(self, device_id: int, name: str) -> Optional[Dict[str, Any]]:
         ...
 
     async def get_cable_by_label(self, label: str) -> Optional[Dict[str, Any]]:
@@ -124,13 +133,106 @@ def _extract_label(connection: Dict[str, Any]) -> Optional[str]:
     return str(label).strip() or None
 
 
+def _normalize_cable_family(value: Optional[str]) -> Optional[str]:
+    if value is None:
+        return None
+    text = str(value).strip().lower()
+    if not text:
+        return None
+    if text in ("rear", "rear_port", "rear-port", "rearport"):
+        return "rear"
+    if text in ("front", "front_port", "front-port", "frontport"):
+        return "front"
+    if text in ("interface", "iface", "if"):
+        return "interface"
+    return None
+
+
+def _infer_family_from_port_family(value: Optional[str]) -> Optional[str]:
+    if not value:
+        return None
+    family = str(value).strip().upper()
+    if family == "SDI":
+        return "rear"
+    if family in ("IP", "AUDIO", "CONTROL"):
+        return "interface"
+    return None
+
+
+def _extract_endpoint_payload(raw_connection: Dict[str, Any], endpoint: str) -> Optional[Dict[str, Any]]:
+    if endpoint in raw_connection and isinstance(raw_connection.get(endpoint), dict):
+        return raw_connection.get(endpoint)  # type: ignore[return-value]
+    fallback_key = "a" if endpoint == "from" else "b"
+    if fallback_key in raw_connection and isinstance(raw_connection.get(fallback_key), dict):
+        return raw_connection.get(fallback_key)  # type: ignore[return-value]
+    return None
+
+
+def _extract_endpoint_family(raw_connection: Dict[str, Any], endpoint: str) -> Optional[str]:
+    payload = _extract_endpoint_payload(raw_connection, endpoint)
+    if payload:
+        for key in ("nbFamily", "portFamily", "portKind", "family"):
+            normalized = _normalize_cable_family(payload.get(key))
+            if normalized:
+                return normalized
+    for key in (
+        f"{endpoint}Family",
+        f"{endpoint}_family",
+        f"{endpoint}PortFamily",
+        f"{endpoint}PortKind",
+        f"{endpoint}NbFamily",
+    ):
+        normalized = _normalize_cable_family(raw_connection.get(key))
+        if normalized:
+            return normalized
+    return None
+
+
+def _infer_termination_family(
+    raw_connection: Dict[str, Any],
+    endpoint: str,
+    fallback_family: Optional[str],
+) -> Literal["interface", "rear", "front"]:
+    # Prefer explicit family hints, otherwise infer from port family (e.g. SDI -> rear). Defaults to interface.
+    explicit = _extract_endpoint_family(raw_connection, endpoint)
+    if explicit:
+        return explicit  # type: ignore[return-value]
+    inferred = _infer_family_from_port_family(fallback_family or raw_connection.get("family"))
+    if inferred:
+        return inferred  # type: ignore[return-value]
+    return "interface"
+
+
+def _build_cable_comments(
+    *,
+    label: Optional[str],
+    a_device: str,
+    a_port: str,
+    b_device: str,
+    b_port: str,
+    graph_id: Optional[str],
+) -> str:
+    base = f"{a_device}:{a_port} -> {b_device}:{b_port}"
+    if graph_id:
+        base = f"{base} (graphId={graph_id})"
+    if label:
+        return f"Label: {label}. {base}"
+    return base
+
+
 def _append_conflict(target: List[str], message: str) -> None:
     if message not in target:
         target.append(message)
 
 
-def _record_interface(lookup: Dict[Tuple[str, str], Optional[Dict[str, Any]]], device: str, port: str, data: Optional[Dict[str, Any]]) -> None:
-    lookup[(device, port)] = data
+def _record_port(
+    lookup: Dict[Tuple[str, str, str], Optional[Dict[str, Any]]],
+    device: str,
+    port: str,
+    family: str,
+    data: Optional[Dict[str, Any]],
+) -> None:
+    lookup[(device, port, family)] = data
 
 
 async def build_export_plan(graph: Dict[str, Any], config: Dict[str, Any], nb_client: NetBoxAdapter) -> ExportPlan:
@@ -168,7 +270,7 @@ async def build_export_plan(graph: Dict[str, Any], config: Dict[str, Any], nb_cl
     planned_cables: List[PlannedCable] = []
 
     device_name_map: Dict[str, str] = {}
-    interface_lookup: Dict[Tuple[str, str], Optional[Dict[str, Any]]] = {}
+    port_lookup: Dict[Tuple[str, str, str], Optional[Dict[str, Any]]] = {}
 
     for idx, device in enumerate(graph_model.devices):
         raw_device = raw_devices[idx] if idx < len(raw_devices) and isinstance(raw_devices[idx], dict) else {}
@@ -240,6 +342,7 @@ async def build_export_plan(graph: Dict[str, Any], config: Dict[str, Any], nb_cl
                     or raw_port.get("netbox_object_type")
                     or "interface"
                 )
+                nb_family = _normalize_cable_family(kind) or "interface"
                 direction = (raw_port.get("direction") or "").upper() if raw_port.get("direction") else None
                 if not direction:
                     inferred_desc = _normalize_str(raw_port.get("description")) or ""
@@ -281,9 +384,32 @@ async def build_export_plan(graph: Dict[str, Any], config: Dict[str, Any], nb_cl
                                 planned_port.conflicts,
                                 f"Interface type '{interface_type}' differs from planned '{port_type}'",
                             )
-                    _record_interface(interface_lookup, device_name, name, existing_interface)
+                    _record_port(port_lookup, device_name, name, "interface", existing_interface)
                 else:
-                    _record_interface(interface_lookup, device_name, name, None)
+                    if existing_device and kind in ("rear_port", "rear-port", "rear"):
+                        try:
+                            existing_port = await nb_client.get_rear_port(existing_device["id"], name)
+                        except HTTPException:
+                            raise
+                        except Exception as exc:  # pragma: no cover - defensive
+                            logger.warning("Failed to fetch rear port", exc_info=exc)
+                            existing_port = None
+                        if existing_port:
+                            planned_port.exists = True
+                        _record_port(port_lookup, device_name, name, "rear", existing_port)
+                    elif existing_device and kind in ("front_port", "front-port", "front"):
+                        try:
+                            existing_port = await nb_client.get_front_port(existing_device["id"], name)
+                        except HTTPException:
+                            raise
+                        except Exception as exc:  # pragma: no cover - defensive
+                            logger.warning("Failed to fetch front port", exc_info=exc)
+                            existing_port = None
+                        if existing_port:
+                            planned_port.exists = True
+                        _record_port(port_lookup, device_name, name, "front", existing_port)
+                    else:
+                        _record_port(port_lookup, device_name, name, nb_family, None)
 
                 planned_ports.append(planned_port)
         else:
@@ -317,9 +443,9 @@ async def build_export_plan(graph: Dict[str, Any], config: Dict[str, Any], nb_cl
                                 planned_port.conflicts,
                                 f"Interface type '{interface_type}' differs from planned '{port_type}'",
                             )
-                    _record_interface(interface_lookup, device_name, port.id, existing_interface)
+                    _record_port(port_lookup, device_name, port.id, "interface", existing_interface)
                 else:
-                    _record_interface(interface_lookup, device_name, port.id, None)
+                    _record_port(port_lookup, device_name, port.id, "interface", None)
 
                 planned_ports.append(planned_port)
 
@@ -336,6 +462,18 @@ async def build_export_plan(graph: Dict[str, Any], config: Dict[str, Any], nb_cl
             )
             continue
 
+        a_family = _infer_termination_family(raw_connection, "from", connection.family)
+        b_family = _infer_termination_family(raw_connection, "to", connection.family)
+        graph_id = _normalize_str(raw_connection.get("id") or raw_connection.get("graphId"))
+        comments = _build_cable_comments(
+            label=label,
+            a_device=a_device_name,
+            a_port=connection.fromPort,
+            b_device=b_device_name,
+            b_port=connection.toPort,
+            graph_id=graph_id,
+        )
+
         planned_cable = PlannedCable(
             label=label,
             a_device=a_device_name,
@@ -343,6 +481,9 @@ async def build_export_plan(graph: Dict[str, Any], config: Dict[str, Any], nb_cl
             b_device=b_device_name,
             b_port=connection.toPort,
             family=connection.family,
+            a_family=a_family,
+            b_family=b_family,
+            comments=comments,
         )
 
         existing_cable: Optional[Dict[str, Any]] = None
@@ -357,11 +498,11 @@ async def build_export_plan(graph: Dict[str, Any], config: Dict[str, Any], nb_cl
             if existing_cable:
                 planned_cable.exists = True
 
-        a_interface = interface_lookup.get((a_device_name, connection.fromPort))
-        b_interface = interface_lookup.get((b_device_name, connection.toPort))
+        a_port = port_lookup.get((a_device_name, connection.fromPort, a_family))
+        b_port = port_lookup.get((b_device_name, connection.toPort, b_family))
 
-        a_cable = (a_interface or {}).get("cable") if a_interface else None
-        b_cable = (b_interface or {}).get("cable") if b_interface else None
+        a_cable = (a_port or {}).get("cable") if a_port else None
+        b_cable = (b_port or {}).get("cable") if b_port else None
 
         if a_cable and b_cable and a_cable.get("id") == b_cable.get("id"):
             planned_cable.exists = True
