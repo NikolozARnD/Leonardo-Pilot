@@ -38,7 +38,8 @@ logger = logging.getLogger("leonardo.netbox")
 LEONARDO_PORT_MARKER = "[LEONARDO]"
 _registry_repo = NetboxRegistryRepository()
 _CANONICAL_DEVICE_CACHE: dict["CanonicalDeviceKey", Dict[str, Any]] = {}
-_DEVICE_PORTS_CACHE: dict[int, Dict[str, Any]] = {}
+_DEVICE_PORTS_CACHE_TTL = 30.0  # seconds
+_device_ports_cache: Dict[Tuple[int, str], Tuple[float, Dict[str, Any]]] = {}
 
 
 class NetBoxError(HTTPException):
@@ -2823,6 +2824,19 @@ async def device_with_ports(device: str, site: Optional[str] = None):
     """
     # 1) Resolve device object
     dev_obj: Optional[Dict[str, Any]] = None
+    resolved_name: Optional[str] = None
+    site_id: Optional[int] = None
+    if site:
+        site_value = str(site).strip()
+        if site_value.isdigit():
+            site_id = int(site_value)
+        else:
+            site_obj = await resolve_one_mcp_or_rest(
+                mcp_tool="netbox_get_sites",
+                rest_path="/api/dcim/sites/",
+                try_filters=({"slug": site_value}, {"name": site_value}),
+            )
+            site_id = site_obj.get("id")
 
     if device.isdigit():
         # Resolve by numeric id
@@ -2837,7 +2851,6 @@ async def device_with_ports(device: str, site: Optional[str] = None):
                 raise e
     else:
         # Resolve by name (+ optional site)
-        resolved_name: Optional[str] = None
         for candidate in _device_name_variants(device):
             dev_obj = await _find_device_by_name_and_site(candidate, site)
             if dev_obj:
@@ -2856,16 +2869,29 @@ async def device_with_ports(device: str, site: Optional[str] = None):
         )
 
     dev_id = dev_obj["id"]
+    resolved_name_value = resolved_name or dev_obj.get("name")
+    if site_id is None:
+        site_id = (dev_obj.get("site") or {}).get("id")
+
+    if site_id is not None and resolved_name_value:
+        cache_key = (site_id, resolved_name_value.lower())
+        now = time.monotonic()
+        cached = _device_ports_cache.get(cache_key)
+        if cached is not None:
+            ts, payload = cached
+            if now - ts < _DEVICE_PORTS_CACHE_TTL:
+                logger.info(
+                    "Using cached device-with-ports result",
+                    extra={
+                        "event": "netbox.device_with_ports.cache_hit",
+                        "site_id": site_id,
+                        "device_name": resolved_name_value,
+                    },
+                )
+                return payload
 
     # 2) Fetch ports (MCP first, REST fallback)
-    cached_ports = _DEVICE_PORTS_CACHE.get(dev_id)
-    if cached_ports is None:
-        ints, fps, rps = await _fetch_device_ports(dev_id)
-        _DEVICE_PORTS_CACHE[dev_id] = {"interfaces": ints, "front_ports": fps, "rear_ports": rps}
-    else:
-        ints = cached_ports.get("interfaces") or []
-        fps = cached_ports.get("front_ports") or []
-        rps = cached_ports.get("rear_ports") or []
+    ints, fps, rps = await _fetch_device_ports(dev_id)
 
     # Slim device summary for UI badges
     summary = {
@@ -2875,7 +2901,18 @@ async def device_with_ports(device: str, site: Optional[str] = None):
         "role": (dev_obj.get("role") or {}).get("slug") or (dev_obj.get("role") or {}).get("name"),
         "device_type": (dev_obj.get("device_type") or {}).get("model"),
     }
-    return {"device": summary, "interfaces": ints, "front_ports": fps, "rear_ports": rps}
+    payload = {"device": summary, "interfaces": ints, "front_ports": fps, "rear_ports": rps}
+    if site_id is not None and resolved_name_value:
+        _device_ports_cache[(site_id, resolved_name_value.lower())] = (time.monotonic(), payload)
+        logger.info(
+            "Caching device-with-ports result",
+            extra={
+                "event": "netbox.device_with_ports.cache_store",
+                "site_id": site_id,
+                "device_name": resolved_name_value,
+            },
+        )
+    return payload
 
 
 # ---------------------------
