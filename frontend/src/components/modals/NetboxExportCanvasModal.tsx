@@ -1,5 +1,5 @@
 // frontend/src/components/modals/NetboxExportCanvasModal.tsx
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import type { GraphState } from "../../lib/editor";
 import {
   ensureNetboxSite,
@@ -73,6 +73,22 @@ function mergeDescription(comment: string | null, existing?: string, dirTag?: st
   return joined || undefined;
 }
 
+function canonicalDeviceBaseName(raw: string) {
+  const trimmed = String(raw || "").trim();
+  if (!trimmed) return "";
+  const withoutPrefix = trimmed.replace(/^[sSrR]\s+/, "");
+  return withoutPrefix.replace(/-\d+$/, "").trim().toLowerCase();
+}
+
+function canonicalDeviceDisplayName(raw: string) {
+  const trimmed = String(raw || "").trim();
+  if (!trimmed) return "";
+  const prefixMatch = trimmed.match(/^([sSrR])\s+(.+)$/);
+  const prefix = prefixMatch ? `${prefixMatch[1]} ` : "";
+  const name = prefixMatch ? prefixMatch[2] : trimmed;
+  return `${prefix}${name.replace(/-\d+$/, "").trim()}`.trim();
+}
+
 export default function NetboxExportCanvasModal({
   open,
   onClose,
@@ -109,6 +125,8 @@ export default function NetboxExportCanvasModal({
   const hasGraph = !!graph;
 
   const { sites: registrySites, locations: registryLocations, refreshSites, refreshLocations } = useNetboxRegistry();
+  const deviceLookupCacheRef = useRef(new Map<string, any | null>());
+  const devicePortsCacheRef = useRef(new Map<number, any>());
 
   useEffect(() => setSites(registrySites), [registrySites]);
   useEffect(() => setLocations(registryLocations), [registryLocations]);
@@ -142,14 +160,40 @@ export default function NetboxExportCanvasModal({
     })();
   }, [open, mode, refreshLocations, siteSel, isAlive]);
 
-  async function deviceExistsInSite(siteSlug: string, name: string) {
-    try {
-      const maybe = await fetchNetboxDeviceWithPorts(name.toLowerCase(), siteSlug.toLowerCase());
-      const id = extractId((maybe as any)?.device) || extractId(maybe as any);
-      return !!id;
-    } catch {
-      return false;
+  async function fetchDeviceWithPortsCached(siteSlug: string, rawName: string) {
+    const canonicalBase = canonicalDeviceBaseName(rawName);
+    const cacheName = canonicalBase || String(rawName || "").trim().toLowerCase();
+    if (!cacheName) return { canonicalBase, payload: null as any };
+    const cacheKey = `${siteSlug.toLowerCase()}::${cacheName}`;
+    if (deviceLookupCacheRef.current.has(cacheKey)) {
+      return { canonicalBase, payload: deviceLookupCacheRef.current.get(cacheKey) };
     }
+
+    const candidates = Array.from(
+      new Set(
+        [canonicalBase, canonicalDeviceDisplayName(rawName), rawName]
+          .map((cand) => String(cand || "").trim())
+          .filter(Boolean)
+      )
+    );
+
+    for (const candidate of candidates) {
+      try {
+        const payload = await fetchNetboxDeviceWithPorts(candidate.toLowerCase(), siteSlug.toLowerCase());
+        deviceLookupCacheRef.current.set(cacheKey, payload || null);
+        return { canonicalBase, payload };
+      } catch {
+        // continue
+      }
+    }
+    deviceLookupCacheRef.current.set(cacheKey, null);
+    return { canonicalBase, payload: null as any };
+  }
+
+  async function deviceExistsInSite(siteSlug: string, name: string) {
+    const resolved = await fetchDeviceWithPortsCached(siteSlug, name);
+    const id = extractId((resolved.payload as any)?.device) || extractId(resolved.payload as any);
+    return !!id;
   }
 
   async function uniqueDeviceName(
@@ -157,39 +201,24 @@ export default function NetboxExportCanvasModal({
     desired: string,
     locName: string | null
   ): Promise<string> {
-    // 1) desired
-    if (!(await deviceExistsInSite(siteSlug, desired))) return desired;
+    const resolved = await fetchDeviceWithPortsCached(siteSlug, desired);
+    const existingName = resolved.payload?.device?.name;
+    if (existingName) return existingName;
+    const canonical = canonicalDeviceDisplayName(desired) || desired;
+    if (!(await deviceExistsInSite(siteSlug, canonical))) return canonical;
 
-    // 2) with location initials
     const prefix = initialsForLocation(locName || "");
     if (prefix && autoPrefix) {
-      const withPrefix = `${prefix} ${desired}`;
+      const withPrefix = `${prefix} ${canonical}`.trim();
       if (!(await deviceExistsInSite(siteSlug, withPrefix))) return withPrefix;
-      // 3) suffix counter
-      let k = 2;
-      while (k < 1000) {
-        const cand = `${withPrefix}-${k}`;
-        if (!(await deviceExistsInSite(siteSlug, cand))) return cand;
-        k++;
-      }
     }
-
-    // Fallback: suffix only
-    let k = 2;
-    while (k < 1000) {
-      const cand = `${desired}-${k}`;
-      if (!(await deviceExistsInSite(siteSlug, cand))) return cand;
-      k++;
-    }
-    return `${desired}-${Date.now()}`;
+    return `${canonical}-${Date.now()}`;
   }
 
-  // cache device -> full ports
-  const devicePortsCache = new Map<number, any>();
   async function getDevicePorts(nbDeviceId: number) {
-    if (devicePortsCache.has(nbDeviceId)) return devicePortsCache.get(nbDeviceId);
+    if (devicePortsCacheRef.current.has(nbDeviceId)) return devicePortsCacheRef.current.get(nbDeviceId);
     const full = await fetchNetboxDeviceWithPorts(String(nbDeviceId));
-    devicePortsCache.set(nbDeviceId, full || {});
+    devicePortsCacheRef.current.set(nbDeviceId, full || {});
     return full || {};
   }
 
@@ -242,6 +271,8 @@ export default function NetboxExportCanvasModal({
     if (!isAlive()) return;
     setSubmitting(true);
     setLog([]);
+    deviceLookupCacheRef.current.clear();
+    devicePortsCacheRef.current.clear();
     if (!graph) {
       if (isAlive()) {
         setLog(["No graph loaded"]);
@@ -315,10 +346,26 @@ export default function NetboxExportCanvasModal({
 
       // 2) Create devices, keep a map canvasId -> NetBox deviceId
       const nbIdByCanvasId = new Map<string, number>();
+      const logicalDeviceMap = new Map<string, { deviceId: number; name: string }>();
+      const aliasToCanonical = new Map<string, string>();
 
       for (const d of graph.devices) {
         const desiredName = d.name || d.id;
-        const finalName = await uniqueDeviceName(siteSlugFinal, desiredName, locNameFinal);
+        const canonicalBase = canonicalDeviceBaseName(desiredName);
+        aliasToCanonical.set(desiredName, canonicalBase);
+        const cacheKey = `${siteSlugFinal.toLowerCase()}::${canonicalBase || desiredName.toLowerCase()}`;
+        const existingLogical = logicalDeviceMap.get(cacheKey);
+        if (existingLogical) {
+          nbIdByCanvasId.set(d.id, existingLogical.deviceId);
+          push(`↺ Reusing logical device "${existingLogical.name}" for "${desiredName}".`);
+          continue;
+        }
+
+        const existingLookup = await fetchDeviceWithPortsCached(siteSlugFinal, desiredName);
+        const existingDevice = existingLookup.payload?.device;
+        const existingDeviceId = extractId(existingDevice);
+        const finalName =
+          existingDevice?.name || (await uniqueDeviceName(siteSlugFinal, desiredName, locNameFinal));
         const siteSlugForDevice = siteSlugFinal;
 
         const netboxMeta = (d as any).netbox || {};
@@ -346,7 +393,11 @@ export default function NetboxExportCanvasModal({
             ? String(netboxMeta.face || (d as any).__nb_face).toLowerCase() as "front" | "rear"
             : undefined;
 
-        push(`Creating device "${finalName}"...`);
+        if (existingDeviceId) {
+          push(`Reusing device "${finalName}"...`);
+        } else {
+          push(`Creating device "${finalName}"...`);
+        }
         const desiredManufacturer =
           (d as any).__custom_manufacturer ||
           (d as any).__nb_manufacturer ||
@@ -467,27 +518,31 @@ export default function NetboxExportCanvasModal({
           });
         }
 
-        const created = await ensureNetboxDevice({
-          name: finalName,
-          site: siteSlugForDevice,
-          role: ensuredRole?.slug || ensuredRole?.name || desiredRole,
-          deviceType: ensuredType.slug || ensuredType.model,
-          manufacturer: ensuredMfg.name,
-          status: "active",
-          serial: d.__nb_serial || undefined,
-          rack: rackSlug,
-          position: positionValue,
-          face: faceValue,
-        });
-
-        const ensuredDevice = (created as any)?.device ?? created;
-        let deviceId = extractId(ensuredDevice);
+        let deviceId = existingDeviceId;
         if (!deviceId) {
-          const maybe = await fetchNetboxDeviceWithPorts(finalName, siteSlugForDevice);
-          deviceId = extractId((maybe as any)?.device) || extractId(maybe as any);
+          const created = await ensureNetboxDevice({
+            name: finalName,
+            site: siteSlugForDevice,
+            role: ensuredRole?.slug || ensuredRole?.name || desiredRole,
+            deviceType: ensuredType.slug || ensuredType.model,
+            manufacturer: ensuredMfg.name,
+            status: "active",
+            serial: d.__nb_serial || undefined,
+            rack: rackSlug,
+            position: positionValue,
+            face: faceValue,
+          });
+
+          const ensuredDevice = (created as any)?.device ?? created;
+          deviceId = extractId(ensuredDevice);
+          if (!deviceId) {
+            const maybe = await fetchNetboxDeviceWithPorts(finalName, siteSlugForDevice);
+            deviceId = extractId((maybe as any)?.device) || extractId(maybe as any);
+          }
+          if (!deviceId) throw new Error("Device created but ID could not be resolved.");
         }
-        if (!deviceId) throw new Error("Device created but ID could not be resolved.");
         nbIdByCanvasId.set(d.id, deviceId);
+        logicalDeviceMap.set(cacheKey, { deviceId, name: finalName });
 
         if (!ensuredDeviceTypeId) {
           await syncDevicePorts(deviceId, {
@@ -582,6 +637,7 @@ export default function NetboxExportCanvasModal({
       push("Export complete.");
       if (isAlive()) {
         alert("Canvas export completed (site + devices + ports + cables). See log for details.");
+        onClose();
       }
     } catch (e: any) {
       console.error(e);
