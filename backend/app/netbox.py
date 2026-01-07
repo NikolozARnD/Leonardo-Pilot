@@ -2833,19 +2833,10 @@ async def device_with_ports(device: str, site: Optional[str] = None):
             except Exception:
                 raise e
     else:
-        # Resolve by name (+ optional site slug)
-        filters = {"name": device, "limit": 1}
-        if site:
-            filters["site"] = site
-        data = await mcp_call_tool("netbox_get_devices", filters)
-        lst = (unwrap_result(data) or {}).get("results") or []
-        if not lst and not site:
-            # try again without site
-            data2 = await mcp_call_tool("netbox_get_devices", {"name": device, "limit": 1})
-            lst = (unwrap_result(data2) or {}).get("results") or []
-        if not lst:
+        # Resolve by name (+ optional site)
+        dev_obj = await _find_device_by_name_and_site(device, site)
+        if not dev_obj:
             raise HTTPException(404, f"Device not found: {device} (site={site or '-'})")
-        dev_obj = lst[0]
 
     dev_id = dev_obj["id"]
 
@@ -3641,6 +3632,51 @@ def _unwrap_netbox_error_detail(detail: Any) -> Mapping[str, Any] | None:
         if isinstance(parsed.get("detail"), dict):
             return parsed["detail"]
         return parsed
+    return None
+
+
+def _device_name_candidates(name: str) -> List[str]:
+    candidates: List[str] = []
+    base = (name or "").strip()
+    if not base:
+        return candidates
+    candidates.append(base)
+    if " " in base:
+        _, tail = base.split(" ", 1)
+        tail = tail.strip()
+        if tail and tail not in candidates:
+            candidates.append(tail)
+    for candidate in list(candidates):
+        upper = candidate.upper()
+        if upper not in candidates:
+            candidates.append(upper)
+    return candidates
+
+
+def _device_lookup_params(name: str, site: Optional[str]) -> Dict[str, Any]:
+    params: Dict[str, Any] = {"name": name, "limit": 1}
+    if site:
+        site_value = str(site)
+        if site_value.isdigit():
+            params["site_id"] = int(site_value)
+        else:
+            params["site"] = site_value
+    return params
+
+
+async def _find_device_by_name_and_site(name: str, site: Optional[str]) -> Dict[str, Any] | None:
+    for candidate in _device_name_candidates(name):
+        params = _device_lookup_params(candidate, site)
+        try:
+            data = await mcp_call_tool("netbox_get_devices", params)
+            lst = (unwrap_result(data) or {}).get("results") or []
+        except HTTPException as e:
+            try:
+                lst = await _nb_list_results("/api/dcim/devices/", params)
+            except Exception:
+                raise e
+        if lst:
+            return lst[0]
     return None
 
 
