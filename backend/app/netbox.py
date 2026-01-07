@@ -12,6 +12,8 @@ import time
 import time as _time
 from datetime import datetime, timezone
 from typing import Any, Dict, Iterable, List, Mapping, Optional, Tuple
+import ast
+import json
 from uuid import uuid4
 
 import httpx
@@ -3596,16 +3598,49 @@ def _is_position_occupied_error(detail: Mapping[str, Any]) -> bool:
     return False
 
 
-def _unwrap_netbox_error_detail(detail: Any) -> Mapping[str, Any] | None:
-    if not isinstance(detail, dict):
+def _parse_netbox_error_payload(detail: Any) -> Mapping[str, Any] | None:
+    if isinstance(detail, Mapping):
+        return detail
+    if not isinstance(detail, str):
         return None
-    inner_detail: Any = detail.get("detail", detail)
-    if isinstance(inner_detail, dict):
-        if inner_detail.get("upstream") == "netbox" and isinstance(inner_detail.get("detail"), dict):
-            return inner_detail["detail"]
-        return inner_detail
-    if detail.get("upstream") == "netbox" and isinstance(detail.get("detail"), dict):
-        return detail["detail"]
+
+    candidate = detail.strip()
+    for sep in (" :: ", ": "):
+        if sep in candidate:
+            candidate = candidate.split(sep, 1)[1].strip()
+            break
+    if "{" in candidate:
+        candidate = candidate[candidate.find("{") :].strip()
+    try:
+        parsed = json.loads(candidate)
+    except Exception:
+        try:
+            parsed = ast.literal_eval(candidate)
+        except Exception:
+            return None
+    if isinstance(parsed, Mapping):
+        return parsed
+    return None
+
+
+def _unwrap_netbox_error_detail(detail: Any) -> Mapping[str, Any] | None:
+    candidates: List[Any] = []
+    if isinstance(detail, Mapping):
+        candidates.append(detail)
+        candidates.append(detail.get("detail"))
+        candidates.append(detail.get("last_mcp_error"))
+    else:
+        candidates.append(detail)
+
+    for candidate in candidates:
+        parsed = _parse_netbox_error_payload(candidate)
+        if not isinstance(parsed, Mapping):
+            continue
+        if parsed.get("upstream") == "netbox" and isinstance(parsed.get("detail"), dict):
+            return parsed["detail"]
+        if isinstance(parsed.get("detail"), dict):
+            return parsed["detail"]
+        return parsed
     return None
 
 
