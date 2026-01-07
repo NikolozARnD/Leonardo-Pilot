@@ -11,6 +11,7 @@ import re
 import time
 import time as _time
 from datetime import datetime, timezone
+from dataclasses import dataclass
 from typing import Any, Dict, Iterable, List, Mapping, Optional, Tuple
 import ast
 import json
@@ -36,6 +37,8 @@ logger = logging.getLogger("leonardo.netbox")
 
 LEONARDO_PORT_MARKER = "[LEONARDO]"
 _registry_repo = NetboxRegistryRepository()
+_CANONICAL_DEVICE_CACHE: dict["CanonicalDeviceKey", Dict[str, Any]] = {}
+_DEVICE_PORTS_CACHE: dict[int, Dict[str, Any]] = {}
 
 
 class NetBoxError(HTTPException):
@@ -2855,7 +2858,14 @@ async def device_with_ports(device: str, site: Optional[str] = None):
     dev_id = dev_obj["id"]
 
     # 2) Fetch ports (MCP first, REST fallback)
-    ints, fps, rps = await _fetch_device_ports(dev_id)
+    cached_ports = _DEVICE_PORTS_CACHE.get(dev_id)
+    if cached_ports is None:
+        ints, fps, rps = await _fetch_device_ports(dev_id)
+        _DEVICE_PORTS_CACHE[dev_id] = {"interfaces": ints, "front_ports": fps, "rear_ports": rps}
+    else:
+        ints = cached_ports.get("interfaces") or []
+        fps = cached_ports.get("front_ports") or []
+        rps = cached_ports.get("rear_ports") or []
 
     # Slim device summary for UI badges
     summary = {
@@ -3685,6 +3695,91 @@ def _device_name_variants(raw: str) -> List[str]:
     return variants
 
 
+@dataclass(frozen=True)
+class CanonicalDeviceKey:
+    site_id: int
+    rack_id: int | None
+    position: float | int | None
+    face: str | None
+    base_name: str
+
+
+def _canonical_device_base_name(raw: str) -> str:
+    text = (raw or "").strip()
+    if not text:
+        return ""
+    match = re.match(r"^[Ss]\s+(.+)$", text)
+    if match:
+        text = match.group(1)
+    text = re.sub(r"-\d+$", "", text)
+    return text.strip().lower()
+
+
+def _canonical_device_display_name(raw: str) -> str:
+    text = (raw or "").strip()
+    if not text:
+        return ""
+    prefix = ""
+    match = re.match(r"^([Ss])\s+(.+)$", text)
+    if match:
+        prefix = f"{match.group(1)} "
+        text = match.group(2)
+    text = re.sub(r"-\d+$", "", text)
+    cleaned = text.strip()
+    return f"{prefix}{cleaned}".strip()
+
+
+def _coerce_int_value(value: Any) -> int | None:
+    if value is None:
+        return None
+    if isinstance(value, int):
+        return value
+    if isinstance(value, float) and value.is_integer():
+        return int(value)
+    if isinstance(value, str) and value.strip().isdigit():
+        return int(value.strip())
+    return None
+
+
+def _coerce_position_value(value: Any) -> float | int | None:
+    if value is None:
+        return None
+    if isinstance(value, (int, float)):
+        return value
+    if isinstance(value, str):
+        text = value.strip()
+        if not text:
+            return None
+        try:
+            return int(text) if text.isdigit() else float(text)
+        except Exception:
+            return None
+    return None
+
+
+def _canonical_device_key_from_payload(
+    *,
+    site_id: int | None,
+    rack_id: Any,
+    position: Any,
+    face: Any,
+    raw_name: str,
+) -> CanonicalDeviceKey | None:
+    base_name = _canonical_device_base_name(raw_name)
+    if site_id is None or not base_name:
+        return None
+    rack_value = _coerce_int_value(rack_id)
+    position_value = _coerce_position_value(position)
+    face_value = _normalize_face(face) if face is not None else None
+    return CanonicalDeviceKey(
+        site_id=int(site_id),
+        rack_id=rack_value,
+        position=position_value,
+        face=face_value,
+        base_name=base_name,
+    )
+
+
 def _device_lookup_params(name: str, site: Optional[str]) -> Dict[str, Any]:
     params: Dict[str, Any] = {"name": name, "limit": 1}
     if site:
@@ -3767,14 +3862,54 @@ async def ensure_device(body: EnsureDeviceBody):
     if not site_id or not name:
         raise HTTPException(400, "Missing site or device name after preparation")
 
+    canonical_key = _canonical_device_key_from_payload(
+        site_id=site_id,
+        rack_id=payload.get("rack"),
+        position=payload.get("position"),
+        face=payload.get("face"),
+        raw_name=str(name),
+    )
+    if canonical_key and canonical_key in _CANONICAL_DEVICE_CACHE:
+        cached_device = _CANONICAL_DEVICE_CACHE[canonical_key]
+        logger.info(
+            "Reusing canonical device during export",
+            extra={
+                "event": "netbox.export_canvas.canonical_device_reuse",
+                "site_id": canonical_key.site_id,
+                "rack_id": canonical_key.rack_id,
+                "position": canonical_key.position,
+                "face": canonical_key.face,
+                "base_name": canonical_key.base_name,
+                "device_id": cached_device.get("id"),
+                "device_name": cached_device.get("name"),
+            },
+        )
+        return {"created": False, "device": cached_device}
+
+    for candidate in _device_name_variants(str(name)):
+        existing = await _find_device_by_name_and_site(candidate, str(site_id))
+        if existing:
+            if canonical_key:
+                _CANONICAL_DEVICE_CACHE[canonical_key] = existing
+            return {"created": False, "device": existing}
+
+    canonical_name = _canonical_device_display_name(str(name))
+    if canonical_name:
+        payload["name"] = canonical_name
+        name = canonical_name
+
     existing = await _nb_list_results(
         "/api/dcim/devices/", {"site_id": site_id, "name": name, "limit": 1}
     )
     if existing:
+        if canonical_key:
+            _CANONICAL_DEVICE_CACHE[canonical_key] = existing[0]
         return {"created": False, "device": existing[0]}
 
     try:
         created = await create_device({"payload": payload})
+        if canonical_key:
+            _CANONICAL_DEVICE_CACHE[canonical_key] = created
         return {"created": True, "device": created}
     except HTTPException as exc:
         status = getattr(exc, "status_code", None)
@@ -3803,6 +3938,8 @@ async def ensure_device(body: EnsureDeviceBody):
                             "face": payload.get("face"),
                         },
                     )
+                    if canonical_key:
+                        _CANONICAL_DEVICE_CACHE[canonical_key] = existing_device
                     return {"created": False, "device": existing_device}
         raise
 
