@@ -2873,8 +2873,11 @@ async def device_with_ports(device: str, site: Optional[str] = None):
     if site_id is None:
         site_id = (dev_obj.get("site") or {}).get("id")
 
-    if site_id is not None and resolved_name_value:
-        cache_key = (site_id, resolved_name_value.lower())
+    canonical_name = _canonical_device_base_name(str(resolved_name_value or device))
+    cache_name = canonical_name or (str(resolved_name_value).lower() if resolved_name_value else None)
+
+    if site_id is not None and cache_name:
+        cache_key = (site_id, cache_name)
         now = time.monotonic()
         cached = _device_ports_cache.get(cache_key)
         if cached is not None:
@@ -2885,7 +2888,8 @@ async def device_with_ports(device: str, site: Optional[str] = None):
                     extra={
                         "event": "netbox.device_with_ports.cache_hit",
                         "site_id": site_id,
-                        "device_name": resolved_name_value,
+                        "device_name": cache_name,
+                        "resolved_name": resolved_name_value,
                     },
                 )
                 return payload
@@ -2902,14 +2906,15 @@ async def device_with_ports(device: str, site: Optional[str] = None):
         "device_type": (dev_obj.get("device_type") or {}).get("model"),
     }
     payload = {"device": summary, "interfaces": ints, "front_ports": fps, "rear_ports": rps}
-    if site_id is not None and resolved_name_value:
-        _device_ports_cache[(site_id, resolved_name_value.lower())] = (time.monotonic(), payload)
+    if site_id is not None and cache_name:
+        _device_ports_cache[(site_id, cache_name)] = (time.monotonic(), payload)
         logger.info(
             "Caching device-with-ports result",
             extra={
                 "event": "netbox.device_with_ports.cache_store",
                 "site_id": site_id,
-                "device_name": resolved_name_value,
+                "device_name": cache_name,
+                "resolved_name": resolved_name_value,
             },
         )
     return payload
@@ -3683,17 +3688,25 @@ def _is_position_occupied_error(detail: Mapping[str, Any]) -> bool:
     Return True if the NetBox error payload indicates that the requested
     device position is already occupied or cannot fit.
     """
-    position_errors = detail.get("position") or []
-    if not isinstance(position_errors, list):
-        position_errors = [position_errors]
+    error_values: list[Any] = []
+    for key in ("position", "u"):
+        if key in detail:
+            error_values.append(detail.get(key))
 
-    for msg in position_errors:
-        try:
-            text = str(msg).lower()
-        except Exception:
-            continue
-        if "already occupied" in text or "sufficient space" in text:
-            return True
+    if not error_values:
+        return False
+
+    for entry in error_values:
+        entries = entry if isinstance(entry, list) else [entry]
+        for msg in entries:
+            try:
+                text = str(msg).lower()
+            except Exception:
+                continue
+            occupied = "already occupied" in text or "sufficient space" in text
+            has_type_hint = "device type" in text or "accommodate this device type" in text
+            if occupied and (has_type_hint or "sufficient space" in text):
+                return True
 
     return False
 
@@ -3764,7 +3777,7 @@ def _device_name_variants(raw: str) -> List[str]:
 
     add(raw)
 
-    match = re.match(r"^[Ss]\s+(.+)$", raw)
+    match = re.match(r"^[SsRr]\s+(.+)$", raw)
     if match:
         add(match.group(1))
 
@@ -3783,9 +3796,6 @@ def _device_name_variants(raw: str) -> List[str]:
 @dataclass(frozen=True)
 class CanonicalDeviceKey:
     site_id: int
-    rack_id: int | None
-    position: float | int | None
-    face: str | None
     base_name: str
 
 
@@ -3793,7 +3803,7 @@ def _canonical_device_base_name(raw: str) -> str:
     text = (raw or "").strip()
     if not text:
         return ""
-    match = re.match(r"^[Ss]\s+(.+)$", text)
+    match = re.match(r"^[SsRr]\s+(.+)$", text)
     if match:
         text = match.group(1)
     text = re.sub(r"-\d+$", "", text)
@@ -3805,7 +3815,7 @@ def _canonical_device_display_name(raw: str) -> str:
     if not text:
         return ""
     prefix = ""
-    match = re.match(r"^([Ss])\s+(.+)$", text)
+    match = re.match(r"^([SsRr])\s+(.+)$", text)
     if match:
         prefix = f"{match.group(1)} "
         text = match.group(2)
@@ -3845,24 +3855,12 @@ def _coerce_position_value(value: Any) -> float | int | None:
 def _canonical_device_key_from_payload(
     *,
     site_id: int | None,
-    rack_id: Any,
-    position: Any,
-    face: Any,
     raw_name: str,
 ) -> CanonicalDeviceKey | None:
     base_name = _canonical_device_base_name(raw_name)
     if site_id is None or not base_name:
         return None
-    rack_value = _coerce_int_value(rack_id)
-    position_value = _coerce_position_value(position)
-    face_value = _normalize_face(face) if face is not None else None
-    return CanonicalDeviceKey(
-        site_id=int(site_id),
-        rack_id=rack_value,
-        position=position_value,
-        face=face_value,
-        base_name=base_name,
-    )
+    return CanonicalDeviceKey(site_id=int(site_id), base_name=base_name)
 
 
 def _device_lookup_params(name: str, site: Optional[str]) -> Dict[str, Any]:
@@ -3947,13 +3945,7 @@ async def ensure_device(body: EnsureDeviceBody):
     if not site_id or not name:
         raise HTTPException(400, "Missing site or device name after preparation")
 
-    canonical_key = _canonical_device_key_from_payload(
-        site_id=site_id,
-        rack_id=payload.get("rack"),
-        position=payload.get("position"),
-        face=payload.get("face"),
-        raw_name=str(name),
-    )
+    canonical_key = _canonical_device_key_from_payload(site_id=site_id, raw_name=str(name))
     if canonical_key and canonical_key in _CANONICAL_DEVICE_CACHE:
         cached_device = _CANONICAL_DEVICE_CACHE[canonical_key]
         logger.info(
@@ -3961,12 +3953,12 @@ async def ensure_device(body: EnsureDeviceBody):
             extra={
                 "event": "netbox.export_canvas.canonical_device_reuse",
                 "site_id": canonical_key.site_id,
-                "rack_id": canonical_key.rack_id,
-                "position": canonical_key.position,
-                "face": canonical_key.face,
                 "base_name": canonical_key.base_name,
                 "device_id": cached_device.get("id"),
                 "device_name": cached_device.get("name"),
+                "rack_id": payload.get("rack"),
+                "position": payload.get("position"),
+                "face": payload.get("face"),
             },
         )
         return {"created": False, "device": cached_device}
