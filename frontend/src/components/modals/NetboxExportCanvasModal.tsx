@@ -286,7 +286,7 @@ export default function NetboxExportCanvasModal({
       const graphPayload = buildGraphPayload(graph);
 
       push(
-        `Calling /api/netbox/apply-export for site "${configPayload.site || siteSlugFinal}"` +
+        `Calling /netbox/apply-export for site "${configPayload.site || siteSlugFinal}"` +
           (configPayload.location ? `, location "${configPayload.location}"` : "") +
           (projectId ? ` (projectId=${projectId})` : "")
       );
