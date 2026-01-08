@@ -40,6 +40,13 @@ def _slugify(value: Optional[str]) -> Optional[str]:
     return slug or None
 
 
+def _unique_slug(raw_slug: Optional[str], name_or_model: str, nb_id: int) -> str:
+    base = _slugify(raw_slug or name_or_model) or str(nb_id)
+    if not base.endswith(f"-{nb_id}"):
+        base = f"{base}-{nb_id}"
+    return base
+
+
 def _constraint_name(exc: IntegrityError) -> Optional[str]:
     orig = getattr(exc, "orig", None)
     diag = getattr(orig, "diag", None) if orig is not None else None
@@ -104,6 +111,8 @@ class NetboxRegistryRepository:
         if not existing:
             return False
         for key, value in update_values.items():
+            if key in {"project_id", "netbox_id"}:
+                continue
             setattr(existing, key, value)
         existing.updated_at = datetime.utcnow()
         session.add(existing)
@@ -174,6 +183,7 @@ class NetboxRegistryRepository:
                         session.add(NetboxSite(**values))
                 count += 1
             except IntegrityError as exc:
+                session.rollback()
                 if self._apply_slug_fallback(session, NetboxSite, project, slug, values):
                     count += 1
                     continue
@@ -233,6 +243,7 @@ class NetboxRegistryRepository:
                         session.add(NetboxLocation(**values))
                 count += 1
             except IntegrityError as exc:
+                session.rollback()
                 if self._apply_slug_fallback(
                     session,
                     NetboxLocation,
@@ -336,6 +347,7 @@ class NetboxRegistryRepository:
                         session.add(NetboxManufacturer(**values))
                 count += 1
             except IntegrityError as exc:
+                session.rollback()
                 if self._apply_slug_fallback(session, NetboxManufacturer, project, slug, values):
                     count += 1
                     continue
@@ -378,6 +390,7 @@ class NetboxRegistryRepository:
                         session.add(NetboxDeviceRole(**values))
                 count += 1
             except IntegrityError as exc:
+                session.rollback()
                 if self._apply_slug_fallback(session, NetboxDeviceRole, project, slug, values):
                     count += 1
                     continue
@@ -392,7 +405,19 @@ class NetboxRegistryRepository:
             if nb_id is None:
                 continue
             model = (row.get("model") or row.get("slug") or str(nb_id)).strip()
-            slug = _slugify(row.get("slug") or model)
+            raw_slug = row.get("slug")
+            slug = _unique_slug(raw_slug, model, nb_id)
+            if raw_slug != slug:
+                logger.info(
+                    "NetBox registry slug collision fixed",
+                    extra={
+                        "event": "netbox.registry.slug_collision",
+                        "netbox_id": nb_id,
+                        "raw_slug": raw_slug,
+                        "unique_slug": slug,
+                        "project_id": project,
+                    },
+                )
             manufacturer_obj = row.get("manufacturer") if isinstance(row.get("manufacturer"), dict) else None
             manufacturer_id = _coerce_int(row.get("manufacturer_id") or (manufacturer_obj or {}).get("id"))
             manufacturer_name = (row.get("manufacturer_name") or (manufacturer_obj or {}).get("name") or None)
@@ -449,6 +474,7 @@ class NetboxRegistryRepository:
                         session.add(NetboxDeviceType(**values))
                 count += 1
             except IntegrityError as exc:
+                session.rollback()
                 if self._apply_slug_fallback(session, NetboxDeviceType, project, slug, values):
                     count += 1
                     continue
