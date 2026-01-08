@@ -243,11 +243,15 @@ export default function NetboxExportCanvasModal({
 
       from: {
         ...conn.from,
+        portId: conn.from.portId ?? conn.from.portName ?? null,
+        portName: conn.from.portName ?? conn.from.portId ?? null,
         nbFamily: (conn.from as any).nbFamily ?? null,
         portKind: (conn.from as any).portKind ?? null,
       },
       to: {
         ...conn.to,
+        portId: conn.to.portId ?? conn.to.portName ?? null,
+        portName: conn.to.portName ?? conn.to.portId ?? null,
         nbFamily: (conn.to as any).nbFamily ?? null,
         portKind: (conn.to as any).portKind ?? null,
       },
