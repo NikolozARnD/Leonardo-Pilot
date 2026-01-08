@@ -2687,6 +2687,50 @@ async def create_cable(body: Dict[str, Any]):
     status = (body.get("status") or "").strip() or "connected"
     comments = (body.get("comments") or "").strip() or None
 
+    cable_type_map = {
+        "interface": "dcim.interface",
+        "rear": "dcim.rearport",
+        "rear_port": "dcim.rearport",
+        "front": "dcim.frontport",
+        "front_port": "dcim.frontport",
+        "power": "dcim.powerport",
+        "power_port": "dcim.powerport",
+    }
+
+    def _resolve_endpoint(endpoint: Mapping[str, Any]) -> Optional[Tuple[str, int, Optional[int]]]:
+        obj_type = endpoint.get("object_type") or endpoint.get("objectType")
+        obj_id = endpoint.get("object_id") or endpoint.get("objectId")
+        if obj_type is None or obj_id is None:
+            return None
+        obj_id_int = _coerce_int_value(obj_id)
+        if obj_id_int is None:
+            raise HTTPException(400, {"detail": "Termination object_id must be numeric", "object_id": obj_id})
+        key = str(obj_type).strip().lower()
+        content_type = cable_type_map.get(key) or (key if "." in key else None)
+        if content_type is None:
+            raise HTTPException(400, {"detail": "Unknown termination object type", "object_type": obj_type})
+        obj_pos = endpoint.get("object_position") or endpoint.get("objectPosition") or endpoint.get("position")
+        obj_pos_int = _coerce_int_value(obj_pos)
+        return content_type, obj_id_int, obj_pos_int
+
+    if not all(k in body for k in ("termination_a_type", "termination_a_id",
+                                   "termination_b_type", "termination_b_id")):
+        a = body.get("a") or {}
+        b = body.get("b") or {}
+        if isinstance(a, Mapping) and isinstance(b, Mapping):
+            a_term = _resolve_endpoint(a)
+            b_term = _resolve_endpoint(b)
+            if a_term and b_term:
+                body = dict(body)
+                body["termination_a_type"] = a_term[0]
+                body["termination_a_id"] = a_term[1]
+                if a_term[2] is not None:
+                    body["termination_a_position"] = a_term[2]
+                body["termination_b_type"] = b_term[0]
+                body["termination_b_id"] = b_term[1]
+                if b_term[2] is not None:
+                    body["termination_b_position"] = b_term[2]
+
     # --- A) Direct NetBox payload fast-path ---
     if all(k in body for k in ("termination_a_type", "termination_a_id",
                                "termination_b_type", "termination_b_id")):
@@ -3170,6 +3214,19 @@ async def apply_export(body: ApplyExportIn, user: User = Depends(get_current_use
             return value
         return None
 
+    def _normalize_device_placement_fields(body: dict) -> dict:
+        cleaned = dict(body)
+        if "position" in cleaned:
+            position_value = _coerce_position_value(cleaned.get("position"))
+            if position_value is None:
+                cleaned.pop("position", None)
+            else:
+                cleaned["position"] = position_value
+        if cleaned.get("rack") is None:
+            cleaned.pop("position", None)
+            cleaned.pop("face", None)
+        return cleaned
+
     project_id = body.projectId or config_payload.get("projectId")
 
     site_key = _coerce(config_payload.get("site"))
@@ -3250,6 +3307,38 @@ async def apply_export(body: ApplyExportIn, user: User = Depends(get_current_use
     for item in raw_devices:
         if isinstance(item, dict) and item.get("id"):
             raw_device_by_id[item["id"]] = item
+
+    port_ref_by_name: Dict[Tuple[str, str], Dict[str, Any]] = {}
+    port_ref_by_id: Dict[Tuple[str, str], Dict[str, Any]] = {}
+
+    def _normalize_port_key(value: Any) -> Optional[str]:
+        if value is None:
+            return None
+        text = str(value).strip()
+        return text or None
+
+    for device in raw_devices:
+        if not isinstance(device, dict):
+            continue
+        device_name = device.get("name") or device.get("id")
+        if not device_name:
+            continue
+        for port in device.get("ports") or []:
+            if not isinstance(port, dict):
+                continue
+            kind_raw = port.get("kind") or port.get("netboxObjectType") or port.get("netbox_object_type")
+            if not kind_raw:
+                continue
+            ref_entry = {
+                "type": str(kind_raw).lower(),
+                "id": _coerce_int_value(port.get("netboxObjectId") or port.get("netbox_object_id")),
+            }
+            name_key = _normalize_port_key(port.get("name"))
+            if name_key:
+                port_ref_by_name[(device_name, name_key)] = ref_entry
+            id_key = _normalize_port_key(port.get("id"))
+            if id_key:
+                port_ref_by_id[(device_name, id_key)] = ref_entry
 
     roles_to_ensure = sorted({device.role for device in plan.devices if device.role})
     for role in roles_to_ensure:
@@ -3478,6 +3567,7 @@ async def apply_export(body: ApplyExportIn, user: User = Depends(get_current_use
         }
         if location_obj:
             ensure_body["location"] = location_obj.get("id")
+        ensure_body = _normalize_device_placement_fields(ensure_body)
 
         try:
             prepared = await prepare_device(ensure_body)
@@ -3533,6 +3623,7 @@ async def apply_export(body: ApplyExportIn, user: User = Depends(get_current_use
 
         if device_obj is None:
             try:
+                ensure_body = _normalize_device_placement_fields(ensure_body)
                 ensured = await ensure_device(EnsureDeviceBody(**ensure_body))
                 if ensured.get("created"):
                     created_devices_count += 1
@@ -3563,14 +3654,15 @@ async def apply_export(body: ApplyExportIn, user: User = Depends(get_current_use
         if allow_device_updates and desired_dtype and _extract_id(device_obj.get("device_type")) != desired_dtype:
             updates["device_type"] = desired_dtype
         desired_rack = desired_payload.get("rack")
-        if desired_rack and _extract_id(device_obj.get("rack")) != desired_rack:
+        if desired_rack is not None and _extract_id(device_obj.get("rack")) != desired_rack:
             updates["rack"] = desired_rack
-        desired_position = desired_payload.get("position")
-        if desired_position is not None and device_obj.get("position") != desired_position:
-            updates["position"] = desired_position
-        desired_face = desired_payload.get("face")
-        if desired_face and device_obj.get("face") != desired_face:
-            updates["face"] = desired_face
+        if desired_rack is not None:
+            desired_position = _coerce_position_value(desired_payload.get("position"))
+            if desired_position is not None and device_obj.get("position") != desired_position:
+                updates["position"] = desired_position
+            desired_face = desired_payload.get("face")
+            if desired_face and device_obj.get("face") != desired_face:
+                updates["face"] = desired_face
         desired_location = desired_payload.get("location")
         if allow_device_updates and desired_location and _extract_id(device_obj.get("location")) != desired_location:
             updates["location"] = desired_location
@@ -3626,13 +3718,37 @@ async def apply_export(body: ApplyExportIn, user: User = Depends(get_current_use
             NETBOX_FAILURES.labels(operation="create_interfaces").inc()
             port_errors.append(f"Failed to create ports for '{device_name}': {exc.detail}")
 
+    def _resolve_port_ref(device_name: str, port_value: Any) -> Tuple[Optional[Dict[str, Any]], str]:
+        key = _normalize_port_key(port_value)
+        if not key:
+            return None, "name"
+        ref = port_ref_by_id.get((device_name, key))
+        if ref:
+            return ref, "id"
+        ref = port_ref_by_name.get((device_name, key))
+        if ref:
+            return ref, "name"
+        return None, "name"
+
     for cable in plan.cables:
         if cable.exists:
             continue
-        payload: Dict[str, Any] = {
-            "a": {"device": cable.a_device, "port": cable.a_port, "family": cable.a_family or "interface"},
-            "b": {"device": cable.b_device, "port": cable.b_port, "family": cable.b_family or "interface"},
-        }
+        a_ref, a_lookup = _resolve_port_ref(cable.a_device, cable.a_port)
+        b_ref, b_lookup = _resolve_port_ref(cable.b_device, cable.b_port)
+        a_meta = {"device": cable.a_device, "port": cable.a_port, "lookup": a_lookup, "used_object_id": False}
+        b_meta = {"device": cable.b_device, "port": cable.b_port, "lookup": b_lookup, "used_object_id": False}
+        if a_ref and isinstance(a_ref.get("id"), int):
+            endpoint_a: Dict[str, Any] = {"object_type": a_ref["type"], "object_id": a_ref["id"]}
+            a_meta["used_object_id"] = True
+        else:
+            endpoint_a = {"device": cable.a_device, "port": cable.a_port, "family": cable.a_family or "interface"}
+        if b_ref and isinstance(b_ref.get("id"), int):
+            endpoint_b: Dict[str, Any] = {"object_type": b_ref["type"], "object_id": b_ref["id"]}
+            b_meta["used_object_id"] = True
+        else:
+            endpoint_b = {"device": cable.b_device, "port": cable.b_port, "family": cable.b_family or "interface"}
+
+        payload: Dict[str, Any] = {"a": endpoint_a, "b": endpoint_b}
         if cable.label:
             payload["label"] = cable.label
         if cable.comments:
@@ -3642,7 +3758,16 @@ async def apply_export(body: ApplyExportIn, user: User = Depends(get_current_use
             created_cables_count += 1
         except HTTPException as exc:
             NETBOX_FAILURES.labels(operation="create_cable").inc()
-            cable_errors.append(f"Failed to create cable '{cable.label or cable.a_device}': {exc.detail}")
+            detail = exc.detail
+            lookup_notes = []
+            if not a_meta["used_object_id"]:
+                lookup_notes.append(f"a={a_meta['device']}:{a_meta['port']} via {a_meta['lookup']} lookup")
+            if not b_meta["used_object_id"]:
+                lookup_notes.append(f"b={b_meta['device']}:{b_meta['port']} via {b_meta['lookup']} lookup")
+            suffix = f" (termination lookup: {', '.join(lookup_notes)})" if lookup_notes else ""
+            cable_errors.append(
+                f"Failed to create cable '{cable.label or cable.a_device}': {detail}{suffix}"
+            )
 
     try:
         final_plan = await build_export_plan(graph_payload, config_payload, ExportPlannerClient())
@@ -4388,6 +4513,20 @@ async def _sync_device_ports_exact(device_id: int, plan: DevicePortsPlan):
     front_by_name = {f.get("name"): f for f in existing_fronts if f.get("name")}
     power_by_name = {p.get("name"): p for p in existing_power if p.get("name")}
 
+    existing_refs: List[Tuple[str, str, Optional[int]]] = []
+    for iface in existing_ifaces:
+        if iface.get("name") and iface.get("id") is not None:
+            existing_refs.append((iface["name"], "interface", iface.get("id")))
+    for rp in existing_rears:
+        if rp.get("name") and rp.get("id") is not None:
+            existing_refs.append((rp["name"], "rear_port", rp.get("id")))
+    for fp in existing_fronts:
+        if fp.get("name") and fp.get("id") is not None:
+            existing_refs.append((fp["name"], "front_port", fp.get("id")))
+    for pp in existing_power:
+        if pp.get("name") and pp.get("id") is not None:
+            existing_refs.append((pp["name"], "power_port", pp.get("id")))
+
     created_refs: List[Tuple[str, str, Optional[int]]] = []
     created_counts = {"interfaces": 0, "rear_ports": 0, "front_ports": 0, "power_ports": 0}
     deleted_counts = {"interfaces": 0, "rear_ports": 0, "front_ports": 0, "power_ports": 0}
@@ -4510,7 +4649,14 @@ async def _sync_device_ports_exact(device_id: int, plan: DevicePortsPlan):
             await nb_delete(f"/api/dcim/interfaces/{iface.get('id')}/")
             deleted_counts["interfaces"] += 1
 
-    await _persist_port_refs(plan.device_local_id, created_refs)
+    all_refs_map: Dict[Tuple[str, str], Optional[int]] = {}
+    for name, obj_type, obj_id in existing_refs:
+        all_refs_map[(name, obj_type)] = obj_id
+    for name, obj_type, obj_id in created_refs:
+        all_refs_map[(name, obj_type)] = obj_id
+
+    all_refs = [(name, obj_type, obj_id) for (name, obj_type), obj_id in all_refs_map.items()]
+    await _persist_port_refs(plan.device_local_id, all_refs)
 
     return {"created": created_counts, "deleted": deleted_counts}
 
