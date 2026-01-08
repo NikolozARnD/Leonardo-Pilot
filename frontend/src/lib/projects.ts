@@ -51,6 +51,17 @@ export type PresenceEntry = { userId: string; lastSeen: string };
 // ---- Constants ----
 const BASE = `${API_ROOT}/projects`;
 const DEV_MODE = typeof process !== "undefined" && process.env?.NODE_ENV !== "production";
+const PROJECT_UPDATE_DEBOUNCE_MS = 600;
+
+type ProjectUpdatePatch = Partial<Pick<ProjectDTO, "name" | "state">>;
+type PendingProjectUpdate = {
+  timer: ReturnType<typeof setTimeout> | null;
+  merged: ProjectUpdatePatch;
+  resolvers: ((value: ProjectDTO) => void)[];
+  rejecters: ((error: any) => void)[];
+};
+
+const pendingProjectUpdates = new Map<string, PendingProjectUpdate>();
 
 function dropNonSerializable(value: any, seen: WeakSet<object>, path: string, notes: string[]): any {
   if (value === null || typeof value !== "object") return value;
@@ -121,6 +132,37 @@ function withSanitizedState(
   };
 }
 
+function mergeProjectPatch(previous: ProjectUpdatePatch, next: ProjectUpdatePatch): ProjectUpdatePatch {
+  const merged: ProjectUpdatePatch = { ...previous };
+
+  if ("state" in next) {
+    if (previous.state && next.state) {
+      merged.state = { ...previous.state, ...next.state };
+    } else {
+      merged.state = next.state;
+    }
+  }
+
+  if (typeof next.name === "string" && next.name.trim() !== "") {
+    merged.name = next.name;
+  }
+
+  return merged;
+}
+
+async function sendPendingProjectUpdate(id: string, pending: PendingProjectUpdate): Promise<void> {
+  if (pending.timer) {
+    clearTimeout(pending.timer);
+  }
+  pendingProjectUpdates.delete(id);
+  try {
+    const result = await updateProject(id, pending.merged);
+    pending.resolvers.forEach((resolve) => resolve(result));
+  } catch (error) {
+    pending.rejecters.forEach((reject) => reject(error));
+  }
+}
+
 // ---- API ----
 export async function createProject(name?: string, state?: any): Promise<ProjectDTO> {
   const normalizedName = name?.trim();
@@ -181,7 +223,7 @@ export async function deleteProject(id: string): Promise<void> {
 
 export async function updateProject(
   id: string,
-  patch: Partial<Pick<ProjectDTO, "name" | "state">>
+  patch: ProjectUpdatePatch
 ): Promise<ProjectDTO> {
   const sanitized = withSanitizedState(patch);
   const res = await fetch(`${BASE}/${id}`, {
@@ -191,6 +233,48 @@ export async function updateProject(
   });
   if (!res.ok) throw new Error(`updateProject failed: ${res.status}`);
   return res.json();
+}
+
+export function updateProjectDebounced(
+  id: string,
+  patch: ProjectUpdatePatch,
+  opts?: { flush?: boolean }
+): Promise<ProjectDTO> {
+  return new Promise<ProjectDTO>((resolve, reject) => {
+    const pending = pendingProjectUpdates.get(id) ?? {
+      timer: null,
+      merged: {},
+      resolvers: [],
+      rejecters: [],
+    };
+
+    pending.merged = mergeProjectPatch(pending.merged, patch);
+    pending.resolvers.push(resolve);
+    pending.rejecters.push(reject);
+    pendingProjectUpdates.set(id, pending);
+
+    if (opts?.flush) {
+      void sendPendingProjectUpdate(id, pending);
+      return;
+    }
+
+    if (pending.timer) {
+      clearTimeout(pending.timer);
+    }
+    pending.timer = setTimeout(() => {
+      void sendPendingProjectUpdate(id, pending);
+    }, PROJECT_UPDATE_DEBOUNCE_MS);
+  });
+}
+
+export function flushProjectUpdate(id: string): Promise<ProjectDTO> | undefined {
+  const pending = pendingProjectUpdates.get(id);
+  if (!pending) return undefined;
+  return new Promise<ProjectDTO>((resolve, reject) => {
+    pending.resolvers.push(resolve);
+    pending.rejecters.push(reject);
+    void sendPendingProjectUpdate(id, pending);
+  });
 }
 
 export async function heartbeatPresence(projectId: string): Promise<void> {
