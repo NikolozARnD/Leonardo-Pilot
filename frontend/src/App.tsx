@@ -811,6 +811,24 @@ function LeonardoApp({
     } catch { }
   }, [routeStyle]);
 
+  const isAnyModalOpen =
+    addOpen ||
+    importOpen ||
+    exportCanvasOpen ||
+    exportDeviceOpen ||
+    exportPortsOpen ||
+    vertexConnectOpen ||
+    bulkAssignOpen ||
+    registrySiteOpen ||
+    registryLocationOpen ||
+    registryRackOpen ||
+    registryMfgOpen ||
+    registryTypeOpen ||
+    registryTypeManagerOpen ||
+    registryRoleOpen ||
+    portModalOpen ||
+    Boolean(connectionsModal);
+
   // autosave graph
   useEffect(() => {
     const id = window.setTimeout(() => {
@@ -821,17 +839,9 @@ function LeonardoApp({
     return () => clearTimeout(id);
   }, [graph]);
 
-  const presencePollingEnabled = Boolean(currentProjectId && user && projectStorage === "remote");
-  const projectPollingEnabled = Boolean(currentProjectId && projectStorage === "remote" && !isDirty);
-  const projectPollingEnabledRef = useRef(projectPollingEnabled);
-  const lastProjectPollRef = useRef(0);
-  const PROJECT_REFRESH_COOLDOWN_MS = 12000;
-  useEffect(() => {
-    projectPollingEnabledRef.current = projectPollingEnabled;
-  }, [projectPollingEnabled]);
-  useEffect(() => {
-    lastProjectPollRef.current = 0;
-  }, [currentProjectId]);
+  const presencePollingEnabled = Boolean(
+    currentProjectId && user && projectStorage === "remote" && !isAnyModalOpen
+  );
 
   useEffect(() => {
     if (!presencePollingEnabled) {
@@ -974,23 +984,11 @@ function LeonardoApp({
     [currentProjectId, setCanvasView],
   );
 
-  const handlePresenceAndProjectPoll = useCallback(async () => {
-    if (!currentProjectId || !user) return;
-    if (!projectPollingEnabledRef.current) return;
-    const now = Date.now();
-    if (now - lastProjectPollRef.current < PROJECT_REFRESH_COOLDOWN_MS) return;
-    lastProjectPollRef.current = now;
-    await syncProjectFromServer(() => true);
-  }, [currentProjectId, syncProjectFromServer, user?.id]);
-
   useProjectPresence({
     projectId: currentProjectId,
     enabled: presencePollingEnabled,
-    intervalMs: 4500,
+    intervalMs: 15000,
     onPresence: setPresentUsers,
-    onProjectRefresh: handlePresenceAndProjectPoll,
-    projectRefreshIntervalMs: PROJECT_REFRESH_COOLDOWN_MS,
-    userId: user?.id,
   });
 
   useEffect(() => {
