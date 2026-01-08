@@ -242,16 +242,39 @@ function buildRegistryApi() {
 
   const initializedRef = useRef(false);
   const projectInitializedRef = useRef<string | null>(registryInitializedFor);
+  const lastFetchedRef = useRef({
+    sites: registryCache.sites.lastFetchedAt,
+    roles: registryCache.roles.lastFetchedAt,
+    manufacturers: registryCache.manufacturers.lastFetchedAt,
+    deviceTypes: registryCache.deviceTypes.lastFetchedAt,
+    locations: new Map<string, number>(),
+    racks: new Map<string, number>(),
+  });
+  const inFlightRef = useRef({
+    sites: null as Promise<NetboxSite[]> | null,
+    roles: null as Promise<NetboxRole[]> | null,
+    manufacturers: null as Promise<NetboxManufacturer[]> | null,
+    deviceTypes: null as Promise<NetboxDeviceType[]> | null,
+    locations: new Map<string, Promise<NetboxLocation[]>>(),
+    racks: new Map<string, Promise<NetboxRack[]>>(),
+  });
 
   const refreshSites = useCallback(
     async ({ force = false }: { force?: boolean } = {}): Promise<NetboxSite[]> => {
       const current = useStore.getState().netbox.sites;
-      if (!force && registryCache.sites.data.length && !isStale(registryCache.sites.lastFetchedAt)) {
+      const lastFetchedAt = Math.max(
+        registryCache.sites.lastFetchedAt,
+        lastFetchedRef.current.sites || 0,
+      );
+      if (!force && registryCache.sites.data.length && !isStale(lastFetchedAt)) {
         if (!current.length) setNetboxSites(registryCache.sites.data);
         return registryCache.sites.data;
       }
+      if (!force && inFlightRef.current.sites) {
+        return inFlightRef.current.sites;
+      }
 
-      return withInflight("sites", async () => {
+      const task = withInflight("sites", async () => {
         const currentState = useStore.getState().netbox.sites;
         const { data, ok } = await safeFetch(
           () => fetchNetboxSites(500),
@@ -263,10 +286,17 @@ function buildRegistryApi() {
           setNetboxSites(data);
           return data;
         }
-        registryCache.sites = { data, lastFetchedAt: Date.now() };
+        const fetchedAt = Date.now();
+        registryCache.sites = { data, lastFetchedAt: fetchedAt };
+        lastFetchedRef.current.sites = fetchedAt;
         setNetboxSites(data);
         return data;
       });
+      inFlightRef.current.sites = task;
+      task.finally(() => {
+        if (inFlightRef.current.sites === task) inFlightRef.current.sites = null;
+      });
+      return task;
     },
     [setNetboxSites],
   );
@@ -274,13 +304,20 @@ function buildRegistryApi() {
   const refreshRoles = useCallback(
     async ({ force = false }: { force?: boolean } = {}): Promise<NetboxRole[]> => {
       const current = useStore.getState().netbox.roles;
-      if (!force && registryCache.roles.data.length && !isStale(registryCache.roles.lastFetchedAt)) {
+      const lastFetchedAt = Math.max(
+        registryCache.roles.lastFetchedAt,
+        lastFetchedRef.current.roles || 0,
+      );
+      if (!force && registryCache.roles.data.length && !isStale(lastFetchedAt)) {
         if (!current.length) setNetboxRoles(registryCache.roles.data);
         console.info("[NetBox] roles cache hit", registryCache.roles.data.length);
         return registryCache.roles.data;
       }
+      if (!force && inFlightRef.current.roles) {
+        return inFlightRef.current.roles;
+      }
 
-      return withInflight("roles", async () => {
+      const task = withInflight("roles", async () => {
         const currentState = useStore.getState().netbox.roles;
         const { data, ok } = await safeFetch(
           () => fetchNetboxRoles(500),
@@ -292,11 +329,18 @@ function buildRegistryApi() {
           setNetboxRoles(data);
           return data;
         }
-        registryCache.roles = { data, lastFetchedAt: Date.now() };
+        const fetchedAt = Date.now();
+        registryCache.roles = { data, lastFetchedAt: fetchedAt };
+        lastFetchedRef.current.roles = fetchedAt;
         setNetboxRoles(data);
         console.info("[NetBox] roles refreshed", data.length);
         return data;
       });
+      inFlightRef.current.roles = task;
+      task.finally(() => {
+        if (inFlightRef.current.roles === task) inFlightRef.current.roles = null;
+      });
+      return task;
     },
     [setNetboxRoles],
   );
@@ -304,16 +348,23 @@ function buildRegistryApi() {
   const refreshManufacturers = useCallback(
     async ({ force = false }: { force?: boolean } = {}): Promise<NetboxManufacturer[]> => {
       const current = useStore.getState().netbox.manufacturers;
+      const lastFetchedAt = Math.max(
+        registryCache.manufacturers.lastFetchedAt,
+        lastFetchedRef.current.manufacturers || 0,
+      );
       if (
         !force &&
         registryCache.manufacturers.data.length &&
-        !isStale(registryCache.manufacturers.lastFetchedAt)
+        !isStale(lastFetchedAt)
       ) {
         if (!current.length) setNetboxManufacturers(registryCache.manufacturers.data);
         return registryCache.manufacturers.data;
       }
+      if (!force && inFlightRef.current.manufacturers) {
+        return inFlightRef.current.manufacturers;
+      }
 
-      return withInflight("manufacturers", async () => {
+      const task = withInflight("manufacturers", async () => {
         const currentState = useStore.getState().netbox.manufacturers;
         const { data, ok } = await safeFetch(
           () => fetchNetboxManufacturers(500),
@@ -327,10 +378,17 @@ function buildRegistryApi() {
           setNetboxManufacturers(data);
           return data;
         }
-        registryCache.manufacturers = { data, lastFetchedAt: Date.now() };
+        const fetchedAt = Date.now();
+        registryCache.manufacturers = { data, lastFetchedAt: fetchedAt };
+        lastFetchedRef.current.manufacturers = fetchedAt;
         setNetboxManufacturers(data);
         return data;
       });
+      inFlightRef.current.manufacturers = task;
+      task.finally(() => {
+        if (inFlightRef.current.manufacturers === task) inFlightRef.current.manufacturers = null;
+      });
+      return task;
     },
     [setNetboxManufacturers],
   );
@@ -338,16 +396,23 @@ function buildRegistryApi() {
   const refreshDeviceTypes = useCallback(
     async ({ force = false }: { force?: boolean } = {}): Promise<NetboxDeviceType[]> => {
       const current = useStore.getState().netbox.deviceTypes;
+      const lastFetchedAt = Math.max(
+        registryCache.deviceTypes.lastFetchedAt,
+        lastFetchedRef.current.deviceTypes || 0,
+      );
       if (
         !force &&
         registryCache.deviceTypes.data.length &&
-        !isStale(registryCache.deviceTypes.lastFetchedAt)
+        !isStale(lastFetchedAt)
       ) {
         if (!current.length) setNetboxDeviceTypes(registryCache.deviceTypes.data);
         return registryCache.deviceTypes.data;
       }
+      if (!force && inFlightRef.current.deviceTypes) {
+        return inFlightRef.current.deviceTypes;
+      }
 
-      return withInflight("deviceTypes", async () => {
+      const task = withInflight("deviceTypes", async () => {
         const currentState = useStore.getState().netbox.deviceTypes as NetboxDeviceType[];
         const { data, ok } = await safeFetch(
           () => fetchNetboxDeviceTypes({}),
@@ -361,10 +426,17 @@ function buildRegistryApi() {
           setNetboxDeviceTypes(data);
           return data;
         }
-        registryCache.deviceTypes = { data, lastFetchedAt: Date.now() };
+        const fetchedAt = Date.now();
+        registryCache.deviceTypes = { data, lastFetchedAt: fetchedAt };
+        lastFetchedRef.current.deviceTypes = fetchedAt;
         setNetboxDeviceTypes(data);
         return data;
       });
+      inFlightRef.current.deviceTypes = task;
+      task.finally(() => {
+        if (inFlightRef.current.deviceTypes === task) inFlightRef.current.deviceTypes = null;
+      });
+      return task;
     },
     [setNetboxDeviceTypes],
   );
@@ -395,8 +467,16 @@ function buildRegistryApi() {
 
       const cacheEntry = registryCache.locationsBySiteSlug.get(cacheKey);
       const allCache = registryCache.locationsBySiteSlug.get(ALL_LOCATIONS_KEY);
-      const shouldUseCache = cacheEntry && !force && !isStale(cacheEntry.lastFetchedAt);
-      const canUseAllCache = !shouldUseCache && allCache && !force && !isStale(allCache.lastFetchedAt);
+      const lastFetchedAt = Math.max(
+        cacheEntry?.lastFetchedAt ?? 0,
+        lastFetchedRef.current.locations.get(cacheKey) ?? 0,
+      );
+      const allFetchedAt = Math.max(
+        allCache?.lastFetchedAt ?? 0,
+        lastFetchedRef.current.locations.get(ALL_LOCATIONS_KEY) ?? 0,
+      );
+      const shouldUseCache = cacheEntry && !force && !isStale(lastFetchedAt);
+      const canUseAllCache = !shouldUseCache && allCache && !force && !isStale(allFetchedAt);
 
       if (shouldUseCache || canUseAllCache) {
         const baseRows = shouldUseCache ? cacheEntry!.data : allCache!.data;
@@ -407,8 +487,12 @@ function buildRegistryApi() {
         }
         return filtered;
       }
+      const inflightLocations = inFlightRef.current.locations.get(cacheKey);
+      if (!force && inflightLocations) {
+        return inflightLocations;
+      }
 
-      return withInflight(`locations:${cacheKey}`, async () => {
+      const task = withInflight(`locations:${cacheKey}`, async () => {
         const currentLocations = useStore.getState().netbox.locations;
         const { data, ok } = await safeFetch(
           () => fetchNetboxLocations(siteKey || undefined, 500),
@@ -423,14 +507,24 @@ function buildRegistryApi() {
           console.warn("[NetBox] locations refresh failed");
           return filtered.length ? filtered : currentLocations;
         }
-        registryCache.locationsBySiteSlug.set(cacheKey, { data, lastFetchedAt: Date.now() });
+        const fetchedAt = Date.now();
+        registryCache.locationsBySiteSlug.set(cacheKey, { data, lastFetchedAt: fetchedAt });
+        lastFetchedRef.current.locations.set(cacheKey, fetchedAt);
         if (!siteKey) {
-          registryCache.locationsBySiteSlug.set(ALL_LOCATIONS_KEY, { data, lastFetchedAt: Date.now() });
+          registryCache.locationsBySiteSlug.set(ALL_LOCATIONS_KEY, { data, lastFetchedAt: fetchedAt });
+          lastFetchedRef.current.locations.set(ALL_LOCATIONS_KEY, fetchedAt);
         }
         setNetboxLocations(filtered);
         setNetboxLocationsLoadedForSiteSlug(cacheKey);
         return filtered;
       });
+      inFlightRef.current.locations.set(cacheKey, task);
+      task.finally(() => {
+        if (inFlightRef.current.locations.get(cacheKey) === task) {
+          inFlightRef.current.locations.delete(cacheKey);
+        }
+      });
+      return task;
     },
     [filterLocationsForSite, locationsLoadedForSiteSlug, setNetboxLocations, setNetboxLocationsLoadedForSiteSlug],
   );
@@ -446,7 +540,11 @@ function buildRegistryApi() {
       const key = `${siteKey}:${locationId ?? ""}`;
 
       const cacheEntry = registryCache.racksBySiteLocation.get(key);
-      const shouldUseCache = cacheEntry && !force && !isStale(cacheEntry.lastFetchedAt);
+      const lastFetchedAt = Math.max(
+        cacheEntry?.lastFetchedAt ?? 0,
+        lastFetchedRef.current.racks.get(key) ?? 0,
+      );
+      const shouldUseCache = cacheEntry && !force && !isStale(lastFetchedAt);
       if (shouldUseCache) {
         if (racksLoadedForKey !== key) {
           setNetboxRacks(cacheEntry.data);
@@ -454,8 +552,12 @@ function buildRegistryApi() {
         }
         return cacheEntry.data;
       }
+      const inflightRacks = inFlightRef.current.racks.get(key);
+      if (!force && inflightRacks) {
+        return inflightRacks;
+      }
 
-      return withInflight(`racks:${key}`, async () => {
+      const task = withInflight(`racks:${key}`, async () => {
         const currentRacks = useStore.getState().netbox.racks;
         const { data, ok } = await safeFetch(
           () => fetchNetboxRacks({ site: siteKey, location_id: locationId, limit: 500 }),
@@ -469,11 +571,20 @@ function buildRegistryApi() {
           console.warn("[NetBox] racks refresh failed");
           return data.length ? data : currentRacks;
         }
-        registryCache.racksBySiteLocation.set(key, { data, lastFetchedAt: Date.now() });
+        const fetchedAt = Date.now();
+        registryCache.racksBySiteLocation.set(key, { data, lastFetchedAt: fetchedAt });
+        lastFetchedRef.current.racks.set(key, fetchedAt);
         setNetboxRacks(data);
         setNetboxRacksLoadedForKey(key);
         return data;
       });
+      inFlightRef.current.racks.set(key, task);
+      task.finally(() => {
+        if (inFlightRef.current.racks.get(key) === task) {
+          inFlightRef.current.racks.delete(key);
+        }
+      });
+      return task;
     },
     [racksLoadedForKey, setNetboxRacks, setNetboxRacksLoadedForKey],
   );
@@ -852,10 +963,26 @@ export function NetboxRegistryProvider({
   forceReload?: boolean;
 }) {
   const api = buildRegistryApi();
+  const loadInitialRef = useRef(api.loadInitialForProject);
+  const initProjectRef = useRef<string | null>(null);
+  const didInitRef = useRef(false);
 
   useEffect(() => {
-    void api.loadInitialForProject(projectId, { force: forceReload });
-  }, [api, forceReload, projectId]);
+    loadInitialRef.current = api.loadInitialForProject;
+  }, [api.loadInitialForProject]);
+
+  useEffect(() => {
+    if (!projectId) {
+      didInitRef.current = false;
+      initProjectRef.current = null;
+      return;
+    }
+    const shouldReload = forceReload || initProjectRef.current !== projectId;
+    if (!shouldReload && didInitRef.current) return;
+    didInitRef.current = true;
+    initProjectRef.current = projectId;
+    void loadInitialRef.current(projectId, { force: forceReload });
+  }, [forceReload, projectId]);
 
   return React.createElement(
     NetboxRegistryContext.Provider,

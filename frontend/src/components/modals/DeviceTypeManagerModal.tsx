@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   ensureNetboxDeviceType,
   ensureNetboxManufacturer,
@@ -30,27 +30,35 @@ export default function DeviceTypeManagerModal({ open, onClose, onRefreshTypes }
   const [draft, setDraft] = useState<Partial<NetboxDeviceType & DeviceTypeExtras> | null>(null);
   const [baysOpen, setBaysOpen] = useState(false);
   const { refreshManufacturers, refreshDeviceTypes } = useNetboxRegistry();
+  const prevOpenRef = useRef(false);
+  const onRefreshTypesRef = useRef(onRefreshTypes);
 
   useEffect(() => {
-    if (!open) return;
-    (async () => {
-      try {
-        const [mf, tp] = await Promise.all([
-          refreshManufacturers(),
-          refreshDeviceTypes(),
-        ]);
-        const extras = loadDeviceTypeExtrasMap();
-        const merged = mergeExtras(tp || [], extras);
-        setMfgs(mf || []);
-        setTypes(merged);
-        onRefreshTypes?.(merged);
-      } catch (e) {
-        console.error(e);
-        setMfgs([]);
-        setTypes([]);
-      }
-    })();
-  }, [open, onRefreshTypes]);
+    onRefreshTypesRef.current = onRefreshTypes;
+  }, [onRefreshTypes]);
+
+  useEffect(() => {
+    if (open && !prevOpenRef.current) {
+      (async () => {
+        try {
+          const [mf, tp] = await Promise.all([
+            refreshManufacturers({ force: false }),
+            refreshDeviceTypes({ force: false }),
+          ]);
+          const extras = loadDeviceTypeExtrasMap();
+          const merged = mergeExtras(tp || [], extras);
+          setMfgs(mf || []);
+          setTypes(merged);
+          onRefreshTypesRef.current?.(merged);
+        } catch (e) {
+          console.error(e);
+          setMfgs([]);
+          setTypes([]);
+        }
+      })();
+    }
+    prevOpenRef.current = open;
+  }, [open, refreshDeviceTypes, refreshManufacturers]);
 
   useEffect(() => {
     if (!selectedDeviceTypeId && types.length > 0) {
@@ -356,4 +364,3 @@ export default function DeviceTypeManagerModal({ open, onClose, onRefreshTypes }
     </div>
   );
 }
-
