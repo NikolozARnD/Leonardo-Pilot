@@ -26,7 +26,7 @@ from . import graph_engine
 from .audit import AuditEntry, now_iso, write_audit
 from .auth import get_current_user
 from .db.engine import get_sessionmaker, is_db_enabled
-from .db.repositories.netbox_registry import NetboxRegistryRepository
+from .db.repositories.netbox_registry import NetboxRegistryIntegrityError, NetboxRegistryRepository
 from .metrics import EXPORT_ATTEMPTS, NETBOX_FAILURES, observe_graph
 from .netbox_export import DEFAULT_INTERFACE_TYPES, ExportPlan, PlannedPort, build_export_plan
 from .projects import load_project, save_project
@@ -1178,6 +1178,23 @@ def _upsert_registry(kind: str, rows: List[Dict[str, Any]], project_id: Optional
             else:
                 logger.warning("Unknown NetBox registry kind '%s' (len=%s)", kind, len(rows))
             session.commit()
+        except NetboxRegistryIntegrityError as exc:
+            session.rollback()
+            logger.error(
+                "Failed to upsert NetBox registry cache (integrity error)",
+                extra={
+                    "event": "netbox.registry.upsert_failed",
+                    "kind": exc.kind,
+                    "netbox_id": exc.netbox_id,
+                    "slug": exc.slug,
+                    "name": exc.name,
+                    "constraint": exc.constraint,
+                    "error": exc.detail,
+                },
+                exc_info=exc.__cause__ or exc,
+            )
+            detail = f"Failed to update NetBox registry cache for {exc.kind} netbox_id={exc.netbox_id}"
+            raise HTTPException(status_code=500, detail=detail) from exc
         except IntegrityError as exc:
             session.rollback()
             logger.error(
@@ -1539,12 +1556,12 @@ async def sync_netbox_registry(
     summary: Dict[str, Any] = {"synced_at": synced_at}
     allowed_site_ids: set[int] = set()
     tasks = [
+        ("manufacturers", "netbox_get_manufacturers", _normalize_manufacturer_payload, {"limit": 1000}),
+        ("device_types", "netbox_get_device_types", _normalize_device_type_payload, {"limit": 1000}),
+        ("device_roles", "netbox_get_device_roles", _normalize_role_payload, {"limit": 1000}),
         ("sites", "netbox_get_sites", _normalize_site_payload, {"limit": 1000}),
         ("locations", "netbox_get_locations", _normalize_location_payload, {"limit": 1000}),
         ("racks", "netbox_get_racks", _normalize_rack_payload, {"limit": 1000}),
-        ("manufacturers", "netbox_get_manufacturers", _normalize_manufacturer_payload, {"limit": 1000}),
-        ("device_roles", "netbox_get_device_roles", _normalize_role_payload, {"limit": 1000}),
-        ("device_types", "netbox_get_device_types", _normalize_device_type_payload, {"limit": 1000}),
     ]
 
     for key, tool, normalizer, params in tasks:
