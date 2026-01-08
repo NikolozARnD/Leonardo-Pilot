@@ -141,6 +141,19 @@ export type NetboxDevice = {
 };
 export type NetboxRole = { id: number; name: string; slug?: string; color?: string };
 
+export type NetboxApplyExportPayload = {
+  graph: any;
+  config: any;
+  projectId?: string | null;
+};
+
+export async function netboxApplyExport(payload: NetboxApplyExportPayload): Promise<any> {
+  return http("/api/netbox/apply-export", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
 /* For exporting ports */
 export type InterfaceInput = {
   name: string;
@@ -490,34 +503,6 @@ export const api = {
 declare global { interface Window { leonardoApi?: typeof api } }
 // @ts-ignore
 if (typeof window !== "undefined") window.leonardoApi = api;
-
-// ---------- Canvas Export helpers ----------
-
-export async function netboxApplyExport(input: {
-  graph: any;
-  config: any;
-  projectId?: string | null;
-}): Promise<any> {
-  const res = await fetch(`${API_ROOT}/api/netbox/apply-export`, {
-    method: "POST",
-    headers: {
-      ...authHeaders(),
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify(input),
-  });
-
-  const data = await res.json().catch(() => null);
-
-  if (!res.ok) {
-    const msg =
-      (data && (data.detail || data.error || data.message)) ||
-      `NetBox apply-export failed with status ${res.status}`;
-    throw new Error(msg);
-  }
-
-  return data;
-}
 
 export async function createNetboxSite(input: { name: string; slug?: string }) {
   const res = await fetch(`${API_ROOT}/netbox/sites`, {

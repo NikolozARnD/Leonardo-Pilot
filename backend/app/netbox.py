@@ -3156,6 +3156,20 @@ async def apply_export(body: ApplyExportIn, user: User = Depends(get_current_use
         text = str(value).strip()
         return text or None
 
+    def _extract_id(value: Any) -> Optional[int]:
+        if isinstance(value, dict):
+            return value.get("id")
+        if isinstance(value, int):
+            return value
+        return None
+
+    def _status_value(value: Any) -> Optional[str]:
+        if isinstance(value, dict):
+            return value.get("value") or value.get("slug") or value.get("name")
+        if isinstance(value, str):
+            return value
+        return None
+
     project_id = body.projectId or config_payload.get("projectId")
 
     site_key = _coerce(config_payload.get("site"))
@@ -3189,9 +3203,12 @@ async def apply_export(body: ApplyExportIn, user: User = Depends(get_current_use
         NETBOX_FAILURES.labels(operation="apply_export_plan").inc()
         raise
 
-    created_devices_count = sum(1 for device in plan.devices if not device.exists)
+    created_devices_count = 0
     created_ports_count = sum(1 for port in plan.ports if not port.exists)
-    created_cables_count = sum(1 for cable in plan.cables if not cable.exists)
+    created_cables_count = 0
+    device_errors: List[str] = []
+    port_errors: List[str] = []
+    cable_errors: List[str] = []
 
     def _plan_has_conflicts(current: ExportPlan) -> bool:
         if current.conflicts:
@@ -3220,17 +3237,9 @@ async def apply_export(body: ApplyExportIn, user: User = Depends(get_current_use
 
     raw_devices: List[Any] = graph_payload.get("devices") or []
     raw_device_by_id: Dict[str, Dict[str, Any]] = {}
-    raw_ports_by_device: Dict[str, Dict[str, Dict[str, Any]]] = {}
     for item in raw_devices:
         if isinstance(item, dict) and item.get("id"):
             raw_device_by_id[item["id"]] = item
-            ports_map: Dict[str, Dict[str, Any]] = {}
-            for port in item.get("ports") or []:
-                if isinstance(port, dict) and port.get("id"):
-                    ports_map[port["id"]] = port
-            raw_ports_by_device[item["id"]] = ports_map
-
-    planned_device_by_name = {device.name: device for device in plan.devices}
 
     roles_to_ensure = sorted({device.role for device in plan.devices if device.role})
     for role in roles_to_ensure:
@@ -3289,13 +3298,23 @@ async def apply_export(body: ApplyExportIn, user: User = Depends(get_current_use
                 },
             )
 
+    async def _patch_device_state(device_id: int, updates: Dict[str, Any]) -> None:
+        if not updates:
+            return
+        try:
+            await _mcp_patch(f"/dcim/devices/{device_id}/", updates)
+        except HTTPException:
+            if NETBOX_DIRECT_BASE and NETBOX_TOKEN:
+                await nb_patch(f"/api/dcim/devices/{device_id}/", json=updates)
+            else:
+                raise
+
     for device in plan.devices:
-        if device.exists:
-            continue
         raw_device = raw_device_by_id.get(device.source_graph_id, {})
         role = device.role
         if not role:
-            raise HTTPException(status_code=400, detail=f"Device '{device.name}' is missing a role")
+            device_errors.append(f"Device '{device.name}' is missing a role")
+            continue
         dtype = _coerce(
             device.device_type
             or raw_device.get("device_type")
@@ -3303,7 +3322,8 @@ async def apply_export(body: ApplyExportIn, user: User = Depends(get_current_use
             or (raw_device.get("netbox") or {}).get("device_type")
         )
         if not dtype:
-            raise HTTPException(status_code=400, detail=f"Device '{device.name}' is missing a device_type")
+            device_errors.append(f"Device '{device.name}' is missing a device_type")
+            continue
 
         netbox_config = raw_device.get("netbox")
         if not isinstance(netbox_config, dict):
@@ -3368,18 +3388,114 @@ async def apply_export(body: ApplyExportIn, user: User = Depends(get_current_use
             ensure_body["location"] = location_obj.get("id")
 
         try:
-            await ensure_device(EnsureDeviceBody(**ensure_body))
+            prepared = await prepare_device(ensure_body)
         except HTTPException as exc:
-            NETBOX_FAILURES.labels(operation="create_device").inc()
-            raise HTTPException(
-                status_code=exc.status_code,
-                detail={"detail": exc.detail, "step": "create_device", "device": device.name},
-            )
+            device_errors.append(f"Failed to prepare device '{device.name}': {exc.detail}")
+            continue
 
-        if site_id is not None:
-            client.device_cache.pop((site_id, device.name), None)
-        client.device_cache.pop((None, device.name), None)
-        await client.get_device(device.name, site_obj)
+        desired_payload = prepared.get("payload") or {}
+
+        desired_manufacturer = _coerce(
+            raw_device.get("manufacturer")
+            or (raw_device.get("netbox") or {}).get("manufacturer")
+        )
+        manufacturer_id: Optional[int] = None
+        if desired_manufacturer:
+            try:
+                manu_obj = await resolve_one_mcp_or_rest(
+                    mcp_tool="netbox_get_manufacturers",
+                    rest_path="/api/dcim/manufacturers/",
+                    try_filters=({"name": desired_manufacturer}, {"slug": desired_manufacturer}),
+                )
+                manufacturer_id = manu_obj.get("id")
+            except Exception as exc:
+                device_errors.append(
+                    f"Failed to resolve manufacturer '{desired_manufacturer}' for '{device.name}': {exc}"
+                )
+
+        if manufacturer_id and dtype:
+            try:
+                dtype_obj = await resolve_one_mcp_or_rest(
+                    mcp_tool="netbox_get_device_types",
+                    rest_path="/api/dcim/device-types/",
+                    try_filters=(
+                        {"manufacturer_id": manufacturer_id, "model": dtype},
+                        {"manufacturer_id": manufacturer_id, "slug": dtype},
+                        {"manufacturer_id": manufacturer_id, "model__ic": dtype},
+                    ),
+                )
+                if dtype_obj and dtype_obj.get("id"):
+                    desired_payload["device_type"] = dtype_obj["id"]
+            except Exception as exc:
+                device_errors.append(
+                    f"Failed to resolve device type '{dtype}' for manufacturer '{desired_manufacturer}': {exc}"
+                )
+
+        device_obj: Optional[Dict[str, Any]] = None
+        if device.exists:
+            try:
+                device_obj = await client.get_device(device.name, site_obj)
+            except HTTPException as exc:
+                device_errors.append(f"Failed to fetch device '{device.name}': {exc.detail}")
+                continue
+
+        if device_obj is None:
+            try:
+                ensured = await ensure_device(EnsureDeviceBody(**ensure_body))
+                if ensured.get("created"):
+                    created_devices_count += 1
+                device_obj = ensured.get("device")
+            except HTTPException as exc:
+                NETBOX_FAILURES.labels(operation="create_device").inc()
+                device_errors.append(f"Failed to create device '{device.name}': {exc.detail}")
+                continue
+
+            if site_id is not None:
+                client.device_cache.pop((site_id, device.name), None)
+            client.device_cache.pop((None, device.name), None)
+            fetched = await client.get_device(device.name, site_obj)
+            if fetched:
+                device_obj = fetched
+
+        if not device_obj or not device_obj.get("id"):
+            device_errors.append(f"Device '{device.name}' could not be resolved after ensure")
+            continue
+
+        device_id = device_obj["id"]
+        updates: Dict[str, Any] = {}
+        desired_role = desired_payload.get("role")
+        if desired_role and _extract_id(device_obj.get("role")) != desired_role:
+            updates["role"] = desired_role
+        desired_dtype = desired_payload.get("device_type")
+        if desired_dtype and _extract_id(device_obj.get("device_type")) != desired_dtype:
+            updates["device_type"] = desired_dtype
+        desired_rack = desired_payload.get("rack")
+        if desired_rack and _extract_id(device_obj.get("rack")) != desired_rack:
+            updates["rack"] = desired_rack
+        desired_position = desired_payload.get("position")
+        if desired_position is not None and device_obj.get("position") != desired_position:
+            updates["position"] = desired_position
+        desired_face = desired_payload.get("face")
+        if desired_face and device_obj.get("face") != desired_face:
+            updates["face"] = desired_face
+        desired_location = desired_payload.get("location")
+        if desired_location and _extract_id(device_obj.get("location")) != desired_location:
+            updates["location"] = desired_location
+        desired_status = _status_value(desired_payload.get("status"))
+        existing_status = _status_value(device_obj.get("status"))
+        if desired_status and existing_status and desired_status.lower() != str(existing_status).lower():
+            updates["status"] = desired_status
+
+        if updates:
+            try:
+                await _patch_device_state(device_id, updates)
+                logger.info(
+                    "Updated existing NetBox device",
+                    extra={"event": "netbox.device.update", "device_id": device_id, "updates": updates},
+                )
+            except HTTPException as exc:
+                NETBOX_FAILURES.labels(operation="update_device").inc()
+                device_errors.append(f"Failed to update device '{device.name}': {exc.detail}")
 
     port_plans_by_device: Dict[str, DevicePortsPlan] = {}
     for device in plan.devices:
@@ -3409,15 +3525,13 @@ async def apply_export(body: ApplyExportIn, user: User = Depends(get_current_use
             continue
         device_obj = await client.get_device(device_name, site_obj)
         if not device_obj:
-            raise HTTPException(status_code=404, detail=f"Device not found when creating ports: {device_name}")
+            port_errors.append(f"Device not found when creating ports: {device_name}")
+            continue
         try:
             await _sync_device_ports_exact(device_obj["id"], port_plan)
         except HTTPException as exc:
             NETBOX_FAILURES.labels(operation="create_interfaces").inc()
-            raise HTTPException(
-                status_code=exc.status_code,
-                detail={"detail": exc.detail, "step": "create_ports", "device": device_name},
-            )
+            port_errors.append(f"Failed to create ports for '{device_name}': {exc.detail}")
 
     for cable in plan.cables:
         if cable.exists:
@@ -3432,12 +3546,10 @@ async def apply_export(body: ApplyExportIn, user: User = Depends(get_current_use
             payload["comments"] = cable.comments
         try:
             await create_cable(payload)
+            created_cables_count += 1
         except HTTPException as exc:
             NETBOX_FAILURES.labels(operation="create_cable").inc()
-            raise HTTPException(
-                status_code=exc.status_code,
-                detail={"detail": exc.detail, "step": "create_cable", "cable": payload},
-            )
+            cable_errors.append(f"Failed to create cable '{cable.label or cable.a_device}': {exc.detail}")
 
     try:
         final_plan = await build_export_plan(graph_payload, config_payload, ExportPlannerClient())
@@ -3447,6 +3559,19 @@ async def apply_export(body: ApplyExportIn, user: User = Depends(get_current_use
     except Exception:
         NETBOX_FAILURES.labels(operation="apply_export_plan").inc()
         raise
+
+    all_errors = device_errors + port_errors + cable_errors
+
+    logger.info(
+        "NetBox apply-export summary",
+        extra={
+            "event": "netbox.apply_export.summary",
+            "created_devices": created_devices_count,
+            "created_ports": created_ports_count,
+            "created_cables": created_cables_count,
+            "errors": len(all_errors),
+        },
+    )
 
     entry = AuditEntry(
         id=str(uuid4()),
@@ -3460,11 +3585,19 @@ async def apply_export(body: ApplyExportIn, user: User = Depends(get_current_use
             "createdDevices": created_devices_count,
             "createdInterfaces": created_ports_count,
             "createdCables": created_cables_count,
+            "errors": all_errors,
         },
     )
     write_audit(entry)
 
-    return {"ok": True, "plan": final_plan.dict()}
+    return {
+        "ok": len(all_errors) == 0,
+        "plan": final_plan.dict(),
+        "createdDevices": created_devices_count,
+        "createdPorts": created_ports_count,
+        "createdCables": created_cables_count,
+        "errors": all_errors,
+    }
 
 
 def _pick_first(body: Dict[str, Any], *keys: str) -> Any:
@@ -4292,6 +4425,8 @@ def _build_ports_plan(device: Dict[str, Any]) -> DevicePortsPlan:
             upper = val.strip().upper()
             if upper in ("IN", "OUT"):
                 return upper
+            if upper in ("INPUT", "OUTPUT"):
+                return "OUT" if upper == "OUTPUT" else "IN"
         return _infer_direction(port.get("description") if isinstance(port, dict) else None)
 
     interfaces: List[SyncRackPort] = []
