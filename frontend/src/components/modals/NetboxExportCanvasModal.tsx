@@ -1,95 +1,13 @@
 // frontend/src/components/modals/NetboxExportCanvasModal.tsx
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useState } from "react";
 import type { GraphState } from "../../lib/editor";
 import {
-  ensureNetboxSite,
-  ensureNetboxLocation,
-  fetchNetboxDeviceWithPorts,
-  ensureNetboxRole,
-  ensureNetboxManufacturer,
-  ensureNetboxDeviceType,
-  ensureNetboxDevice,
-  syncDevicePorts,
-  syncDeviceTypeComponents,
   netboxApplyExport,
-  createNetboxCable,
-  deleteNetboxCable,
-  patchNetboxCable,
-  normalizeHexColor,
   type NetboxSite,
-  type RearPortInput,
-  type FrontPortInput,
-  type InterfaceInput,
 } from "../../lib/api";
 import { getSessionProjectId } from "../../lib/projectSession";
 import { useSafeAsync } from "../../hooks/useSafeAsync";
 import { useNetboxRegistry } from "../../hooks/useNetboxRegistry";
-
-/* ===== local helpers (copied from App.tsx) ===== */
-function extractId(obj: any): number | undefined {
-  if (!obj) return undefined;
-  const cands: any[] = [obj?.id, obj?.device?.id, obj?.data?.id, obj?.result?.id, obj?.pk];
-  for (const c of cands) {
-    const n = typeof c === "string" ? parseInt(c, 10) : c;
-    if (Number.isFinite(n) && n > 0) return n as number;
-  }
-  return undefined;
-}
-
-function initialsForLocation(name: string) {
-  const words = String(name || "")
-    .split(/[\s_-]+/)
-    .filter(Boolean);
-  return words.map((w) => w[0]).join("").toUpperCase();
-}
-
-function directionFromText(name?: string, desc?: string): "IN" | "OUT" {
-  const s = `${name || ""} ${desc || ""}`.toLowerCase();
-  const m = s.match(/\bdir\s*[:=]\s*(in|out)\b/);
-  if (m) return m[1].toUpperCase() as "IN" | "OUT";
-  const hasIn = /\b(in|input)\b/.test(s);
-  const hasOut = /\b(out|output)\b/.test(s);
-  if (hasIn && !hasOut) return "IN";
-  if (hasOut && !hasIn) return "OUT";
-  return "IN";
-}
-
-function portCommentFor(graph: GraphState, deviceId: string, portName: string, dir?: "IN" | "OUT") {
-  const dev = graph.devices.find((p) => p.id === deviceId);
-  if (!dev?.ports) return null;
-  const matchDir = dir ? dev.ports.find((p) => p.direction === dir && p.name === portName) : undefined;
-  const match = matchDir ?? dev.ports.find((p) => p.name === portName);
-  if (!match) return null;
-  const raw = dir === "OUT" ? match.commentOut ?? match.commentIn : match.commentIn ?? match.commentOut;
-  const trimmed = (raw ?? "").trim();
-  return trimmed || null;
-}
-
-function mergeDescription(comment: string | null, existing?: string, dirTag?: string) {
-  const parts: string[] = [];
-  const existingTrim = (existing ?? "").trim();
-  if (comment && comment.trim()) parts.push(comment.trim());
-  if (dirTag && !parts.some((p) => p.toLowerCase().includes("dir="))) parts.push(dirTag);
-  if (existingTrim && !parts.includes(existingTrim)) parts.push(existingTrim);
-  const joined = parts.join(" | ").trim();
-  return joined || undefined;
-}
-
-function canonicalDeviceBaseName(raw: string) {
-  const trimmed = String(raw || "").trim();
-  if (!trimmed) return "";
-  const withoutPrefix = trimmed.replace(/^[sSrR]\s+/, "");
-  return withoutPrefix.replace(/-\d+$/, "").trim().toLowerCase();
-}
-
-function canonicalDeviceDisplayName(raw: string) {
-  const trimmed = String(raw || "").trim();
-  if (!trimmed) return "";
-  const prefixMatch = trimmed.match(/^([sSrR])\s+(.+)$/);
-  const prefix = prefixMatch ? `${prefixMatch[1]} ` : "";
-  const name = prefixMatch ? prefixMatch[2] : trimmed;
-  return `${prefix}${name.replace(/-\d+$/, "").trim()}`.trim();
-}
 
 export default function NetboxExportCanvasModal({
   open,
@@ -118,7 +36,6 @@ export default function NetboxExportCanvasModal({
   const [locNewName, setLocNewName] = useState<string>("");
   const [locNewSlug, setLocNewSlug] = useState<string>("");
 
-  const [autoPrefix, setAutoPrefix] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [log, setLog] = useState<string[]>([]);
   const push = (s: string) => {
@@ -127,8 +44,6 @@ export default function NetboxExportCanvasModal({
   const hasGraph = !!graph;
 
   const { sites: registrySites, locations: registryLocations, refreshSites, refreshLocations } = useNetboxRegistry();
-  const deviceLookupCacheRef = useRef(new Map<string, any | null>());
-  const devicePortsCacheRef = useRef(new Map<number, any>());
 
   useEffect(() => setSites(registrySites), [registrySites]);
   useEffect(() => setLocations(registryLocations), [registryLocations]);
@@ -162,113 +77,6 @@ export default function NetboxExportCanvasModal({
     })();
   }, [open, mode, refreshLocations, siteSel, isAlive]);
 
-  async function fetchDeviceWithPortsCached(siteSlug: string, rawName: string) {
-    const canonicalBase = canonicalDeviceBaseName(rawName);
-    const cacheName = canonicalBase || String(rawName || "").trim().toLowerCase();
-    if (!cacheName) return { canonicalBase, payload: null as any };
-    const cacheKey = `${siteSlug.toLowerCase()}::${cacheName}`;
-    if (deviceLookupCacheRef.current.has(cacheKey)) {
-      return { canonicalBase, payload: deviceLookupCacheRef.current.get(cacheKey) };
-    }
-
-    const candidates = Array.from(
-      new Set(
-        [canonicalBase, canonicalDeviceDisplayName(rawName), rawName]
-          .map((cand) => String(cand || "").trim())
-          .filter(Boolean)
-      )
-    );
-
-    for (const candidate of candidates) {
-      try {
-        const payload = await fetchNetboxDeviceWithPorts(candidate.toLowerCase(), siteSlug.toLowerCase());
-        deviceLookupCacheRef.current.set(cacheKey, payload || null);
-        return { canonicalBase, payload };
-      } catch {
-        // continue
-      }
-    }
-    deviceLookupCacheRef.current.set(cacheKey, null);
-    return { canonicalBase, payload: null as any };
-  }
-
-  async function deviceExistsInSite(siteSlug: string, name: string) {
-    const resolved = await fetchDeviceWithPortsCached(siteSlug, name);
-    const id = extractId((resolved.payload as any)?.device) || extractId(resolved.payload as any);
-    return !!id;
-  }
-
-  async function uniqueDeviceName(
-    siteSlug: string,
-    desired: string,
-    locName: string | null
-  ): Promise<string> {
-    const resolved = await fetchDeviceWithPortsCached(siteSlug, desired);
-    const existingName = resolved.payload?.device?.name;
-    if (existingName) return existingName;
-    const canonical = canonicalDeviceDisplayName(desired) || desired;
-    if (!(await deviceExistsInSite(siteSlug, canonical))) return canonical;
-
-    const prefix = initialsForLocation(locName || "");
-    if (prefix && autoPrefix) {
-      const withPrefix = `${prefix} ${canonical}`.trim();
-      if (!(await deviceExistsInSite(siteSlug, withPrefix))) return withPrefix;
-    }
-    return `${canonical}-${Date.now()}`;
-  }
-
-  async function getDevicePorts(nbDeviceId: number) {
-    if (devicePortsCacheRef.current.has(nbDeviceId)) return devicePortsCacheRef.current.get(nbDeviceId);
-    const full = await fetchNetboxDeviceWithPorts(String(nbDeviceId));
-    devicePortsCacheRef.current.set(nbDeviceId, full || {});
-    return full || {};
-  }
-
-  // Best-effort match by name: interface > front_port > rear_port
-  async function resolveTerminationByName(nbDeviceId: number, portName: string) {
-    const full = await getDevicePorts(nbDeviceId);
-    const want = String(portName || "").toLowerCase();
-
-    const byName = (arr: any[] | undefined) =>
-      (arr || []).find((x: any) => String(x.name || "").toLowerCase() === want);
-
-    const iface = byName(full.interfaces);
-    if (iface) {
-      const cableId = (iface as any)?.cable?.id ?? (iface as any)?.cable ?? undefined;
-      const peerDeviceId = (iface as any)?.cable_peer?.device?.id;
-      return { kind: "interface", id: iface.id as number, cableId, peerDeviceId } as const;
-    }
-
-    const front = byName(full.front_ports);
-    if (front) {
-      const cableId = (front as any)?.cable?.id ?? (front as any)?.cable ?? undefined;
-      const peerDeviceId = (front as any)?.cable_peer?.device?.id;
-      return { kind: "front_port", id: front.id as number, cableId, peerDeviceId } as const;
-    }
-
-    const rear = byName(full.rear_ports);
-    if (rear) {
-      const cableId = (rear as any)?.cable?.id ?? (rear as any)?.cable ?? undefined;
-      const peerDeviceId = (rear as any)?.cable_peer?.device?.id;
-      return { kind: "rear_port", id: rear.id as number, position: 1, cableId, peerDeviceId } as const;
-    }
-
-    return null;
-  }
-
-  // Return undefined when we don't know -> field will be omitted.
-  function mapCableTypeSlug(name?: string): string | undefined {
-    const n = (name || "").toLowerCase().trim();
-    if (!n) return undefined;
-    if (n.includes("sdi") || n.includes("bnc") || n.includes("coax")) return "coaxial";
-    if (n.includes("cat6a")) return "cat6a";
-    if (n.includes("cat6")) return "cat6";
-    if (n.includes("cat5e")) return "cat5e";
-    if (n.includes("smf") || n.includes("single-mode")) return "smf";
-    if (n.includes("mmf") || n.includes("multi-mode") || n.includes("om3") || n.includes("om4")) return "mmf";
-    return undefined;
-  }
-
   function buildApplyExportConfig(options: {
     siteMode: "new" | "existing";
     siteSel: any | null;
@@ -276,7 +84,6 @@ export default function NetboxExportCanvasModal({
     locMode: "none" | "existing" | "new";
     locSel: any | null;
     newLocationName: string;
-    autoPrefix: boolean;
   }) {
     const {
       siteMode,
@@ -285,7 +92,6 @@ export default function NetboxExportCanvasModal({
       locMode: locationMode,
       locSel: locationSelection,
       newLocationName: locationName,
-      autoPrefix: autoPrefixDeviceNames,
     } = options;
 
     let site: string | undefined;
@@ -310,10 +116,8 @@ export default function NetboxExportCanvasModal({
 
     const config: any = {
       site,
-      location,
-      autoPrefixDeviceNames: autoPrefixDeviceNames,
-      source: "canvas-export",
     };
+    if (location) config.location = location;
 
     Object.keys(config).forEach((key) => {
       if (config[key as keyof typeof config] === undefined) {
@@ -324,12 +128,85 @@ export default function NetboxExportCanvasModal({
     return config;
   }
 
+  function buildGraphPayload(current: GraphState) {
+    const devices = current.devices.map((dev) => {
+      const rawDeviceType =
+        (dev as any).deviceType ||
+        (dev as any).device_type ||
+        (dev as any).model ||
+        (dev as any).type ||
+        null;
+      const rawManufacturer =
+        (dev as any).manufacturer ||
+        (dev as any).netbox?.manufacturer?.name ||
+        null;
+      const role = dev.role || (dev as any).netbox?.role?.name || "unknown";
+      const ports = (dev.ports || []).map((p) => {
+        const direction = p.direction === "OUT" ? "Output" : "Input";
+        const family = p.family || "IP";
+        return {
+          id: p.id || p.name,
+          name: p.name || p.id,
+          family,
+          direction,
+          kind: (p as any).portKind || p.kind || null,
+          nbFamily: (p as any).nbFamily || null,
+          source: p.source ?? null,
+          netboxObjectType: (p as any).netboxObjectType ?? null,
+          netboxObjectId: (p as any).netboxObjectId ?? null,
+          netboxTemplateId: (p as any).netboxTemplateId ?? null,
+          description: p.description ?? null,
+          label: p.label ?? null,
+          rearPortName: p.rearPortName ?? null,
+          rearPortPosition: p.rearPortPosition ?? null,
+          positions: p.positions ?? null,
+        };
+      });
+      return {
+        id: dev.id,
+        name: (dev as any).name || dev.customName || dev.id,
+        role,
+        site: (dev as any).site ?? null,
+        manufacturer: rawManufacturer,
+        deviceType: rawDeviceType,
+        netbox: dev.netbox ?? null,
+        ports,
+      };
+    });
+
+    const connections = current.connections.map((conn) => ({
+      id: conn.id,
+      label: conn.label ?? null,
+      family: conn.family ?? null,
+      type: conn.type ?? null,
+      connectionType: conn.connectionType ?? null,
+      fromDevice: conn.from.deviceId,
+      fromPort: conn.from.portId ?? conn.from.portName,
+      toDevice: conn.to.deviceId,
+      toPort: conn.to.portId ?? conn.to.portName,
+      from: {
+        ...conn.from,
+        nbFamily: conn.from.nbFamily ?? null,
+        portKind: conn.from.portKind ?? null,
+      },
+      to: {
+        ...conn.to,
+        nbFamily: conn.to.nbFamily ?? null,
+        portKind: conn.to.portKind ?? null,
+      },
+    }));
+
+    return {
+      devices,
+      connections,
+      policy: current.policy ?? "mixed-allowed",
+    };
+  }
+
   const run = async () => {
     if (!isAlive()) return;
     setSubmitting(true);
     setLog([]);
-    deviceLookupCacheRef.current.clear();
-    devicePortsCacheRef.current.clear();
     if (!graph) {
       if (isAlive()) {
         setLog(["No graph loaded"]);
@@ -339,10 +216,7 @@ export default function NetboxExportCanvasModal({
     }
 
     try {
-      // 1) Resolve target site + (optional) location
       let siteSlugFinal = "";
-      let locNameFinal: string | null = null;
-      let locIdFinal: number | undefined = undefined;
 
       if (mode === "new-site") {
         if (!newSiteName.trim()) {
@@ -352,10 +226,7 @@ export default function NetboxExportCanvasModal({
           }
           return;
         }
-        push(`Ensuring new site "${newSiteName}"...`);
-        const site = await ensureNetboxSite(newSiteName.trim(), newSiteSlug.trim() || undefined);
-        siteSlugFinal = site.slug || site.name;
-        push(`Site ready: ${site.name} (${siteSlugFinal})`);
+        siteSlugFinal = newSiteName.trim();
       } else {
         if (!siteSel) {
           if (isAlive()) {
@@ -365,261 +236,28 @@ export default function NetboxExportCanvasModal({
           return;
         }
         siteSlugFinal = siteSel;
-        push(`Target site: ${siteSlugFinal}`);
+      }
 
-        if (locMode === "existing") {
-          if (!locSel) {
-            if (isAlive()) {
-              alert("Pick a location or change mode.");
-              setSubmitting(false);
-            }
-            return;
+      if (mode === "existing-site") {
+        if (locMode === "existing" && !locSel) {
+          if (isAlive()) {
+            alert("Pick a location or change mode.");
+            setSubmitting(false);
           }
-          const hit = (locations || []).find((l: any) => (l.slug || l.name) === locSel);
-          if (hit) {
-            locIdFinal = hit.id;
-            locNameFinal = hit.name;
-            push(`Location: ${hit.name}`);
+          return;
+        }
+        if (locMode === "new" && !locNewName.trim()) {
+          if (isAlive()) {
+            alert("Enter a location name.");
+            setSubmitting(false);
           }
-        } else if (locMode === "new") {
-          if (!locNewName.trim()) {
-            if (isAlive()) {
-              alert("Enter a location name.");
-              setSubmitting(false);
-            }
-            return;
-          }
-          push(`Ensuring location "${locNewName}"...`);
-          const loc = await ensureNetboxLocation(
-            siteSlugFinal,
-            locNewName.trim(),
-            locNewSlug.trim() || undefined
-          );
-          locIdFinal = loc.id;
-          locNameFinal = loc.name;
-          push(`Location ready: ${loc.name}`);
+          return;
         }
       }
 
-      // 2) Create devices, keep a map canvasId -> NetBox deviceId
-      const nbIdByCanvasId = new Map<string, number>();
-      const logicalDeviceMap = new Map<string, { deviceId: number; name: string }>();
-      const aliasToCanonical = new Map<string, string>();
-
-      for (const d of graph.devices) {
-        const desiredName = d.name || d.id;
-        const canonicalBase = canonicalDeviceBaseName(desiredName);
-        aliasToCanonical.set(desiredName, canonicalBase);
-        const cacheKey = `${siteSlugFinal.toLowerCase()}::${canonicalBase || desiredName.toLowerCase()}`;
-        const existingLogical = logicalDeviceMap.get(cacheKey);
-        if (existingLogical) {
-          nbIdByCanvasId.set(d.id, existingLogical.deviceId);
-          push(`↺ Reusing logical device "${existingLogical.name}" for "${desiredName}".`);
-          continue;
-        }
-
-        const existingLookup = await fetchDeviceWithPortsCached(siteSlugFinal, desiredName);
-        const existingDevice = existingLookup.payload?.device;
-        const existingDeviceId = extractId(existingDevice);
-        const finalName =
-          existingDevice?.name || (await uniqueDeviceName(siteSlugFinal, desiredName, locNameFinal));
-        const siteSlugForDevice = siteSlugFinal;
-
-        const netboxMeta = (d as any).netbox || {};
-        const rackRaw =
-          netboxMeta.rackId ||
-          netboxMeta.rackName ||
-          netboxMeta.rack?.id ||
-          netboxMeta.rack?.name ||
-          netboxMeta.placement?.rackId ||
-          netboxMeta.placement?.rackName ||
-          (d as any).__nb_rack ||
-          (d as any).__nb_rack_name ||
-          "";
-        const rackSlug = rackRaw ? String(rackRaw).trim().toLowerCase() : undefined;
-        const rawPosition =
-          (typeof netboxMeta.position === "object" && netboxMeta.position
-            ? netboxMeta.position.uStart
-            : netboxMeta.position) ?? (d as any).__nb_position;
-        const positionValue =
-          rawPosition === "" || rawPosition === undefined || rawPosition === null
-            ? undefined
-            : Number(rawPosition);
-        const faceValue =
-          typeof (netboxMeta.face || (d as any).__nb_face) === "string" && (netboxMeta.face || (d as any).__nb_face)
-            ? String(netboxMeta.face || (d as any).__nb_face).toLowerCase() as "front" | "rear"
-            : undefined;
-
-        if (existingDeviceId) {
-          push(`Reusing device "${finalName}"...`);
-        } else {
-          push(`Creating device "${finalName}"...`);
-        }
-        const desiredManufacturer =
-          (d as any).__custom_manufacturer ||
-          (d as any).__nb_manufacturer ||
-          (d as any).manufacturer ||
-          "Leonardo";
-        const ensuredMfg = await ensureNetboxManufacturer({
-          name: desiredManufacturer,
-          slug: (d as any).customManufacturerSlug || undefined,
-        });
-        push(`- manufacturer ready: ${ensuredMfg.name}`);
-
-        const desiredRole =
-          (d as any).__custom_role ||
-          (d as any).__nb_role ||
-          (d as any).role ||
-          "unknown";
-        const desiredRoleSlug = (d as any).customRoleSlug || (d as any).__nb_role || undefined;
-        const roleColorHex = normalizeHexColor((d as any).netboxRoleColor || (d as any).color);
-
-        const ensuredRole = await ensureNetboxRole(desiredRole, desiredRoleSlug, roleColorHex);
-        push(`- role ready: ${ensuredRole?.name || desiredRole}`);
-
-        const nbDeviceTypeObj = (typeof (d as any).__nb_device_type === "object"
-          ? (d as any).__nb_device_type
-          : undefined) as any;
-        const desiredModelRaw =
-          nbDeviceTypeObj?.model ||
-          (d as any).__nb_device_type ||
-          (d as any).__custom_device_type ||
-          (d as any).__custom_model ||
-          (d as any).model ||
-          (d as any).type ||
-          "Device";
-        const desiredModelNormalized =
-          desiredModelRaw &&
-          typeof desiredModelRaw === "string" &&
-          desiredModelRaw.trim().toLowerCase() === "device" &&
-          ((d as any).model || (d as any).type)
-            ? (d as any).model || (d as any).type
-            : desiredModelRaw;
-        const deviceTypeSlug =
-          (d as any).customDeviceTypeSlug ||
-          nbDeviceTypeObj?.slug ||
-          (typeof (d as any).__nb_device_type === "string" ? (d as any).__nb_device_type : undefined);
-
-        const ensuredType = await ensureNetboxDeviceType({
-          manufacturer: ensuredMfg.name,
-          manufacturerId: ensuredMfg.id,
-          model: desiredModelNormalized,
-          slug: deviceTypeSlug || undefined,
-        });
-        push(`- device type ready: ${ensuredType.model}`);
-
-        const ensuredDeviceTypeId = extractId(ensuredType as any) || extractId(nbDeviceTypeObj as any);
-
-        // Ports/groups from canvas metadata
-        const rears: RearPortInput[] = ((d as any).__nb_rear_ports || []) as RearPortInput[];
-        const frontsRaw = (((d as any).__nb_front_ports || []) as (FrontPortInput & {
-          rear_port_name?: string;
-        })[]);
-        const ifaces: InterfaceInput[] = ((d as any).__nb_interfaces || []) as InterfaceInput[];
-
-        // sanitize interface type slugs like "1000base-t (1ge)" -> "1000base-t"
-        const toNbSlug = (raw: string) => {
-          const s = String(raw || "gen").trim();
-          const paren = s.match(/\(([^)]+)\)/)?.[1]?.trim();
-          if (paren && /^[A-Za-z0-9-]+$/.test(paren)) return paren.toLowerCase();
-          const left = s.includes("(") ? s.slice(0, s.indexOf("(")).trim() : s;
-          return left.toLowerCase().replace(/\s+/g, "-");
-        };
-
-        const rearsWithComments = rears.map((rear: any) => {
-          const rawDir = (rear?.__direction as string | undefined)?.toLowerCase();
-          const dir: "IN" | "OUT" = rawDir
-            ? rawDir.startsWith("out")
-              ? "OUT"
-              : "IN"
-            : directionFromText(rear?.name, rear?.description);
-          const comment = portCommentFor(graph, d.id, rear?.name, dir);
-          const dirTag = dir ? `dir=${dir.toLowerCase()}` : undefined;
-          return { ...rear, description: mergeDescription(comment, rear?.description, dirTag) } as RearPortInput;
-        });
-
-        const frontsWithComments = frontsRaw.map((fp: any) => {
-          const rawDir = (fp?.__direction as string | undefined)?.toLowerCase();
-          const dir: "IN" | "OUT" = rawDir
-            ? rawDir.startsWith("out")
-              ? "OUT"
-              : "IN"
-            : directionFromText(fp?.name, fp?.description);
-          const comment = portCommentFor(graph, d.id, fp?.name, dir);
-          const dirTag = dir ? `dir=${dir.toLowerCase()}` : undefined;
-          return { ...fp, description: mergeDescription(comment, fp?.description, dirTag) } as FrontPortInput;
-        });
-
-        const ifacesWithComments = ifaces.map((it: any) => {
-          const rawDir = (it?.__direction as string | undefined)?.toLowerCase();
-          const dir: "IN" | "OUT" = rawDir
-            ? rawDir.startsWith("out")
-              ? "OUT"
-              : "IN"
-            : directionFromText(it?.name, it?.description);
-          const comment = portCommentFor(graph, d.id, it?.name, dir);
-          const dirTag = dir ? `dir=${dir.toLowerCase()}` : undefined;
-          return { ...it, description: mergeDescription(comment, it?.description as string | undefined, dirTag) } as InterfaceInput;
-        });
-
-        const ifacesSan = ifacesWithComments.map((it) => ({ ...it, type: toNbSlug(it.type) }));
-
-        if (ensuredDeviceTypeId) {
-          await syncDeviceTypeComponents(ensuredDeviceTypeId, {
-            interfaces: ifacesSan,
-            rear_ports: rearsWithComments,
-            front_ports: frontsWithComments.map((fp) => ({
-              ...fp,
-              rear_port_name: (fp as any).rear_port_name,
-            })),
-          });
-        }
-
-        let deviceId = existingDeviceId;
-        if (!deviceId) {
-          const created = await ensureNetboxDevice({
-            name: finalName,
-            site: siteSlugForDevice,
-            role: ensuredRole?.slug || ensuredRole?.name || desiredRole,
-            deviceType: ensuredType.slug || ensuredType.model,
-            manufacturer: ensuredMfg.name,
-            status: "active",
-            serial: d.__nb_serial || undefined,
-            rack: rackSlug,
-            position: positionValue,
-            face: faceValue,
-          });
-
-          const ensuredDevice = (created as any)?.device ?? created;
-          deviceId = extractId(ensuredDevice);
-          if (!deviceId) {
-            const maybe = await fetchNetboxDeviceWithPorts(finalName, siteSlugForDevice);
-            deviceId = extractId((maybe as any)?.device) || extractId(maybe as any);
-          }
-          if (!deviceId) throw new Error("Device created but ID could not be resolved.");
-        }
-        nbIdByCanvasId.set(d.id, deviceId);
-        logicalDeviceMap.set(cacheKey, { deviceId, name: finalName });
-
-        if (!ensuredDeviceTypeId) {
-          await syncDevicePorts(deviceId, {
-            device_local_id: d.id,
-            interfaces: ifacesSan,
-            rear_ports: rearsWithComments,
-            front_ports: frontsWithComments.map((fp) => ({
-              ...fp,
-              rear_port_name: (fp as any).rear_port_name,
-            })),
-          });
-        }
-        push(`✓ Device "${finalName}" ready with ports.`);
-      }
-
-      // 3) Export cables via backend apply-export
       push("Building export payload for backend apply-export...");
 
       const projectId = getSessionProjectId();
-
       const configPayload = buildApplyExportConfig({
         siteMode: mode === "new-site" ? "new" : "existing",
         siteSel: siteSel || null,
@@ -627,13 +265,11 @@ export default function NetboxExportCanvasModal({
         locMode,
         locSel: locSel || null,
         newLocationName: locNewName,
-        autoPrefix: autoPrefix,
       });
-
-      const graphPayload = graph;
+      const graphPayload = buildGraphPayload(graph);
 
       push(
-        `Calling /api/netbox/apply-export for site "${configPayload.site || "?"}"` +
+        `Calling /api/netbox/apply-export for site "${configPayload.site || siteSlugFinal}"` +
           (configPayload.location ? `, location "${configPayload.location}"` : "") +
           (projectId ? ` (projectId=${projectId})` : "")
       );
@@ -645,36 +281,30 @@ export default function NetboxExportCanvasModal({
           projectId,
         });
 
-        const summary = res?.plan_summary || res?.summary || res?.result || {};
-
-        const createdDevices = summary.created_devices_count ?? summary.devices_created ?? 0;
-        const createdPorts = summary.created_ports_count ?? summary.ports_created ?? 0;
-        const createdCables = summary.created_cables_count ?? summary.cables_created ?? 0;
+        const createdDevices = res?.createdDevices ?? res?.devicesCreated ?? 0;
+        const createdPorts = res?.createdPorts ?? res?.portsCreated ?? 0;
+        const createdCables = res?.createdCables ?? res?.cablesCreated ?? 0;
 
         push(
-          `Backend apply-export completed: devices=${createdDevices}, ports=${createdPorts}, cables=${createdCables}`
+          `Backend apply-export completed: devices=${createdDevices}, ports=${createdPorts}, cables=${createdCables}.`
         );
 
-        if (summary.conflicts && summary.conflicts.length) {
-          push("Conflicts detected:");
-          for (const c of summary.conflicts) {
-            push(`- ${typeof c === "string" ? c : JSON.stringify(c)}`);
-          }
+        if (res?.errors && Array.isArray(res.errors) && res.errors.length) {
+          res.errors.forEach((e: any) => push(`ERROR: ${typeof e === "string" ? e : JSON.stringify(e)}`));
         }
 
-        if (res.ok === false) {
-          push("apply-export returned ok=false");
-          if (res.errors && Array.isArray(res.errors)) {
-            for (const e of res.errors) {
-              push(`Error: ${typeof e === "string" ? e : JSON.stringify(e)}`);
-            }
-          }
-        } else {
-          alert("Canvas export to NetBox completed via backend apply-export.");
-          onClose();
+        if (res && res.ok === false) {
+          alert("Export finished with errors. See log for details.");
+          setSubmitting(false);
+          return;
         }
+
+        alert("Canvas export to NetBox completed successfully.");
+        onClose();
       } catch (err: any) {
         push(`Backend apply-export failed: ${err?.message || String(err)}`);
+        alert("Export failed. See log for details.");
+        setSubmitting(false);
       }
     } catch (e: any) {
       console.error(e);
@@ -832,18 +462,6 @@ export default function NetboxExportCanvasModal({
             )}
           </div>
         )}
-
-        <div className="mt-3 flex items-center gap-2">
-          <input
-            type="checkbox"
-            checked={autoPrefix}
-            onChange={(e) => setAutoPrefix(e.target.checked)}
-          />
-          <div className="text-xs text-slate-300">
-            Auto-prefix device names with location initials on conflict (e.g., "AUDIO RACK" → "AR
-            CAM.01")
-          </div>
-        </div>
 
         <div className="mt-3 rounded border border-slate-700 p-2 h-40 overflow-auto text-xs whitespace-pre-wrap">
           {hasGraph ? (log.length ? log.join("\n") : "Ready.") : "No graph loaded"}
