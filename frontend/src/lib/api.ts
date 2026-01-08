@@ -147,11 +147,28 @@ export type NetboxApplyExportPayload = {
   projectId?: string | null;
 };
 
-export async function netboxApplyExport(payload: NetboxApplyExportPayload): Promise<any> {
-  return http("/api/netbox/apply-export", {
+export async function netboxApplyExport(
+  input: NetboxApplyExportPayload
+): Promise<any> {
+  const res = await fetch(`${API_ROOT}/api/netbox/apply-export`, {
     method: "POST",
-    body: JSON.stringify(payload),
+    headers: {
+      ...authHeaders(),
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify(input),
   });
+
+  const data = await res.json().catch(() => null);
+
+  if (!res.ok) {
+    const msg =
+      (data && (data.detail || data.error || data.message)) ||
+      `NetBox apply-export failed with status ${res.status}`;
+    throw new Error(msg);
+  }
+
+  return data;
 }
 
 /* For exporting ports */
