@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import {
   ensureNetboxManufacturer,
   ensureNetboxDeviceType,
@@ -6,6 +6,26 @@ import {
 } from "../../lib/api";
 import { useSafeAsync } from "../../hooks/useSafeAsync";
 import { useNetboxRegistry } from "../../hooks/useNetboxRegistry";
+
+const ManufacturerSelect = React.memo(function ManufacturerSelect({
+  mfgSel,
+  setMfgSel,
+  options,
+}: {
+  mfgSel: string;
+  setMfgSel: (value: string) => void;
+  options: React.ReactNode;
+}) {
+  return (
+    <select
+      value={mfgSel}
+      onChange={(e) => setMfgSel(e.target.value)}
+      className="w-full mt-1 bg-slate-800 border border-slate-700 rounded px-2 py-1"
+    >
+      {options}
+    </select>
+  );
+});
 
 export default function RegistryDeviceTypeModal({
   open,
@@ -25,6 +45,16 @@ export default function RegistryDeviceTypeModal({
 
   const [model, setModel] = useState<string>("");
   const [slug, setSlug] = useState<string>("");
+
+  const manufacturerOptions = useMemo(
+    () =>
+      mfgs.map((m) => (
+        <option key={m.id} value={m.slug || m.name}>
+          {m.name} {m.slug ? `(${m.slug})` : ""}
+        </option>
+      )),
+    [mfgs]
+  );
 
   useEffect(() => {
     if (!open) return;
@@ -86,17 +116,11 @@ export default function RegistryDeviceTypeModal({
             {mode === "select" ? (
               <label className="block">
                 <div className="text-xs text-slate-400">Manufacturer</div>
-                <select
-                  value={mfgSel}
-                  onChange={(e) => setMfgSel(e.target.value)}
-                  className="w-full mt-1 bg-slate-800 border border-slate-700 rounded px-2 py-1"
-                >
-                  {mfgs.map((m) => (
-                    <option key={m.id} value={m.slug || m.name}>
-                      {m.name} {m.slug ? `(${m.slug})` : ""}
-                    </option>
-                  ))}
-                </select>
+                <ManufacturerSelect
+                  mfgSel={mfgSel}
+                  setMfgSel={setMfgSel}
+                  options={manufacturerOptions}
+                />
               </label>
             ) : (
               <label className="block">
