@@ -3206,6 +3206,8 @@ async def apply_export(body: ApplyExportIn, user: User = Depends(get_current_use
     created_devices_count = 0
     created_ports_count = sum(1 for port in plan.ports if not port.exists)
     created_cables_count = 0
+    updated_devices_count = 0
+    updated_device_details: List[Dict[str, Any]] = []
     device_errors: List[str] = []
     port_errors: List[str] = []
     cable_errors: List[str] = []
@@ -3221,7 +3223,15 @@ async def apply_export(body: ApplyExportIn, user: User = Depends(get_current_use
             return True
         return False
 
-    if _plan_has_conflicts(plan):
+    overrides = config_payload.get("overrides") if isinstance(config_payload.get("overrides"), dict) else {}
+    device_overrides = overrides.get("devices") if isinstance(overrides.get("devices"), dict) else {}
+    forced_device_names = {
+        name
+        for name, payload in device_overrides.items()
+        if isinstance(payload, dict) and payload.get("force") is True
+    }
+
+    if _plan_has_conflicts(plan) and not forced_device_names:
         raise HTTPException(status_code=409, detail={"detail": "Export plan has conflicts", "plan": plan.dict()})
 
     site_obj = await client.get_site(site_key)
@@ -3308,6 +3318,88 @@ async def apply_export(body: ApplyExportIn, user: User = Depends(get_current_use
                 await nb_patch(f"/api/dcim/devices/{device_id}/", json=updates)
             else:
                 raise
+
+    def _conflict_field(conflict: str) -> Optional[str]:
+        lowered = conflict.lower()
+        if "device type" in lowered:
+            return "device_type"
+        if "role" in lowered:
+            return "role"
+        if "location" in lowered:
+            return "location"
+        if "site" in lowered:
+            return "site"
+        return None
+
+    if _plan_has_conflicts(plan) and forced_device_names:
+        for device in plan.devices:
+            if not device.conflicts or device.name not in forced_device_names or not device.exists:
+                continue
+            try:
+                existing_device = await client.get_device(device.name, site_obj)
+            except HTTPException as exc:
+                device.conflicts.append(f"Override failed to fetch device: {exc.detail}")
+                continue
+
+            if not existing_device:
+                device.conflicts.append("Override failed to fetch existing device")
+                continue
+
+            conflict_fields = {_conflict_field(c) for c in device.conflicts}
+            conflict_fields.discard(None)
+
+            raw_device = raw_device_by_id.get(device.source_graph_id, {})
+            dtype = _coerce(
+                device.device_type
+                or raw_device.get("device_type")
+                or raw_device.get("deviceType")
+                or (raw_device.get("netbox") or {}).get("device_type")
+            )
+            desired_payload: Dict[str, Any] = {}
+            if ("role" in conflict_fields or "device_type" in conflict_fields) and device.role and dtype:
+                try:
+                    prepared = await prepare_device(
+                        {"name": device.name, "site": site_key, "role": device.role, "device_type": dtype}
+                    )
+                    desired_payload = prepared.get("payload") or {}
+                except HTTPException as exc:
+                    device.conflicts.append(f"Override failed to resolve role/device type: {exc.detail}")
+                    continue
+
+            updates: Dict[str, Any] = {}
+            if "role" in conflict_fields:
+                desired_role = desired_payload.get("role")
+                if desired_role and _extract_id(existing_device.get("role")) != desired_role:
+                    updates["role"] = desired_role
+            if "device_type" in conflict_fields:
+                desired_dtype = desired_payload.get("device_type")
+                if desired_dtype and _extract_id(existing_device.get("device_type")) != desired_dtype:
+                    updates["device_type"] = desired_dtype
+            if "site" in conflict_fields and site_id and _extract_id(existing_device.get("site")) != site_id:
+                updates["site"] = site_id
+            if "location" in conflict_fields and location_obj:
+                desired_location = location_obj.get("id")
+                if desired_location and _extract_id(existing_device.get("location")) != desired_location:
+                    updates["location"] = desired_location
+
+            if not updates:
+                continue
+
+            try:
+                await _patch_device_state(existing_device["id"], updates)
+                updated_devices_count += 1
+                updated_fields = list(updates.keys())
+                updated_device_details.append({"name": device.name, "fieldsChanged": updated_fields})
+                device.conflicts = [
+                    conflict
+                    for conflict in device.conflicts
+                    if _conflict_field(conflict) not in set(updated_fields)
+                ]
+            except HTTPException as exc:
+                device.conflicts.append(f"Override patch failed: {exc.detail}")
+
+        if _plan_has_conflicts(plan):
+            raise HTTPException(status_code=409, detail={"detail": "Export plan has conflicts", "plan": plan.dict()})
 
     for device in plan.devices:
         raw_device = raw_device_by_id.get(device.source_graph_id, {})
@@ -3463,11 +3555,12 @@ async def apply_export(body: ApplyExportIn, user: User = Depends(get_current_use
 
         device_id = device_obj["id"]
         updates: Dict[str, Any] = {}
+        allow_device_updates = not device.exists or device.name in forced_device_names
         desired_role = desired_payload.get("role")
-        if desired_role and _extract_id(device_obj.get("role")) != desired_role:
+        if allow_device_updates and desired_role and _extract_id(device_obj.get("role")) != desired_role:
             updates["role"] = desired_role
         desired_dtype = desired_payload.get("device_type")
-        if desired_dtype and _extract_id(device_obj.get("device_type")) != desired_dtype:
+        if allow_device_updates and desired_dtype and _extract_id(device_obj.get("device_type")) != desired_dtype:
             updates["device_type"] = desired_dtype
         desired_rack = desired_payload.get("rack")
         if desired_rack and _extract_id(device_obj.get("rack")) != desired_rack:
@@ -3479,7 +3572,7 @@ async def apply_export(body: ApplyExportIn, user: User = Depends(get_current_use
         if desired_face and device_obj.get("face") != desired_face:
             updates["face"] = desired_face
         desired_location = desired_payload.get("location")
-        if desired_location and _extract_id(device_obj.get("location")) != desired_location:
+        if allow_device_updates and desired_location and _extract_id(device_obj.get("location")) != desired_location:
             updates["location"] = desired_location
         desired_status = _status_value(desired_payload.get("status"))
         existing_status = _status_value(device_obj.get("status"))
@@ -3585,6 +3678,8 @@ async def apply_export(body: ApplyExportIn, user: User = Depends(get_current_use
             "createdDevices": created_devices_count,
             "createdInterfaces": created_ports_count,
             "createdCables": created_cables_count,
+            "updatedDevices": updated_devices_count,
+            "updatedDeviceDetails": updated_device_details,
             "errors": all_errors,
         },
     )
@@ -3596,6 +3691,8 @@ async def apply_export(body: ApplyExportIn, user: User = Depends(get_current_use
         "createdDevices": created_devices_count,
         "createdPorts": created_ports_count,
         "createdCables": created_cables_count,
+        "updatedDevices": updated_devices_count,
+        "updatedDeviceDetails": updated_device_details,
         "errors": all_errors,
     }
 
