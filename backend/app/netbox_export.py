@@ -118,6 +118,22 @@ def _normalize_str(value: Optional[str]) -> Optional[str]:
     return text or None
 
 
+def _device_type_matches(existing_device_type: Dict[str, Any], planned: Optional[str]) -> bool:
+    planned_norm = _normalize_str(planned)
+    if not planned_norm:
+        return True  # if no planned device_type, don't conflict
+    planned_l = planned_norm.lower()
+
+    slug = _normalize_str(existing_device_type.get("slug"))
+    model = _normalize_str(existing_device_type.get("model"))
+    name = _normalize_str(existing_device_type.get("name"))
+
+    for candidate in (slug, model, name):
+        if candidate and candidate.lower() == planned_l:
+            return True
+    return False
+
+
 def _infer_interface_type(family: Optional[str], explicit: Optional[str]) -> Optional[str]:
     if explicit:
         return explicit
@@ -309,10 +325,10 @@ async def build_export_plan(graph: Dict[str, Any], config: Dict[str, Any], nb_cl
                     f"Existing device role '{existing_role_value}' differs from planned role '{role}'",
                 )
             existing_device_type = existing_device.get("device_type") or {}
-            existing_device_type_value = _normalize_str(
-                existing_device_type.get("slug") or existing_device_type.get("model")
-            )
-            if device_type and existing_device_type_value and existing_device_type_value != device_type.lower():
+            if device_type and existing_device_type and not _device_type_matches(existing_device_type, device_type):
+                existing_device_type_value = _normalize_str(
+                    existing_device_type.get("slug") or existing_device_type.get("model")
+                )
                 _append_conflict(
                     planned_device.conflicts,
                     f"Existing device type '{existing_device_type_value}' differs from planned device type '{device_type}'",
