@@ -715,6 +715,7 @@ class ExportPlannerClient:
         self.rear_port_cache: Dict[Tuple[int, str], Optional[Dict[str, Any]]] = {}
         self.front_port_cache: Dict[Tuple[int, str], Optional[Dict[str, Any]]] = {}
         self.cable_label_cache: Dict[str, Dict[str, Any]] = {}
+        self.cable_cache: Dict[int, Optional[Dict[str, Any]]] = {}
 
     async def get_site(self, key: str) -> Optional[Dict[str, Any]]:
         normalized = (key or "").strip()
@@ -913,6 +914,56 @@ class ExportPlannerClient:
             self.cable_label_cache[normalized] = cable
             return cable
         return None
+
+    async def get_cable(self, cable_id: int) -> Optional[Dict[str, Any]]:
+        if not cable_id:
+            return None
+        if cable_id in self.cable_cache:
+            return self.cable_cache[cable_id]
+        try:
+            rows = await self._try_lookup("netbox_get_cables", "/api/dcim/cables/", {"id": cable_id, "limit": 1})
+        except HTTPException as exc:
+            status = getattr(exc, "status_code", None)
+            if status not in (400, 404):
+                raise
+            rows = []
+        if rows:
+            self.cable_cache[cable_id] = rows[0]
+            return rows[0]
+        try:
+            data = await nb_get(f"/api/dcim/cables/{cable_id}/")
+        except HTTPException as exc:
+            status = getattr(exc, "status_code", None)
+            if status not in (400, 404):
+                raise
+            data = None
+        if isinstance(data, dict) and data.get("id"):
+            self.cable_cache[cable_id] = data
+            return data
+        self.cable_cache[cable_id] = None
+        return None
+
+    async def get_port_by_id(self, kind: str, object_id: int) -> Optional[Dict[str, Any]]:
+        if not kind or not object_id:
+            return None
+        normalized = str(kind).lower()
+        if "rear" in normalized:
+            tool = "netbox_get_rear_ports"
+            path = "/api/dcim/rear-ports/"
+        elif "front" in normalized:
+            tool = "netbox_get_front_ports"
+            path = "/api/dcim/front-ports/"
+        else:
+            tool = "netbox_get_interfaces"
+            path = "/api/dcim/interfaces/"
+        try:
+            rows = await self._try_lookup(tool, path, {"id": object_id, "limit": 1})
+        except HTTPException as exc:
+            status = getattr(exc, "status_code", None)
+            if status not in (400, 404):
+                raise
+            rows = []
+        return rows[0] if rows else None
 
     async def _try_lookup(self, tool: str, path: str, params: Dict[str, Any]) -> List[Dict[str, Any]]:
         params = {**params}
@@ -3280,15 +3331,38 @@ async def apply_export(body: ApplyExportIn, user: User = Depends(get_current_use
             return True
         return False
 
+    def _plan_has_unforced_conflicts(
+        current: ExportPlan,
+        forced_devices: set[str],
+        forced_cables: set[str],
+    ) -> bool:
+        if current.conflicts:
+            return True
+        if any(p.conflicts for p in current.ports):
+            return True
+        for device in current.devices:
+            if device.conflicts and device.name not in forced_devices:
+                return True
+        for cable in current.cables:
+            if cable.conflicts and cable.key not in forced_cables:
+                return True
+        return False
+
     overrides = config_payload.get("overrides") if isinstance(config_payload.get("overrides"), dict) else {}
     device_overrides = overrides.get("devices") if isinstance(overrides.get("devices"), dict) else {}
+    cable_overrides = overrides.get("cables") if isinstance(overrides.get("cables"), dict) else {}
     forced_device_names = {
         name
         for name, payload in device_overrides.items()
         if isinstance(payload, dict) and payload.get("force") is True
     }
+    forced_cable_keys = {
+        key
+        for key, payload in cable_overrides.items()
+        if isinstance(payload, dict) and payload.get("force") is True
+    }
 
-    if _plan_has_conflicts(plan) and not forced_device_names:
+    if _plan_has_unforced_conflicts(plan, forced_device_names, forced_cable_keys):
         raise HTTPException(status_code=409, detail={"detail": "Export plan has conflicts", "plan": plan.dict()})
 
     site_obj = await client.get_site(site_key)
@@ -3487,7 +3561,7 @@ async def apply_export(body: ApplyExportIn, user: User = Depends(get_current_use
             except HTTPException as exc:
                 device.conflicts.append(f"Override patch failed: {exc.detail}")
 
-        if _plan_has_conflicts(plan):
+        if _plan_has_unforced_conflicts(plan, forced_device_names, forced_cable_keys):
             raise HTTPException(status_code=409, detail={"detail": "Export plan has conflicts", "plan": plan.dict()})
 
     for device in plan.devices:
@@ -3730,8 +3804,42 @@ async def apply_export(body: ApplyExportIn, user: User = Depends(get_current_use
             return ref, "name"
         return None, "name"
 
+    async def _fetch_port_object(
+        *,
+        device_name: str,
+        port_name: str,
+        family: str,
+        ref: Optional[Dict[str, Any]],
+    ) -> Optional[Dict[str, Any]]:
+        if ref and isinstance(ref.get("id"), int) and isinstance(ref.get("type"), str):
+            resolved = await client.get_port_by_id(ref["type"], ref["id"])
+            if resolved:
+                return resolved
+        device_obj = await client.get_device(device_name, site_obj)
+        if not device_obj or not device_obj.get("id"):
+            return None
+        device_id = device_obj["id"]
+        if family == "rear":
+            return await client.get_rear_port(device_id, port_name)
+        if family == "front":
+            return await client.get_front_port(device_id, port_name)
+        return await client.get_interface(device_id, port_name)
+
+    def _extract_cable_id(port_obj: Optional[Dict[str, Any]]) -> Optional[int]:
+        if not port_obj:
+            return None
+        cable = port_obj.get("cable")
+        if isinstance(cable, dict):
+            return cable.get("id")
+        if isinstance(cable, int):
+            return cable
+        return None
+
     for cable in plan.cables:
         if cable.exists:
+            continue
+        force_cable = cable.key in forced_cable_keys
+        if cable.conflicts and not force_cable:
             continue
         a_ref, a_lookup = _resolve_port_ref(cable.a_device, cable.a_port)
         b_ref, b_lookup = _resolve_port_ref(cable.b_device, cable.b_port)
@@ -3754,6 +3862,40 @@ async def apply_export(body: ApplyExportIn, user: User = Depends(get_current_use
         if cable.comments:
             payload["comments"] = cable.comments
         try:
+            a_port_obj = await _fetch_port_object(
+                device_name=cable.a_device,
+                port_name=cable.a_port,
+                family=cable.a_family or "interface",
+                ref=a_ref,
+            )
+            b_port_obj = await _fetch_port_object(
+                device_name=cable.b_device,
+                port_name=cable.b_port,
+                family=cable.b_family or "interface",
+                ref=b_ref,
+            )
+            blocking_cable_ids = {
+                cid for cid in (_extract_cable_id(a_port_obj), _extract_cable_id(b_port_obj)) if cid
+            }
+            if blocking_cable_ids and not force_cable:
+                cable_errors.append(
+                    f"Cable endpoints already connected for {cable.label or cable.a_device}: "
+                    "use force to rewire"
+                )
+                continue
+            if blocking_cable_ids and force_cable:
+                delete_failed = False
+                for cable_id in blocking_cable_ids:
+                    try:
+                        await nb_delete(f"/api/dcim/cables/{cable_id}/")
+                    except HTTPException as exc:
+                        delete_failed = True
+                        NETBOX_FAILURES.labels(operation="delete_cable").inc()
+                        cable_errors.append(
+                            f"Failed to delete blocking cable {cable_id} for {cable.label or cable.a_device}: {exc.detail}"
+                        )
+                if delete_failed:
+                    continue
             await create_cable(payload)
             created_cables_count += 1
         except HTTPException as exc:
@@ -3777,6 +3919,9 @@ async def apply_export(body: ApplyExportIn, user: User = Depends(get_current_use
     except Exception:
         NETBOX_FAILURES.labels(operation="apply_export_plan").inc()
         raise
+
+    if _plan_has_unforced_conflicts(final_plan, forced_device_names, forced_cable_keys):
+        raise HTTPException(status_code=409, detail={"detail": "Export plan has conflicts", "plan": final_plan.dict()})
 
     all_errors = device_errors + port_errors + cable_errors
 

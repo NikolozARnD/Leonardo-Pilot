@@ -46,6 +46,7 @@ class PlannedPort(BaseModel):
 
 
 class PlannedCable(BaseModel):
+    key: str
     label: Optional[str]
     a_device: str
     a_port: str
@@ -88,6 +89,9 @@ class NetBoxAdapter(Protocol):
         ...
 
     async def get_cable_by_label(self, label: str) -> Optional[Dict[str, Any]]:
+        ...
+
+    async def get_cable(self, cable_id: int) -> Optional[Dict[str, Any]]:
         ...
 
 
@@ -251,6 +255,121 @@ def _record_port(
     lookup[(device, port, family)] = data
 
 
+def _cable_key(
+    *,
+    label: Optional[str],
+    a_device: str,
+    a_port: str,
+    a_family: str,
+    b_device: str,
+    b_port: str,
+    b_family: str,
+) -> str:
+    if label:
+        return label
+    return f"{a_device}:{a_port}:{a_family}__{b_device}:{b_port}:{b_family}"
+
+
+def _normalize_endpoint(device: str, port: str, family: str) -> Tuple[str, str, str]:
+    return (
+        (_normalize_str(device) or "").lower(),
+        (_normalize_str(port) or "").lower(),
+        (family or "").lower(),
+    )
+
+
+def _extract_device_port_from_payload(payload: Any) -> Tuple[Optional[str], Optional[str]]:
+    if not isinstance(payload, dict):
+        return None, None
+    device_payload = payload.get("device") or payload.get("device_name") or payload.get("deviceName")
+    if isinstance(device_payload, dict):
+        device_name = _normalize_str(device_payload.get("name") or device_payload.get("slug"))
+    else:
+        device_name = _normalize_str(device_payload)
+    port_name = _normalize_str(payload.get("name") or payload.get("label"))
+    return device_name, port_name
+
+
+def _infer_family_from_object_type(value: Any) -> Optional[str]:
+    if isinstance(value, dict):
+        value = value.get("value") or value.get("slug") or value.get("name")
+    normalized = _normalize_cable_family(value)
+    if normalized:
+        return normalized
+    if isinstance(value, str):
+        lowered = value.lower()
+        if "rear" in lowered:
+            return "rear"
+        if "front" in lowered:
+            return "front"
+        if "interface" in lowered:
+            return "interface"
+    return None
+
+
+def _extract_termination_identity(termination: Any) -> Optional[Tuple[str, str, str]]:
+    if not isinstance(termination, dict):
+        return None
+
+    for key, family in (("rear_port", "rear"), ("front_port", "front")):
+        port_payload = termination.get(key)
+        device_name, port_name = _extract_device_port_from_payload(port_payload)
+        if device_name and port_name:
+            return device_name, port_name, family
+
+    device_name, port_name = _extract_device_port_from_payload(termination)
+    if device_name and port_name:
+        family = (
+            _infer_family_from_object_type(
+                termination.get("object_type") or termination.get("termination_type") or termination.get("type")
+            )
+            or "interface"
+        )
+        return device_name, port_name, family
+    return None
+
+
+def _extract_cable_endpoints(cable: Optional[Dict[str, Any]]) -> List[Tuple[str, str, str]]:
+    if not cable:
+        return []
+    endpoints: List[Tuple[str, str, str]] = []
+    for key in ("termination_a", "termination_b", "a_terminations", "b_terminations", "terminations"):
+        value = cable.get(key)
+        if isinstance(value, dict):
+            value = [value]
+        if not isinstance(value, list):
+            continue
+        for item in value:
+            identity = _extract_termination_identity(item)
+            if identity and identity not in endpoints:
+                endpoints.append(identity)
+    return endpoints
+
+
+def _cable_matches_endpoints(
+    cable: Optional[Dict[str, Any]],
+    endpoint_a: Tuple[str, str, str],
+    endpoint_b: Tuple[str, str, str],
+) -> bool:
+    endpoints = _extract_cable_endpoints(cable)
+    if len(endpoints) < 2:
+        return False
+    normalized = {_normalize_endpoint(*endpoint) for endpoint in endpoints}
+    return _normalize_endpoint(*endpoint_a) in normalized and _normalize_endpoint(*endpoint_b) in normalized
+
+
+def _cable_peer_description(
+    cable: Optional[Dict[str, Any]],
+    endpoint: Tuple[str, str, str],
+) -> str:
+    endpoints = _extract_cable_endpoints(cable)
+    endpoint_key = _normalize_endpoint(*endpoint)
+    for item in endpoints:
+        if _normalize_endpoint(*item) != endpoint_key:
+            return f"{item[0]}:{item[1]} ({item[2]})"
+    return "unknown endpoint"
+
+
 async def build_export_plan(graph: Dict[str, Any], config: Dict[str, Any], nb_client: NetBoxAdapter) -> ExportPlan:
     site_key = _normalize_str(config.get("site"))
     if not site_key:
@@ -287,6 +406,7 @@ async def build_export_plan(graph: Dict[str, Any], config: Dict[str, Any], nb_cl
 
     device_name_map: Dict[str, str] = {}
     port_lookup: Dict[Tuple[str, str, str], Optional[Dict[str, Any]]] = {}
+    cable_cache: Dict[int, Optional[Dict[str, Any]]] = {}
 
     for idx, device in enumerate(graph_model.devices):
         raw_device = raw_devices[idx] if idx < len(raw_devices) and isinstance(raw_devices[idx], dict) else {}
@@ -500,6 +620,15 @@ async def build_export_plan(graph: Dict[str, Any], config: Dict[str, Any], nb_cl
         )
 
         planned_cable = PlannedCable(
+            key=_cable_key(
+                label=label,
+                a_device=a_device_name,
+                a_port=connection.fromPort,
+                a_family=a_family,
+                b_device=b_device_name,
+                b_port=connection.toPort,
+                b_family=b_family,
+            ),
             label=label,
             a_device=a_device_name,
             a_port=connection.fromPort,
@@ -511,17 +640,45 @@ async def build_export_plan(graph: Dict[str, Any], config: Dict[str, Any], nb_cl
             comments=comments,
         )
 
-        existing_cable: Optional[Dict[str, Any]] = None
+        async def _get_cable_detail(cable_ref: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+            if not isinstance(cable_ref, dict):
+                return None
+            cable_id = cable_ref.get("id")
+            if not isinstance(cable_id, int):
+                return cable_ref
+            if cable_id in cable_cache:
+                return cable_cache[cable_id]
+            try:
+                cable_cache[cable_id] = await nb_client.get_cable(cable_id)
+            except HTTPException:
+                raise
+            except Exception as exc:  # pragma: no cover - defensive
+                logger.warning("Failed to fetch cable detail", exc_info=exc)
+                cable_cache[cable_id] = None
+            return cable_cache[cable_id] or cable_ref
+
+        existing_cable_by_label: Optional[Dict[str, Any]] = None
         if label:
             try:
-                existing_cable = await nb_client.get_cable_by_label(label)
+                existing_cable_by_label = await nb_client.get_cable_by_label(label)
             except HTTPException:
                 raise
             except Exception as exc:  # pragma: no cover - defensive
                 logger.warning("Failed to fetch cable by label", exc_info=exc)
-                existing_cable = None
-            if existing_cable:
+                existing_cable_by_label = None
+
+        planned_endpoint_a = (a_device_name, connection.fromPort, a_family)
+        planned_endpoint_b = (b_device_name, connection.toPort, b_family)
+
+        if existing_cable_by_label:
+            existing_detail = await _get_cable_detail(existing_cable_by_label)
+            if _cable_matches_endpoints(existing_detail, planned_endpoint_a, planned_endpoint_b):
                 planned_cable.exists = True
+            else:
+                _append_conflict(
+                    planned_cable.conflicts,
+                    "Cable label points to different endpoints than planned",
+                )
 
         a_port = port_lookup.get((a_device_name, connection.fromPort, a_family))
         b_port = port_lookup.get((b_device_name, connection.toPort, b_family))
@@ -529,33 +686,80 @@ async def build_export_plan(graph: Dict[str, Any], config: Dict[str, Any], nb_cl
         a_cable = (a_port or {}).get("cable") if a_port else None
         b_cable = (b_port or {}).get("cable") if b_port else None
 
-        if a_cable and b_cable and a_cable.get("id") == b_cable.get("id"):
-            planned_cable.exists = True
-            existing_cable = existing_cable or a_cable
-        else:
-            if a_cable and b_cable and a_cable.get("id") != b_cable.get("id"):
+        a_cable_id = a_cable.get("id") if isinstance(a_cable, dict) else None
+        b_cable_id = b_cable.get("id") if isinstance(b_cable, dict) else None
+
+        if a_cable_id and b_cable_id and a_cable_id == b_cable_id:
+            existing_detail = await _get_cable_detail(a_cable)
+            if _cable_matches_endpoints(existing_detail, planned_endpoint_a, planned_endpoint_b):
+                planned_cable.exists = True
+            else:
                 _append_conflict(
                     planned_cable.conflicts,
-                    "Each side is already connected to different cables",
+                    "Cable attached to both endpoints does not match planned endpoints",
                 )
-            if a_cable and not b_cable:
+        elif a_cable_id and b_cable_id and a_cable_id != b_cable_id:
+            a_detail = await _get_cable_detail(a_cable)
+            b_detail = await _get_cable_detail(b_cable)
+            _append_conflict(
+                planned_cable.conflicts,
+                "Each side is already connected to different cables",
+            )
+            _append_conflict(
+                planned_cable.conflicts,
+                (
+                    f"A endpoint already connected: {a_device_name}:{connection.fromPort} ({a_family}) "
+                    f"is connected to cable {(_normalize_str((a_detail or {}).get('label')) or a_cable_id)} "
+                    f"leading to {_cable_peer_description(a_detail, planned_endpoint_a)}"
+                ),
+            )
+            _append_conflict(
+                planned_cable.conflicts,
+                (
+                    f"B endpoint already connected: {b_device_name}:{connection.toPort} ({b_family}) "
+                    f"is connected to cable {(_normalize_str((b_detail or {}).get('label')) or b_cable_id)} "
+                    f"leading to {_cable_peer_description(b_detail, planned_endpoint_b)}"
+                ),
+            )
+        elif a_cable_id and not b_cable_id:
+            a_detail = await _get_cable_detail(a_cable)
+            if _cable_matches_endpoints(a_detail, planned_endpoint_a, planned_endpoint_b):
+                planned_cable.exists = True
+            else:
                 _append_conflict(
                     planned_cable.conflicts,
-                    f"Port {a_device_name}:{connection.fromPort} already connected to cable",
+                    (
+                        f"A endpoint already connected: {a_device_name}:{connection.fromPort} ({a_family}) "
+                        f"is connected to cable {(_normalize_str((a_detail or {}).get('label')) or a_cable_id)} "
+                        f"leading to {_cable_peer_description(a_detail, planned_endpoint_a)}"
+                    ),
                 )
-            if b_cable and not a_cable:
+        elif b_cable_id and not a_cable_id:
+            b_detail = await _get_cable_detail(b_cable)
+            if _cable_matches_endpoints(b_detail, planned_endpoint_a, planned_endpoint_b):
+                planned_cable.exists = True
+            else:
                 _append_conflict(
                     planned_cable.conflicts,
-                    f"Port {b_device_name}:{connection.toPort} already connected to cable",
+                    (
+                        f"B endpoint already connected: {b_device_name}:{connection.toPort} ({b_family}) "
+                        f"is connected to cable {(_normalize_str((b_detail or {}).get('label')) or b_cable_id)} "
+                        f"leading to {_cable_peer_description(b_detail, planned_endpoint_b)}"
+                    ),
                 )
 
-        if existing_cable and label:
-            existing_label = _normalize_str(existing_cable.get("label"))
-            if existing_label and existing_label != label.lower():
-                _append_conflict(
-                    planned_cable.conflicts,
-                    f"Existing cable label '{existing_label}' differs from planned '{label}'",
-                )
+        if label:
+            for cable_ref in (a_cable, b_cable, existing_cable_by_label):
+                cable_detail = await _get_cable_detail(cable_ref)
+                if not cable_detail:
+                    continue
+                existing_label = _normalize_str(cable_detail.get("label"))
+                if existing_label and existing_label.lower() != label.lower():
+                    _append_conflict(
+                        planned_cable.conflicts,
+                        f"Existing cable label '{existing_label}' differs from planned '{label}'",
+                    )
+                    break
 
         planned_cables.append(planned_cable)
 
