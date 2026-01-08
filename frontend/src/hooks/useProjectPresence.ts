@@ -6,62 +6,44 @@ type Options = {
   enabled: boolean;
   intervalMs?: number;
   onPresence?: (ids: string[]) => void;
-  onProjectRefresh?: () => Promise<void> | void;
-  projectRefreshIntervalMs?: number;
-  userId?: string | null | undefined;
 };
 
 export function useProjectPresence({
   projectId,
   enabled,
-  intervalMs = 4500,
+  intervalMs = 15000,
   onPresence,
-  onProjectRefresh,
-  projectRefreshIntervalMs = 15000,
-  userId,
 }: Options) {
   const presenceRef = useRef(onPresence);
-  const refreshRef = useRef(onProjectRefresh);
-  const lastRefreshRef = useRef(0);
-  const projectRef = useRef(projectId);
+  const intervalRef = useRef(intervalMs);
 
   useEffect(() => {
     presenceRef.current = onPresence;
   }, [onPresence]);
 
-  useEffect(() => {
-    refreshRef.current = onProjectRefresh;
-  }, [onProjectRefresh]);
-
-  useEffect(() => {
-    projectRef.current = projectId;
-  }, [projectId]);
+  intervalRef.current = intervalMs;
 
   useEffect(() => {
     if (!enabled || !projectId) return;
 
     let cancelled = false;
     const tick = async () => {
-      if (cancelled || !projectRef.current) return;
+      if (cancelled) return;
+      if (document.visibilityState !== "visible") return;
       try {
-        await heartbeatPresence(projectRef.current);
-        const list = await fetchPresence(projectRef.current);
+        await heartbeatPresence(projectId);
+        const list = await fetchPresence(projectId);
         if (!cancelled && presenceRef.current) {
           presenceRef.current(list.map((p) => p.userId));
         }
       } catch {
         /* swallow presence errors */
       }
-
-      if (cancelled || !refreshRef.current) return;
-      const now = Date.now();
-      if (now - lastRefreshRef.current >= projectRefreshIntervalMs) {
-        lastRefreshRef.current = now;
-        await refreshRef.current();
-      }
     };
 
-    const handle = window.setInterval(tick, intervalMs);
+    const handle = window.setInterval(() => {
+      void tick();
+    }, intervalRef.current);
     // run once immediately for responsiveness
     void tick();
 
@@ -69,5 +51,5 @@ export function useProjectPresence({
       cancelled = true;
       window.clearInterval(handle);
     };
-  }, [enabled, intervalMs, projectId, projectRefreshIntervalMs, userId]);
+  }, [enabled, projectId]);
 }
