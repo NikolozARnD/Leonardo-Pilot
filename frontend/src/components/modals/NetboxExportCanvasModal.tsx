@@ -38,6 +38,8 @@ export default function NetboxExportCanvasModal({
 
   const [submitting, setSubmitting] = useState(false);
   const [log, setLog] = useState<string[]>([]);
+  const [conflictPlan, setConflictPlan] = useState<any | null>(null);
+  const [forceDevices, setForceDevices] = useState<Record<string, boolean>>({});
   const push = (s: string) => {
     if (isAlive()) setLog((L) => [...L, s]);
   };
@@ -182,10 +184,13 @@ export default function NetboxExportCanvasModal({
         (dev as any).netbox?.manufacturer?.name ||
         null;
 
-      const role =
-        dev.role ||
-        (dev as any).netbox?.role?.name ||
-        "unknown";
+      const nbRole = (dev as any).netbox?.role?.slug || (dev as any).netbox?.role?.name;
+      const rawRole = (dev as any).role ?? dev.role;
+      const hasNumericRole =
+        typeof rawRole === "number" || (typeof rawRole === "string" && /^\d+$/.test(rawRole.trim()));
+      const role = hasNumericRole
+        ? nbRole || "unknown"
+        : rawRole || nbRole || "unknown";
 
       const ports = (dev.ports || []).map((p) => {
         return {
@@ -255,8 +260,12 @@ export default function NetboxExportCanvasModal({
     };
   }
 
-  const run = async () => {
+  const run = async (overrideDevices?: Record<string, boolean>) => {
     if (!isAlive()) return;
+    if (!overrideDevices) {
+      setConflictPlan(null);
+      setForceDevices({});
+    }
     setSubmitting(true);
     setLog([]);
     if (!graph) {
@@ -318,6 +327,14 @@ export default function NetboxExportCanvasModal({
         locSel: locSel || null,
         newLocationName: locNewName,
       });
+      if (overrideDevices) {
+        const forcedEntries = Object.entries(overrideDevices).filter(([, force]) => force);
+        if (forcedEntries.length) {
+          configPayload.overrides = {
+            devices: Object.fromEntries(forcedEntries.map(([name]) => [name, { force: true }])),
+          };
+        }
+      }
       const graphPayload = buildGraphPayload(graph);
 
       push(
@@ -353,9 +370,38 @@ export default function NetboxExportCanvasModal({
         }
 
         alert("Canvas export to NetBox completed successfully.");
+        setConflictPlan(null);
+        setForceDevices({});
         onClose();
       } catch (err: any) {
-        push(`Backend apply-export failed: ${err?.message || String(err)}`);
+        const message = err?.message || String(err);
+        if (typeof message === "string" && message.includes("HTTP 409")) {
+          let payload: any = null;
+          const jsonStart = message.indexOf("{");
+          if (jsonStart >= 0) {
+            try {
+              payload = JSON.parse(message.slice(jsonStart));
+            } catch {
+              payload = null;
+            }
+          }
+          const detail = payload?.detail || payload;
+          const plan = detail?.plan || detail?.detail?.plan;
+          if (plan) {
+            setConflictPlan(plan);
+            const nextForce: Record<string, boolean> = {};
+            (plan.devices || []).forEach((d: any) => {
+              if (d?.exists && Array.isArray(d?.conflicts) && d.conflicts.length) {
+                nextForce[d.name] = false;
+              }
+            });
+            setForceDevices(nextForce);
+            push("Conflicts detected. Review and retry.");
+            setSubmitting(false);
+            return;
+          }
+        }
+        push(`Backend apply-export failed: ${message}`);
         alert("Export failed. See log for details.");
         setSubmitting(false);
       }
@@ -367,6 +413,11 @@ export default function NetboxExportCanvasModal({
       if (isAlive()) setSubmitting(false);
     }
   };
+
+  const conflictDevices = (conflictPlan?.devices || []).filter(
+    (device: any) => device?.exists && Array.isArray(device?.conflicts) && device.conflicts.length
+  );
+  const hasForcedSelection = Object.values(forceDevices).some(Boolean);
 
   if (!open) return null;
   return (
@@ -519,6 +570,56 @@ export default function NetboxExportCanvasModal({
         <div className="mt-3 rounded border border-slate-700 p-2 h-40 overflow-auto text-xs whitespace-pre-wrap">
           {hasGraph ? (log.length ? log.join("\n") : "Ready.") : "No graph loaded"}
         </div>
+
+        {conflictPlan && (
+          <div className="mt-3 rounded border border-slate-700 p-2 text-sm">
+            <div className="font-semibold text-slate-200">Conflicts detected</div>
+            {conflictDevices.length ? (
+              <div className="mt-2 space-y-3">
+                {conflictDevices.map((device: any) => (
+                  <div key={device.name} className="rounded border border-slate-800 p-2">
+                    <div className="font-medium text-slate-100">{device.name}</div>
+                    <ul className="mt-1 list-disc pl-5 text-xs text-slate-300">
+                      {device.conflicts.map((c: string, idx: number) => (
+                        <li key={`${device.name}-conflict-${idx}`}>{c}</li>
+                      ))}
+                    </ul>
+                    <label className="mt-2 flex items-center gap-2 text-xs text-slate-200">
+                      <input
+                        type="checkbox"
+                        checked={!!forceDevices[device.name]}
+                        onChange={(e) =>
+                          setForceDevices((prev) => ({ ...prev, [device.name]: e.target.checked }))
+                        }
+                      />
+                      <span>Force update this device</span>
+                    </label>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <div className="mt-2 text-xs text-slate-300">No device conflicts available.</div>
+            )}
+            <div className="mt-3 flex gap-2">
+              <button
+                onClick={() => run(forceDevices)}
+                disabled={submitting || !hasForcedSelection}
+                className="px-3 py-2 rounded bg-purple-600 hover:bg-purple-700 text-xs"
+              >
+                Retry export (force selected)
+              </button>
+              <button
+                onClick={() => {
+                  setConflictPlan(null);
+                  setForceDevices({});
+                }}
+                className="px-3 py-2 rounded bg-slate-700 text-xs"
+              >
+                Clear
+              </button>
+            </div>
+          </div>
+        )}
 
         <div className="flex justify-end gap-2 mt-3">
           <button onClick={onClose} className="px-3 py-2 rounded bg-slate-700">

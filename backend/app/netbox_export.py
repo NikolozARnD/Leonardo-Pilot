@@ -308,6 +308,15 @@ async def build_export_plan(graph: Dict[str, Any], config: Dict[str, Any], nb_cl
                     planned_device.conflicts,
                     f"Existing device role '{existing_role_value}' differs from planned role '{role}'",
                 )
+            existing_device_type = existing_device.get("device_type") or {}
+            existing_device_type_value = _normalize_str(
+                existing_device_type.get("slug") or existing_device_type.get("model")
+            )
+            if device_type and existing_device_type_value and existing_device_type_value != device_type.lower():
+                _append_conflict(
+                    planned_device.conflicts,
+                    f"Existing device type '{existing_device_type_value}' differs from planned device type '{device_type}'",
+                )
 
             existing_site = existing_device.get("site") or {}
             expected_site_id = site_obj.get("id")
