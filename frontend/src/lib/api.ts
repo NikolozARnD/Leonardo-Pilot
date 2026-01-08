@@ -141,6 +141,40 @@ export type NetboxDevice = {
 };
 export type NetboxRole = { id: number; name: string; slug?: string; color?: string };
 
+export type NetboxPlannedDevice = {
+  name: string;
+  exists?: boolean;
+  conflicts?: string[];
+};
+
+export type NetboxPlannedPort = {
+  device_name: string;
+  name: string;
+  conflicts?: string[];
+};
+
+export type NetboxPlannedCable = {
+  key: string;
+  label?: string | null;
+  a_device: string;
+  a_port: string;
+  a_family?: string | null;
+  b_device: string;
+  b_port: string;
+  b_family?: string | null;
+  exists?: boolean;
+  conflicts?: string[];
+};
+
+export type NetboxExportPlan = {
+  site?: string;
+  location?: string | null;
+  conflicts?: string[];
+  devices?: NetboxPlannedDevice[];
+  ports?: NetboxPlannedPort[];
+  cables?: NetboxPlannedCable[];
+};
+
 export type NetboxApplyExportPayload = {
   graph: any;
   config: any;

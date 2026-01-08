@@ -4,6 +4,10 @@ import type { GraphState } from "../../lib/editor";
 import {
   netboxApplyExport,
   type NetboxSite,
+  type NetboxExportPlan,
+  type NetboxPlannedCable,
+  type NetboxPlannedDevice,
+  type NetboxPlannedPort,
 } from "../../lib/api";
 import { getSessionProjectId } from "../../lib/projectSession";
 import { useSafeAsync } from "../../hooks/useSafeAsync";
@@ -38,8 +42,9 @@ export default function NetboxExportCanvasModal({
 
   const [submitting, setSubmitting] = useState(false);
   const [log, setLog] = useState<string[]>([]);
-  const [conflictPlan, setConflictPlan] = useState<any | null>(null);
+  const [conflictPlan, setConflictPlan] = useState<NetboxExportPlan | null>(null);
   const [forceDevices, setForceDevices] = useState<Record<string, boolean>>({});
+  const [forceCables, setForceCables] = useState<Record<string, boolean>>({});
   const push = (s: string) => {
     if (isAlive()) setLog((L) => [...L, s]);
   };
@@ -264,11 +269,15 @@ export default function NetboxExportCanvasModal({
     };
   }
 
-  const run = async (overrideDevices?: Record<string, boolean>) => {
+  const run = async (overrideConfig?: {
+    devices?: Record<string, boolean>;
+    cables?: Record<string, boolean>;
+  }) => {
     if (!isAlive()) return;
-    if (!overrideDevices) {
+    if (!overrideConfig) {
       setConflictPlan(null);
       setForceDevices({});
+      setForceCables({});
     }
     setSubmitting(true);
     setLog([]);
@@ -331,12 +340,21 @@ export default function NetboxExportCanvasModal({
         locSel: locSel || null,
         newLocationName: locNewName,
       });
-      if (overrideDevices) {
-        const forcedEntries = Object.entries(overrideDevices).filter(([, force]) => force);
-        if (forcedEntries.length) {
-          configPayload.overrides = {
-            devices: Object.fromEntries(forcedEntries.map(([name]) => [name, { force: true }])),
-          };
+      if (overrideConfig) {
+        const deviceEntries = Object.entries(overrideConfig.devices ?? {}).filter(([, force]) => force);
+        const cableEntries = Object.entries(overrideConfig.cables ?? {}).filter(([, force]) => force);
+        if (deviceEntries.length || cableEntries.length) {
+          configPayload.overrides = {};
+          if (deviceEntries.length) {
+            configPayload.overrides.devices = Object.fromEntries(
+              deviceEntries.map(([name]) => [name, { force: true }])
+            );
+          }
+          if (cableEntries.length) {
+            configPayload.overrides.cables = Object.fromEntries(
+              cableEntries.map(([key]) => [key, { force: true }])
+            );
+          }
         }
       }
       const graphPayload = buildGraphPayload(graph);
@@ -376,6 +394,7 @@ export default function NetboxExportCanvasModal({
         alert("Canvas export to NetBox completed successfully.");
         setConflictPlan(null);
         setForceDevices({});
+        setForceCables({});
         onClose();
       } catch (err: any) {
         const message = err?.message || String(err);
@@ -394,12 +413,19 @@ export default function NetboxExportCanvasModal({
           if (plan) {
             setConflictPlan(plan);
             const nextForce: Record<string, boolean> = {};
-            (plan.devices || []).forEach((d: any) => {
+            const nextCableForce: Record<string, boolean> = {};
+            (plan.devices || []).forEach((d: NetboxPlannedDevice) => {
               if (d?.exists && Array.isArray(d?.conflicts) && d.conflicts.length) {
                 nextForce[d.name] = false;
               }
             });
+            (plan.cables || []).forEach((c: NetboxPlannedCable) => {
+              if (Array.isArray(c?.conflicts) && c.conflicts.length && c.key) {
+                nextCableForce[c.key] = false;
+              }
+            });
             setForceDevices(nextForce);
+            setForceCables(nextCableForce);
             push("Conflicts detected. Review and retry.");
             setSubmitting(false);
             return;
@@ -419,9 +445,19 @@ export default function NetboxExportCanvasModal({
   };
 
   const conflictDevices = (conflictPlan?.devices || []).filter(
-    (device: any) => device?.exists && Array.isArray(device?.conflicts) && device.conflicts.length
+    (device: NetboxPlannedDevice) =>
+      device?.exists && Array.isArray(device?.conflicts) && device.conflicts.length
   );
-  const hasForcedSelection = Object.values(forceDevices).some(Boolean);
+  const conflictPorts = (conflictPlan?.ports || []).filter(
+    (port: NetboxPlannedPort) => Array.isArray(port?.conflicts) && port.conflicts.length
+  );
+  const conflictCables = (conflictPlan?.cables || []).filter(
+    (cable: NetboxPlannedCable) => Array.isArray(cable?.conflicts) && cable.conflicts.length
+  );
+  const hasForcedSelection =
+    Object.values(forceDevices).some(Boolean) || Object.values(forceCables).some(Boolean);
+  const hasAnyConflicts =
+    conflictDevices.length > 0 || conflictPorts.length > 0 || conflictCables.length > 0;
 
   if (!open) return null;
   return (
@@ -578,35 +614,113 @@ export default function NetboxExportCanvasModal({
         {conflictPlan && (
           <div className="mt-3 rounded border border-slate-700 p-2 text-sm">
             <div className="font-semibold text-slate-200">Conflicts detected</div>
-            {conflictDevices.length ? (
-              <div className="mt-2 space-y-3">
-                {conflictDevices.map((device: any) => (
-                  <div key={device.name} className="rounded border border-slate-800 p-2">
-                    <div className="font-medium text-slate-100">{device.name}</div>
-                    <ul className="mt-1 list-disc pl-5 text-xs text-slate-300">
-                      {device.conflicts.map((c: string, idx: number) => (
-                        <li key={`${device.name}-conflict-${idx}`}>{c}</li>
+            {hasAnyConflicts ? (
+              <div className="mt-2 space-y-4">
+                <div>
+                  <div className="text-xs font-semibold text-slate-300">Devices</div>
+                  {conflictDevices.length ? (
+                    <div className="mt-2 space-y-3">
+                      {conflictDevices.map((device: NetboxPlannedDevice) => (
+                        <div key={device.name} className="rounded border border-slate-800 p-2">
+                          <div className="font-medium text-slate-100">{device.name}</div>
+                          <ul className="mt-1 list-disc pl-5 text-xs text-slate-300">
+                            {(device.conflicts || []).map((c: string, idx: number) => (
+                              <li key={`${device.name}-conflict-${idx}`}>{c}</li>
+                            ))}
+                          </ul>
+                          <label className="mt-2 flex items-center gap-2 text-xs text-slate-200">
+                            <input
+                              type="checkbox"
+                              checked={!!forceDevices[device.name]}
+                              onChange={(e) =>
+                                setForceDevices((prev) => ({
+                                  ...prev,
+                                  [device.name]: e.target.checked,
+                                }))
+                              }
+                            />
+                            <span>Force update this device</span>
+                          </label>
+                        </div>
                       ))}
-                    </ul>
-                    <label className="mt-2 flex items-center gap-2 text-xs text-slate-200">
-                      <input
-                        type="checkbox"
-                        checked={!!forceDevices[device.name]}
-                        onChange={(e) =>
-                          setForceDevices((prev) => ({ ...prev, [device.name]: e.target.checked }))
-                        }
-                      />
-                      <span>Force update this device</span>
-                    </label>
-                  </div>
-                ))}
+                    </div>
+                  ) : (
+                    <div className="mt-2 text-xs text-slate-400">No device conflicts.</div>
+                  )}
+                </div>
+
+                <div>
+                  <div className="text-xs font-semibold text-slate-300">Ports</div>
+                  {conflictPorts.length ? (
+                    <div className="mt-2 space-y-3">
+                      {conflictPorts.map((port: NetboxPlannedPort, idx: number) => (
+                        <div
+                          key={`${port.device_name}-${port.name}-${idx}`}
+                          className="rounded border border-slate-800 p-2"
+                        >
+                          <div className="font-medium text-slate-100">
+                            {port.device_name}:{port.name}
+                          </div>
+                          <ul className="mt-1 list-disc pl-5 text-xs text-slate-300">
+                            {(port.conflicts || []).map((c: string, cidx: number) => (
+                              <li key={`${port.device_name}-${port.name}-conflict-${cidx}`}>{c}</li>
+                            ))}
+                          </ul>
+                        </div>
+                      ))}
+                    </div>
+                  ) : (
+                    <div className="mt-2 text-xs text-slate-400">No port conflicts.</div>
+                  )}
+                </div>
+
+                <div>
+                  <div className="text-xs font-semibold text-slate-300">Cables</div>
+                  {conflictCables.length ? (
+                    <div className="mt-2 space-y-3">
+                      {conflictCables.map((cable: NetboxPlannedCable) => (
+                        <div key={cable.key} className="rounded border border-slate-800 p-2">
+                          <div className="font-medium text-slate-100">
+                            {cable.label ? `${cable.label} — ` : ""}
+                            {cable.a_device}:{cable.a_port} → {cable.b_device}:{cable.b_port}
+                          </div>
+                          <ul className="mt-1 list-disc pl-5 text-xs text-slate-300">
+                            {(cable.conflicts || []).map((c: string, idx: number) => (
+                              <li key={`${cable.key}-conflict-${idx}`}>{c}</li>
+                            ))}
+                          </ul>
+                          <label className="mt-2 flex items-center gap-2 text-xs text-slate-200">
+                            <input
+                              type="checkbox"
+                              checked={!!forceCables[cable.key]}
+                              onChange={(e) =>
+                                setForceCables((prev) => ({ ...prev, [cable.key]: e.target.checked }))
+                              }
+                            />
+                            <span>
+                              Force rewire (delete conflicting existing cable(s) and apply this
+                              connection)
+                            </span>
+                          </label>
+                          {forceCables[cable.key] && (
+                            <div className="mt-1 text-[11px] text-amber-300">
+                              This will remove existing cable(s) occupying these ports in NetBox.
+                            </div>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  ) : (
+                    <div className="mt-2 text-xs text-slate-400">No cable conflicts.</div>
+                  )}
+                </div>
               </div>
             ) : (
-              <div className="mt-2 text-xs text-slate-300">No device conflicts available.</div>
+              <div className="mt-2 text-xs text-slate-300">No conflicts available.</div>
             )}
             <div className="mt-3 flex gap-2">
               <button
-                onClick={() => run(forceDevices)}
+                onClick={() => run({ devices: forceDevices, cables: forceCables })}
                 disabled={submitting || !hasForcedSelection}
                 className="px-3 py-2 rounded bg-purple-600 hover:bg-purple-700 text-xs"
               >
@@ -616,6 +730,7 @@ export default function NetboxExportCanvasModal({
                 onClick={() => {
                   setConflictPlan(null);
                   setForceDevices({});
+                  setForceCables({});
                 }}
                 className="px-3 py-2 rounded bg-slate-700 text-xs"
               >
