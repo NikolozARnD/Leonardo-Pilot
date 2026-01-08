@@ -129,79 +129,96 @@ export default function NetboxExportCanvasModal({
   }
 
   function buildGraphPayload(current: GraphState) {
-    const devices = current.devices.map((dev) => {
-      const rawDeviceType =
-        (dev as any).deviceType ||
-        (dev as any).device_type ||
-        (dev as any).model ||
-        (dev as any).type ||
-        null;
-      const rawManufacturer =
-        (dev as any).manufacturer ||
-        (dev as any).netbox?.manufacturer?.name ||
-        null;
-      const role = dev.role || (dev as any).netbox?.role?.name || "unknown";
-      const ports = (dev.ports || []).map((p) => {
-        const direction = p.direction === "OUT" ? "Output" : "Input";
-        const family = p.family || "IP";
-        return {
-          id: p.id || p.name,
-          name: p.name || p.id,
-          family,
-          direction,
-          kind: (p as any).portKind || p.kind || null,
-          nbFamily: (p as any).nbFamily || null,
-          source: p.source ?? null,
-          netboxObjectType: (p as any).netboxObjectType ?? null,
-          netboxObjectId: (p as any).netboxObjectId ?? null,
-          netboxTemplateId: (p as any).netboxTemplateId ?? null,
-          description: p.description ?? null,
-          label: p.label ?? null,
-          rearPortName: p.rearPortName ?? null,
-          rearPortPosition: p.rearPortPosition ?? null,
-          positions: p.positions ?? null,
-        };
-      });
+  const devices = current.devices.map((dev) => {
+    const rawDeviceType =
+      (dev as any).deviceType ||
+      (dev as any).device_type ||
+      (dev as any).model ||
+      (dev as any).type ||
+      null;
+
+    const rawManufacturer =
+      (dev as any).manufacturer ||
+      (dev as any).netbox?.manufacturer?.name ||
+      null;
+
+    const role =
+      dev.role ||
+      (dev as any).netbox?.role?.name ||
+      "unknown";
+
+    const ports = (dev.ports || []).map((p) => {
+      // keep direction as IN/OUT if you have it; backend knows how to map this
+      const rawDir = (p as any).direction;
+      const direction = rawDir ?? null;
+
       return {
-        id: dev.id,
-        name: (dev as any).name || dev.customName || dev.id,
-        role,
-        site: (dev as any).site ?? null,
-        manufacturer: rawManufacturer,
-        deviceType: rawDeviceType,
-        netbox: dev.netbox ?? null,
-        ports,
+        id: p.id || p.name,
+        name: p.name || p.id,
+        // ✅ important: let NetBox know the interface/fiber/BNC type
+        type: (p as any).type ?? (p as any).nbType ?? null,
+        family: p.family ?? null, // don’t force "IP", just pass what you have
+
+        direction,
+        kind: (p as any).portKind || p.kind || null,
+        nbFamily: (p as any).nbFamily || null,
+        source: p.source ?? null,
+
+        netboxObjectType: (p as any).netboxObjectType ?? null,
+        netboxObjectId: (p as any).netboxObjectId ?? null,
+        netboxTemplateId: (p as any).netboxTemplateId ?? null,
+
+        description: p.description ?? null,
+        label: p.label ?? null,
+
+        rearPortName: p.rearPortName ?? null,
+        rearPortPosition: p.rearPortPosition ?? null,
+        positions: p.positions ?? null,
       };
     });
 
-    const connections = current.connections.map((conn) => ({
-      id: conn.id,
-      label: conn.label ?? null,
-      family: conn.family ?? null,
-      type: conn.type ?? null,
-      connectionType: conn.connectionType ?? null,
-      fromDevice: conn.from.deviceId,
-      fromPort: conn.from.portId ?? conn.from.portName,
-      toDevice: conn.to.deviceId,
-      toPort: conn.to.portId ?? conn.to.portName,
-      from: {
-        ...conn.from,
-        nbFamily: conn.from.nbFamily ?? null,
-        portKind: conn.from.portKind ?? null,
-      },
-      to: {
-        ...conn.to,
-        nbFamily: conn.to.nbFamily ?? null,
-        portKind: conn.to.portKind ?? null,
-      },
-    }));
-
     return {
-      devices,
-      connections,
-      policy: current.policy ?? "mixed-allowed",
+      id: dev.id,
+      name: (dev as any).name || (dev as any).customName || dev.id,
+      role,
+      site: (dev as any).site ?? null,
+      manufacturer: rawManufacturer,
+      deviceType: rawDeviceType,
+      netbox: (dev as any).netbox ?? null,
+      ports,
     };
-  }
+  });
+
+  const connections = current.connections.map((conn) => ({
+    id: conn.id,
+    label: conn.label ?? null,
+    family: conn.family ?? null,
+    type: conn.type ?? null,
+    connectionType: conn.connectionType ?? null,
+
+    fromDevice: conn.from.deviceId,
+    fromPort: conn.from.portId ?? conn.from.portName,
+    toDevice: conn.to.deviceId,
+    toPort: conn.to.portId ?? conn.to.portName,
+
+    from: {
+      ...conn.from,
+      nbFamily: (conn.from as any).nbFamily ?? null,
+      portKind: (conn.from as any).portKind ?? null,
+    },
+    to: {
+      ...conn.to,
+      nbFamily: (conn.to as any).nbFamily ?? null,
+      portKind: (conn.to as any).portKind ?? null,
+    },
+  }));
+
+  return {
+    devices,
+    connections,
+    policy: (current as any).policy ?? "mixed-allowed",
+  };
+}
 
   const run = async () => {
     if (!isAlive()) return;
