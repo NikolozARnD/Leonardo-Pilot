@@ -148,15 +148,11 @@ export type NetboxApplyExportPayload = {
 };
 
 export async function netboxApplyExport(
-  input: NetboxApplyExportPayload
+  payload: NetboxApplyExportPayload
 ): Promise<any> {
-  const res = await fetch(`${API_ROOT}/api/netbox/apply-export`, {
+  return http("/netbox/apply-export", {
     method: "POST",
-    headers: {
-      ...authHeaders(),
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify(input),
+    body: JSON.stringify(payload),
   });
 
   const data = await res.json().catch(() => null);
