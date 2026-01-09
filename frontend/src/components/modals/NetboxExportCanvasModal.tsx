@@ -65,6 +65,9 @@ export default function NetboxExportCanvasModal({
     return name.replace(/[:\s][0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/u, "").trim();
   };
   const displayDeviceName = (value: string) => stripUuidSuffix(deviceNameLookup[value] ?? value);
+  const normalizeDeviceName = (device: any) => stripUuidSuffix(getDeviceUiName(device));
+  const looksLikeUuid = (value: string) =>
+    /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/.test(value);
 
   const { sites: registrySites, locations: registryLocations, refreshSites, refreshLocations } = useNetboxRegistry();
 
@@ -192,6 +195,7 @@ export default function NetboxExportCanvasModal({
   }
 
   function buildGraphPayload(current: GraphState) {
+    const portNameLookup: Record<string, Record<string, string>> = {};
     const devices = current.devices.map((dev) => {
       const rawDeviceType =
         (dev as any).deviceType ||
@@ -213,13 +217,27 @@ export default function NetboxExportCanvasModal({
         ? nbRole || "unknown"
         : rawRole || nbRole || "unknown";
 
-      const ports = (dev.ports || []).map((p) => {
+      const ports = (dev.ports || []).map((p, portIndex) => {
+        const rawName = typeof p.name === "string" ? p.name.trim() : "";
+        const rawLabel = typeof (p as any).label === "string" ? (p as any).label.trim() : "";
+        const portFamily = normalizePortFamily(p.family ?? (p as any).nbFamily ?? (p as any).type ?? null);
+        const portName = rawName && !looksLikeUuid(rawName)
+          ? rawName
+          : rawLabel && !looksLikeUuid(rawLabel)
+            ? rawLabel
+            : `${portFamily}-${String(portIndex + 1).padStart(2, "0")}`;
+        if (!portNameLookup[dev.id]) {
+          portNameLookup[dev.id] = {};
+        }
+        if (p.id) {
+          portNameLookup[dev.id][String(p.id)] = portName;
+        }
         return {
-          id: p.id || p.name,
-          name: p.name || p.id,
+          id: portName,
+          name: portName,
           // ✅ important: let NetBox know the interface/fiber/BNC type
           type: (p as any).type ?? (p as any).nbType ?? null,
-          family: normalizePortFamily(p.family ?? (p as any).nbFamily ?? (p as any).type ?? null),
+          family: portFamily,
           direction: normalizePortDirection((p as any).direction),
           kind: (p as any).portKind || p.kind || null,
           nbFamily: (p as any).nbFamily || null,
@@ -240,7 +258,7 @@ export default function NetboxExportCanvasModal({
 
       return {
         id: dev.id,
-        name: getDeviceUiName(dev),
+        name: normalizeDeviceName(dev),
         role,
         site: (dev as any).site ?? null,
         manufacturer: rawManufacturer,
@@ -250,33 +268,47 @@ export default function NetboxExportCanvasModal({
       };
     });
 
-    const connections = current.connections.map((conn) => ({
-      id: conn.id,
-      label: conn.label ?? null,
-      family: conn.family ?? null,
-      type: conn.type ?? null,
-      connectionType: conn.connectionType ?? null,
+    const resolvePortName = (deviceId: string, portId?: string | null, portName?: string | null) => {
+      if (portName && typeof portName === "string" && portName.trim()) {
+        return portName.trim();
+      }
+      if (portId && portNameLookup[deviceId]?.[portId]) {
+        return portNameLookup[deviceId][portId];
+      }
+      return "unknown-port";
+    };
 
-      fromDevice: conn.from.deviceId,
-      fromPort: conn.from.portId ?? conn.from.portName,
-      toDevice: conn.to.deviceId,
-      toPort: conn.to.portId ?? conn.to.portName,
+    const connections = current.connections.map((conn) => {
+      const fromPortName = resolvePortName(conn.from.deviceId, conn.from.portId, conn.from.portName);
+      const toPortName = resolvePortName(conn.to.deviceId, conn.to.portId, conn.to.portName);
+      return {
+        id: conn.id,
+        label: conn.label ?? null,
+        family: conn.family ?? null,
+        type: conn.type ?? null,
+        connectionType: conn.connectionType ?? null,
 
-      from: {
-        ...conn.from,
-        portId: conn.from.portId ?? conn.from.portName ?? null,
-        portName: conn.from.portName ?? conn.from.portId ?? null,
-        nbFamily: (conn.from as any).nbFamily ?? null,
-        portKind: (conn.from as any).portKind ?? null,
-      },
-      to: {
-        ...conn.to,
-        portId: conn.to.portId ?? conn.to.portName ?? null,
-        portName: conn.to.portName ?? conn.to.portId ?? null,
-        nbFamily: (conn.to as any).nbFamily ?? null,
-        portKind: (conn.to as any).portKind ?? null,
-      },
-    }));
+        fromDevice: conn.from.deviceId,
+        fromPort: fromPortName,
+        toDevice: conn.to.deviceId,
+        toPort: toPortName,
+
+        from: {
+          ...conn.from,
+          portId: null,
+          portName: fromPortName,
+          nbFamily: (conn.from as any).nbFamily ?? null,
+          portKind: (conn.from as any).portKind ?? null,
+        },
+        to: {
+          ...conn.to,
+          portId: null,
+          portName: toPortName,
+          nbFamily: (conn.to as any).nbFamily ?? null,
+          portKind: (conn.to as any).portKind ?? null,
+        },
+      };
+    });
 
     return {
       devices,

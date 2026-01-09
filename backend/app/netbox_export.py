@@ -98,7 +98,8 @@ class NetBoxAdapter(Protocol):
 
 def _render_device_name(template: Optional[str], index: int, graph_id: str) -> str:
     if not template:
-        return graph_id
+        # Last resort: stable readable name; do NOT leak UUIDs into payload
+        return f"device-{index + 1:02d}"
     context = {
         "index": index + 1,
         "id": graph_id,
@@ -113,7 +114,7 @@ def _render_device_name(template: Optional[str], index: int, graph_id: str) -> s
             logger.warning(
                 "Failed to render naming template", extra={"template": template, "graph_id": graph_id}
             )
-            return graph_id
+            return f"device-{index + 1:02d}"
 
 
 def _looks_like_uuid(value: Optional[str]) -> bool:
@@ -418,20 +419,14 @@ async def build_export_plan(graph: Dict[str, Any], config: Dict[str, Any], nb_cl
 
     for idx, device in enumerate(graph_model.devices):
         raw_device = raw_devices[idx] if idx < len(raw_devices) and isinstance(raw_devices[idx], dict) else {}
-        device_name_candidates = (
-            _normalize_str(raw_device.get("name")),
-            _normalize_str(raw_device.get("label")),
-            _normalize_str(raw_device.get("uiName") or raw_device.get("displayName")),
-            _normalize_str(getattr(device, "name", None)),
+        ui_name = _normalize_str(
+            raw_device.get("name")
+            or raw_device.get("ui_name")
+            or raw_device.get("display_name")
+            or raw_device.get("uiName")
+            or raw_device.get("displayName")
         )
-        device_name = None
-        for candidate in device_name_candidates:
-            if candidate and not _looks_like_uuid(candidate):
-                device_name = candidate
-                break
-        if not device_name:
-            rendered_name = _render_device_name(naming_template, idx, device.id)
-            device_name = rendered_name if not _looks_like_uuid(rendered_name) else f"Device-{idx + 1}"
+        device_name = _normalize_str(ui_name) if ui_name else _render_device_name(naming_template, idx, device.id)
         role = _normalize_str(raw_device.get("role") or device.role or role_default)
         device_type = _normalize_str(
             raw_device.get("device_type")
@@ -521,16 +516,13 @@ async def build_export_plan(graph: Dict[str, Any], config: Dict[str, Any], nb_cl
                     _normalize_str(raw_port.get("name")),
                     _normalize_str(raw_port.get("label")),
                     _normalize_str(getattr(port_model, "name", None)),
-                    _normalize_str(getattr(port_model, "id", None)),
+                    _normalize_str(getattr(port_model, "label", None)),
                 )
                 name = None
                 for candidate in port_name_candidates:
                     if candidate and not _looks_like_uuid(candidate):
                         name = candidate
                         break
-                if not name:
-                    fallback_port_id = _normalize_str(getattr(port_model, "id", None))
-                    name = fallback_port_id if fallback_port_id and not _looks_like_uuid(fallback_port_id) else None
                 if not name:
                     name = f"port-{port_index + 1}"
                 port_type = _normalize_str(raw_port.get("type") or raw_port.get("interface_type"))
@@ -610,7 +602,7 @@ async def build_export_plan(graph: Dict[str, Any], config: Dict[str, Any], nb_cl
                 port_type = _infer_interface_type(port.family, _normalize_str(raw_port.get("type") or raw_port.get("interface_type")))
                 port_name_candidates = (
                     _normalize_str(getattr(port, "name", None)),
-                    _normalize_str(getattr(port, "id", None)),
+                    _normalize_str(getattr(port, "label", None)),
                 )
                 name = None
                 for candidate in port_name_candidates:
@@ -618,7 +610,8 @@ async def build_export_plan(graph: Dict[str, Any], config: Dict[str, Any], nb_cl
                         name = candidate
                         break
                 if not name:
-                    name = f"port-{port_index + 1}"
+                    port_family = _normalize_str(port.family) or "port"
+                    name = f"{port_family}-{port_index + 1:02d}"
                 planned_port = PlannedPort(
                     device_name=device_name,
                     name=name,
