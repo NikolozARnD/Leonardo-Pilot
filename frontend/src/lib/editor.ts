@@ -663,7 +663,6 @@ export function cloneDeviceForCanvas(
   const offsetY = opts?.offset?.y ?? 0;
   const cleaned = stripNetboxIdentity(sourceDevice);
   const newDeviceId = newCanvasId("dev");
-  const defaultName = sourceDevice.customName ?? sourceDevice.id;
   const ports = normalizePorts(
     (cleaned.ports ?? []).map((port) => ({
       ...port,
@@ -677,7 +676,6 @@ export function cloneDeviceForCanvas(
   return {
     ...cleaned,
     id: newDeviceId,
-    customName: defaultName,
     x: (cleaned.x ?? 0) + offsetX,
     y: (cleaned.y ?? 0) + offsetY,
     deviceBays,
@@ -692,12 +690,11 @@ export function pasteDevices(
   offset = { x: 40, y: 40 }
 ): GraphState {
   let draft = withPortIds({ ...state });
-  const usedNames = new Set(draft.devices.map((d) => d.customName ?? d.id));
+  const usedNames = new Set(draft.devices.map((d) => d.customName ?? "Device"));
   clipboard.forEach((d, i) => {
-    const baseName = d.customName ?? d.id;
+    const baseName = d.customName ?? "Device";
     const nextName = nextDeviceId(baseName, Array.from(usedNames));
-    const customName = nextName;
-    usedNames.add(customName);
+    usedNames.add(nextName);
     const cloned = cloneDeviceForCanvas(d, {
       offset: { x: offset.x * (i + 1), y: offset.y * (i + 1) },
     });
@@ -707,7 +704,7 @@ export function pasteDevices(
         ...draft.devices,
         {
           ...cloned,
-          customName,
+          customName: nextName,
         },
       ],
     };
