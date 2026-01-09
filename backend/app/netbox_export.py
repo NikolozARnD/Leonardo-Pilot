@@ -263,6 +263,31 @@ def _record_port(
     lookup[(device, port, family)] = data
 
 
+def getCableTerminationKey(device: str, port: str, family: Optional[str]) -> str:
+    device_key = (_normalize_str(device) or "").strip()
+    port_key = (_normalize_str(port) or "").strip()
+    family_key = (_normalize_str(family) or "").strip()
+    return f"{device_key}::{port_key}::{family_key}"
+
+
+def getCanonicalCableKey(
+    *,
+    label: Optional[str],
+    a_device: str,
+    a_port: str,
+    a_family: Optional[str],
+    b_device: str,
+    b_port: str,
+    b_family: Optional[str],
+) -> str:
+    if label:
+        return label
+    termination_a = getCableTerminationKey(a_device, a_port, a_family)
+    termination_b = getCableTerminationKey(b_device, b_port, b_family)
+    ordered = sorted([termination_a, termination_b])
+    return f"{ordered[0]}<->{ordered[1]}"
+
+
 def _cable_key(
     *,
     label: Optional[str],
@@ -273,9 +298,16 @@ def _cable_key(
     b_port: str,
     b_family: str,
 ) -> str:
-    if label:
-        return label
-    return f"{a_device}:{a_port}:{a_family}__{b_device}:{b_port}:{b_family}"
+    # Use endpoint-invariant keys to keep comparisons stable even if A/B are swapped.
+    return getCanonicalCableKey(
+        label=label,
+        a_device=a_device,
+        a_port=a_port,
+        a_family=a_family,
+        b_device=b_device,
+        b_port=b_port,
+        b_family=b_family,
+    )
 
 
 def _normalize_endpoint(device: str, port: str, family: str) -> Tuple[str, str, str]:
@@ -831,6 +863,24 @@ async def build_export_plan(graph: Dict[str, Any], config: Dict[str, Any], nb_cl
                     break
 
         planned_cables.append(planned_cable)
+
+    # Deterministic ordering keeps plan/diff stable across runs.
+    planned_devices.sort(key=lambda d: (d.name or "").lower())
+    planned_ports.sort(key=lambda p: ((p.device_name or "").lower(), (p.name or "").lower()))
+    planned_cables.sort(
+        key=lambda c: (
+            getCanonicalCableKey(
+                label=None,
+                a_device=c.a_device,
+                a_port=c.a_port,
+                a_family=c.a_family,
+                b_device=c.b_device,
+                b_port=c.b_port,
+                b_family=c.b_family,
+            ),
+            (c.label or ""),
+        )
+    )
 
     return ExportPlan(
         site=site_obj.get("slug") or site_obj.get("name") or site_key,

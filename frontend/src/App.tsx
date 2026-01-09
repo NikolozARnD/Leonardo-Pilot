@@ -38,6 +38,7 @@ import NetboxExportCanvasModal from "./components/modals/NetboxExportCanvasModal
 import NetboxExportPortsModal from "./components/modals/NetboxExportPortsModal";
 import NBPortModal from "./components/modals/NBPortModal";
 import BulkAssignSiteLocationModal from "./components/modals/BulkAssignSiteLocationModal";
+import { getNextExportSessionKey } from "./components/modals/exportSessionKey";
 
 import NetboxExportDeviceModal from "./components/NetboxExportDeviceModal";
 import VertexConnectModal from "./components/modals/VertexConnectModal";
@@ -694,7 +695,8 @@ function LeonardoApp({
 
   const [addOpen, setAddOpen] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
-  const [exportCanvasOpen, setExportCanvasOpen] = useState(false);
+  const [isExportOpen, setIsExportOpen] = useState(false);
+  const [exportSessionKey, setExportSessionKey] = useState(0);
   const [exportDeviceOpen, setExportDeviceOpen] = useState(false);
   const [exportPortsOpen, setExportPortsOpen] = useState(false);
   const [vertexConnectOpen, setVertexConnectOpen] = useState(false);
@@ -831,7 +833,7 @@ function LeonardoApp({
   const isAnyModalOpen =
     addOpen ||
     importOpen ||
-    exportCanvasOpen ||
+    isExportOpen ||
     exportDeviceOpen ||
     exportPortsOpen ||
     vertexConnectOpen ||
@@ -3211,7 +3213,10 @@ function LeonardoApp({
 
             <button
               type="button"
-              onClick={() => setExportCanvasOpen(true)}
+              onClick={() => {
+                setExportSessionKey((prev) => getNextExportSessionKey(prev)); // remount modal for a clean export session
+                setIsExportOpen(true);
+              }}
               className="w-full px-4 py-2 rounded-lg font-medium bg-purple-600 hover:bg-purple-700"
               title="Export entire canvas (site/device/ports)"
             >
@@ -4918,8 +4923,9 @@ function LeonardoApp({
       )}
 
       <NetboxExportCanvasModal
-        open={exportCanvasOpen}
-        onClose={() => setExportCanvasOpen(false)}
+        key={exportSessionKey}
+        open={isExportOpen}
+        onClose={() => setIsExportOpen(false)}
         graph={graph}
       />
 
