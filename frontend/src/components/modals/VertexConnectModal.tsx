@@ -53,6 +53,10 @@ function getDeviceLabel(devices: Device[], id: string) {
   return getDeviceUiName(dev);
 }
 
+function safeDeviceLabel(devices: Device[], id: string) {
+  return getDeviceLabel(devices, id) || devices.find((d) => d.id === id)?.name || id;
+}
+
 export default function VertexConnectModal({ open, graph, onClose, onCreate }: Props) {
   const devices = graph.devices ?? [];
   const vertices = graph.deviceVertices ?? [];
@@ -158,6 +162,42 @@ export default function VertexConnectModal({ open, graph, onClose, onCreate }: P
       })
       .filter((row) => !!row.sourcePortId && !!row.targetPortId);
   }, [graph.connections, sourceVertexId, targetVertexId]);
+
+  const targetOccupancy = useMemo(() => {
+    const map = new Map<
+      string,
+      { otherDeviceId: string; otherPortName: string; otherPortId?: string | null }
+    >();
+    if (!targetVertexId) return map;
+
+    const conns = graph.connections ?? [];
+    for (const conn of conns) {
+      const s = conn.sourceVertexId ?? null;
+      const t = conn.targetVertexId ?? null;
+
+      if (s !== targetVertexId && t !== targetVertexId) continue;
+
+      const onTarget = s === targetVertexId ? conn.from : conn.to;
+      const otherEnd = s === targetVertexId ? conn.to : conn.from;
+
+      const targetPortKey = (onTarget.portId ?? onTarget.portName) as string | null;
+      if (!targetPortKey) continue;
+
+      const otherDev = devices.find((d) => d.id === otherEnd.deviceId);
+      const otherPort = otherDev?.ports?.find(
+        (p) => (otherEnd.portId && p.id === otherEnd.portId) || p.name === otherEnd.portName
+      );
+
+      const otherPortName = otherPort?.name || otherEnd.portName || otherEnd.portId || "";
+      map.set(targetPortKey, {
+        otherDeviceId: otherEnd.deviceId,
+        otherPortName,
+        otherPortId: otherEnd.portId ?? null,
+      });
+    }
+
+    return map;
+  }, [graph.connections, targetVertexId, devices]);
 
   const [mapping, setMapping] = useState<MappingRow[]>([]);
 
@@ -496,18 +536,30 @@ export default function VertexConnectModal({ open, graph, onClose, onCreate }: P
                   const sourcePort = isMapped
                     ? sourcePorts.find((sp) => sp.id === mappedRow?.sourcePortId)
                     : null;
+                  const occ = targetOccupancy.get(tp.id) || targetOccupancy.get(tp.name);
+                  const isOccupied = !!occ;
+                  const isOccupiedByCurrentPair = isMapped;
+                  const isOccupiedByOther = isOccupied && !isOccupiedByCurrentPair;
+                  const disabledByOccupancy = isOccupiedByOther && !isMapped;
+                  const buttonDisabled = (!armedSourceIds.length && !isMapped) || disabledByOccupancy;
+
+                  let occupiedText: string | null = null;
+                  if (occ) {
+                    const otherDevLabel = safeDeviceLabel(devices, occ.otherDeviceId);
+                    occupiedText = `${otherDevLabel} / ${occ.otherPortName}`;
+                  }
 
                   return (
                     <button
                       key={tp.id}
                       type="button"
-                      disabled={!armedSourceIds.length && !isMapped}
+                      disabled={buttonDisabled}
                       className={[
                         "text-left text-xs rounded-md border px-2 py-1 transition",
-                        isMapped
+                        isMapped || isOccupiedByOther
                           ? "border-emerald-400 bg-emerald-700/80 text-slate-50"
                           : "border-slate-700 bg-slate-800/80 text-slate-100 hover:bg-slate-700",
-                        !armedSourceIds.length && !isMapped
+                        buttonDisabled
                           ? "opacity-50 cursor-not-allowed"
                           : "",
                       ].join(" ")}
@@ -562,6 +614,11 @@ export default function VertexConnectModal({ open, graph, onClose, onCreate }: P
                       {isMapped && sourcePort && (
                         <div className="mt-0.5 text-[10px] text-slate-200 truncate">
                           ← {formatPortLabel(sourcePort)}
+                        </div>
+                      )}
+                      {!isMapped && isOccupiedByOther && occupiedText && (
+                        <div className="mt-0.5 text-[10px] text-slate-200 truncate">
+                          ← {occupiedText}
                         </div>
                       )}
                     </button>
