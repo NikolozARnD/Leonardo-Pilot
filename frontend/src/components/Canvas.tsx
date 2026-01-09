@@ -533,8 +533,10 @@ export function Canvas({
         const attach = { x: vertex.x, y: portPos.y };
         const screen = worldToScreen(attach, viewport);
 
+        // label near the vertex should be the LOCAL port name, not conn.label
         const labelText = isSourceSide ? fromPort.name : toPort.name;
 
+        // remote label should use human device name, never device.id UUID
         const remoteDev = isSourceSide ? toDev : fromDev;
         const remotePort = isSourceSide ? toPort : fromPort;
         const remoteText = `${deviceUiLabel(remoteDev)} / ${remotePort.name}`;
@@ -832,13 +834,27 @@ export function Canvas({
     );
   }
 
+  const looksLikeUuid = (s?: string | null) =>
+    !!s &&
+    /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(s);
+
   function deviceUiLabel(d?: Device): string {
-    const ui = d ? getDeviceUiName(d) : "";
-    return ui || (d as any)?.name || d?.id || "";
+    if (!d) return "";
+    const ui = getDeviceUiName(d);
+    const name = (d as any)?.name;
+    return (ui && !looksLikeUuid(ui) ? ui : "") ||
+      (name && !looksLikeUuid(name) ? String(name) : "") ||
+      d.id ||
+      "";
   }
 
-  function endPortLabel(device: Device | undefined, end: ConnectionEnd): string {
-    return findPort(device, end)?.name ?? end.portName ?? "";
+  function endPortLabel(dev: Device | undefined, end: ConnectionEnd): string {
+    const p = findPort(dev, end);
+    // prefer actual port.name; fallback to stored end.portName; but never show UUID-looking strings
+    const a = p?.name ? String(p.name) : "";
+    const b = end.portName ? String(end.portName) : "";
+    const out = a || b || "";
+    return looksLikeUuid(out) ? "" : out;
   }
 
   // convert client coords -> world coords
