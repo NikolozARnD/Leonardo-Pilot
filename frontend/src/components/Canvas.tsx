@@ -3672,6 +3672,7 @@ export function Canvas({
             netboxMeta.deviceType?.model ??
             "";
           const manufacturerModelLabel = [manufacturerLabel, modelLabel].filter(Boolean).join(" - ");
+          const displayName = d.customName ?? (d as any).name ?? d.id;
 
           const roleRaw =
             (d as any).role ??
@@ -3758,7 +3759,7 @@ export function Canvas({
                     <div className="text-[12px] flex items-start justify-between leading-tight gap-2">
                       <div className="min-w-0 flex-1 space-y-0.5">
                         {showDetails ? (
-                          <div className="font-semibold truncate">{d.customName ?? d.id}</div>
+                          <div className="font-semibold truncate">{displayName}</div>
                         ) : null}
                         {showDetails && displayDeviceTypeLabel ? (
                           <div className="text-[11px] text-slate-200 leading-tight truncate">{displayDeviceTypeLabel}</div>
