@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+import re
 from typing import Any, Dict, Iterable, List, Literal, Optional, Protocol, Tuple
 
 from fastapi import HTTPException
@@ -113,6 +114,12 @@ def _render_device_name(template: Optional[str], index: int, graph_id: str) -> s
                 "Failed to render naming template", extra={"template": template, "graph_id": graph_id}
             )
             return graph_id
+
+
+def _looks_like_uuid(value: Optional[str]) -> bool:
+    if not value:
+        return False
+    return bool(re.match(r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$", value))
 
 
 def _normalize_str(value: Optional[str]) -> Optional[str]:
@@ -405,12 +412,26 @@ async def build_export_plan(graph: Dict[str, Any], config: Dict[str, Any], nb_cl
     planned_cables: List[PlannedCable] = []
 
     device_name_map: Dict[str, str] = {}
+    port_id_map: Dict[Tuple[str, str], str] = {}
     port_lookup: Dict[Tuple[str, str, str], Optional[Dict[str, Any]]] = {}
     cable_cache: Dict[int, Optional[Dict[str, Any]]] = {}
 
     for idx, device in enumerate(graph_model.devices):
         raw_device = raw_devices[idx] if idx < len(raw_devices) and isinstance(raw_devices[idx], dict) else {}
-        device_name = _render_device_name(naming_template, idx, device.id)
+        device_name_candidates = (
+            _normalize_str(raw_device.get("name")),
+            _normalize_str(raw_device.get("label")),
+            _normalize_str(raw_device.get("uiName") or raw_device.get("displayName")),
+            _normalize_str(getattr(device, "name", None)),
+        )
+        device_name = None
+        for candidate in device_name_candidates:
+            if candidate and not _looks_like_uuid(candidate):
+                device_name = candidate
+                break
+        if not device_name:
+            rendered_name = _render_device_name(naming_template, idx, device.id)
+            device_name = rendered_name if not _looks_like_uuid(rendered_name) else f"Device-{idx + 1}"
         role = _normalize_str(raw_device.get("role") or device.role or role_default)
         device_type = _normalize_str(
             raw_device.get("device_type")
@@ -478,7 +499,7 @@ async def build_export_plan(graph: Dict[str, Any], config: Dict[str, Any], nb_cl
         raw_port_list = raw_device.get("ports") if isinstance(raw_device.get("ports"), list) else []
 
         if raw_port_list:
-            for raw_port in raw_port_list:
+            for port_index, raw_port in enumerate(raw_port_list):
                 if not isinstance(raw_port, dict):
                     continue
                 kind = _normalize_str(
@@ -495,7 +516,23 @@ async def build_export_plan(graph: Dict[str, Any], config: Dict[str, Any], nb_cl
                         direction = "OUT"
                     elif "dir=in" in inferred_desc:
                         direction = "IN"
-                name = _normalize_str(raw_port.get("name") or raw_port.get("id") or "port") or "port"
+                port_model = device.ports[port_index] if port_index < len(device.ports) else None
+                port_name_candidates = (
+                    _normalize_str(raw_port.get("name")),
+                    _normalize_str(raw_port.get("label")),
+                    _normalize_str(getattr(port_model, "name", None)),
+                    _normalize_str(getattr(port_model, "id", None)),
+                )
+                name = None
+                for candidate in port_name_candidates:
+                    if candidate and not _looks_like_uuid(candidate):
+                        name = candidate
+                        break
+                if not name:
+                    fallback_port_id = _normalize_str(getattr(port_model, "id", None))
+                    name = fallback_port_id if fallback_port_id and not _looks_like_uuid(fallback_port_id) else None
+                if not name:
+                    name = f"port-{port_index + 1}"
                 port_type = _normalize_str(raw_port.get("type") or raw_port.get("interface_type"))
                 family = _normalize_str(raw_port.get("family"))
 
@@ -511,6 +548,13 @@ async def build_export_plan(graph: Dict[str, Any], config: Dict[str, Any], nb_cl
                     description=raw_port.get("description"),
                     label=raw_port.get("label"),
                 )
+
+                port_graph_id = _normalize_str(getattr(port_model, "id", None))
+                raw_port_id = _normalize_str(raw_port.get("id"))
+                if port_graph_id:
+                    port_id_map[(device.id, port_graph_id)] = name
+                if raw_port_id:
+                    port_id_map[(device.id, raw_port_id)] = name
 
                 if existing_device and (kind in (None, "", "interface")):
                     try:
@@ -564,16 +608,31 @@ async def build_export_plan(graph: Dict[str, Any], config: Dict[str, Any], nb_cl
                     raw_port = raw_port_list[port_index]
 
                 port_type = _infer_interface_type(port.family, _normalize_str(raw_port.get("type") or raw_port.get("interface_type")))
+                port_name_candidates = (
+                    _normalize_str(getattr(port, "name", None)),
+                    _normalize_str(getattr(port, "id", None)),
+                )
+                name = None
+                for candidate in port_name_candidates:
+                    if candidate and not _looks_like_uuid(candidate):
+                        name = candidate
+                        break
+                if not name:
+                    name = f"port-{port_index + 1}"
                 planned_port = PlannedPort(
                     device_name=device_name,
-                    name=port.id,
+                    name=name,
                     family=port.family,
                     type=port_type,
                 )
 
+                port_graph_id = _normalize_str(getattr(port, "id", None))
+                if port_graph_id:
+                    port_id_map[(device.id, port_graph_id)] = name
+
                 if existing_device:
                     try:
-                        existing_interface = await nb_client.get_interface(existing_device["id"], port.id)
+                        existing_interface = await nb_client.get_interface(existing_device["id"], name)
                     except HTTPException:
                         raise
                     except Exception as exc:  # pragma: no cover - defensive
@@ -588,9 +647,9 @@ async def build_export_plan(graph: Dict[str, Any], config: Dict[str, Any], nb_cl
                                 planned_port.conflicts,
                                 f"Interface type '{interface_type}' differs from planned '{port_type}'",
                             )
-                    _record_port(port_lookup, device_name, port.id, "interface", existing_interface)
+                    _record_port(port_lookup, device_name, name, "interface", existing_interface)
                 else:
-                    _record_port(port_lookup, device_name, port.id, "interface", None)
+                    _record_port(port_lookup, device_name, name, "interface", None)
 
                 planned_ports.append(planned_port)
 
@@ -607,15 +666,32 @@ async def build_export_plan(graph: Dict[str, Any], config: Dict[str, Any], nb_cl
             )
             continue
 
+        from_port_raw = _normalize_str(connection.fromPort)
+        to_port_raw = _normalize_str(connection.toPort)
+
+        if from_port_raw and _looks_like_uuid(from_port_raw):
+            a_port_name = port_id_map.get((connection.fromDevice, from_port_raw))
+        else:
+            a_port_name = from_port_raw
+        if not a_port_name:
+            a_port_name = from_port_raw if from_port_raw and not _looks_like_uuid(from_port_raw) else "unknown-port"
+
+        if to_port_raw and _looks_like_uuid(to_port_raw):
+            b_port_name = port_id_map.get((connection.toDevice, to_port_raw))
+        else:
+            b_port_name = to_port_raw
+        if not b_port_name:
+            b_port_name = to_port_raw if to_port_raw and not _looks_like_uuid(to_port_raw) else "unknown-port"
+
         a_family = _infer_termination_family(raw_connection, "from", connection.family)
         b_family = _infer_termination_family(raw_connection, "to", connection.family)
         graph_id = _normalize_str(raw_connection.get("id") or raw_connection.get("graphId"))
         comments = _build_cable_comments(
             label=label,
             a_device=a_device_name,
-            a_port=connection.fromPort,
+            a_port=a_port_name,
             b_device=b_device_name,
-            b_port=connection.toPort,
+            b_port=b_port_name,
             graph_id=graph_id,
         )
 
@@ -623,17 +699,17 @@ async def build_export_plan(graph: Dict[str, Any], config: Dict[str, Any], nb_cl
             key=_cable_key(
                 label=label,
                 a_device=a_device_name,
-                a_port=connection.fromPort,
+                a_port=a_port_name,
                 a_family=a_family,
                 b_device=b_device_name,
-                b_port=connection.toPort,
+                b_port=b_port_name,
                 b_family=b_family,
             ),
             label=label,
             a_device=a_device_name,
-            a_port=connection.fromPort,
+            a_port=a_port_name,
             b_device=b_device_name,
-            b_port=connection.toPort,
+            b_port=b_port_name,
             family=connection.family,
             a_family=a_family,
             b_family=b_family,
@@ -667,8 +743,8 @@ async def build_export_plan(graph: Dict[str, Any], config: Dict[str, Any], nb_cl
                 logger.warning("Failed to fetch cable by label", exc_info=exc)
                 existing_cable_by_label = None
 
-        planned_endpoint_a = (a_device_name, connection.fromPort, a_family)
-        planned_endpoint_b = (b_device_name, connection.toPort, b_family)
+        planned_endpoint_a = (a_device_name, a_port_name, a_family)
+        planned_endpoint_b = (b_device_name, b_port_name, b_family)
 
         if existing_cable_by_label:
             existing_detail = await _get_cable_detail(existing_cable_by_label)
@@ -680,8 +756,8 @@ async def build_export_plan(graph: Dict[str, Any], config: Dict[str, Any], nb_cl
                     "Cable label points to different endpoints than planned",
                 )
 
-        a_port = port_lookup.get((a_device_name, connection.fromPort, a_family))
-        b_port = port_lookup.get((b_device_name, connection.toPort, b_family))
+        a_port = port_lookup.get((a_device_name, a_port_name, a_family))
+        b_port = port_lookup.get((b_device_name, b_port_name, b_family))
 
         a_cable = (a_port or {}).get("cable") if a_port else None
         b_cable = (b_port or {}).get("cable") if b_port else None
@@ -708,7 +784,7 @@ async def build_export_plan(graph: Dict[str, Any], config: Dict[str, Any], nb_cl
             _append_conflict(
                 planned_cable.conflicts,
                 (
-                    f"A endpoint already connected: {a_device_name}:{connection.fromPort} ({a_family}) "
+                    f"A endpoint already connected: {a_device_name}:{a_port_name} ({a_family}) "
                     f"is connected to cable {(_normalize_str((a_detail or {}).get('label')) or a_cable_id)} "
                     f"leading to {_cable_peer_description(a_detail, planned_endpoint_a)}"
                 ),
@@ -716,7 +792,7 @@ async def build_export_plan(graph: Dict[str, Any], config: Dict[str, Any], nb_cl
             _append_conflict(
                 planned_cable.conflicts,
                 (
-                    f"B endpoint already connected: {b_device_name}:{connection.toPort} ({b_family}) "
+                    f"B endpoint already connected: {b_device_name}:{b_port_name} ({b_family}) "
                     f"is connected to cable {(_normalize_str((b_detail or {}).get('label')) or b_cable_id)} "
                     f"leading to {_cable_peer_description(b_detail, planned_endpoint_b)}"
                 ),
@@ -729,7 +805,7 @@ async def build_export_plan(graph: Dict[str, Any], config: Dict[str, Any], nb_cl
                 _append_conflict(
                     planned_cable.conflicts,
                     (
-                        f"A endpoint already connected: {a_device_name}:{connection.fromPort} ({a_family}) "
+                        f"A endpoint already connected: {a_device_name}:{a_port_name} ({a_family}) "
                         f"is connected to cable {(_normalize_str((a_detail or {}).get('label')) or a_cable_id)} "
                         f"leading to {_cable_peer_description(a_detail, planned_endpoint_a)}"
                     ),
@@ -742,7 +818,7 @@ async def build_export_plan(graph: Dict[str, Any], config: Dict[str, Any], nb_cl
                 _append_conflict(
                     planned_cable.conflicts,
                     (
-                        f"B endpoint already connected: {b_device_name}:{connection.toPort} ({b_family}) "
+                        f"B endpoint already connected: {b_device_name}:{b_port_name} ({b_family}) "
                         f"is connected to cable {(_normalize_str((b_detail or {}).get('label')) or b_cable_id)} "
                         f"leading to {_cable_peer_description(b_detail, planned_endpoint_b)}"
                     ),

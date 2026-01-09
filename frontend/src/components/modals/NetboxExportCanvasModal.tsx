@@ -61,7 +61,10 @@ export default function NetboxExportCanvasModal({
     }
     return map;
   }, [graph]);
-  const displayDeviceName = (value: string) => deviceNameLookup[value] ?? value;
+  const stripUuidSuffix = (name: string) => {
+    return name.replace(/[:\s][0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/u, "").trim();
+  };
+  const displayDeviceName = (value: string) => stripUuidSuffix(deviceNameLookup[value] ?? value);
 
   const { sites: registrySites, locations: registryLocations, refreshSites, refreshLocations } = useNetboxRegistry();
 
