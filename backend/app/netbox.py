@@ -3339,6 +3339,8 @@ async def apply_export(body: ApplyExportIn, user: User = Depends(get_current_use
     device_errors: List[str] = []
     port_errors: List[str] = []
     cable_errors: List[str] = []
+    created_port_index: Dict[Tuple[str, str, str], int] = {}
+    existing_port_index: Dict[Tuple[int, str], Dict[str, Dict[str, Any]]] = {}
 
     def _plan_has_conflicts(current: ExportPlan) -> bool:
         if current.conflicts:
@@ -3406,10 +3408,7 @@ async def apply_export(body: ApplyExportIn, user: User = Depends(get_current_use
     port_ref_by_id: Dict[Tuple[str, str], Dict[str, Any]] = {}
 
     def _normalize_port_key(value: Any) -> Optional[str]:
-        if value is None:
-            return None
-        text = str(value).strip()
-        return text or None
+        return normalize_name(value)
 
     def _extract_device_ui_name(raw_device: Dict[str, Any]) -> Optional[str]:
         return _coerce(
@@ -3819,7 +3818,12 @@ async def apply_export(body: ApplyExportIn, user: User = Depends(get_current_use
             port_errors.append(f"Device not found when creating ports: {device_name}")
             continue
         try:
-            await _sync_device_ports_exact(device_obj["id"], port_plan)
+            await _sync_device_ports_exact(
+                device_obj["id"],
+                port_plan,
+                device_name=device_name,
+                created_port_index=created_port_index,
+            )
         except HTTPException as exc:
             NETBOX_FAILURES.labels(operation="create_interfaces").inc()
             port_errors.append(f"Failed to create ports for '{device_name}': {exc.detail}")
@@ -3851,12 +3855,77 @@ async def apply_export(body: ApplyExportIn, user: User = Depends(get_current_use
         if not device_obj or not device_obj.get("id"):
             return None
         device_id = device_obj["id"]
-        normalized_family = _normalize_netbox_port_family(family) or family
-        if normalized_family == "rear_port" or normalized_family == "rear":
-            return await client.get_rear_port(device_id, port_name)
-        if normalized_family == "front_port" or normalized_family == "front":
-            return await client.get_front_port(device_id, port_name)
-        return await client.get_interface(device_id, port_name)
+        normalized_family = normalize_family(family) or "interface"
+        normalized_name = normalize_name(port_name)
+        source = "miss"
+        if normalized_name:
+            created_key = (device_name, normalized_family, normalized_name)
+            if created_key in created_port_index:
+                source = "created_index"
+                logger.debug(
+                    "Resolve termination",
+                    extra={
+                        "event": "netbox.cable.termination.resolve",
+                        "device": device_name,
+                        "raw_family": family,
+                        "raw_name": port_name,
+                        "normalized_family": normalized_family,
+                        "normalized_name": normalized_name,
+                        "source": source,
+                    },
+                )
+                return {"id": created_port_index[created_key]}
+
+        index_key = (device_id, normalized_family)
+        if index_key not in existing_port_index:
+            if normalized_family == "rear_port":
+                rows = await _nb_list_results(
+                    "/api/dcim/rear-ports/", {"device_id": device_id, "limit": 2000}
+                )
+            elif normalized_family == "front_port":
+                rows = await _nb_list_results(
+                    "/api/dcim/front-ports/", {"device_id": device_id, "limit": 2000}
+                )
+            else:
+                rows = await _nb_list_results(
+                    "/api/dcim/interfaces/", {"device_id": device_id, "limit": 2000}
+                )
+            existing_port_index[index_key] = {
+                name: row
+                for row in rows
+                if (name := normalize_name(row.get("name")))
+            }
+        if normalized_name:
+            resolved = existing_port_index[index_key].get(normalized_name)
+            if resolved:
+                source = "fetched_index"
+                logger.debug(
+                    "Resolve termination",
+                    extra={
+                        "event": "netbox.cable.termination.resolve",
+                        "device": device_name,
+                        "raw_family": family,
+                        "raw_name": port_name,
+                        "normalized_family": normalized_family,
+                        "normalized_name": normalized_name,
+                        "source": source,
+                    },
+                )
+                return resolved
+
+        logger.debug(
+            "Resolve termination",
+            extra={
+                "event": "netbox.cable.termination.resolve",
+                "device": device_name,
+                "raw_family": family,
+                "raw_name": port_name,
+                "normalized_family": normalized_family,
+                "normalized_name": normalized_name,
+                "source": source,
+            },
+        )
+        return None
 
     def _extract_cable_id(port_obj: Optional[Dict[str, Any]]) -> Optional[int]:
         if not port_obj:
@@ -3869,10 +3938,10 @@ async def apply_export(body: ApplyExportIn, user: User = Depends(get_current_use
         return None
 
     def _termination_type_from_family(family: str) -> str:
-        normalized = (family or "").strip().lower()
-        if "rear" in normalized:
+        normalized = normalize_family(family) or "interface"
+        if normalized == "rear_port":
             return "dcim.rearport"
-        if "front" in normalized:
+        if normalized == "front_port":
             return "dcim.frontport"
         return "dcim.interface"
 
@@ -4710,6 +4779,30 @@ def _normalize_netbox_port_family(value: Any) -> Optional[str]:
     return None
 
 
+def normalize_family(value: Any) -> Optional[str]:
+    if value is None:
+        return None
+    text = str(value).strip().lower()
+    if not text:
+        return None
+    if text == "rear":
+        text = "rear_port"
+    if text == "front":
+        text = "front_port"
+    if text in ("interface", "rear_port", "front_port"):
+        return text
+    return None
+
+
+def normalize_name(value: Any) -> Optional[str]:
+    if value is None:
+        return None
+    text = " ".join(str(value).strip().split())
+    if not text:
+        return None
+    return text.casefold()
+
+
 def _normalize_interface_type(explicit: Optional[str], port_family_hint: Optional[str] = None) -> Optional[str]:
     if explicit:
         normalized = str(explicit).strip().lower()
@@ -4745,7 +4838,13 @@ def _infer_family_fallback(raw_port: Dict[str, Any]) -> Optional[str]:
     return None
 
 
-async def _sync_device_ports_exact(device_id: int, plan: DevicePortsPlan):
+async def _sync_device_ports_exact(
+    device_id: int,
+    plan: DevicePortsPlan,
+    *,
+    device_name: Optional[str] = None,
+    created_port_index: Optional[Dict[Tuple[str, str, str], int]] = None,
+):
     existing_ifaces = await _nb_list_results(
         "/api/dcim/interfaces/", {"device_id": device_id, "limit": 2000}
     )
@@ -4814,6 +4913,10 @@ async def _sync_device_ports_exact(device_id: int, plan: DevicePortsPlan):
         iface_by_name[name] = created
         created_counts["interfaces"] += 1
         created_refs.append((name, "interface", created.get("id")))
+        if created_port_index is not None and device_name:
+            normalized_name = normalize_name(name)
+            if normalized_name and created.get("id") is not None:
+                created_port_index[(device_name, "interface", normalized_name)] = created["id"]
 
     # Create missing rear ports
     for rp, export_name, original_name in _disambiguate_ports(plan.rear_ports or [], kind="rear_port"):
@@ -4841,6 +4944,10 @@ async def _sync_device_ports_exact(device_id: int, plan: DevicePortsPlan):
         rear_by_name[name] = created
         created_counts["rear_ports"] += 1
         created_refs.append((name, "rear_port", created.get("id")))
+        if created_port_index is not None and device_name:
+            normalized_name = normalize_name(name)
+            if normalized_name and created.get("id") is not None:
+                created_port_index[(device_name, "rear_port", normalized_name)] = created["id"]
 
     # Create missing power ports
     for pp, export_name, original_name in _disambiguate_ports(plan.power_ports or [], kind="power_port"):
@@ -4857,6 +4964,10 @@ async def _sync_device_ports_exact(device_id: int, plan: DevicePortsPlan):
         power_by_name[name] = created
         created_counts["power_ports"] += 1
         created_refs.append((name, "power_port", created.get("id")))
+        if created_port_index is not None and device_name:
+            normalized_name = normalize_name(name)
+            if normalized_name and created.get("id") is not None:
+                created_port_index[(device_name, "power_port", normalized_name)] = created["id"]
 
     # Create missing front ports (map by rear name)
     rear_id_by_name = {name: rp.get("id") for name, rp in rear_by_name.items() if rp.get("id") is not None}
@@ -4900,6 +5011,10 @@ async def _sync_device_ports_exact(device_id: int, plan: DevicePortsPlan):
         front_by_name[name] = created
         created_counts["front_ports"] += 1
         created_refs.append((name, "front_port", created.get("id")))
+        if created_port_index is not None and device_name:
+            normalized_name = normalize_name(name)
+            if normalized_name and created.get("id") is not None:
+                created_port_index[(device_name, "front_port", normalized_name)] = created["id"]
 
     # Delete extras created by Leonardo
     plan_iface_names = {name for _, name, _ in _disambiguate_ports(plan.interfaces or [], kind="interface") if name}
