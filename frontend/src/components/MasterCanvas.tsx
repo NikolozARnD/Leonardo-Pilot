@@ -1665,7 +1665,7 @@ const MasterCanvasInner: React.FC<Props> = ({
 
       return {
         localId: device?.id ?? slot.deviceId,
-        name: device?.customName || device?.id || slot.deviceId,
+        name: device?.customName ?? device?.id ?? slot.deviceId,
         netboxDeviceId: netboxDeviceId != null ? Number(netboxDeviceId) : undefined,
         role: role || undefined,
         manufacturer:
