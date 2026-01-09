@@ -3672,7 +3672,15 @@ export function Canvas({
             netboxMeta.deviceType?.model ??
             "";
           const manufacturerModelLabel = [manufacturerLabel, modelLabel].filter(Boolean).join(" - ");
-          const displayName = d.customName ?? (d as any).name ?? d.id;
+          const displayName =
+            d.customName ??
+            (d as any).name ??
+            netboxMeta.name ??
+            netboxMeta.deviceName ??
+            netboxMeta.device_name ??
+            netboxMeta.displayName ??
+            netboxMeta.display_name ??
+            d.id;
 
           const roleRaw =
             (d as any).role ??
