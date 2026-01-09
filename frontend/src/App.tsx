@@ -45,6 +45,7 @@ import RiverConnectionsModal from "./components/modals/RiverConnectionsModal";
 
 import {
   addDevice,
+  cloneDeviceForCanvas,
   copySelectedDevices,
   pasteDevices,
   deleteSelectedDevices,
@@ -67,6 +68,7 @@ import {
   type CanvasKind,
   cloneGraph,
   ensureDeviceInMaster,
+  nextDeviceId,
   removeDeviceEverywhere,
 } from "./lib/editor";
 import { DEFAULT_ROUTE_STYLE, RouteAnchor, RoutePoint, RouteShape, RouteStyle } from "./lib/routes";
@@ -1435,7 +1437,21 @@ function LeonardoApp({
           getGraphForCanvas(mc, canvasKind, activeLayer).devices.find((d) => d.id === deviceId);
         if (!sourceDevice) return mc;
 
-        const cloned = { ...sourceDevice, x: (sourceDevice.x ?? 0) + 40, y: (sourceDevice.y ?? 0) + 40 };
+        const usedNames = new Set<string>();
+        const addUsedNames = (graph: GraphState) => {
+          graph.devices.forEach((d) => usedNames.add(d.customName ?? d.id));
+        };
+        addUsedNames(mc.master);
+        Object.values(mc.layers).forEach((layerGraph) => addUsedNames(layerGraph as GraphState));
+
+        const baseName = sourceDevice.customName ?? sourceDevice.id;
+        const customName = nextDeviceId(baseName, Array.from(usedNames));
+        const cloned = {
+          ...cloneDeviceForCanvas(sourceDevice, {
+            offset: { x: 40, y: 40 },
+          }),
+          customName,
+        };
         return {
           ...mc,
           layers: {
