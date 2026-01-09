@@ -1,5 +1,5 @@
 // frontend/src/components/modals/NetboxExportCanvasModal.tsx
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import type { GraphState } from "../../lib/editor";
 import { getDeviceUiName } from "../../lib/deviceDisplay";
 import {
@@ -50,6 +50,18 @@ export default function NetboxExportCanvasModal({
     if (isAlive()) setLog((L) => [...L, s]);
   };
   const hasGraph = !!graph;
+  const deviceNameLookup = useMemo(() => {
+    const map: Record<string, string> = {};
+    if (graph?.devices) {
+      graph.devices.forEach((dev: any) => {
+        if (dev?.id) {
+          map[dev.id] = getDeviceUiName(dev);
+        }
+      });
+    }
+    return map;
+  }, [graph]);
+  const displayDeviceName = (value: string) => deviceNameLookup[value] ?? value;
 
   const { sites: registrySites, locations: registryLocations, refreshSites, refreshLocations } = useNetboxRegistry();
 
@@ -623,7 +635,9 @@ export default function NetboxExportCanvasModal({
                     <div className="mt-2 space-y-3">
                       {conflictDevices.map((device: NetboxPlannedDevice) => (
                         <div key={device.name} className="rounded border border-slate-800 p-2">
-                          <div className="font-medium text-slate-100">{device.name}</div>
+                          <div className="font-medium text-slate-100">
+                            {displayDeviceName(device.name)}
+                          </div>
                           <ul className="mt-1 list-disc pl-5 text-xs text-slate-300">
                             {(device.conflicts || []).map((c: string, idx: number) => (
                               <li key={`${device.name}-conflict-${idx}`}>{c}</li>
@@ -660,7 +674,7 @@ export default function NetboxExportCanvasModal({
                           className="rounded border border-slate-800 p-2"
                         >
                           <div className="font-medium text-slate-100">
-                            {port.device_name}:{port.name}
+                            {displayDeviceName(port.device_name)}:{port.name}
                           </div>
                           <ul className="mt-1 list-disc pl-5 text-xs text-slate-300">
                             {(port.conflicts || []).map((c: string, cidx: number) => (
@@ -683,7 +697,8 @@ export default function NetboxExportCanvasModal({
                         <div key={cable.key} className="rounded border border-slate-800 p-2">
                           <div className="font-medium text-slate-100">
                             {cable.label ? `${cable.label} — ` : ""}
-                            {cable.a_device}:{cable.a_port} → {cable.b_device}:{cable.b_port}
+                            {displayDeviceName(cable.a_device)}:{cable.a_port} →{" "}
+                            {displayDeviceName(cable.b_device)}:{cable.b_port}
                           </div>
                           <ul className="mt-1 list-disc pl-5 text-xs text-slate-300">
                             {(cable.conflicts || []).map((c: string, idx: number) => (

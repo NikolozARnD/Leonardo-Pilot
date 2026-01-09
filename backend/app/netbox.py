@@ -3715,6 +3715,9 @@ async def apply_export(body: ApplyExportIn, user: User = Depends(get_current_use
         if device_obj is None:
             try:
                 ensure_body = _normalize_device_placement_fields(ensure_body)
+                rack = ensure_body.get("rack")
+                if isinstance(rack, dict) and rack.get("id") is not None:
+                    ensure_body["rack"] = rack["id"]
                 ensured = await ensure_device(EnsureDeviceBody(**ensure_body))
                 if ensured.get("created"):
                     created_devices_count += 1
