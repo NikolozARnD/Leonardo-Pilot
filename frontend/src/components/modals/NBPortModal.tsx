@@ -73,13 +73,15 @@ export default function NBPortModal({
     const description =
       desc && !/dir=/.test(desc) ? `${desc} | dir=${dir}` : desc || `dir=${dir}`;
     const __direction = dir;
+    const nb_family =
+      kind === "interface" ? "interface" : kind === "rear" ? "rear_port" : "front_port";
 
     if (kind === "interface") {
       if (!name || !type) return alert("Name and type are required.");
-      onCreate({ name: name.trim(), type: type.trim(), description, __direction });
+      onCreate({ name: name.trim(), type: type.trim(), description, __direction, nb_family });
     } else if (kind === "rear") {
       if (!name || !type || !positions) return alert("Name, type, positions are required.");
-      onCreate({ name: name.trim(), type: type.trim(), positions, description, __direction });
+      onCreate({ name: name.trim(), type: type.trim(), positions, description, __direction, nb_family });
     } else {
       if (!name || !type || !rearPseudoId || !rearPos)
         return alert("Name, type, rear port and position are required.");
@@ -92,6 +94,7 @@ export default function NBPortModal({
         rear_port_position: rearPos,
         description,
         __direction,
+        nb_family,
       } as any);
     }
     onClose();

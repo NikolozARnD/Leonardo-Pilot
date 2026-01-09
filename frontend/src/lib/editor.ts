@@ -44,6 +44,7 @@ export interface Port {
   type: PortType;
   direction: PortDirection;
   family?: string | null;
+  nb_family?: "interface" | "rear_port" | "front_port" | null;
   commentIn?: string | null;
   commentOut?: string | null;
   kind?: "interface" | "rear_port" | "front_port" | "power_port" | null;
@@ -739,7 +740,11 @@ function resolvePort(
 
 function inferNetboxFamily(port: Port | undefined): ConnectionEnd["nbFamily"] {
   if (!port) return null;
-  const kind = (port.kind || port.netboxObjectType || "").toString().toLowerCase();
+  const explicit = (port.nb_family || (port as any).nbFamily || "").toString().toLowerCase();
+  if (explicit.includes("rear")) return "rear";
+  if (explicit.includes("front")) return "front";
+  if (explicit.includes("interface")) return "interface";
+  const kind = (port.kind || (port as any).netboxObjectType || "").toString().toLowerCase();
   if (kind.includes("rear")) return "rear";
   if (kind.includes("front")) return "front";
   if (kind.includes("interface")) return "interface";

@@ -2837,6 +2837,7 @@ function LeonardoApp({
       const copy: any = { ...g.devices[idx] };
       ensureNBFields(copy);
 
+      const nbFamily = (payload as any).nb_family || (payload as any).nbFamily || null;
       if ("rear_port_position" in payload) {
         copy.__nb_front_ports = [...copy.__nb_front_ports, payload as any];
       } else if ("positions" in payload) {
@@ -2859,7 +2860,14 @@ function LeonardoApp({
 
       copy.ports = [
         ...(copy.ports || []),
-        { id: mkUid(), name: vName, type: vType, direction: vDir },
+        {
+          id: mkUid(),
+          name: vName,
+          type: vType,
+          direction: vDir,
+          kind: nbFamily || undefined,
+          nb_family: nbFamily || undefined,
+        },
       ];
 
       const devices = g.devices.slice();
@@ -2900,7 +2908,8 @@ function LeonardoApp({
         name: string,
         type: string,
         description?: string,
-        forcedDir?: "IN" | "OUT"
+        forcedDir?: "IN" | "OUT",
+        nbFamily?: "interface" | "rear_port" | "front_port" | null
       ) => {
         const dir: "IN" | "OUT" = forcedDir || portDirectionFromText(name, description);
         copy.ports = [
@@ -2910,6 +2919,8 @@ function LeonardoApp({
             name,
             type: String(type || "GEN").toUpperCase(),
             direction: dir,
+            kind: nbFamily || undefined,
+            nb_family: nbFamily || undefined,
           },
         ];
       };
@@ -2919,28 +2930,31 @@ function LeonardoApp({
         if (!arr.length) return g;
         const last = arr[arr.length - 1];
         const next: any = { ...last, name: bump(last.name) };
+        next.nb_family = next.nb_family || "interface";
         const dir = directionForClone(copy, last);
         next.__direction = dir === "OUT" ? "out" : "in";
         copy.__nb_interfaces = [...arr, next];
-        addVisual(next.name, next.type, next.description, dir);
+        addVisual(next.name, next.type, next.description, dir, next.nb_family);
       } else if (kind === "rear") {
         const arr = copy.__nb_rear_ports as any[];
         if (!arr.length) return g;
         const last = arr[arr.length - 1];
         const next: any = { ...last, name: bump(last.name) };
+        next.nb_family = next.nb_family || "rear_port";
         const dir = directionForClone(copy, last);
         next.__direction = dir === "OUT" ? "out" : "in";
         copy.__nb_rear_ports = [...arr, next];
-        addVisual(next.name, next.type, next.description, dir);
+        addVisual(next.name, next.type, next.description, dir, next.nb_family);
       } else {
         const arr = copy.__nb_front_ports as any[];
         if (!arr.length) return g;
         const last = arr[arr.length - 1];
         const next: any = { ...last, name: bump(last.name) };
+        next.nb_family = next.nb_family || "front_port";
         const dir = directionForClone(copy, last);
         next.__direction = dir === "OUT" ? "out" : "in";
         copy.__nb_front_ports = [...arr, next];
-        addVisual(next.name, next.type, next.description, dir);
+        addVisual(next.name, next.type, next.description, dir, next.nb_family);
       }
 
       const devices = g.devices.slice();

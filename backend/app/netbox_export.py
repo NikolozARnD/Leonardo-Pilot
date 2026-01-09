@@ -18,6 +18,9 @@ DEFAULT_INTERFACE_TYPES: Dict[str, str] = {
     "AUDIO": "virtual",
     "SDI": "other",
 }
+CONNECTOR_REAR_TOKENS = {"bnc", "xlr", "aes", "sdi", "ref", "genlock"}
+REAR_NAME_PATTERN = re.compile(r"\b(sdi|aes|xlr|bnc|ref|genlock)\b", re.IGNORECASE)
+INTERFACE_NAME_PATTERN = re.compile(r"\b(eth|mgmt|bond|vlan)\b", re.IGNORECASE)
 
 
 class PlannedDevice(BaseModel):
@@ -146,14 +149,6 @@ def _device_type_matches(existing_device_type: Dict[str, Any], planned: Optional
     return False
 
 
-def _infer_interface_type(family: Optional[str], explicit: Optional[str]) -> Optional[str]:
-    if explicit:
-        return explicit
-    if family is None:
-        return None
-    return DEFAULT_INTERFACE_TYPES.get(family.upper())
-
-
 def _extract_label(connection: Dict[str, Any]) -> Optional[str]:
     label = connection.get("label")
     if label is None:
@@ -173,6 +168,55 @@ def _normalize_cable_family(value: Optional[str]) -> Optional[str]:
         return "front"
     if text in ("interface", "iface", "if"):
         return "interface"
+    return None
+
+
+def _normalize_netbox_port_family(value: Optional[str]) -> Optional[str]:
+    if value is None:
+        return None
+    text = str(value).strip().lower()
+    if not text:
+        return None
+    if text in ("rear", "rear_port", "rear-port", "rearport"):
+        return "rear_port"
+    if text in ("front", "front_port", "front-port", "frontport"):
+        return "front_port"
+    if text in ("interface", "iface", "if"):
+        return "interface"
+    return None
+
+
+def _normalize_interface_type(explicit: Optional[str], port_family_hint: Optional[str]) -> Optional[str]:
+    if explicit:
+        normalized = str(explicit).strip().lower()
+        if normalized in CONNECTOR_REAR_TOKENS:
+            return "other"
+        return normalized
+    if port_family_hint:
+        return DEFAULT_INTERFACE_TYPES.get(port_family_hint.upper())
+    return None
+
+
+def _has_speed_fields(raw_port: Dict[str, Any]) -> bool:
+    for key in ("speed", "speed_in", "speed_out", "speedIn", "speedOut", "speed_in_mbps", "speed_out_mbps"):
+        value = raw_port.get(key)
+        if isinstance(value, (int, float)) and value > 0:
+            return True
+    return False
+
+
+def _infer_family_fallback(raw_port: Dict[str, Any]) -> Optional[str]:
+    name = _normalize_str(raw_port.get("name")) or _normalize_str(raw_port.get("label")) or ""
+    port_type = _normalize_str(raw_port.get("type") or raw_port.get("connector")) or ""
+    has_rear_ref = any(
+        _normalize_str(raw_port.get(key))
+        for key in ("rear_port", "rearPort", "rear_port_name", "rearPortName", "rear_port_id", "rearPortId")
+    )
+
+    if INTERFACE_NAME_PATTERN.search(name) or _has_speed_fields(raw_port):
+        return "interface"
+    if port_type.lower() in CONNECTOR_REAR_TOKENS or REAR_NAME_PATTERN.search(name):
+        return "front_port" if has_rear_ref else "rear_port"
     return None
 
 
@@ -529,13 +573,17 @@ async def build_export_plan(graph: Dict[str, Any], config: Dict[str, Any], nb_cl
             for port_index, raw_port in enumerate(raw_port_list):
                 if not isinstance(raw_port, dict):
                     continue
-                kind = _normalize_str(
+                kind_raw = _normalize_str(
                     raw_port.get("kind")
                     or raw_port.get("netboxObjectType")
                     or raw_port.get("netbox_object_type")
-                    or "interface"
                 )
-                nb_family = _normalize_cable_family(kind) or "interface"
+                explicit_family = _normalize_netbox_port_family(
+                    raw_port.get("family") or raw_port.get("nb_family") or raw_port.get("nbFamily")
+                )
+                kind_family = _normalize_netbox_port_family(kind_raw)
+                resolved_family = explicit_family or kind_family or _infer_family_fallback(raw_port) or "interface"
+                nb_family = _normalize_cable_family(resolved_family) or "interface"
                 direction = (raw_port.get("direction") or "").upper() if raw_port.get("direction") else None
                 if not direction:
                     inferred_desc = _normalize_str(raw_port.get("description")) or ""
@@ -558,15 +606,22 @@ async def build_export_plan(graph: Dict[str, Any], config: Dict[str, Any], nb_cl
                 if not name:
                     name = f"port-{port_index + 1}"
                 port_type = _normalize_str(raw_port.get("type") or raw_port.get("interface_type"))
-                family = _normalize_str(raw_port.get("family"))
+                port_family_hint = _normalize_str(raw_port.get("family"))
+                if _normalize_netbox_port_family(port_family_hint):
+                    port_family_hint = None
+                resolved_type = (
+                    _normalize_interface_type(port_type, port_family_hint)
+                    if resolved_family == "interface"
+                    else port_type
+                )
 
                 planned_port = PlannedPort(
                     device_name=device_name,
                     name=name,
-                    family=family,
-                    type=_infer_interface_type(family, port_type),
+                    family=resolved_family,
+                    type=resolved_type,
                     direction=direction,
-                    netbox_object_type=kind,
+                    netbox_object_type=resolved_family,
                     netbox_object_id=raw_port.get("netboxTemplateId") or raw_port.get("netbox_object_id") or raw_port.get("netboxObjectId"),
                     source=_normalize_str(raw_port.get("source")),
                     description=raw_port.get("description"),
@@ -580,7 +635,7 @@ async def build_export_plan(graph: Dict[str, Any], config: Dict[str, Any], nb_cl
                 if raw_port_id:
                     port_id_map[(device.id, raw_port_id)] = name
 
-                if existing_device and (kind in (None, "", "interface")):
+                if existing_device and resolved_family == "interface":
                     try:
                         existing_interface = await nb_client.get_interface(existing_device["id"], name)
                     except HTTPException:
@@ -592,14 +647,15 @@ async def build_export_plan(graph: Dict[str, Any], config: Dict[str, Any], nb_cl
                     if existing_interface:
                         planned_port.exists = True
                         interface_type = _normalize_str(existing_interface.get("type"))
-                        if port_type and interface_type and interface_type != port_type.lower():
+                        compare_type = _normalize_str(resolved_type) or port_type
+                        if compare_type and interface_type and interface_type != compare_type.lower():
                             _append_conflict(
                                 planned_port.conflicts,
-                                f"Interface type '{interface_type}' differs from planned '{port_type}'",
+                                f"Interface type '{interface_type}' differs from planned '{compare_type}'",
                             )
                     _record_port(port_lookup, device_name, name, "interface", existing_interface)
                 else:
-                    if existing_device and kind in ("rear_port", "rear-port", "rear"):
+                    if existing_device and resolved_family == "rear_port":
                         try:
                             existing_port = await nb_client.get_rear_port(existing_device["id"], name)
                         except HTTPException:
@@ -610,7 +666,7 @@ async def build_export_plan(graph: Dict[str, Any], config: Dict[str, Any], nb_cl
                         if existing_port:
                             planned_port.exists = True
                         _record_port(port_lookup, device_name, name, "rear", existing_port)
-                    elif existing_device and kind in ("front_port", "front-port", "front"):
+                    elif existing_device and resolved_family == "front_port":
                         try:
                             existing_port = await nb_client.get_front_port(existing_device["id"], name)
                         except HTTPException:
@@ -631,7 +687,10 @@ async def build_export_plan(graph: Dict[str, Any], config: Dict[str, Any], nb_cl
                 if port_index < len(raw_port_list) and isinstance(raw_port_list[port_index], dict):
                     raw_port = raw_port_list[port_index]
 
-                port_type = _infer_interface_type(port.family, _normalize_str(raw_port.get("type") or raw_port.get("interface_type")))
+                port_type = _normalize_interface_type(
+                    _normalize_str(raw_port.get("type") or raw_port.get("interface_type")),
+                    _normalize_str(port.family),
+                )
                 port_name_candidates = (
                     _normalize_str(getattr(port, "name", None)),
                     _normalize_str(getattr(port, "label", None)),

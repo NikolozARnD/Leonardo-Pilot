@@ -38,6 +38,9 @@ logger = logging.getLogger("leonardo.netbox")
 LEONARDO_PORT_MARKER = "[LEONARDO]"
 _registry_repo = NetboxRegistryRepository()
 _CANONICAL_DEVICE_CACHE: dict["CanonicalDeviceKey", Dict[str, Any]] = {}
+CONNECTOR_REAR_TOKENS = {"bnc", "xlr", "aes", "sdi", "ref", "genlock"}
+REAR_NAME_PATTERN = re.compile(r"\b(sdi|aes|xlr|bnc|ref|genlock)\b", re.IGNORECASE)
+INTERFACE_NAME_PATTERN = re.compile(r"\b(eth|mgmt|bond|vlan)\b", re.IGNORECASE)
 _DEVICE_PORTS_CACHE_TTL = 30.0  # seconds
 _device_ports_cache: Dict[Tuple[int, str], Tuple[float, Dict[str, Any]]] = {}
 
@@ -3848,9 +3851,10 @@ async def apply_export(body: ApplyExportIn, user: User = Depends(get_current_use
         if not device_obj or not device_obj.get("id"):
             return None
         device_id = device_obj["id"]
-        if family == "rear":
+        normalized_family = _normalize_netbox_port_family(family) or family
+        if normalized_family == "rear_port" or normalized_family == "rear":
             return await client.get_rear_port(device_id, port_name)
-        if family == "front":
+        if normalized_family == "front_port" or normalized_family == "front":
             return await client.get_front_port(device_id, port_name)
         return await client.get_interface(device_id, port_name)
 
@@ -4689,6 +4693,58 @@ async def _persist_port_refs(device_local_id: Optional[str], refs: List[Tuple[st
         session.close()
 
 
+def _normalize_netbox_port_family(value: Any) -> Optional[str]:
+    if value is None:
+        return None
+    text = str(value).strip().lower()
+    if not text:
+        return None
+    if text in ("rear", "rear_port", "rear-port", "rearport"):
+        return "rear_port"
+    if text in ("front", "front_port", "front-port", "frontport"):
+        return "front_port"
+    if text in ("interface", "iface", "if"):
+        return "interface"
+    if text in ("power", "power_port", "power-port", "powerport"):
+        return "power_port"
+    return None
+
+
+def _normalize_interface_type(explicit: Optional[str], port_family_hint: Optional[str] = None) -> Optional[str]:
+    if explicit:
+        normalized = str(explicit).strip().lower()
+        if normalized in CONNECTOR_REAR_TOKENS:
+            return "other"
+        return normalized
+    if port_family_hint:
+        return DEFAULT_INTERFACE_TYPES.get(port_family_hint.upper())
+    return None
+
+
+def _has_speed_fields(raw_port: Dict[str, Any]) -> bool:
+    for key in ("speed", "speed_in", "speed_out", "speedIn", "speedOut", "speed_in_mbps", "speed_out_mbps"):
+        value = raw_port.get(key)
+        if isinstance(value, (int, float)) and value > 0:
+            return True
+    return False
+
+
+def _infer_family_fallback(raw_port: Dict[str, Any]) -> Optional[str]:
+    name = _pick_first(raw_port, "name", "label")
+    name = str(name).strip() if name else ""
+    port_type = _pick_first(raw_port, "type", "connector")
+    port_type = str(port_type).strip().lower() if port_type else ""
+    has_rear_ref = any(
+        _pick_first(raw_port, key)
+        for key in ("rear_port", "rearPort", "rear_port_name", "rearPortName", "rear_port_id", "rearPortId")
+    )
+    if INTERFACE_NAME_PATTERN.search(name) or _has_speed_fields(raw_port):
+        return "interface"
+    if port_type in CONNECTOR_REAR_TOKENS or REAR_NAME_PATTERN.search(name):
+        return "front_port" if has_rear_ref else "rear_port"
+    return None
+
+
 async def _sync_device_ports_exact(device_id: int, plan: DevicePortsPlan):
     existing_ifaces = await _nb_list_results(
         "/api/dcim/interfaces/", {"device_id": device_id, "limit": 2000}
@@ -4737,13 +4793,24 @@ async def _sync_device_ports_exact(device_id: int, plan: DevicePortsPlan):
         name = export_name.strip()
         if not name or name in iface_by_name:
             continue
+        interface_type = _normalize_interface_type(iface.type, None) or "other"
         payload = {
             "device": device_id,
             "name": name,
-            "type": str(iface.type or "virtual").lower(),
+            "type": interface_type,
             "description": _compose_description(iface.description, iface.direction, original=original_name, export_name=name),
         }
-        created = await nb_post("/api/dcim/interfaces/", json=payload)
+        logger.info(
+            "Creating NetBox interface",
+            extra={"event": "netbox.port.create", "family": "interface", "endpoint": "/api/dcim/interfaces/"},
+        )
+        try:
+            created = await nb_post("/api/dcim/interfaces/", json=payload)
+        except HTTPException as exc:
+            raise HTTPException(
+                status_code=exc.status_code,
+                detail=f"NetBox /api/dcim/interfaces/ failed for interface port '{name}': {exc.detail}",
+            )
         iface_by_name[name] = created
         created_counts["interfaces"] += 1
         created_refs.append((name, "interface", created.get("id")))
@@ -4760,7 +4827,17 @@ async def _sync_device_ports_exact(device_id: int, plan: DevicePortsPlan):
             "positions": int(rp.positions or 1),
             "description": _compose_description(rp.description, rp.direction, original=original_name, export_name=name),
         }
-        created = await nb_post("/api/dcim/rear-ports/", json=payload)
+        logger.info(
+            "Creating NetBox rear port",
+            extra={"event": "netbox.port.create", "family": "rear_port", "endpoint": "/api/dcim/rear-ports/"},
+        )
+        try:
+            created = await nb_post("/api/dcim/rear-ports/", json=payload)
+        except HTTPException as exc:
+            raise HTTPException(
+                status_code=exc.status_code,
+                detail=f"NetBox /api/dcim/rear-ports/ failed for rear_port '{name}': {exc.detail}",
+            )
         rear_by_name[name] = created
         created_counts["rear_ports"] += 1
         created_refs.append((name, "rear_port", created.get("id")))
@@ -4809,7 +4886,17 @@ async def _sync_device_ports_exact(device_id: int, plan: DevicePortsPlan):
             "rear_port_position": int(fp.rear_port_position or 1),
             "description": _compose_description(fp.description, fp.direction, original=original_name, export_name=name),
         }
-        created = await nb_post("/api/dcim/front-ports/", json=payload)
+        logger.info(
+            "Creating NetBox front port",
+            extra={"event": "netbox.port.create", "family": "front_port", "endpoint": "/api/dcim/front-ports/"},
+        )
+        try:
+            created = await nb_post("/api/dcim/front-ports/", json=payload)
+        except HTTPException as exc:
+            raise HTTPException(
+                status_code=exc.status_code,
+                detail=f"NetBox /api/dcim/front-ports/ failed for front_port '{name}': {exc.detail}",
+            )
         front_by_name[name] = created
         created_counts["front_ports"] += 1
         created_refs.append((name, "front_port", created.get("id")))
@@ -4875,12 +4962,24 @@ def _build_ports_plan(device: Dict[str, Any]) -> DevicePortsPlan:
     for port in device.get("ports") or []:
         if not isinstance(port, dict):
             continue
-        kind_raw = port.get("kind") or port.get("netboxObjectType") or port.get("netbox_object_type") or "interface"
-        kind = str(kind_raw).lower()
+        kind_raw = port.get("kind") or port.get("netboxObjectType") or port.get("netbox_object_type")
+        explicit_family = _normalize_netbox_port_family(
+            port.get("family") or port.get("nb_family") or port.get("nbFamily")
+        )
+        kind_family = _normalize_netbox_port_family(kind_raw)
+        resolved_family = explicit_family or kind_family or _infer_family_fallback(port) or "interface"
         direction = _direction_from_port(port)
+        port_family_hint = port.get("family")
+        if _normalize_netbox_port_family(port_family_hint):
+            port_family_hint = None
+        resolved_type = (
+            _normalize_interface_type(port.get("type"), port_family_hint)
+            if resolved_family == "interface"
+            else port.get("type")
+        )
         row = SyncRackPort(
             name=port.get("name") or port.get("id") or "",
-            type=port.get("type"),
+            type=resolved_type,
             positions=port.get("positions"),
             description=port.get("description"),
             rear_port=port.get("rearPort") or port.get("rear_port"),
@@ -4888,14 +4987,14 @@ def _build_ports_plan(device: Dict[str, Any]) -> DevicePortsPlan:
             rear_port_position=port.get("rearPortPosition") or port.get("rear_port_position"),
             direction=direction,
             source=port.get("source"),
-            netbox_object_type=kind,
+            netbox_object_type=resolved_family,
             netbox_object_id=port.get("netboxTemplateId") or port.get("netbox_object_id") or port.get("netboxObjectId"),
         )
-        if kind in ("rear", "rear_port"):
+        if resolved_family == "rear_port":
             rears.append(row)
-        elif kind in ("front", "front_port"):
+        elif resolved_family == "front_port":
             fronts.append(row)
-        elif kind in ("power", "power_port"):
+        elif resolved_family == "power_port":
             powers.append(row)
         else:
             interfaces.append(row)
@@ -4906,7 +5005,7 @@ def _build_ports_plan(device: Dict[str, Any]) -> DevicePortsPlan:
             interfaces.append(
                 SyncRackPort(
                     name=i.get("name"),
-                    type=i.get("type"),
+                    type=_normalize_interface_type(i.get("type"), i.get("family")),
                     description=i.get("description"),
                     direction=_direction_from_port(i),
                 )
@@ -4969,6 +5068,7 @@ async def create_interfaces(body: Dict[str, Any]):
 
     for it in interfaces:
         it["description"] = _mark_description(it.get("description"))
+        it["type"] = _normalize_interface_type(it.get("type"), None) or "other"
 
     # Try batch via MCP
     try:
@@ -4983,7 +5083,7 @@ async def create_interfaces(body: Dict[str, Any]):
         payload = {
             "device": device_id,
             "name": it["name"],
-            "type": str(it["type"]).lower(),
+            "type": str(_normalize_interface_type(it.get("type"), None) or "other").lower(),
         }
         if it.get("description"): payload["description"] = it["description"]
         try:
