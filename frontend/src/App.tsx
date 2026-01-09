@@ -293,6 +293,15 @@ function LeonardoApp({
   const currentGraph = getGraphForCanvas(graphs, canvasKind, activeLayer);
   // Keep this alias near the top so hooks that depend on `graph` don't hit a TDZ when evaluating deps.
   const graph = currentGraph;
+  const selectedDeviceCustomName = useMemo(() => {
+    if (!primarySelectedDeviceId) return "";
+    const selectedDevice = graph.devices.find((d) => d.id === primarySelectedDeviceId);
+    return selectedDevice?.customName ?? "";
+  }, [graph.devices, primarySelectedDeviceId]);
+
+  useEffect(() => {
+    setDraftDeviceName(selectedDeviceCustomName);
+  }, [primarySelectedDeviceId, selectedDeviceCustomName]);
   const handleRackLayoutChange = useCallback(
     (updater: React.SetStateAction<RackLayoutState>) => {
       setIsDirty(true);
@@ -475,6 +484,7 @@ function LeonardoApp({
   const [projectName, setProjectName] = useState<string | null>(null);
   const rightTab = useStore((state) => state.ui.rightSidebarTab);
   const setRightTab = useStore((state) => state.setRightSidebarTab);
+  const [draftDeviceName, setDraftDeviceName] = useState("");
 
   const [zoom, setZoom] = useState(1);
   const [pan, setPan] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
@@ -2680,6 +2690,17 @@ function LeonardoApp({
     });
   }
 
+  const commitDeviceName = useCallback(
+    (deviceId: string) => {
+      const trimmed = draftDeviceName.trim();
+      updateGraph((g) => ({
+        ...g,
+        devices: g.devices.map((d) => (d.id === deviceId ? { ...d, customName: trimmed } : d)),
+      }));
+    },
+    [draftDeviceName, updateGraph]
+  );
+
   const installChildInBay = (parentId: string, bayId: string, childId: string) => {
     updateGraph((g) => {
       const devices = g.devices.map((d) => ({
@@ -3638,6 +3659,12 @@ function LeonardoApp({
                   const positionValue = selectedDevicePlacement?.uStart ?? netboxPositionValue ?? "";
                   const rackControlsDisabled = canvasKind !== "master";
                   const resolvedUnitHeight = readDeviceUnitHeight(dev);
+                  const resolveDeviceLabel = (deviceId?: string | null) => {
+                    if (!deviceId || deviceId === "(unknown)") return "Unknown device";
+                    const deviceMatch = graph.devices.find((d) => d.id === deviceId);
+                    const name = (deviceMatch?.customName ?? "").trim();
+                    return name || "Unnamed device";
+                  };
 
                   const applyIdentityPatch = (nextPatch: Record<string, any>) => {
                     const merged = { ...(dev as any), ...nextPatch };
@@ -3656,13 +3683,22 @@ function LeonardoApp({
 
                   return (
                     <div className="space-y-3">
-                      {/* Device ID (NetBox name) — keep capitalization */}
+                      {/* Device name (NetBox name) */}
                       <label className="block">
-                        <div className="text-xs text-slate-400">Device ID (NetBox name)</div>
+                        <div className="text-xs text-slate-400">Device name (NetBox name)</div>
                         <input
                           className="w-full mt-1 bg-slate-800 border border-slate-700 rounded px-2 py-1"
-                          value={dev.id}
-                          onChange={(e) => renameDeviceIdSafe(dev.id, e.target.value)}
+                          value={draftDeviceName}
+                          onChange={(e) => setDraftDeviceName(e.target.value)}
+                          onBlur={() => commitDeviceName(dev.id)}
+                          onKeyDown={(e) => {
+                            if (e.key === "Enter") {
+                              e.preventDefault();
+                              commitDeviceName(dev.id);
+                              e.currentTarget.blur();
+                            }
+                          }}
+                          placeholder="Unnamed device"
                         />
                       </label>
 
@@ -4167,7 +4203,7 @@ function LeonardoApp({
                               {[...groups.entries()].map(([otherId, rows]) => (
                                 <div key={otherId} className="border border-slate-700/70 rounded p-2">
                                   <div className="text-xs text-slate-400 mb-1">
-                                    Connected to: <strong>{otherId || "Unknown"}</strong>
+                                    Connected to: <strong>{resolveDeviceLabel(otherId)}</strong>
                                   </div>
                                   <div className="space-y-1">
                                     {rows.map((c) => {
@@ -4190,7 +4226,7 @@ function LeonardoApp({
                                           <div className="flex-1 truncate">
                                             <span className="text-slate-200">{c.thisPort}</span>
                                             <span className="text-slate-500"> ⇄ </span>
-                                            <span className="text-slate-200">{otherId}</span>
+                                            <span className="text-slate-200">{resolveDeviceLabel(otherId)}</span>
                                             <span className="text-slate-500">:</span>
                                             <span className="text-slate-400">{c.otherPort}</span>
                                             {c.type ? <span className="ml-2 text-[11px] text-slate-500">({c.type})</span> : null}
