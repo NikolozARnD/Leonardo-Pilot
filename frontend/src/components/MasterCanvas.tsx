@@ -46,7 +46,7 @@ type RackSelection = {
 
 function getDeviceLabel(devices: Device[], id: string) {
   const dev = devices.find((d) => d.id === id);
-  return dev?.customName || dev?.id || id;
+  return dev?.customName || "Device";
 }
 
 function getDeviceUnitHeight(device: Device): number | undefined {
@@ -1271,7 +1271,7 @@ const MasterCanvasInner: React.FC<Props> = ({
             w: 160,
             h: 80,
             color: resolvedColor,
-            customName: deviceName || deviceId,
+            customName: deviceName || "Device",
             ...commonPatch,
             ports: portMapping.ports,
             netboxDeviceId: nbDevice.id as any,
@@ -1665,7 +1665,7 @@ const MasterCanvasInner: React.FC<Props> = ({
 
       return {
         localId: device?.id ?? slot.deviceId,
-        name: device?.customName ?? device?.id ?? slot.deviceId,
+        name: device?.customName ?? "Device",
         netboxDeviceId: netboxDeviceId != null ? Number(netboxDeviceId) : undefined,
         role: role || undefined,
         manufacturer:
@@ -2274,8 +2274,8 @@ const MasterCanvasInner: React.FC<Props> = ({
               >
                 <div className="flex h-full flex-col px-2.5 py-1.5 leading-[1.2] gap-1">
                   <div className="flex items-start justify-between gap-2 text-[11px] font-semibold">
-                    <div className="truncate" title={device ? getDeviceLabel(devices, device.id) : slot.deviceId}>
-                      {device ? getDeviceLabel(devices, device.id) : slot.deviceId}
+                    <div className="truncate" title={device ? getDeviceLabel(devices, device.id) : "Device"}>
+                      {device ? getDeviceLabel(devices, device.id) : "Device"}
                     </div>
                     <div className="flex-none text-[10px] text-slate-50/90">
                       U{slot.uStart}–U{slot.uStart + slot.height - 1}
@@ -2525,7 +2525,7 @@ const MasterCanvasInner: React.FC<Props> = ({
                             }`}
                             title={isRacked ? "Assigned to a rack" : "Not in a rack"}
                           />
-                          {device.id}
+                          {device.customName || "Device"}
                         </td>
                         <td className="py-1 pr-2">{device.model || device.type || "Device"}</td>
                         <td className="px-2 py-1 text-xs text-right align-middle">
@@ -2874,7 +2874,7 @@ const MasterCanvasInner: React.FC<Props> = ({
                               value={d.id}
                               disabled={realSlots.some((slot) => slot.deviceId === d.id)}
                             >
-                              {d.customName || d.model || d.type || d.id}
+                              {d.customName || d.model || d.type || "Device"}
                             </option>
                           ))}
                         </select>

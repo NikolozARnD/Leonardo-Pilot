@@ -414,7 +414,7 @@ export function Canvas({
         id: newId(),
         ...((port as any).deviceId ? { deviceId: nextDeviceId } : {}),
       }));
-      const customName = base.customName === device.id ? nextDeviceId : base.customName;
+      const customName = base.customName === device.id ? "Device" : base.customName ?? "Device";
 
       changed = true;
       seenIds.add(nextDeviceId);
@@ -3680,7 +3680,7 @@ export function Canvas({
             netboxMeta.device_name ??
             netboxMeta.displayName ??
             netboxMeta.display_name ??
-            d.id;
+            "Device";
 
           const roleRaw =
             (d as any).role ??
