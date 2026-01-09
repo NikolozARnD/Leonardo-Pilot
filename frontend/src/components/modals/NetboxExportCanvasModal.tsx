@@ -1,6 +1,7 @@
 // frontend/src/components/modals/NetboxExportCanvasModal.tsx
 import React, { useEffect, useState } from "react";
 import type { GraphState } from "../../lib/editor";
+import { getDeviceUiName } from "../../lib/deviceDisplay";
 import {
   netboxApplyExport,
   type NetboxSite,
@@ -224,7 +225,7 @@ export default function NetboxExportCanvasModal({
 
       return {
         id: dev.id,
-        name: (dev as any).name || (dev as any).customName || dev.id,
+        name: getDeviceUiName(dev),
         role,
         site: (dev as any).site ?? null,
         manufacturer: rawManufacturer,

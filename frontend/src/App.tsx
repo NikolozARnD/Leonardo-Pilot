@@ -71,6 +71,7 @@ import {
   nextDeviceId,
   removeDeviceEverywhere,
 } from "./lib/editor";
+import { getDeviceUiName } from "./lib/deviceDisplay";
 import { DEFAULT_ROUTE_STYLE, RouteAnchor, RoutePoint, RouteShape, RouteStyle } from "./lib/routes";
 import { createEmptyRackLayout, type Rack, type RackLayoutState } from "./lib/racks";
 import { portDirectionFromText } from "./lib/portDirection";
@@ -293,15 +294,17 @@ function LeonardoApp({
   const currentGraph = getGraphForCanvas(graphs, canvasKind, activeLayer);
   // Keep this alias near the top so hooks that depend on `graph` don't hit a TDZ when evaluating deps.
   const graph = currentGraph;
-  const selectedDeviceCustomName = useMemo(() => {
+  const selectedDeviceUiName = useMemo(() => {
     if (!primarySelectedDeviceId) return "";
     const selectedDevice = graph.devices.find((d) => d.id === primarySelectedDeviceId);
-    return selectedDevice?.customName ?? "";
+    return getDeviceUiName(selectedDevice);
   }, [graph.devices, primarySelectedDeviceId]);
 
   useEffect(() => {
-    setDraftDeviceName(selectedDeviceCustomName);
-  }, [primarySelectedDeviceId, selectedDeviceCustomName]);
+    setDraftDeviceName(selectedDeviceUiName);
+    setDeviceNameEdited(false);
+    setIsEditingDeviceName(false);
+  }, [primarySelectedDeviceId, selectedDeviceUiName]);
   const handleRackLayoutChange = useCallback(
     (updater: React.SetStateAction<RackLayoutState>) => {
       setIsDirty(true);
@@ -485,6 +488,8 @@ function LeonardoApp({
   const rightTab = useStore((state) => state.ui.rightSidebarTab);
   const setRightTab = useStore((state) => state.setRightSidebarTab);
   const [draftDeviceName, setDraftDeviceName] = useState("");
+  const [isEditingDeviceName, setIsEditingDeviceName] = useState(false);
+  const [deviceNameEdited, setDeviceNameEdited] = useState(false);
 
   const [zoom, setZoom] = useState(1);
   const [pan, setPan] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
@@ -572,7 +577,7 @@ function LeonardoApp({
     () =>
       graph.devices
         .filter((d) => (d.deviceTypeRole || "neither") === "child")
-        .map((d) => ({ id: d.id, label: d.customName || d.id })),
+        .map((d) => ({ id: d.id, label: getDeviceUiName(d) })),
     [graph.devices]
   );
 
@@ -908,6 +913,7 @@ function LeonardoApp({
   useEffect(() => {
     if (!currentProjectId) return;
     if (!isDirty) return;
+    if (isEditingDeviceName) return;
     if (autosaveInFlightRef.current) return;
 
     const cooldownMs = 4000;
@@ -938,7 +944,17 @@ function LeonardoApp({
     return () => {
       window.clearTimeout(timeout);
     };
-  }, [graphs, rackLayout, routes, routeStyle, currentProjectId, isDirty, projectName, updateProjectRemote]);
+  }, [
+    graphs,
+    rackLayout,
+    routes,
+    routeStyle,
+    currentProjectId,
+    isDirty,
+    projectName,
+    updateProjectRemote,
+    isEditingDeviceName,
+  ]);
 
   const syncProjectFromServer = useCallback(
     async (shouldContinue: () => boolean = () => true) => {
@@ -2692,13 +2708,17 @@ function LeonardoApp({
 
   const commitDeviceName = useCallback(
     (deviceId: string) => {
+      if (!deviceNameEdited) return;
       const trimmed = draftDeviceName.trim();
       updateGraph((g) => ({
         ...g,
-        devices: g.devices.map((d) => (d.id === deviceId ? { ...d, customName: trimmed } : d)),
+        devices: g.devices.map((d) =>
+          d.id === deviceId ? { ...d, customName: trimmed || undefined } : d
+        ),
       }));
+      setDeviceNameEdited(false);
     },
-    [draftDeviceName, updateGraph]
+    [deviceNameEdited, draftDeviceName, updateGraph]
   );
 
   const handleUpdateDevice = useCallback(
@@ -3673,8 +3693,7 @@ function LeonardoApp({
                   const resolveDeviceLabel = (deviceId?: string | null) => {
                     if (!deviceId || deviceId === "(unknown)") return "Unknown device";
                     const deviceMatch = graph.devices.find((d) => d.id === deviceId);
-                    const name = (deviceMatch?.customName ?? "").trim();
-                    return name || "Unnamed device";
+                    return getDeviceUiName(deviceMatch);
                   };
 
                   const applyIdentityPatch = (nextPatch: Record<string, any>) => {
@@ -3700,8 +3719,15 @@ function LeonardoApp({
                         <input
                           className="w-full mt-1 bg-slate-800 border border-slate-700 rounded px-2 py-1"
                           value={draftDeviceName}
-                          onChange={(e) => setDraftDeviceName(e.target.value)}
-                          onBlur={() => commitDeviceName(dev.id)}
+                          onChange={(e) => {
+                            setDraftDeviceName(e.target.value);
+                            setDeviceNameEdited(true);
+                          }}
+                          onFocus={() => setIsEditingDeviceName(true)}
+                          onBlur={() => {
+                            commitDeviceName(dev.id);
+                            setIsEditingDeviceName(false);
+                          }}
                           onKeyDown={(e) => {
                             if (e.key === "Enter") {
                               e.preventDefault();

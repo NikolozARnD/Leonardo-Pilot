@@ -8,6 +8,7 @@ import type {
   VertexSide,
 } from "../../lib/editor";
 import { getPortDirection } from "../../lib/portDirection";
+import { getDeviceUiName } from "../../lib/deviceDisplay";
 
 interface Props {
   open: boolean;
@@ -49,7 +50,7 @@ assertVertexRoleConfig();
 
 function getDeviceLabel(devices: Device[], id: string) {
   const dev = devices.find((d) => d.id === id);
-  return dev?.customName || dev?.id || id;
+  return getDeviceUiName(dev);
 }
 
 export default function VertexConnectModal({ open, graph, onClose, onCreate }: Props) {

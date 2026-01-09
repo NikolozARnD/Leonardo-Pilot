@@ -1,5 +1,6 @@
 import React, { useMemo } from "react";
 import type { Device, DeviceVertex, GraphState, Port, VertexSide } from "../lib/editor";
+import { getDeviceUiName } from "../lib/deviceDisplay";
 
 interface Props {
   graph: GraphState;
@@ -139,7 +140,7 @@ export function RiverPortOverview({ graph, selectedDeviceId, onOpenVertexConnect
 
   return (
     <div className="space-y-2">
-      <div className="text-sm font-semibold text-slate-200">{device.id}</div>
+      <div className="text-sm font-semibold text-slate-200">{getDeviceUiName(device)}</div>
       <div className="grid grid-cols-2 gap-2">
         <VertexColumn
           title="Left vertex"
