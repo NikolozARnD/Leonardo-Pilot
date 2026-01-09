@@ -685,7 +685,7 @@ export function pasteDevices(
   clipboard.forEach((d, i) => {
     const baseName = d.customName ?? d.id;
     const nextName = nextDeviceId(baseName, Array.from(usedNames));
-    const customName = !d.customName || d.customName === d.id ? nextName : d.customName;
+    const customName = nextName;
     usedNames.add(customName);
     const cloned = cloneDeviceForCanvas(d, {
       offset: { x: offset.x * (i + 1), y: offset.y * (i + 1) },
