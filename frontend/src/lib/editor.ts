@@ -619,13 +619,13 @@ export function copySelectedDevices(state: GraphState, selectedIds: Set<string>)
 }
 
 const netboxIdentityKeys = new Set([
-  "netbox",
   "netboxId",
   "netboxDeviceId",
   "externalId",
   "netbox_id",
   "external_id",
 ]);
+const netboxDerivedIdentityKeys = new Set(["__nb_device_id", "__nb_id"]);
 
 const newCanvasId = (prefix = "id") => {
   if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
@@ -639,10 +639,19 @@ const newCanvasId = (prefix = "id") => {
 function stripNetboxIdentity(device: Device): Device {
   const cleaned: any = { ...device };
   Object.keys(cleaned).forEach((key) => {
-    if (netboxIdentityKeys.has(key) || key.startsWith("__nb_")) {
+    if (netboxIdentityKeys.has(key) || netboxDerivedIdentityKeys.has(key)) {
       delete cleaned[key];
     }
   });
+  if (cleaned.netbox && typeof cleaned.netbox === "object") {
+    const netbox = { ...cleaned.netbox } as Record<string, unknown>;
+    Object.keys(netbox).forEach((key) => {
+      if (netboxIdentityKeys.has(key) || netboxDerivedIdentityKeys.has(key)) {
+        delete netbox[key];
+      }
+    });
+    cleaned.netbox = netbox;
+  }
   return cleaned as Device;
 }
 
@@ -654,6 +663,7 @@ export function cloneDeviceForCanvas(
   const offsetY = opts?.offset?.y ?? 0;
   const cleaned = stripNetboxIdentity(sourceDevice);
   const newDeviceId = newCanvasId("dev");
+  const defaultName = sourceDevice.customName ?? sourceDevice.id;
   const ports = normalizePorts(
     (cleaned.ports ?? []).map((port) => ({
       ...port,
@@ -667,6 +677,7 @@ export function cloneDeviceForCanvas(
   return {
     ...cleaned,
     id: newDeviceId,
+    customName: defaultName,
     x: (cleaned.x ?? 0) + offsetX,
     y: (cleaned.y ?? 0) + offsetY,
     deviceBays,
