@@ -3408,10 +3408,19 @@ async def apply_export(body: ApplyExportIn, user: User = Depends(get_current_use
         text = str(value).strip()
         return text or None
 
+    def _extract_device_ui_name(raw_device: Dict[str, Any]) -> Optional[str]:
+        return _coerce(
+            raw_device.get("name")
+            or raw_device.get("ui_name")
+            or raw_device.get("display_name")
+            or raw_device.get("uiName")
+            or raw_device.get("displayName")
+        )
+
     for device in raw_devices:
         if not isinstance(device, dict):
             continue
-        device_name = device.get("name") or device.get("id")
+        device_name = _extract_device_ui_name(device)
         if not device_name:
             continue
         for port in device.get("ports") or []:
@@ -3424,7 +3433,7 @@ async def apply_export(body: ApplyExportIn, user: User = Depends(get_current_use
                 "type": str(kind_raw).lower(),
                 "id": _coerce_int_value(port.get("netboxObjectId") or port.get("netbox_object_id")),
             }
-            name_key = _normalize_port_key(port.get("name"))
+            name_key = _normalize_port_key(port.get("name") or port.get("label"))
             if name_key:
                 port_ref_by_name[(device_name, name_key)] = ref_entry
             id_key = _normalize_port_key(port.get("id"))
@@ -3855,6 +3864,14 @@ async def apply_export(body: ApplyExportIn, user: User = Depends(get_current_use
             return cable
         return None
 
+    def _termination_type_from_family(family: str) -> str:
+        normalized = (family or "").strip().lower()
+        if "rear" in normalized:
+            return "dcim.rearport"
+        if "front" in normalized:
+            return "dcim.frontport"
+        return "dcim.interface"
+
     for cable in plan.cables:
         if cable.exists:
             continue
@@ -3863,24 +3880,8 @@ async def apply_export(body: ApplyExportIn, user: User = Depends(get_current_use
             continue
         a_ref, a_lookup = _resolve_port_ref(cable.a_device, cable.a_port)
         b_ref, b_lookup = _resolve_port_ref(cable.b_device, cable.b_port)
-        a_meta = {"device": cable.a_device, "port": cable.a_port, "lookup": a_lookup, "used_object_id": False}
-        b_meta = {"device": cable.b_device, "port": cable.b_port, "lookup": b_lookup, "used_object_id": False}
-        if a_ref and isinstance(a_ref.get("id"), int):
-            endpoint_a: Dict[str, Any] = {"object_type": a_ref["type"], "object_id": a_ref["id"]}
-            a_meta["used_object_id"] = True
-        else:
-            endpoint_a = {"device": cable.a_device, "port": cable.a_port, "family": cable.a_family or "interface"}
-        if b_ref and isinstance(b_ref.get("id"), int):
-            endpoint_b: Dict[str, Any] = {"object_type": b_ref["type"], "object_id": b_ref["id"]}
-            b_meta["used_object_id"] = True
-        else:
-            endpoint_b = {"device": cable.b_device, "port": cable.b_port, "family": cable.b_family or "interface"}
-
-        payload: Dict[str, Any] = {"a": endpoint_a, "b": endpoint_b}
-        if cable.label:
-            payload["label"] = cable.label
-        if cable.comments:
-            payload["comments"] = cable.comments
+        a_meta = {"device": cable.a_device, "port": cable.a_port, "lookup": a_lookup}
+        b_meta = {"device": cable.b_device, "port": cable.b_port, "lookup": b_lookup}
         try:
             a_port_obj = await _fetch_port_object(
                 device_name=cable.a_device,
@@ -3894,6 +3895,36 @@ async def apply_export(body: ApplyExportIn, user: User = Depends(get_current_use
                 family=cable.b_family or "interface",
                 ref=b_ref,
             )
+            if not a_port_obj or not a_port_obj.get("id"):
+                cable_errors.append(
+                    (
+                        "Failed to resolve termination A: "
+                        f"device='{a_meta['device']}' port='{a_meta['port']}' "
+                        f"family='{cable.a_family or 'interface'}' (not found in NetBox)"
+                    )
+                )
+                continue
+            if not b_port_obj or not b_port_obj.get("id"):
+                cable_errors.append(
+                    (
+                        "Failed to resolve termination B: "
+                        f"device='{b_meta['device']}' port='{b_meta['port']}' "
+                        f"family='{cable.b_family or 'interface'}' (not found in NetBox)"
+                    )
+                )
+                continue
+
+            payload: Dict[str, Any] = {
+                "termination_a_type": _termination_type_from_family(cable.a_family or "interface"),
+                "termination_a_id": a_port_obj["id"],
+                "termination_b_type": _termination_type_from_family(cable.b_family or "interface"),
+                "termination_b_id": b_port_obj["id"],
+            }
+            if cable.label:
+                payload["label"] = cable.label
+            if cable.comments:
+                payload["comments"] = cable.comments
+
             blocking_cable_ids = {
                 cid for cid in (_extract_cable_id(a_port_obj), _extract_cable_id(b_port_obj)) if cid
             }
@@ -3921,11 +3952,10 @@ async def apply_export(body: ApplyExportIn, user: User = Depends(get_current_use
         except HTTPException as exc:
             NETBOX_FAILURES.labels(operation="create_cable").inc()
             detail = exc.detail
-            lookup_notes = []
-            if not a_meta["used_object_id"]:
-                lookup_notes.append(f"a={a_meta['device']}:{a_meta['port']} via {a_meta['lookup']} lookup")
-            if not b_meta["used_object_id"]:
-                lookup_notes.append(f"b={b_meta['device']}:{b_meta['port']} via {b_meta['lookup']} lookup")
+            lookup_notes = [
+                f"a={a_meta['device']}:{a_meta['port']} via {a_meta['lookup']} lookup",
+                f"b={b_meta['device']}:{b_meta['port']} via {b_meta['lookup']} lookup",
+            ]
             suffix = f" (termination lookup: {', '.join(lookup_notes)})" if lookup_notes else ""
             cable_errors.append(
                 f"Failed to create cable '{cable.label or cable.a_device}': {detail}{suffix}"
