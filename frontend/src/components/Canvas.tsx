@@ -109,6 +109,11 @@ const newId = () => {
   return `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 10)}`;
 };
 
+function looksLikeUuid(s?: string | null) {
+  return !!s &&
+    /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(s);
+}
+
 function stripNetboxIdentity(device: Device): Device {
   const { netbox, netboxId, externalId, netboxDeviceId, netbox_id, external_id, ...rest } =
     device as any;
