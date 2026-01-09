@@ -839,23 +839,17 @@ export function Canvas({
     );
   }
 
-  const looksLikeUuid = (s?: string | null) =>
-    !!s &&
-    /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(s);
-
   function deviceUiLabel(d?: Device): string {
     if (!d) return "";
     const ui = getDeviceUiName(d);
     const name = (d as any)?.name;
     return (ui && !looksLikeUuid(ui) ? ui : "") ||
       (name && !looksLikeUuid(name) ? String(name) : "") ||
-      d.id ||
       "";
   }
 
   function endPortLabel(dev: Device | undefined, end: ConnectionEnd): string {
     const p = findPort(dev, end);
-    // prefer actual port.name; fallback to stored end.portName; but never show UUID-looking strings
     const a = p?.name ? String(p.name) : "";
     const b = end.portName ? String(end.portName) : "";
     const out = a || b || "";
@@ -1055,12 +1049,12 @@ export function Canvas({
     for (const pts of segments) {
       if (pts.length < 2) continue;
 
-      const xs = pts.map((p) => p.x);
-      const ys = pts.map((p) => p.y);
-      const minX = Math.min(...xs);
-      const maxX = Math.max(...xs);
-      const minY = Math.min(...ys);
-      const maxY = Math.max(...ys);
+      const xCoords = pts.map((p) => p.x);
+      const yCoords = pts.map((p) => p.y);
+      const minX = Math.min(...xCoords);
+      const maxX = Math.max(...xCoords);
+      const minY = Math.min(...yCoords);
+      const maxY = Math.max(...yCoords);
 
       const bboxIntersects = minX <= right && maxX >= left && minY <= bottom && maxY >= top;
       if (!bboxIntersects) continue;
@@ -3010,9 +3004,9 @@ export function Canvas({
           {/* Device-to-device connections (interactive + selectable) */}
           <g pointerEvents="visibleStroke">
             {visibleConnections.map((c) => {
+              const geom = buildConnectionGeometry(c);
               const Adev = deviceMap.get(c.from.deviceId);
               const Bdev = deviceMap.get(c.to.deviceId);
-              const geom = buildConnectionGeometry(c);
               if (!geom) return null;
               const isSelected = selectedConnIds.has(c.id);
               const hasVertexRouting = Boolean(c.sourceVertexId || c.targetVertexId);
