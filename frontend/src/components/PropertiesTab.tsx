@@ -9,6 +9,7 @@ interface PropertiesTabProps {
   availableChildren?: { id: string; label: string }[];
   onInstallChild?: (parentId: string, bayId: string, childId: string) => void;
   onRemoveChild?: (parentId: string, bayId: string) => void;
+  onUpdateDevice: (deviceId: string, updates: Record<string, unknown>) => void;
 }
 
 function getDisplayUnitHeight(device: any): number | null {
@@ -29,6 +30,7 @@ export default function PropertiesTab({
   availableChildren = [],
   onInstallChild,
   onRemoveChild,
+  onUpdateDevice,
 }: PropertiesTabProps) {
   const selectedDevice = graph.devices.find((d) => d.id === selectedDeviceId) || null;
   const devicePorts = selectedDevice?.ports ?? [];
@@ -42,6 +44,20 @@ export default function PropertiesTab({
   const [customManufacturer, setCustomManufacturer] = React.useState("");
   const [customDeviceType, setCustomDeviceType] = React.useState("");
   const [customRole, setCustomRole] = React.useState("");
+
+  const displayNameForDeviceId = React.useCallback(
+    (id?: string | null) => {
+      const device = graph.devices.find((d) => d.id === id);
+      const customName = device?.customName?.trim();
+      if (customName) return customName;
+      const netboxName = typeof device?.netbox?.name === "string" ? device.netbox.name.trim() : "";
+      if (netboxName) return netboxName;
+      const name = typeof device?.name === "string" ? device.name.trim() : "";
+      if (name) return name;
+      return "Unnamed device";
+    },
+    [graph.devices]
+  );
 
   React.useEffect(() => {
     setBaySelections({});
@@ -65,9 +81,34 @@ export default function PropertiesTab({
     setCustomRole(asAny.__custom_role || asAny.role || "");
   }, [selectedDeviceId, selectedDevice]);
 
-  const updateDeviceCustomFields = (updates: Record<string, unknown>) => {
+  const commitCustomManufacturer = () => {
     if (!selectedDevice) return;
-    Object.assign(selectedDevice as any, updates);
+    const val = customManufacturer;
+    onUpdateDevice(selectedDevice.id, {
+      __custom_manufacturer: val || undefined,
+      customManufacturerName: val || undefined,
+      manufacturer: val || undefined,
+    });
+  };
+
+  const commitCustomDeviceType = () => {
+    if (!selectedDevice) return;
+    const val = customDeviceType;
+    onUpdateDevice(selectedDevice.id, {
+      __custom_device_type: val || undefined,
+      __custom_model: val || undefined,
+      customDeviceModel: val || undefined,
+      model: val || undefined,
+    });
+  };
+
+  const commitCustomRole = () => {
+    if (!selectedDevice) return;
+    const val = customRole;
+    onUpdateDevice(selectedDevice.id, {
+      __custom_role: val || undefined,
+      role: val || undefined,
+    });
   };
 
   if (!selectedDevice) {
@@ -92,10 +133,9 @@ export default function PropertiesTab({
     <div className="flex h-full flex-col gap-3">
       <div className="px-3 pt-2">
         <div className="text-xs uppercase tracking-wide text-slate-400 mb-1">Device</div>
-        <div className="text-sm font-semibold text-slate-100 truncate">{selectedDevice.id}</div>
-        {selectedDevice.customName && (
-          <div className="text-[11px] text-slate-400">{selectedDevice.customName}</div>
-        )}
+        <div className="text-sm font-semibold text-slate-100 truncate">
+          {displayNameForDeviceId(selectedDevice.id)}
+        </div>
       </div>
 
       <div className="px-3">
@@ -113,11 +153,12 @@ export default function PropertiesTab({
               onChange={(e) => {
                 const val = e.target.value;
                 setCustomManufacturer(val);
-                updateDeviceCustomFields({
-                  __custom_manufacturer: val || undefined,
-                  customManufacturerName: val || undefined,
-                  manufacturer: val || undefined,
-                });
+              }}
+              onBlur={commitCustomManufacturer}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") {
+                  e.currentTarget.blur();
+                }
               }}
               placeholder="e.g. SONY"
               className="w-full bg-slate-800 border border-slate-700 rounded px-2 py-1"
@@ -131,12 +172,12 @@ export default function PropertiesTab({
               onChange={(e) => {
                 const val = e.target.value;
                 setCustomDeviceType(val);
-                updateDeviceCustomFields({
-                  __custom_device_type: val || undefined,
-                  __custom_model: val || undefined,
-                  customDeviceModel: val || undefined,
-                  model: val || undefined,
-                });
+              }}
+              onBlur={commitCustomDeviceType}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") {
+                  e.currentTarget.blur();
+                }
               }}
               placeholder="e.g. HDC3500"
               className="w-full bg-slate-800 border border-slate-700 rounded px-2 py-1"
@@ -150,10 +191,12 @@ export default function PropertiesTab({
               onChange={(e) => {
                 const val = e.target.value;
                 setCustomRole(val);
-                updateDeviceCustomFields({
-                  __custom_role: val || undefined,
-                  role: val || undefined,
-                });
+              }}
+              onBlur={commitCustomRole}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") {
+                  e.currentTarget.blur();
+                }
               }}
               placeholder="e.g. Studio Camera"
               className="w-full bg-slate-800 border border-slate-700 rounded px-2 py-1"
@@ -256,7 +299,8 @@ export default function PropertiesTab({
               {deviceConnections.map((c) => (
                 <li key={c.id} className="px-3 py-1.5">
                   <div className="font-medium text-slate-100">
-                    {c.from.deviceId}:{c.from.portName} → {c.to.deviceId}:{c.to.portName}
+                    {displayNameForDeviceId(c.from.deviceId)}:{c.from.portName} →{" "}
+                    {displayNameForDeviceId(c.to.deviceId)}:{c.to.portName}
                   </div>
                   <div className="text-[10px] text-slate-400">{c.family || c.type || "Unknown"}</div>
                 </li>
@@ -270,7 +314,8 @@ export default function PropertiesTab({
         <div className="px-3">
           <div className="text-xs uppercase tracking-wide text-slate-400 mb-1">Installed In</div>
           <div className="text-xs text-slate-100 bg-slate-800/60 border border-slate-700 rounded px-3 py-2">
-            {selectedDevice.installedIn.parentDeviceId} · bay {selectedDevice.installedIn.bayId}
+            {displayNameForDeviceId(selectedDevice.installedIn.parentDeviceId)} · bay{" "}
+            {selectedDevice.installedIn.bayId}
           </div>
         </div>
       ) : null}
@@ -295,7 +340,7 @@ export default function PropertiesTab({
                     </div>
                     {installed ? (
                       <div className="flex items-center justify-between">
-                        <div className="text-slate-200">{installed.id}</div>
+                        <div className="text-slate-200">{displayNameForDeviceId(installed.id)}</div>
                         <button
                           className="text-red-300 hover:text-red-200"
                           onClick={() => onRemoveChild?.(selectedDevice.id, bay.id)}

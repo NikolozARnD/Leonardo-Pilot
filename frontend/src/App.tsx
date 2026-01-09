@@ -2701,6 +2701,16 @@ function LeonardoApp({
     [draftDeviceName, updateGraph]
   );
 
+  const handleUpdateDevice = useCallback(
+    (deviceId: string, updates: Record<string, unknown>) => {
+      updateGraph((g) => ({
+        ...g,
+        devices: g.devices.map((d) => (d.id === deviceId ? { ...d, ...updates } : d)),
+      }));
+    },
+    [updateGraph]
+  );
+
   const installChildInBay = (parentId: string, bayId: string, childId: string) => {
     updateGraph((g) => {
       const devices = g.devices.map((d) => ({
@@ -3620,6 +3630,7 @@ function LeonardoApp({
                   availableChildren={availableChildDevices}
                   onInstallChild={installChildInBay}
                   onRemoveChild={removeChildFromBay}
+                  onUpdateDevice={handleUpdateDevice}
                 />
               </div>
 
