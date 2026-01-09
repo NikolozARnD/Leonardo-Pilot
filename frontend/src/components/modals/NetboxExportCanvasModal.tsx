@@ -1,5 +1,5 @@
 // frontend/src/components/modals/NetboxExportCanvasModal.tsx
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 import type { GraphState } from "../../lib/editor";
 import { getDeviceUiName } from "../../lib/deviceDisplay";
 import {
@@ -73,6 +73,20 @@ export default function NetboxExportCanvasModal({
 
   useEffect(() => setSites(registrySites), [registrySites]);
   useEffect(() => setLocations(registryLocations), [registryLocations]);
+
+  const resetState = useCallback(() => {
+    setLog([]);
+    setConflictPlan(null);
+    setForceDevices({});
+    setForceCables({});
+    setSubmitting(false);
+  }, []);
+
+  useEffect(() => {
+    if (!open) return;
+    // Ensure a fresh export session whenever the modal opens.
+    resetState();
+  }, [open, resetState]);
 
   // Load sites when modal opens
   useEffect(() => {
@@ -317,11 +331,16 @@ export default function NetboxExportCanvasModal({
     };
   }
 
-  const run = async (overrideConfig?: {
-    devices?: Record<string, boolean>;
-    cables?: Record<string, boolean>;
-  }) => {
+  const run = async (
+    overrideConfig?: {
+      devices?: Record<string, boolean>;
+      cables?: Record<string, boolean>;
+    },
+    options?: { forceModify?: boolean; skipReview?: boolean }
+  ) => {
     if (!isAlive()) return;
+    const forceModify = Boolean(options?.forceModify);
+    const skipReview = Boolean(options?.skipReview);
     if (!overrideConfig) {
       setConflictPlan(null);
       setForceDevices({});
@@ -405,6 +424,10 @@ export default function NetboxExportCanvasModal({
           }
         }
       }
+      if (forceModify || skipReview) {
+        configPayload.force_modify = true;
+        configPayload.skip_review = true;
+      }
       const graphPayload = buildGraphPayload(graph);
 
       push(
@@ -443,6 +466,10 @@ export default function NetboxExportCanvasModal({
         setConflictPlan(null);
         setForceDevices({});
         setForceCables({});
+        await refreshSites({ force: true });
+        if (mode === "existing-site" && siteSel) {
+          await refreshLocations(siteSel, { force: true });
+        }
         onClose();
       } catch (err: any) {
         const message = err?.message || String(err);
@@ -458,6 +485,11 @@ export default function NetboxExportCanvasModal({
           }
           const detail = payload?.detail || payload;
           const plan = detail?.plan || detail?.detail?.plan;
+          if (plan && skipReview) {
+            push("ERROR: Conflicts detected during force modify; export was not applied.");
+            setSubmitting(false);
+            return;
+          }
           if (plan) {
             setConflictPlan(plan);
             const nextForce: Record<string, boolean> = {};
@@ -796,7 +828,16 @@ export default function NetboxExportCanvasModal({
             Cancel
           </button>
           <button
-            onClick={run}
+            onClick={() => run(undefined, { forceModify: true, skipReview: true })}
+            disabled={
+              submitting || !hasGraph || (mode === "new-site" ? !newSiteName.trim() : !siteSel)
+            }
+            className="px-3 py-2 rounded bg-slate-700 hover:bg-slate-600"
+          >
+            Force Modify
+          </button>
+          <button
+            onClick={() => run()}
             disabled={
               submitting || !hasGraph || (mode === "new-site" ? !newSiteName.trim() : !siteSel)
             }
