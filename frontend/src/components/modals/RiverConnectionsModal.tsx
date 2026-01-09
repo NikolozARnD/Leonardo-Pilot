@@ -1,5 +1,6 @@
 import React, { useMemo } from "react";
 import type { GraphState } from "../../lib/editor";
+import { getDeviceUiName } from "../../lib/deviceDisplay";
 
 interface Props {
   graph: GraphState;
@@ -79,7 +80,7 @@ export function RiverConnectionsModal({ graph, vertexId, onClose }: Props) {
           <div>
             <div className="text-[11px] uppercase tracking-wide text-slate-400">River connections</div>
             <div className="text-sm font-semibold text-slate-100">
-              {device?.customName || device?.id || vertexId}
+              {getDeviceUiName(device)}
             </div>
           </div>
           <button
@@ -102,7 +103,8 @@ export function RiverConnectionsModal({ graph, vertexId, onClose }: Props) {
                 <div key={`${row.portName}-${row.remoteDeviceId}-${idx}`} className="flex justify-between gap-2">
                   <span className="truncate text-slate-100">{row.portName}</span>
                   <span className="truncate text-slate-400">
-                    → {row.remoteDeviceId} / {row.remotePortName}
+                    → {getDeviceUiName(graph.devices.find((d) => d.id === row.remoteDeviceId))} /{" "}
+                    {row.remotePortName}
                   </span>
                 </div>
               ))}

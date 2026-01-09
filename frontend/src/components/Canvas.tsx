@@ -1,6 +1,7 @@
 // frontend/src/components/Canvas.tsx
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ConnectionEnd, GraphState, Device, Port, DeviceVertex } from "../lib/editor";
+import { getDeviceUiName } from "../lib/deviceDisplay";
 import { clampZoom, addConnection, moveDevice, isFamilyInLayer } from "../lib/editor";
 import {
   eventToCanvasPoint,
@@ -3672,15 +3673,7 @@ export function Canvas({
             netboxMeta.deviceType?.model ??
             "";
           const manufacturerModelLabel = [manufacturerLabel, modelLabel].filter(Boolean).join(" - ");
-          const displayName =
-            d.customName ??
-            (d as any).name ??
-            netboxMeta.name ??
-            netboxMeta.deviceName ??
-            netboxMeta.device_name ??
-            netboxMeta.displayName ??
-            netboxMeta.display_name ??
-            "Device";
+          const displayName = getDeviceUiName(d);
 
           const roleRaw =
             (d as any).role ??

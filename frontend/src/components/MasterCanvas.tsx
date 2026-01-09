@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import type { Device, GraphState, MultiCanvasState } from "../lib/editor";
 import { removeDeviceEverywhere } from "../lib/editor";
 import type { Rack, RackId, RackLayoutState, RackFace, RackSlotDevice } from "../lib/racks";
+import { getDeviceUiName } from "../lib/deviceDisplay";
 import { normalizeHexColor } from "../lib/colors";
 import {
   ensureNetboxRack,
@@ -46,7 +47,7 @@ type RackSelection = {
 
 function getDeviceLabel(devices: Device[], id: string) {
   const dev = devices.find((d) => d.id === id);
-  return dev?.customName || "Device";
+  return getDeviceUiName(dev);
 }
 
 function getDeviceUnitHeight(device: Device): number | undefined {
@@ -2440,7 +2441,9 @@ const MasterCanvasInner: React.FC<Props> = ({
         <div className="mb-2 flex flex-wrap items-center gap-2 text-xs">
           <span className="text-slate-300">
             Selected device:{" "}
-            <span className="font-semibold">{selectedDeviceId}</span>
+            <span className="font-semibold">
+              {getDeviceUiName(devices.find((device) => device.id === selectedDeviceId))}
+            </span>
           </span>
           <span className="text-slate-500">Send to:</span>
           {LAYER_META.map(({ id, label, key }) => (
@@ -2525,7 +2528,7 @@ const MasterCanvasInner: React.FC<Props> = ({
                             }`}
                             title={isRacked ? "Assigned to a rack" : "Not in a rack"}
                           />
-                          {device.customName || "Device"}
+                          {getDeviceUiName(device)}
                         </td>
                         <td className="py-1 pr-2">{device.model || device.type || "Device"}</td>
                         <td className="px-2 py-1 text-xs text-right align-middle">
@@ -2874,7 +2877,7 @@ const MasterCanvasInner: React.FC<Props> = ({
                               value={d.id}
                               disabled={realSlots.some((slot) => slot.deviceId === d.id)}
                             >
-                              {d.customName || d.model || d.type || "Device"}
+                              {getDeviceUiName(d)}
                             </option>
                           ))}
                         </select>

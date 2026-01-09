@@ -1,6 +1,7 @@
 import React from "react";
 import { BsCircleFill } from "react-icons/bs";
 import type { GraphState } from "../lib/editor";
+import { getDeviceUiName } from "../lib/deviceDisplay";
 
 interface PropertiesTabProps {
   graph: GraphState;
@@ -48,13 +49,7 @@ export default function PropertiesTab({
   const displayNameForDeviceId = React.useCallback(
     (id?: string | null) => {
       const device = graph.devices.find((d) => d.id === id);
-      const customName = device?.customName?.trim();
-      if (customName) return customName;
-      const netboxName = typeof device?.netbox?.name === "string" ? device.netbox.name.trim() : "";
-      if (netboxName) return netboxName;
-      const name = typeof device?.name === "string" ? device.name.trim() : "";
-      if (name) return name;
-      return "Unnamed device";
+      return getDeviceUiName(device);
     },
     [graph.devices]
   );
@@ -134,7 +129,7 @@ export default function PropertiesTab({
       <div className="px-3 pt-2">
         <div className="text-xs uppercase tracking-wide text-slate-400 mb-1">Device</div>
         <div className="text-sm font-semibold text-slate-100 truncate">
-          {displayNameForDeviceId(selectedDevice.id)}
+          {getDeviceUiName(selectedDevice)}
         </div>
       </div>
 
