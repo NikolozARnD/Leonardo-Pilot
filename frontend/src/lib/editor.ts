@@ -618,28 +618,85 @@ export function copySelectedDevices(state: GraphState, selectedIds: Set<string>)
     .map((d) => ({ ...d, ports: d.ports.map((p) => ({ ...p })) }));
 }
 
+const netboxIdentityKeys = new Set([
+  "netbox",
+  "netboxId",
+  "netboxDeviceId",
+  "externalId",
+  "netbox_id",
+  "external_id",
+]);
+
+const newCanvasId = (prefix = "id") => {
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+    return crypto.randomUUID();
+  }
+  return `${prefix}_${Math.random().toString(36).slice(2, 10)}_${Date.now()
+    .toString(36)
+    .slice(-4)}`;
+};
+
+function stripNetboxIdentity(device: Device): Device {
+  const cleaned: any = { ...device };
+  Object.keys(cleaned).forEach((key) => {
+    if (netboxIdentityKeys.has(key) || key.startsWith("__nb_")) {
+      delete cleaned[key];
+    }
+  });
+  return cleaned as Device;
+}
+
+export function cloneDeviceForCanvas(
+  sourceDevice: Device,
+  opts?: { offset?: { x: number; y: number } }
+): Device {
+  const offsetX = opts?.offset?.x ?? 0;
+  const offsetY = opts?.offset?.y ?? 0;
+  const cleaned = stripNetboxIdentity(sourceDevice);
+  const newDeviceId = newCanvasId("dev");
+  const ports = normalizePorts(
+    (cleaned.ports ?? []).map((port) => ({
+      ...port,
+      id: newCanvasId("port"),
+      netboxObjectId: null,
+      ...((port as any).deviceId ? { deviceId: newDeviceId } : {}),
+    }))
+  );
+  const deviceBays = cleaned.deviceBays?.map((bay) => ({ ...bay }));
+  const installedIn = cleaned.installedIn ? { ...cleaned.installedIn } : undefined;
+  return {
+    ...cleaned,
+    id: newDeviceId,
+    x: (cleaned.x ?? 0) + offsetX,
+    y: (cleaned.y ?? 0) + offsetY,
+    deviceBays,
+    installedIn,
+    ports,
+  };
+}
+
 export function pasteDevices(
   state: GraphState,
   clipboard: Device[],
   offset = { x: 40, y: 40 }
 ): GraphState {
   let draft = withPortIds({ ...state });
-  const usedIds = new Set(draft.devices.map((d) => d.id));
+  const usedNames = new Set(draft.devices.map((d) => d.customName ?? d.id));
   clipboard.forEach((d, i) => {
-    const newId = nextDeviceId(d.id, Array.from(usedIds));
-    usedIds.add(newId);
-    const customName = d.customName === d.id ? newId : d.customName;
+    const baseName = d.customName ?? d.id;
+    const nextName = nextDeviceId(baseName, Array.from(usedNames));
+    const customName = !d.customName || d.customName === d.id ? nextName : d.customName;
+    usedNames.add(customName);
+    const cloned = cloneDeviceForCanvas(d, {
+      offset: { x: offset.x * (i + 1), y: offset.y * (i + 1) },
+    });
     draft = {
       ...draft,
       devices: [
         ...draft.devices,
         {
-          ...d,
-          id: newId,
-          x: (d.x ?? 0) + offset.x * (i + 1),
-          y: (d.y ?? 0) + offset.y * (i + 1),
+          ...cloned,
           customName,
-          ports: normalizePorts(d.ports),
         },
       ],
     };
