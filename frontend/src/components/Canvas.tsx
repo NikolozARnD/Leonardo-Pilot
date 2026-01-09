@@ -101,6 +101,50 @@ const PORT_FONT = 10;
 const BODY_PAD_TOP = 72;
 const BODY_PAD_BOTTOM = 18;
 
+const newId = () => {
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+    return crypto.randomUUID();
+  }
+  return `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 10)}`;
+};
+
+function stripNetboxIdentity(device: Device): Device {
+  const { netbox, netboxId, externalId, netboxDeviceId, netbox_id, external_id, ...rest } =
+    device as any;
+  const cleaned: any = { ...rest };
+  Object.keys(cleaned).forEach((key) => {
+    if (key.startsWith("__nb_")) {
+      delete cleaned[key];
+    }
+  });
+  return cleaned as Device;
+}
+
+function getNetboxIdentityTokens(device: Device): string[] {
+  const tokens: string[] = [];
+  const anyDevice = device as any;
+  const fields = ["netboxId", "externalId", "netboxDeviceId", "netbox_id", "external_id"];
+  fields.forEach((key) => {
+    const value = anyDevice[key];
+    if (value !== undefined && value !== null) {
+      tokens.push(`${key}:${value}`);
+    }
+  });
+  if (anyDevice.netbox?.id !== undefined && anyDevice.netbox?.id !== null) {
+    tokens.push(`netbox.id:${anyDevice.netbox.id}`);
+  }
+  if (anyDevice.netbox?.deviceId !== undefined && anyDevice.netbox?.deviceId !== null) {
+    tokens.push(`netbox.deviceId:${anyDevice.netbox.deviceId}`);
+  }
+  if (anyDevice.__nb_device_id !== undefined && anyDevice.__nb_device_id !== null) {
+    tokens.push(`__nb_device_id:${anyDevice.__nb_device_id}`);
+  }
+  if (anyDevice.__nb_id !== undefined && anyDevice.__nb_id !== null) {
+    tokens.push(`__nb_id:${anyDevice.__nb_id}`);
+  }
+  return tokens;
+}
+
 /** Pin Y inside the BODY with even spacing incl. symmetric end margins */
 function pinYLocalBody(bodyH: number, count: number, idx: number): number {
   const innerTop = BODY_PAD_TOP;
@@ -337,6 +381,57 @@ export function Canvas({
     () => new Map(devices.map((d) => [d.id, d] as const)),
     [devices]
   );
+  const prevDevicesRef = useRef<Device[]>(devices);
+
+  useEffect(() => {
+    const prevDevices = prevDevicesRef.current;
+    const prevIds = new Set(prevDevices.map((d) => d.id));
+    const prevPortIds = new Set(
+      prevDevices.flatMap((d) => (d.ports ?? []).map((p) => p.id).filter(Boolean))
+    );
+    const prevNetboxTokens = new Set(prevDevices.flatMap((d) => getNetboxIdentityTokens(d)));
+
+    const seenIds = new Set<string>();
+    let changed = false;
+
+    const nextDevices = graph.devices.map((device) => {
+      const isDuplicateId = seenIds.has(device.id);
+      const isNew = !prevIds.has(device.id);
+      const portIds = (device.ports ?? []).map((p) => p.id).filter(Boolean);
+      const hasPortOverlap = isNew && portIds.some((id) => prevPortIds.has(id));
+      const netboxTokens = getNetboxIdentityTokens(device);
+      const hasNetboxOverlap = isNew && netboxTokens.some((token) => prevNetboxTokens.has(token));
+
+      if (!isDuplicateId && !hasPortOverlap && !hasNetboxOverlap) {
+        seenIds.add(device.id);
+        return device;
+      }
+
+      const nextDeviceId = newId();
+      const base = stripNetboxIdentity(device);
+      const nextPorts = (device.ports ?? []).map((port) => ({
+        ...port,
+        id: newId(),
+        ...((port as any).deviceId ? { deviceId: nextDeviceId } : {}),
+      }));
+      const customName = base.customName === device.id ? nextDeviceId : base.customName;
+
+      changed = true;
+      seenIds.add(nextDeviceId);
+      return {
+        ...base,
+        id: nextDeviceId,
+        customName,
+        ports: nextPorts,
+      };
+    });
+
+    if (changed) {
+      onChange({ ...graph, devices: nextDevices }, { skipHistory: true, markDirty: true });
+    }
+
+    prevDevicesRef.current = graph.devices;
+  }, [graph, onChange]);
 
   const activeLayer = useStore((state) => state.ui.activeLayer);
   const hideVertexLines = useStore((state) => state.ui.hideVertexLines);
