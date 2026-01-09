@@ -3584,9 +3584,9 @@ function LeonardoApp({
                               background: "rgba(2,6,23,0.45)",
                               border: "1px solid rgba(51,65,85,0.45)",
                             }}
-                            title={String(d.id)}
+                            title={getDeviceUiName(d)}
                           >
-                            {String(d.id)}
+                            {getDeviceUiName(d)}
                           </div>
                         );
                       })}
