@@ -533,11 +533,11 @@ export function Canvas({
         const attach = { x: vertex.x, y: portPos.y };
         const screen = worldToScreen(attach, viewport);
 
-        const labelText = conn.label ?? "";
+        const labelText = isSourceSide ? fromPort.name : toPort.name;
 
         const remoteDev = isSourceSide ? toDev : fromDev;
         const remotePort = isSourceSide ? toPort : fromPort;
-        const remoteText = `${remoteDev.id} / ${remotePort.name}`;
+        const remoteText = `${deviceUiLabel(remoteDev)} / ${remotePort.name}`;
         const arrowLeft = "<";
         const arrowRight = ">";
 
@@ -830,6 +830,15 @@ export function Canvas({
     return (device.ports ?? []).find(
       (p) => (end.portId && p.id === end.portId) || p.name === end.portName
     );
+  }
+
+  function deviceUiLabel(d?: Device): string {
+    const ui = d ? getDeviceUiName(d) : "";
+    return ui || (d as any)?.name || d?.id || "";
+  }
+
+  function endPortLabel(device: Device | undefined, end: ConnectionEnd): string {
+    return findPort(device, end)?.name ?? end.portName ?? "";
   }
 
   // convert client coords -> world coords
@@ -2980,6 +2989,8 @@ export function Canvas({
           {/* Device-to-device connections (interactive + selectable) */}
           <g pointerEvents="visibleStroke">
             {visibleConnections.map((c) => {
+              const Adev = deviceMap.get(c.from.deviceId);
+              const Bdev = deviceMap.get(c.to.deviceId);
               const geom = buildConnectionGeometry(c);
               if (!geom) return null;
               const isSelected = selectedConnIds.has(c.id);
@@ -3017,28 +3028,34 @@ export function Canvas({
                     </g>
                   ))}
 
-                  {c.label && geom.fromLabel && !hideLegacyLabels ? (
+                  {geom.fromLabel && !hideLegacyLabels ? (
                     <text
-                      x={geom.fromLabel.point.x + (geom.fromLabel.side === "right" ? 6 : -6)}
-                      y={geom.fromLabel.point.y - 4}
-                      fontSize={10}
+                      x={
+                        geom.fromLabel.point.x +
+                        (geom.fromLabel.side === "right" ? 6 / zoom : -6 / zoom)
+                      }
+                      y={geom.fromLabel.point.y - 4 / zoom}
+                      fontSize={10 / zoom}
                       fill="#bbf7d0"
                       textAnchor={geom.fromLabel.side === "right" ? "start" : "end"}
                       pointerEvents="none"
                     >
-                      {c.label}
+                      {endPortLabel(Adev, c.from)}
                     </text>
                   ) : null}
-                  {c.label && geom.toLabel && !hideLegacyLabels ? (
+                  {geom.toLabel && !hideLegacyLabels ? (
                     <text
-                      x={geom.toLabel.point.x + (geom.toLabel.side === "right" ? 6 : -6)}
-                      y={geom.toLabel.point.y - 4}
-                      fontSize={10}
+                      x={
+                        geom.toLabel.point.x +
+                        (geom.toLabel.side === "right" ? 6 / zoom : -6 / zoom)
+                      }
+                      y={geom.toLabel.point.y - 4 / zoom}
+                      fontSize={10 / zoom}
                       fill="#bbf7d0"
                       textAnchor={geom.toLabel.side === "right" ? "start" : "end"}
                       pointerEvents="none"
                     >
-                      {c.label}
+                      {endPortLabel(Bdev, c.to)}
                     </text>
                   ) : null}
                 </g>
