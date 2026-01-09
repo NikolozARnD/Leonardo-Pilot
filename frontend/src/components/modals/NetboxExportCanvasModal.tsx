@@ -255,6 +255,7 @@ export default function NetboxExportCanvasModal({
           direction: normalizePortDirection((p as any).direction),
           kind: (p as any).portKind || p.kind || null,
           nbFamily: (p as any).nbFamily || null,
+          nb_family: (p as any).nb_family || (p as any).nbFamily || null,
           source: p.source ?? null,
 
           netboxObjectType: (p as any).netboxObjectType ?? null,
