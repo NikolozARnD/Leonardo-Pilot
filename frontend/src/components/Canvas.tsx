@@ -538,8 +538,17 @@ export function Canvas({
         const attach = { x: vertex.x, y: portPos.y };
         const screen = worldToScreen(attach, viewport);
 
-        // label near the vertex should be the LOCAL port name, not conn.label
-        const labelText = isSourceSide ? fromPort.name : toPort.name;
+        // Vertex label: prefer cable label (e.g. DV0601), fallback to local port name.
+        // Never show UUID-looking text.
+        const preferredCableLabel =
+          typeof conn.label === "string" &&
+          conn.label.trim() &&
+          !looksLikeUuid(conn.label)
+            ? conn.label.trim()
+            : "";
+
+        const localPortLabel = isSourceSide ? fromPort.name : toPort.name;
+        const labelText = preferredCableLabel || localPortLabel;
 
         // remote label should use human device name, never device.id UUID
         const remoteDev = isSourceSide ? toDev : fromDev;
