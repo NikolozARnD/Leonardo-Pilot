@@ -2911,6 +2911,144 @@ async def create_cable(body: Dict[str, Any]):
             if rows: return rows[0]
         raise
 
+# --- Cable inventory helpers (for export cleanup) ---
+def _normalize_cable_text(value: Any) -> Optional[str]:
+    if value is None:
+        return None
+    text = str(value).strip()
+    return text or None
+
+
+def _extract_device_port_from_payload(payload: Any) -> Tuple[Optional[str], Optional[str], Optional[int]]:
+    if not isinstance(payload, dict):
+        return None, None, None
+
+    candidates = [payload]
+    obj_payload = payload.get("object")
+    if isinstance(obj_payload, dict):
+        candidates.append(obj_payload)
+
+    for item in candidates:
+        device_payload = item.get("device") or item.get("device_name") or item.get("deviceName")
+        device_id = item.get("device_id") or (device_payload.get("id") if isinstance(device_payload, dict) else None)
+        if isinstance(device_id, str) and device_id.isdigit():
+            device_id = int(device_id)
+        elif not isinstance(device_id, int):
+            device_id = None
+
+        if isinstance(device_payload, dict):
+            device_name = _normalize_cable_text(device_payload.get("name") or device_payload.get("slug"))
+        else:
+            device_name = _normalize_cable_text(device_payload)
+
+        port_name = _normalize_cable_text(item.get("name") or item.get("label"))
+        if device_name or port_name or device_id is not None:
+            return device_name, port_name, device_id
+
+    return None, None, None
+
+
+def _extract_cable_endpoint(termination: Any) -> Optional[Tuple[Optional[str], Optional[str], Optional[int]]]:
+    if not isinstance(termination, dict):
+        return None
+
+    for key in ("rear_port", "front_port"):
+        port_payload = termination.get(key)
+        device_name, port_name, device_id = _extract_device_port_from_payload(port_payload)
+        if device_name or port_name or device_id is not None:
+            return device_name, port_name, device_id
+
+    return _extract_device_port_from_payload(termination)
+
+
+def _extract_cable_endpoints(cable: Optional[Dict[str, Any]]) -> List[Tuple[Optional[str], Optional[str], Optional[int]]]:
+    if not cable:
+        return []
+    endpoints: List[Tuple[Optional[str], Optional[str], Optional[int]]] = []
+    for key in ("termination_a", "termination_b", "a_terminations", "b_terminations", "terminations"):
+        value = cable.get(key)
+        if isinstance(value, dict):
+            value = [value]
+        if not isinstance(value, list):
+            continue
+        for item in value:
+            identity = _extract_cable_endpoint(item)
+            if identity and identity not in endpoints:
+                endpoints.append(identity)
+    return endpoints
+
+
+@router.get("/cables")
+async def list_cables(site: str = Query(...), location: Optional[str] = None):
+    site_id = await _nb_resolve_site_id(site)
+    if not site_id:
+        raise HTTPException(404, f"Site not found: {site}")
+
+    location_id: Optional[int] = None
+    if location:
+        rows = await _nb_list_results("/api/dcim/locations/", {"site_id": site_id, "slug": location, "limit": 1})
+        if not rows:
+            rows = await _nb_list_results("/api/dcim/locations/", {"site_id": site_id, "name": location, "limit": 1})
+        if not rows:
+            raise HTTPException(404, f"Location not found: {location}")
+        location_id = rows[0].get("id")
+
+    device_params: Dict[str, Any] = {"site_id": site_id, "limit": 2000}
+    if location_id is not None:
+        device_params["location_id"] = location_id
+    devices = await _nb_list_results("/api/dcim/devices/", device_params)
+    device_map = {d.get("name"): d.get("id") for d in devices if d.get("name") and d.get("id") is not None}
+    device_ids = {d_id for d_id in device_map.values() if d_id is not None}
+    if not device_ids:
+        return []
+
+    cables = await _nb_list_results("/api/dcim/cables/", {"limit": 2000})
+    results: List[Dict[str, Any]] = []
+    for cable in cables or []:
+        endpoints = _extract_cable_endpoints(cable)
+        if len(endpoints) < 2:
+            continue
+        (a_name, a_port, a_id), (b_name, b_port, b_id) = endpoints[0], endpoints[1]
+        a_lookup = a_id or (device_map.get(a_name) if a_name else None)
+        b_lookup = b_id or (device_map.get(b_name) if b_name else None)
+        if (a_lookup not in device_ids) and (b_lookup not in device_ids):
+            continue
+
+        results.append(
+            {
+                "id": cable.get("id"),
+                "label": cable.get("label"),
+                "a_device": a_name or (str(a_id) if a_id is not None else "unknown-device"),
+                "a_port": a_port or "unknown-port",
+                "b_device": b_name or (str(b_id) if b_id is not None else "unknown-device"),
+                "b_port": b_port or "unknown-port",
+            }
+        )
+
+    return results
+
+
+class CableDeleteBody(BaseModel):
+    cable_ids: List[int] = Field(default_factory=list, alias="cable_ids")
+
+
+@router.post("/cables/delete")
+async def delete_cables(body: CableDeleteBody):
+    deleted: List[int] = []
+    errors: List[Dict[str, Any]] = []
+    for cable_id in body.cable_ids:
+        try:
+            await nb_delete(f"/api/dcim/cables/{cable_id}/")
+            deleted.append(cable_id)
+        except HTTPException as exc:
+            NETBOX_FAILURES.labels(operation="delete_cable").inc()
+            errors.append({"id": cable_id, "error": exc.detail})
+        except Exception as exc:  # pragma: no cover - defensive
+            NETBOX_FAILURES.labels(operation="delete_cable").inc()
+            errors.append({"id": cable_id, "error": str(exc)})
+
+    return {"ok": len(errors) == 0, "deleted": deleted, "errors": errors}
+
 # ---------------------------
 # Choices for UI (type dropdowns)
 # ---------------------------
