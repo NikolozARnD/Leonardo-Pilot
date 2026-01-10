@@ -98,6 +98,9 @@ class NetBoxAdapter(Protocol):
     async def get_cable(self, cable_id: int) -> Optional[Dict[str, Any]]:
         ...
 
+    async def list_cables(self, site_id: int, location_name: Optional[str]) -> List[Dict[str, Any]]:
+        ...
+
 
 def _render_device_name(template: Optional[str], index: int, graph_id: str) -> str:
     if not template:
@@ -131,6 +134,26 @@ def _normalize_str(value: Optional[str]) -> Optional[str]:
         return None
     text = str(value).strip()
     return text or None
+
+
+def _norm_text(value: Any) -> str:
+    return (str(value).strip() if value is not None else "")
+
+
+def _norm_end(device: str, port: str) -> str:
+    return f"{_norm_text(device).lower()}::{_norm_text(port).lower()}"
+
+
+def _norm_pair(a_device: str, a_port: str, b_device: str, b_port: str) -> str:
+    x = _norm_end(a_device, a_port)
+    y = _norm_end(b_device, b_port)
+    return f"{x}--{y}" if x <= y else f"{y}--{x}"
+
+
+def _labels_equal(a: Any, b: Any) -> bool:
+    aa = _norm_text(a)
+    bb = _norm_text(b)
+    return aa == bb
 
 
 def _device_type_matches(existing_device_type: Dict[str, Any], planned: Optional[str]) -> bool:
@@ -492,6 +515,7 @@ async def build_export_plan(graph: Dict[str, Any], config: Dict[str, Any], nb_cl
     port_id_map: Dict[Tuple[str, str], str] = {}
     port_lookup: Dict[Tuple[str, str, str], Optional[Dict[str, Any]]] = {}
     cable_cache: Dict[int, Optional[Dict[str, Any]]] = {}
+    existing_cables_by_pair: Dict[str, Dict[str, Any]] = {}
 
     for idx, device in enumerate(graph_model.devices):
         raw_device = raw_devices[idx] if idx < len(raw_devices) and isinstance(raw_devices[idx], dict) else {}
@@ -737,6 +761,24 @@ async def build_export_plan(graph: Dict[str, Any], config: Dict[str, Any], nb_cl
 
                 planned_ports.append(planned_port)
 
+    try:
+        existing_cables = await nb_client.list_cables(site_obj.get("id"), location_name)
+    except HTTPException:
+        raise
+    except Exception as exc:  # pragma: no cover - defensive
+        logger.warning("Failed to list existing cables", exc_info=exc)
+        existing_cables = []
+
+    for cable in existing_cables:
+        pair_key = _norm_pair(cable.get("a_device"), cable.get("a_port"), cable.get("b_device"), cable.get("b_port"))
+        if pair_key not in existing_cables_by_pair:
+            existing_cables_by_pair[pair_key] = cable
+            continue
+        existing_label = _norm_text(existing_cables_by_pair[pair_key].get("label"))
+        candidate_label = _norm_text(cable.get("label"))
+        if not existing_label and candidate_label:
+            existing_cables_by_pair[pair_key] = cable
+
     for idx, connection in enumerate(graph_model.connections):
         raw_connection = (
             raw_connections[idx] if idx < len(raw_connections) and isinstance(raw_connections[idx], dict) else {}
@@ -799,6 +841,23 @@ async def build_export_plan(graph: Dict[str, Any], config: Dict[str, Any], nb_cl
             b_family=b_family,
             comments=comments,
         )
+
+        planned_pair = _norm_pair(a_device_name, a_port_name, b_device_name, b_port_name)
+        existing_pair_cable = existing_cables_by_pair.get(planned_pair)
+        if existing_pair_cable:
+            planned_cable.exists = True
+            if _labels_equal(label, existing_pair_cable.get("label")) or _norm_text(label) == "":
+                logger.info(
+                    "Reusing existing NetBox cable %s for planned %s",
+                    existing_pair_cable.get("id"),
+                    planned_pair,
+                )
+            else:
+                logger.info(
+                    "Reusing existing NetBox cable %s for planned %s (label update)",
+                    existing_pair_cable.get("id"),
+                    planned_pair,
+                )
 
         async def _get_cable_detail(cable_ref: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
             if not isinstance(cable_ref, dict):
@@ -908,7 +967,7 @@ async def build_export_plan(graph: Dict[str, Any], config: Dict[str, Any], nb_cl
                     ),
                 )
 
-        if label:
+        if label and not existing_pair_cable:
             for cable_ref in (a_cable, b_cable, existing_cable_by_label):
                 cable_detail = await _get_cable_detail(cable_ref)
                 if not cable_detail:

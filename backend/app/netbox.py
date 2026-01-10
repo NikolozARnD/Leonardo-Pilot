@@ -946,6 +946,56 @@ class ExportPlannerClient:
         self.cable_cache[cable_id] = None
         return None
 
+    async def list_cables(self, site_id: int, location_name: Optional[str]) -> List[Dict[str, Any]]:
+        if not site_id:
+            return []
+
+        location_id: Optional[int] = None
+        if location_name:
+            rows = await _nb_list_results(
+                "/api/dcim/locations/", {"site_id": site_id, "slug": location_name, "limit": 1}
+            )
+            if not rows:
+                rows = await _nb_list_results(
+                    "/api/dcim/locations/", {"site_id": site_id, "name": location_name, "limit": 1}
+                )
+            if rows:
+                location_id = rows[0].get("id")
+
+        device_params: Dict[str, Any] = {"site_id": site_id, "limit": 2000}
+        if location_id is not None:
+            device_params["location_id"] = location_id
+        devices = await _nb_list_results("/api/dcim/devices/", device_params)
+        device_map = {d.get("name"): d.get("id") for d in devices if d.get("name") and d.get("id") is not None}
+        device_ids = {d_id for d_id in device_map.values() if d_id is not None}
+        if not device_ids:
+            return []
+
+        cables = await _nb_list_results("/api/dcim/cables/", {"limit": 2000})
+        results: List[Dict[str, Any]] = []
+        for cable in cables or []:
+            endpoints = _extract_cable_endpoints(cable)
+            if len(endpoints) < 2:
+                continue
+            (a_name, a_port, a_id), (b_name, b_port, b_id) = endpoints[0], endpoints[1]
+            a_lookup = a_id or (device_map.get(a_name) if a_name else None)
+            b_lookup = b_id or (device_map.get(b_name) if b_name else None)
+            if (a_lookup not in device_ids) and (b_lookup not in device_ids):
+                continue
+
+            results.append(
+                {
+                    "id": cable.get("id"),
+                    "label": cable.get("label"),
+                    "a_device": a_name or (str(a_id) if a_id is not None else "unknown-device"),
+                    "a_port": a_port or "unknown-port",
+                    "b_device": b_name or (str(b_id) if b_id is not None else "unknown-device"),
+                    "b_port": b_port or "unknown-port",
+                }
+            )
+
+        return results
+
     async def get_port_by_id(self, kind: str, object_id: int) -> Optional[Dict[str, Any]]:
         if not kind or not object_id:
             return None
@@ -3436,6 +3486,22 @@ async def apply_export(body: ApplyExportIn, user: User = Depends(get_current_use
             cleaned.pop("face", None)
         return cleaned
 
+    def _norm_text(value: Any) -> str:
+        return (str(value).strip() if value is not None else "")
+
+    def _norm_end(device: str, port: str) -> str:
+        return f"{_norm_text(device).lower()}::{_norm_text(port).lower()}"
+
+    def _norm_pair(a_device: str, a_port: str, b_device: str, b_port: str) -> str:
+        x = _norm_end(a_device, a_port)
+        y = _norm_end(b_device, b_port)
+        return f"{x}--{y}" if x <= y else f"{y}--{x}"
+
+    def _labels_equal(a: Any, b: Any) -> bool:
+        aa = _norm_text(a)
+        bb = _norm_text(b)
+        return aa == bb
+
     project_id = body.projectId or config_payload.get("projectId")
 
     site_key = _coerce(config_payload.get("site"))
@@ -4083,8 +4149,50 @@ async def apply_export(body: ApplyExportIn, user: User = Depends(get_current_use
             return "dcim.frontport"
         return "dcim.interface"
 
+    existing_cables_by_pair: Dict[str, Dict[str, Any]] = {}
+    try:
+        existing_cables = await client.list_cables(site_id, location_name)
+    except HTTPException:
+        raise
+    except Exception as exc:  # pragma: no cover - defensive
+        logger.warning("Failed to list existing cables", exc_info=exc)
+        existing_cables = []
+
+    for cable in existing_cables:
+        pair_key = _norm_pair(cable.get("a_device"), cable.get("a_port"), cable.get("b_device"), cable.get("b_port"))
+        if pair_key not in existing_cables_by_pair:
+            existing_cables_by_pair[pair_key] = cable
+            continue
+        existing_label = _norm_text(existing_cables_by_pair[pair_key].get("label"))
+        candidate_label = _norm_text(cable.get("label"))
+        if not existing_label and candidate_label:
+            existing_cables_by_pair[pair_key] = cable
+
+    async def _patch_cable_label(cable_id: int, label: str) -> None:
+        if not cable_id or not label:
+            return
+        updates = {"label": label}
+        try:
+            await _mcp_patch(f"/dcim/cables/{cable_id}/", updates)
+        except HTTPException:
+            if NETBOX_DIRECT_BASE and NETBOX_TOKEN:
+                await nb_patch(f"/api/dcim/cables/{cable_id}/", json=updates)
+            else:
+                raise
+
     for cable in plan.cables:
+        planned_pair = _norm_pair(cable.a_device, cable.a_port, cable.b_device, cable.b_port)
+        existing_cable = existing_cables_by_pair.get(planned_pair)
         if cable.exists:
+            if not cable.conflicts and existing_cable and cable.label:
+                if not _labels_equal(cable.label, existing_cable.get("label")):
+                    try:
+                        await _patch_cable_label(existing_cable.get("id"), _norm_text(cable.label))
+                    except HTTPException as exc:
+                        NETBOX_FAILURES.labels(operation="update_cable").inc()
+                        cable_errors.append(
+                            f"Failed to update cable label for '{cable.label}': {exc.detail}"
+                        )
             continue
         force_cable = cable.key in forced_cable_keys
         if cable.conflicts and not force_cable:
