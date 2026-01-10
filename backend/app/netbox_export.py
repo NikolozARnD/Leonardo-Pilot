@@ -858,6 +858,7 @@ async def build_export_plan(graph: Dict[str, Any], config: Dict[str, Any], nb_cl
                     existing_pair_cable.get("id"),
                     planned_pair,
                 )
+            planned_cable.conflicts = []
 
         async def _get_cable_detail(cable_ref: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
             if not isinstance(cable_ref, dict):
@@ -877,7 +878,7 @@ async def build_export_plan(graph: Dict[str, Any], config: Dict[str, Any], nb_cl
             return cable_cache[cable_id] or cable_ref
 
         existing_cable_by_label: Optional[Dict[str, Any]] = None
-        if label:
+        if label and not existing_pair_cable:
             try:
                 existing_cable_by_label = await nb_client.get_cable_by_label(label)
             except HTTPException:
@@ -889,62 +890,42 @@ async def build_export_plan(graph: Dict[str, Any], config: Dict[str, Any], nb_cl
         planned_endpoint_a = (a_device_name, a_port_name, a_family)
         planned_endpoint_b = (b_device_name, b_port_name, b_family)
 
-        if existing_cable_by_label:
-            existing_detail = await _get_cable_detail(existing_cable_by_label)
-            if _cable_matches_endpoints(existing_detail, planned_endpoint_a, planned_endpoint_b):
-                planned_cable.exists = True
-            else:
+        if not existing_pair_cable:
+            if existing_cable_by_label:
+                existing_detail = await _get_cable_detail(existing_cable_by_label)
+                if _cable_matches_endpoints(existing_detail, planned_endpoint_a, planned_endpoint_b):
+                    planned_cable.exists = True
+                else:
+                    _append_conflict(
+                        planned_cable.conflicts,
+                        "Cable label points to different endpoints than planned",
+                    )
+
+            a_port = port_lookup.get((a_device_name, a_port_name, a_family))
+            b_port = port_lookup.get((b_device_name, b_port_name, b_family))
+
+            a_cable = (a_port or {}).get("cable") if a_port else None
+            b_cable = (b_port or {}).get("cable") if b_port else None
+
+            a_cable_id = a_cable.get("id") if isinstance(a_cable, dict) else None
+            b_cable_id = b_cable.get("id") if isinstance(b_cable, dict) else None
+
+            if a_cable_id and b_cable_id and a_cable_id == b_cable_id:
+                existing_detail = await _get_cable_detail(a_cable)
+                if _cable_matches_endpoints(existing_detail, planned_endpoint_a, planned_endpoint_b):
+                    planned_cable.exists = True
+                else:
+                    _append_conflict(
+                        planned_cable.conflicts,
+                        "Cable attached to both endpoints does not match planned endpoints",
+                    )
+            elif a_cable_id and b_cable_id and a_cable_id != b_cable_id:
+                a_detail = await _get_cable_detail(a_cable)
+                b_detail = await _get_cable_detail(b_cable)
                 _append_conflict(
                     planned_cable.conflicts,
-                    "Cable label points to different endpoints than planned",
+                    "Each side is already connected to different cables",
                 )
-
-        a_port = port_lookup.get((a_device_name, a_port_name, a_family))
-        b_port = port_lookup.get((b_device_name, b_port_name, b_family))
-
-        a_cable = (a_port or {}).get("cable") if a_port else None
-        b_cable = (b_port or {}).get("cable") if b_port else None
-
-        a_cable_id = a_cable.get("id") if isinstance(a_cable, dict) else None
-        b_cable_id = b_cable.get("id") if isinstance(b_cable, dict) else None
-
-        if a_cable_id and b_cable_id and a_cable_id == b_cable_id:
-            existing_detail = await _get_cable_detail(a_cable)
-            if _cable_matches_endpoints(existing_detail, planned_endpoint_a, planned_endpoint_b):
-                planned_cable.exists = True
-            else:
-                _append_conflict(
-                    planned_cable.conflicts,
-                    "Cable attached to both endpoints does not match planned endpoints",
-                )
-        elif a_cable_id and b_cable_id and a_cable_id != b_cable_id:
-            a_detail = await _get_cable_detail(a_cable)
-            b_detail = await _get_cable_detail(b_cable)
-            _append_conflict(
-                planned_cable.conflicts,
-                "Each side is already connected to different cables",
-            )
-            _append_conflict(
-                planned_cable.conflicts,
-                (
-                    f"A endpoint already connected: {a_device_name}:{a_port_name} ({a_family}) "
-                    f"is connected to cable {(_normalize_str((a_detail or {}).get('label')) or a_cable_id)} "
-                    f"leading to {_cable_peer_description(a_detail, planned_endpoint_a)}"
-                ),
-            )
-            _append_conflict(
-                planned_cable.conflicts,
-                (
-                    f"B endpoint already connected: {b_device_name}:{b_port_name} ({b_family}) "
-                    f"is connected to cable {(_normalize_str((b_detail or {}).get('label')) or b_cable_id)} "
-                    f"leading to {_cable_peer_description(b_detail, planned_endpoint_b)}"
-                ),
-            )
-        elif a_cable_id and not b_cable_id:
-            a_detail = await _get_cable_detail(a_cable)
-            if _cable_matches_endpoints(a_detail, planned_endpoint_a, planned_endpoint_b):
-                planned_cable.exists = True
-            else:
                 _append_conflict(
                     planned_cable.conflicts,
                     (
@@ -953,11 +934,6 @@ async def build_export_plan(graph: Dict[str, Any], config: Dict[str, Any], nb_cl
                         f"leading to {_cable_peer_description(a_detail, planned_endpoint_a)}"
                     ),
                 )
-        elif b_cable_id and not a_cable_id:
-            b_detail = await _get_cable_detail(b_cable)
-            if _cable_matches_endpoints(b_detail, planned_endpoint_a, planned_endpoint_b):
-                planned_cable.exists = True
-            else:
                 _append_conflict(
                     planned_cable.conflicts,
                     (
@@ -966,19 +942,47 @@ async def build_export_plan(graph: Dict[str, Any], config: Dict[str, Any], nb_cl
                         f"leading to {_cable_peer_description(b_detail, planned_endpoint_b)}"
                     ),
                 )
-
-        if label and not existing_pair_cable:
-            for cable_ref in (a_cable, b_cable, existing_cable_by_label):
-                cable_detail = await _get_cable_detail(cable_ref)
-                if not cable_detail:
-                    continue
-                existing_label = _normalize_str(cable_detail.get("label"))
-                if existing_label and existing_label.lower() != label.lower():
+            elif a_cable_id and not b_cable_id:
+                a_detail = await _get_cable_detail(a_cable)
+                if _cable_matches_endpoints(a_detail, planned_endpoint_a, planned_endpoint_b):
+                    planned_cable.exists = True
+                else:
                     _append_conflict(
                         planned_cable.conflicts,
-                        f"Existing cable label '{existing_label}' differs from planned '{label}'",
+                        (
+                            f"A endpoint already connected: {a_device_name}:{a_port_name} ({a_family}) "
+                            f"is connected to cable {(_normalize_str((a_detail or {}).get('label')) or a_cable_id)} "
+                            f"leading to {_cable_peer_description(a_detail, planned_endpoint_a)}"
+                        ),
                     )
-                    break
+            elif b_cable_id and not a_cable_id:
+                b_detail = await _get_cable_detail(b_cable)
+                if _cable_matches_endpoints(b_detail, planned_endpoint_a, planned_endpoint_b):
+                    planned_cable.exists = True
+                else:
+                    _append_conflict(
+                        planned_cable.conflicts,
+                        (
+                            f"B endpoint already connected: {b_device_name}:{b_port_name} ({b_family}) "
+                            f"is connected to cable {(_normalize_str((b_detail or {}).get('label')) or b_cable_id)} "
+                            f"leading to {_cable_peer_description(b_detail, planned_endpoint_b)}"
+                        ),
+                    )
+
+            if label and not existing_pair_cable:
+                for cable_ref in (a_cable, b_cable, existing_cable_by_label):
+                    cable_detail = await _get_cable_detail(cable_ref)
+                    if not cable_detail:
+                        continue
+                    existing_label = _normalize_str(cable_detail.get("label"))
+                    if existing_label and existing_label.lower() != label.lower():
+                        _append_conflict(
+                            planned_cable.conflicts,
+                            f"Existing cable label '{existing_label}' differs from planned '{label}'",
+                        )
+                        break
+        else:
+            pass
 
         planned_cables.append(planned_cable)
 
