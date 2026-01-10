@@ -166,6 +166,15 @@ export type NetboxPlannedCable = {
   conflicts?: string[];
 };
 
+export type NetboxCable = {
+  id: number;
+  label?: string | null;
+  a_device: string;
+  a_port: string;
+  b_device: string;
+  b_port: string;
+};
+
 export type NetboxExportPlan = {
   site?: string;
   location?: string | null;
@@ -199,6 +208,22 @@ export async function netboxApplyExport(
   }
 
   return data;
+}
+
+export async function netboxListCables(params: {
+  site?: string;
+  location?: string | null;
+}): Promise<NetboxCable[]> {
+  return http(`/netbox/cables${qs(params)}`);
+}
+
+export async function netboxDeleteCables(payload: {
+  cable_ids: number[];
+}): Promise<{ ok: boolean; deleted: number[]; errors?: any[] }> {
+  return http("/netbox/cables/delete", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
 }
 
 /* For exporting ports */

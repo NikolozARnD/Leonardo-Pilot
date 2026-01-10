@@ -1,9 +1,12 @@
 // frontend/src/components/modals/NetboxExportCanvasModal.tsx
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { GraphState } from "../../lib/editor";
 import { getDeviceUiName } from "../../lib/deviceDisplay";
 import {
   netboxApplyExport,
+  netboxDeleteCables,
+  netboxListCables,
+  type NetboxCable,
   type NetboxSite,
   type NetboxExportPlan,
   type NetboxPlannedCable,
@@ -46,6 +49,16 @@ export default function NetboxExportCanvasModal({
   const [conflictPlan, setConflictPlan] = useState<NetboxExportPlan | null>(null);
   const [forceDevices, setForceDevices] = useState<Record<string, boolean>>({});
   const [forceCables, setForceCables] = useState<Record<string, boolean>>({});
+  const [expanded, setExpanded] = useState<Record<string, boolean>>({});
+  const [nbCables, setNbCables] = useState<NetboxCable[]>([]);
+  const [nbCablesLoading, setNbCablesLoading] = useState(false);
+  const [nbCablesError, setNbCablesError] = useState<string | null>(null);
+  const [deleteSel, setDeleteSel] = useState<Record<number, boolean>>({});
+  const [deletingCables, setDeletingCables] = useState(false);
+  const [nbCablesFilter, setNbCablesFilter] = useState<"unused" | "all" | "in-plan">("unused");
+  const deviceSelectAllRef = useRef<HTMLInputElement>(null);
+  const cableSelectAllRef = useRef<HTMLInputElement>(null);
+  const nbSelectAllRef = useRef<HTMLInputElement>(null);
   const push = (s: string) => {
     if (isAlive()) setLog((L) => [...L, s]);
   };
@@ -68,6 +81,7 @@ export default function NetboxExportCanvasModal({
   const normalizeDeviceName = (device: any) => stripUuidSuffix(getDeviceUiName(device));
   const looksLikeUuid = (value: string) =>
     /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/.test(value);
+  const toggleExpanded = (k: string) => setExpanded((prev) => ({ ...prev, [k]: !prev[k] }));
 
   const { sites: registrySites, locations: registryLocations, refreshSites, refreshLocations } = useNetboxRegistry();
 
@@ -79,6 +93,13 @@ export default function NetboxExportCanvasModal({
     setConflictPlan(null);
     setForceDevices({});
     setForceCables({});
+    setExpanded({});
+    setNbCables([]);
+    setNbCablesError(null);
+    setNbCablesLoading(false);
+    setDeleteSel({});
+    setDeletingCables(false);
+    setNbCablesFilter("unused");
     setSubmitting(false);
   }, []);
 
@@ -116,6 +137,36 @@ export default function NetboxExportCanvasModal({
       }
     })();
   }, [open, mode, refreshLocations, siteSel, isAlive]);
+
+  const cableScope = useMemo(() => {
+    if (mode !== "existing-site" || !siteSel) return null;
+    if (locMode === "existing" && !locSel) return null;
+    if (locMode === "new") return null;
+    return { site: siteSel, location: locMode === "existing" ? locSel : null };
+  }, [locMode, locSel, mode, siteSel]);
+
+  useEffect(() => {
+    if (!cableScope?.site) {
+      setNbCables([]);
+      setNbCablesError(null);
+      setDeleteSel({});
+      return;
+    }
+    setNbCablesLoading(true);
+    setNbCablesError(null);
+    netboxListCables({ site: cableScope.site, location: cableScope.location ?? null })
+      .then((rows) => {
+        if (!isAlive()) return;
+        setNbCables(rows);
+      })
+      .catch((e) => {
+        if (!isAlive()) return;
+        setNbCablesError(String(e?.message || e));
+      })
+      .finally(() => {
+        if (isAlive()) setNbCablesLoading(false);
+      });
+  }, [cableScope?.location, cableScope?.site, isAlive]);
 
   function buildApplyExportConfig(options: {
     siteMode: "new" | "existing";
@@ -525,6 +576,86 @@ export default function NetboxExportCanvasModal({
     }
   };
 
+  const plannedConnections = useMemo(() => {
+    if (!graph) return [];
+    const graphPayload = buildGraphPayload(graph);
+    return (graphPayload.connections || []).map((conn: any) => ({
+      label: conn.label ?? null,
+      a_device: stripUuidSuffix(deviceNameLookup[conn.fromDevice] ?? conn.fromDevice),
+      a_port: conn.fromPort,
+      b_device: stripUuidSuffix(deviceNameLookup[conn.toDevice] ?? conn.toDevice),
+      b_port: conn.toPort,
+    }));
+  }, [graph, deviceNameLookup]);
+
+  const normEnd = (dev: string, port: string) => `${dev}::${port}`;
+  const normPair = (aDev: string, aPort: string, bDev: string, bPort: string) => {
+    const x = normEnd(aDev, aPort);
+    const y = normEnd(bDev, bPort);
+    return x < y ? `${x}--${y}` : `${y}--${x}`;
+  };
+
+  const plannedPairs = useMemo(
+    () => new Set(plannedConnections.map((c) => normPair(c.a_device, c.a_port, c.b_device, c.b_port))),
+    [plannedConnections]
+  );
+  const plannedLabels = useMemo(
+    () =>
+      new Set(
+        plannedConnections
+          .map((c) => (typeof c.label === "string" ? c.label.trim().toLowerCase() : ""))
+          .filter(Boolean)
+      ),
+    [plannedConnections]
+  );
+
+  const nbRows = useMemo(
+    () =>
+      nbCables.map((c) => {
+        const pair = normPair(c.a_device, c.a_port, c.b_device, c.b_port);
+        const labelKey = typeof c.label === "string" ? c.label.trim().toLowerCase() : "";
+        const inPlan = plannedPairs.has(pair) || (labelKey && plannedLabels.has(labelKey));
+        return {
+          ...c,
+          pair,
+          inPlan,
+        };
+      }),
+    [nbCables, plannedLabels, plannedPairs]
+  );
+
+  const filteredNbRows = useMemo(() => {
+    if (nbCablesFilter === "in-plan") {
+      return nbRows.filter((row) => row.inPlan);
+    }
+    if (nbCablesFilter === "all") {
+      return nbRows;
+    }
+    return nbRows.filter((row) => !row.inPlan);
+  }, [nbCablesFilter, nbRows]);
+
+  const unusedRows = useMemo(() => nbRows.filter((row) => !row.inPlan), [nbRows]);
+  const allUnusedSelected = unusedRows.length > 0 && unusedRows.every((row) => deleteSel[row.id]);
+  const someUnusedSelected = unusedRows.some((row) => deleteSel[row.id]);
+
+  useEffect(() => {
+    if (nbSelectAllRef.current) {
+      nbSelectAllRef.current.indeterminate = someUnusedSelected && !allUnusedSelected;
+    }
+  }, [allUnusedSelected, someUnusedSelected]);
+
+  useEffect(() => {
+    setDeleteSel((prev) => {
+      const next: Record<number, boolean> = {};
+      for (const row of unusedRows) {
+        if (prev[row.id]) {
+          next[row.id] = true;
+        }
+      }
+      return next;
+    });
+  }, [unusedRows]);
+
   const conflictDevices = (conflictPlan?.devices || []).filter(
     (device: NetboxPlannedDevice) =>
       device?.exists && Array.isArray(device?.conflicts) && device.conflicts.length
@@ -535,10 +666,47 @@ export default function NetboxExportCanvasModal({
   const conflictCables = (conflictPlan?.cables || []).filter(
     (cable: NetboxPlannedCable) => Array.isArray(cable?.conflicts) && cable.conflicts.length
   );
+  const portGroups = useMemo(() => {
+    const grouped: Record<string, NetboxPlannedPort[]> = {};
+    for (const port of conflictPorts) {
+      const key = port.device_name || "Unknown device";
+      if (!grouped[key]) grouped[key] = [];
+      grouped[key].push(port);
+    }
+    return grouped;
+  }, [conflictPorts]);
+  const cableGroups = useMemo(() => {
+    const grouped: Record<string, NetboxPlannedCable[]> = {};
+    for (const cable of conflictCables) {
+      const key = cable.a_device || "Unknown device";
+      if (!grouped[key]) grouped[key] = [];
+      grouped[key].push(cable);
+    }
+    return grouped;
+  }, [conflictCables]);
   const hasForcedSelection =
     Object.values(forceDevices).some(Boolean) || Object.values(forceCables).some(Boolean);
   const hasAnyConflicts =
     conflictDevices.length > 0 || conflictPorts.length > 0 || conflictCables.length > 0;
+
+  const deviceAllSelected =
+    conflictDevices.length > 0 && conflictDevices.every((device) => forceDevices[device.name]);
+  const deviceSomeSelected = conflictDevices.some((device) => forceDevices[device.name]);
+  const cableAllSelected =
+    conflictCables.length > 0 && conflictCables.every((cable) => forceCables[cable.key]);
+  const cableSomeSelected = conflictCables.some((cable) => forceCables[cable.key]);
+
+  useEffect(() => {
+    if (deviceSelectAllRef.current) {
+      deviceSelectAllRef.current.indeterminate = deviceSomeSelected && !deviceAllSelected;
+    }
+  }, [deviceAllSelected, deviceSomeSelected]);
+
+  useEffect(() => {
+    if (cableSelectAllRef.current) {
+      cableSelectAllRef.current.indeterminate = cableSomeSelected && !cableAllSelected;
+    }
+  }, [cableAllSelected, cableSomeSelected]);
 
   if (!open) return null;
   return (
@@ -554,11 +722,14 @@ export default function NetboxExportCanvasModal({
     >
       <div
         style={{
-          width: 760,
+          width: 1040,
+          maxHeight: "85vh",
           background: "#0b1220",
           border: "1px solid #26324b",
           borderRadius: 12,
           padding: 16,
+          display: "flex",
+          flexDirection: "column",
         }}
       >
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
@@ -568,261 +739,587 @@ export default function NetboxExportCanvasModal({
           </button>
         </div>
 
-        {/* Mode */}
-        <div className="mt-3 grid grid-cols-2 gap-2">
-          <label className="flex items-center gap-2 text-sm">
-            <input
-              type="radio"
-              checked={mode === "new-site"}
-              onChange={() => setMode("new-site")}
-            />
-            <span>New Site</span>
-          </label>
-          <label className="flex items-center gap-2 text-sm">
-            <input
-              type="radio"
-              checked={mode === "existing-site"}
-              onChange={() => setMode("existing-site")}
-            />
-            <span>Existing Site (optionally with Location)</span>
-          </label>
-        </div>
-
-        {/* New Site */}
-        {mode === "new-site" && (
-          <div className="grid grid-cols-2 gap-3 mt-3">
-            <label>
-              <div className="text-xs text-slate-400">Site name</div>
+        <div style={{ flex: 1, overflow: "auto" }}>
+          {/* Mode */}
+          <div className="mt-3 grid grid-cols-2 gap-2">
+            <label className="flex items-center gap-2 text-sm">
               <input
-                value={newSiteName}
-                onChange={(e) => setNewSiteName(e.target.value)}
-                className="w-full mt-1 bg-slate-800 border border-slate-700 rounded px-2 py-1"
-                placeholder="e.g. Canvas Export 2025-03-10"
+                type="radio"
+                checked={mode === "new-site"}
+                onChange={() => setMode("new-site")}
               />
+              <span>New Site</span>
             </label>
-            <label>
-              <div className="text-xs text-slate-400">Site slug (optional)</div>
+            <label className="flex items-center gap-2 text-sm">
               <input
-                value={newSiteSlug}
-                onChange={(e) => setNewSiteSlug(e.target.value)}
-                className="w-full mt-1 bg-slate-800 border border-slate-700 rounded px-2 py-1"
-                placeholder="auto-from-name if empty"
+                type="radio"
+                checked={mode === "existing-site"}
+                onChange={() => setMode("existing-site")}
               />
+              <span>Existing Site (optionally with Location)</span>
             </label>
           </div>
-        )}
 
-        {/* Existing Site + optional Location */}
-        {mode === "existing-site" && (
-          <div className="rounded border border-slate-700 p-2 mt-3">
-            <div className="grid grid-cols-2 gap-3">
+          {/* New Site */}
+          {mode === "new-site" && (
+            <div className="grid grid-cols-2 gap-3 mt-3">
               <label>
-                <div className="text-xs text-slate-400">Site</div>
-                <select
-                  value={siteSel}
-                  onChange={(e) => setSiteSel(e.target.value)}
+                <div className="text-xs text-slate-400">Site name</div>
+                <input
+                  value={newSiteName}
+                  onChange={(e) => setNewSiteName(e.target.value)}
                   className="w-full mt-1 bg-slate-800 border border-slate-700 rounded px-2 py-1"
-                >
-                  {sites.map((s) => (
-                    <option key={s.id} value={s.slug || s.name}>
-                      {s.name} {s.slug ? `(${s.slug})` : ""}
-                    </option>
-                  ))}
-                </select>
+                  placeholder="e.g. Canvas Export 2025-03-10"
+                />
               </label>
-
               <label>
-                <div className="text-xs text-slate-400">Location mode</div>
-                <select
-                  value={locMode}
-                  onChange={(e) => setLocMode(e.target.value as any)}
+                <div className="text-xs text-slate-400">Site slug (optional)</div>
+                <input
+                  value={newSiteSlug}
+                  onChange={(e) => setNewSiteSlug(e.target.value)}
                   className="w-full mt-1 bg-slate-800 border border-slate-700 rounded px-2 py-1"
-                >
-                  <option value="none">— none —</option>
-                  <option value="existing">Select existing</option>
-                  <option value="new">Create new</option>
-                </select>
+                  placeholder="auto-from-name if empty"
+                />
               </label>
             </div>
+          )}
 
-            {locMode === "existing" && (
-              <div className="grid grid-cols-2 gap-3 mt-2">
+          {/* Existing Site + optional Location */}
+          {mode === "existing-site" && (
+            <div className="rounded border border-slate-700 p-2 mt-3">
+              <div className="grid grid-cols-2 gap-3">
                 <label>
-                  <div className="text-xs text-slate-400">Location</div>
+                  <div className="text-xs text-slate-400">Site</div>
                   <select
-                    value={locSel}
-                    onChange={(e) => setLocSel(e.target.value)}
+                    value={siteSel}
+                    onChange={(e) => setSiteSel(e.target.value)}
                     className="w-full mt-1 bg-slate-800 border border-slate-700 rounded px-2 py-1"
                   >
-                    <option value="">— pick —</option>
-                    {locations.map((l: any) => (
-                      <option key={l.id} value={l.slug || l.name}>
-                        {l.name} {l.slug ? `(${l.slug})` : ""}
+                    {sites.map((s) => (
+                      <option key={s.id} value={s.slug || s.name}>
+                        {s.name} {s.slug ? `(${s.slug})` : ""}
                       </option>
                     ))}
                   </select>
                 </label>
-              </div>
-            )}
 
-            {locMode === "new" && (
-              <div className="grid grid-cols-2 gap-3">
                 <label>
-                  <div className="text-xs text-slate-400">Location name</div>
-                  <input
-                    value={locNewName}
-                    onChange={(e) => setLocNewName(e.target.value)}
+                  <div className="text-xs text-slate-400">Location mode</div>
+                  <select
+                    value={locMode}
+                    onChange={(e) => setLocMode(e.target.value as any)}
                     className="w-full mt-1 bg-slate-800 border border-slate-700 rounded px-2 py-1"
-                  />
-                </label>
-                <label>
-                  <div className="text-xs text-slate-400">Location slug (optional)</div>
-                  <input
-                    value={locNewSlug}
-                    onChange={(e) => setLocNewSlug(e.target.value)}
-                    className="w-full mt-1 bg-slate-800 border border-slate-700 rounded px-2 py-1"
-                  />
+                  >
+                    <option value="none">— none —</option>
+                    <option value="existing">Select existing</option>
+                    <option value="new">Create new</option>
+                  </select>
                 </label>
               </div>
-            )}
+
+              {locMode === "existing" && (
+                <div className="grid grid-cols-2 gap-3 mt-2">
+                  <label>
+                    <div className="text-xs text-slate-400">Location</div>
+                    <select
+                      value={locSel}
+                      onChange={(e) => setLocSel(e.target.value)}
+                      className="w-full mt-1 bg-slate-800 border border-slate-700 rounded px-2 py-1"
+                    >
+                      <option value="">— pick —</option>
+                      {locations.map((l: any) => (
+                        <option key={l.id} value={l.slug || l.name}>
+                          {l.name} {l.slug ? `(${l.slug})` : ""}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                </div>
+              )}
+
+              {locMode === "new" && (
+                <div className="grid grid-cols-2 gap-3">
+                  <label>
+                    <div className="text-xs text-slate-400">Location name</div>
+                    <input
+                      value={locNewName}
+                      onChange={(e) => setLocNewName(e.target.value)}
+                      className="w-full mt-1 bg-slate-800 border border-slate-700 rounded px-2 py-1"
+                    />
+                  </label>
+                  <label>
+                    <div className="text-xs text-slate-400">Location slug (optional)</div>
+                    <input
+                      value={locNewSlug}
+                      onChange={(e) => setLocNewSlug(e.target.value)}
+                      className="w-full mt-1 bg-slate-800 border border-slate-700 rounded px-2 py-1"
+                    />
+                  </label>
+                </div>
+              )}
+            </div>
+          )}
+
+          <div className="mt-3 rounded border border-slate-700 p-2 h-40 overflow-auto text-xs whitespace-pre-wrap">
+            {hasGraph ? (log.length ? log.join("\n") : "Ready.") : "No graph loaded"}
           </div>
-        )}
 
-        <div className="mt-3 rounded border border-slate-700 p-2 h-40 overflow-auto text-xs whitespace-pre-wrap">
-          {hasGraph ? (log.length ? log.join("\n") : "Ready.") : "No graph loaded"}
-        </div>
+          {conflictPlan && (
+            <div className="mt-3 rounded border border-slate-700 p-2 text-sm">
+              <div className="font-semibold text-slate-200">Conflicts detected</div>
+              {hasAnyConflicts ? (
+                <>
+                  <div className="mt-2 space-y-4" style={{ maxHeight: "38vh", overflow: "auto" }}>
+                    <div>
+                      <div className="flex items-center justify-between text-xs font-semibold text-slate-300">
+                        <span>Devices</span>
+                        {conflictDevices.length > 0 && (
+                          <label className="flex items-center gap-2 text-[11px] text-slate-300">
+                            <input
+                              ref={deviceSelectAllRef}
+                              type="checkbox"
+                              checked={deviceAllSelected}
+                              onChange={(e) =>
+                                setForceDevices((prev) => {
+                                  const next = { ...prev };
+                                  conflictDevices.forEach((device) => {
+                                    next[device.name] = e.target.checked;
+                                  });
+                                  return next;
+                                })
+                              }
+                            />
+                            <span>Select all</span>
+                          </label>
+                        )}
+                      </div>
+                      {conflictDevices.length ? (
+                        <div className="mt-2 space-y-2">
+                          {conflictDevices.map((device: NetboxPlannedDevice) => {
+                            const isSelected = !!forceDevices[device.name];
+                            const key = `device:${device.name}`;
+                            const issueCount = device.conflicts?.length ?? 0;
+                            return (
+                              <div
+                                key={device.name}
+                                className={`rounded border p-2 ${
+                                  isSelected
+                                    ? "border-emerald-500/70 bg-emerald-500/10"
+                                    : "border-slate-800"
+                                }`}
+                              >
+                                <button
+                                  type="button"
+                                  onClick={() => toggleExpanded(key)}
+                                  className="flex w-full items-center justify-between text-left text-xs text-slate-100"
+                                >
+                                  <span className="font-medium">
+                                    {displayDeviceName(device.name)} ({issueCount} issues)
+                                  </span>
+                                  <span className="text-slate-400">
+                                    {expanded[key] ? "▾" : "▸"}
+                                  </span>
+                                </button>
+                                {expanded[key] && (
+                                  <ul className="mt-1 list-disc pl-5 text-xs text-slate-300">
+                                    {(device.conflicts || []).map((c: string, idx: number) => (
+                                      <li key={`${device.name}-conflict-${idx}`}>{c}</li>
+                                    ))}
+                                  </ul>
+                                )}
+                                <label className="mt-2 flex items-center gap-2 text-xs text-slate-200">
+                                  <input
+                                    type="checkbox"
+                                    checked={isSelected}
+                                    onChange={(e) =>
+                                      setForceDevices((prev) => ({
+                                        ...prev,
+                                        [device.name]: e.target.checked,
+                                      }))
+                                    }
+                                  />
+                                  <span>Force update this device</span>
+                                </label>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      ) : (
+                        <div className="mt-2 text-xs text-slate-400">No device conflicts.</div>
+                      )}
+                    </div>
 
-        {conflictPlan && (
+                    <div>
+                      <div className="text-xs font-semibold text-slate-300">Ports</div>
+                      {conflictPorts.length ? (
+                        <div className="mt-2 space-y-2">
+                          {Object.entries(portGroups).map(([deviceName, ports]) => {
+                            const groupKey = `ports:${deviceName}`;
+                            const groupIssues = ports.reduce(
+                              (sum, port) => sum + (port.conflicts?.length ?? 0),
+                              0
+                            );
+                            return (
+                              <div key={deviceName} className="rounded border border-slate-800 p-2">
+                                <button
+                                  type="button"
+                                  onClick={() => toggleExpanded(groupKey)}
+                                  className="flex w-full items-center justify-between text-left text-xs text-slate-100"
+                                >
+                                  <span className="font-medium">
+                                    {displayDeviceName(deviceName)} ({groupIssues} issues)
+                                  </span>
+                                  <span className="text-slate-400">
+                                    {expanded[groupKey] ? "▾" : "▸"}
+                                  </span>
+                                </button>
+                                {expanded[groupKey] && (
+                                  <div className="mt-2 space-y-2">
+                                    {ports.map((port: NetboxPlannedPort, idx: number) => {
+                                      const key = `port:${port.device_name}:${port.name}:${idx}`;
+                                      const issueCount = port.conflicts?.length ?? 0;
+                                      return (
+                                        <div
+                                          key={`${port.device_name}-${port.name}-${idx}`}
+                                          className="rounded border border-slate-800 p-2"
+                                        >
+                                          <button
+                                            type="button"
+                                            onClick={() => toggleExpanded(key)}
+                                            className="flex w-full items-center justify-between text-left text-xs text-slate-100"
+                                          >
+                                            <span className="font-medium">
+                                              {displayDeviceName(port.device_name)} / {port.name} (
+                                              {issueCount} issues)
+                                            </span>
+                                            <span className="text-slate-400">
+                                              {expanded[key] ? "▾" : "▸"}
+                                            </span>
+                                          </button>
+                                          {expanded[key] && (
+                                            <ul className="mt-1 list-disc pl-5 text-xs text-slate-300">
+                                              {(port.conflicts || []).map((c: string, cidx: number) => (
+                                                <li key={`${port.device_name}-${port.name}-conflict-${cidx}`}>
+                                                  {c}
+                                                </li>
+                                              ))}
+                                            </ul>
+                                          )}
+                                        </div>
+                                      );
+                                    })}
+                                  </div>
+                                )}
+                              </div>
+                            );
+                          })}
+                        </div>
+                      ) : (
+                        <div className="mt-2 text-xs text-slate-400">No port conflicts.</div>
+                      )}
+                    </div>
+
+                    <div>
+                      <div className="flex items-center justify-between text-xs font-semibold text-slate-300">
+                        <span>Cables</span>
+                        {conflictCables.length > 0 && (
+                          <label className="flex items-center gap-2 text-[11px] text-slate-300">
+                            <input
+                              ref={cableSelectAllRef}
+                              type="checkbox"
+                              checked={cableAllSelected}
+                              onChange={(e) =>
+                                setForceCables((prev) => {
+                                  const next = { ...prev };
+                                  conflictCables.forEach((cable) => {
+                                    next[cable.key] = e.target.checked;
+                                  });
+                                  return next;
+                                })
+                              }
+                            />
+                            <span>Select all</span>
+                          </label>
+                        )}
+                      </div>
+                      {conflictCables.length ? (
+                        <div className="mt-2 space-y-2">
+                          {Object.entries(cableGroups).map(([deviceName, cables]) => {
+                            const groupKey = `cables:${deviceName}`;
+                            const groupIssues = cables.reduce(
+                              (sum, cable) => sum + (cable.conflicts?.length ?? 0),
+                              0
+                            );
+                            return (
+                              <div key={deviceName} className="rounded border border-slate-800 p-2">
+                                <button
+                                  type="button"
+                                  onClick={() => toggleExpanded(groupKey)}
+                                  className="flex w-full items-center justify-between text-left text-xs text-slate-100"
+                                >
+                                  <span className="font-medium">
+                                    {displayDeviceName(deviceName)} ({groupIssues} issues)
+                                  </span>
+                                  <span className="text-slate-400">
+                                    {expanded[groupKey] ? "▾" : "▸"}
+                                  </span>
+                                </button>
+                                {expanded[groupKey] && (
+                                  <div className="mt-2 space-y-2">
+                                    {cables.map((cable: NetboxPlannedCable) => {
+                                      const key = `cable:${cable.key}`;
+                                      const issueCount = cable.conflicts?.length ?? 0;
+                                      const isSelected = !!forceCables[cable.key];
+                                      return (
+                                        <div
+                                          key={cable.key}
+                                          className={`rounded border p-2 ${
+                                            isSelected
+                                              ? "border-emerald-500/70 bg-emerald-500/10"
+                                              : "border-slate-800"
+                                          }`}
+                                        >
+                                          <button
+                                            type="button"
+                                            onClick={() => toggleExpanded(key)}
+                                            className="flex w-full items-center justify-between text-left text-xs text-slate-100"
+                                          >
+                                            <span className="font-medium">
+                                              {cable.label ? `${cable.label} — ` : ""}
+                                              {displayDeviceName(cable.a_device)}:{cable.a_port} →{" "}
+                                              {displayDeviceName(cable.b_device)}:{cable.b_port} (
+                                              {issueCount} issues)
+                                            </span>
+                                            <span className="text-slate-400">
+                                              {expanded[key] ? "▾" : "▸"}
+                                            </span>
+                                          </button>
+                                          {expanded[key] && (
+                                            <ul className="mt-1 list-disc pl-5 text-xs text-slate-300">
+                                              {(cable.conflicts || []).map((c: string, idx: number) => (
+                                                <li key={`${cable.key}-conflict-${idx}`}>{c}</li>
+                                              ))}
+                                            </ul>
+                                          )}
+                                          <label className="mt-2 flex items-center gap-2 text-xs text-slate-200">
+                                            <input
+                                              type="checkbox"
+                                              checked={isSelected}
+                                              onChange={(e) =>
+                                                setForceCables((prev) => ({
+                                                  ...prev,
+                                                  [cable.key]: e.target.checked,
+                                                }))
+                                              }
+                                            />
+                                            <span>
+                                              Force rewire (delete conflicting existing cable(s) and apply this
+                                              connection)
+                                            </span>
+                                          </label>
+                                          {forceCables[cable.key] && (
+                                            <div className="mt-1 text-[11px] text-amber-300">
+                                              This will remove existing cable(s) occupying these ports in NetBox.
+                                            </div>
+                                          )}
+                                        </div>
+                                      );
+                                    })}
+                                  </div>
+                                )}
+                              </div>
+                            );
+                          })}
+                        </div>
+                      ) : (
+                        <div className="mt-2 text-xs text-slate-400">No cable conflicts.</div>
+                      )}
+                    </div>
+                  </div>
+                </>
+              ) : (
+                <div className="mt-2 text-xs text-slate-300">No conflicts available.</div>
+              )}
+              <div className="mt-3 flex gap-2">
+                <button
+                  onClick={() => run({ devices: forceDevices, cables: forceCables })}
+                  disabled={submitting || !hasForcedSelection}
+                  className="px-3 py-2 rounded bg-purple-600 hover:bg-purple-700 text-xs"
+                >
+                  Retry export (force selected)
+                </button>
+                <button
+                  onClick={() => {
+                    setConflictPlan(null);
+                    setForceDevices({});
+                    setForceCables({});
+                  }}
+                  className="px-3 py-2 rounded bg-slate-700 text-xs"
+                >
+                  Clear
+                </button>
+              </div>
+            </div>
+          )}
+
           <div className="mt-3 rounded border border-slate-700 p-2 text-sm">
-            <div className="font-semibold text-slate-200">Conflicts detected</div>
-            {hasAnyConflicts ? (
-              <div className="mt-2 space-y-4">
-                <div>
-                  <div className="text-xs font-semibold text-slate-300">Devices</div>
-                  {conflictDevices.length ? (
-                    <div className="mt-2 space-y-3">
-                      {conflictDevices.map((device: NetboxPlannedDevice) => (
-                        <div key={device.name} className="rounded border border-slate-800 p-2">
-                          <div className="font-medium text-slate-100">
-                            {displayDeviceName(device.name)}
-                          </div>
-                          <ul className="mt-1 list-disc pl-5 text-xs text-slate-300">
-                            {(device.conflicts || []).map((c: string, idx: number) => (
-                              <li key={`${device.name}-conflict-${idx}`}>{c}</li>
-                            ))}
-                          </ul>
-                          <label className="mt-2 flex items-center gap-2 text-xs text-slate-200">
+            <div className="flex items-center justify-between">
+              <div className="font-semibold text-slate-200">Existing NetBox cables</div>
+              {cableScope?.site && (
+                <div className="text-[11px] text-slate-400">
+                  Scope: {cableScope.site}
+                  {cableScope.location ? ` / ${cableScope.location}` : ""}
+                </div>
+              )}
+            </div>
+            {!cableScope?.site && (
+              <div className="mt-2 text-xs text-slate-400">
+                Select an existing site (and optional location) to view cables available for cleanup.
+              </div>
+            )}
+            {cableScope?.site && (
+              <>
+                <div className="mt-2 text-xs text-slate-300">
+                  Total: {nbRows.length} · In plan: {nbRows.filter((row) => row.inPlan).length} · Unused:{" "}
+                  {unusedRows.length}
+                </div>
+                <div className="mt-2 flex flex-wrap items-center gap-2 text-xs">
+                  <button
+                    type="button"
+                    onClick={() => setNbCablesFilter("unused")}
+                    className={`rounded px-2 py-1 ${
+                      nbCablesFilter === "unused" ? "bg-slate-700 text-white" : "bg-slate-800 text-slate-300"
+                    }`}
+                  >
+                    Unused
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setNbCablesFilter("all")}
+                    className={`rounded px-2 py-1 ${
+                      nbCablesFilter === "all" ? "bg-slate-700 text-white" : "bg-slate-800 text-slate-300"
+                    }`}
+                  >
+                    All
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setNbCablesFilter("in-plan")}
+                    className={`rounded px-2 py-1 ${
+                      nbCablesFilter === "in-plan" ? "bg-slate-700 text-white" : "bg-slate-800 text-slate-300"
+                    }`}
+                  >
+                    In plan
+                  </button>
+                  <label className="ml-auto flex items-center gap-2 text-[11px] text-slate-300">
+                    <input
+                      ref={nbSelectAllRef}
+                      type="checkbox"
+                      checked={allUnusedSelected}
+                      disabled={!unusedRows.length}
+                      onChange={(e) =>
+                        setDeleteSel((prev) => {
+                          const next = { ...prev };
+                          unusedRows.forEach((row) => {
+                            if (e.target.checked) {
+                              next[row.id] = true;
+                            } else {
+                              delete next[row.id];
+                            }
+                          });
+                          return next;
+                        })
+                      }
+                    />
+                    <span>Select all unused</span>
+                  </label>
+                </div>
+                {nbCablesLoading && <div className="mt-2 text-xs text-slate-400">Loading cables…</div>}
+                {nbCablesError && (
+                  <div className="mt-2 text-xs text-rose-400">Failed to load cables: {nbCablesError}</div>
+                )}
+                {!nbCablesLoading && !filteredNbRows.length && (
+                  <div className="mt-2 text-xs text-slate-400">No cables found for this filter.</div>
+                )}
+                <div className="mt-2 space-y-2">
+                  {filteredNbRows.map((cable) => {
+                    const isUnused = !cable.inPlan;
+                    const isSelected = !!deleteSel[cable.id];
+                    return (
+                      <div
+                        key={cable.id}
+                        className={`rounded border p-2 text-xs ${
+                          isSelected ? "border-emerald-500/70 bg-emerald-500/10" : "border-slate-800"
+                        }`}
+                      >
+                        <div className="flex items-center gap-2">
+                          {isUnused ? (
                             <input
                               type="checkbox"
-                              checked={!!forceDevices[device.name]}
+                              checked={isSelected}
                               onChange={(e) =>
-                                setForceDevices((prev) => ({
-                                  ...prev,
-                                  [device.name]: e.target.checked,
-                                }))
+                                setDeleteSel((prev) => ({ ...prev, [cable.id]: e.target.checked }))
                               }
                             />
-                            <span>Force update this device</span>
-                          </label>
-                        </div>
-                      ))}
-                    </div>
-                  ) : (
-                    <div className="mt-2 text-xs text-slate-400">No device conflicts.</div>
-                  )}
-                </div>
-
-                <div>
-                  <div className="text-xs font-semibold text-slate-300">Ports</div>
-                  {conflictPorts.length ? (
-                    <div className="mt-2 space-y-3">
-                      {conflictPorts.map((port: NetboxPlannedPort, idx: number) => (
-                        <div
-                          key={`${port.device_name}-${port.name}-${idx}`}
-                          className="rounded border border-slate-800 p-2"
-                        >
-                          <div className="font-medium text-slate-100">
-                            {displayDeviceName(port.device_name)}:{port.name}
-                          </div>
-                          <ul className="mt-1 list-disc pl-5 text-xs text-slate-300">
-                            {(port.conflicts || []).map((c: string, cidx: number) => (
-                              <li key={`${port.device_name}-${port.name}-conflict-${cidx}`}>{c}</li>
-                            ))}
-                          </ul>
-                        </div>
-                      ))}
-                    </div>
-                  ) : (
-                    <div className="mt-2 text-xs text-slate-400">No port conflicts.</div>
-                  )}
-                </div>
-
-                <div>
-                  <div className="text-xs font-semibold text-slate-300">Cables</div>
-                  {conflictCables.length ? (
-                    <div className="mt-2 space-y-3">
-                      {conflictCables.map((cable: NetboxPlannedCable) => (
-                        <div key={cable.key} className="rounded border border-slate-800 p-2">
-                          <div className="font-medium text-slate-100">
-                            {cable.label ? `${cable.label} — ` : ""}
-                            {displayDeviceName(cable.a_device)}:{cable.a_port} →{" "}
-                            {displayDeviceName(cable.b_device)}:{cable.b_port}
-                          </div>
-                          <ul className="mt-1 list-disc pl-5 text-xs text-slate-300">
-                            {(cable.conflicts || []).map((c: string, idx: number) => (
-                              <li key={`${cable.key}-conflict-${idx}`}>{c}</li>
-                            ))}
-                          </ul>
-                          <label className="mt-2 flex items-center gap-2 text-xs text-slate-200">
-                            <input
-                              type="checkbox"
-                              checked={!!forceCables[cable.key]}
-                              onChange={(e) =>
-                                setForceCables((prev) => ({ ...prev, [cable.key]: e.target.checked }))
-                              }
-                            />
-                            <span>
-                              Force rewire (delete conflicting existing cable(s) and apply this
-                              connection)
+                          ) : (
+                            <span className="rounded bg-emerald-900/40 px-2 py-0.5 text-[10px] text-emerald-200">
+                              In plan
                             </span>
-                          </label>
-                          {forceCables[cable.key] && (
-                            <div className="mt-1 text-[11px] text-amber-300">
-                              This will remove existing cable(s) occupying these ports in NetBox.
-                            </div>
+                          )}
+                          <div className="flex-1 text-slate-100">
+                            {cable.label ? `${cable.label} — ` : ""}
+                            {cable.a_device}/{cable.a_port} → {cable.b_device}/{cable.b_port}
+                          </div>
+                          {isUnused && (
+                            <span className="rounded bg-amber-900/40 px-2 py-0.5 text-[10px] text-amber-200">
+                              Unused
+                            </span>
                           )}
                         </div>
-                      ))}
-                    </div>
-                  ) : (
-                    <div className="mt-2 text-xs text-slate-400">No cable conflicts.</div>
-                  )}
+                      </div>
+                    );
+                  })}
                 </div>
-              </div>
-            ) : (
-              <div className="mt-2 text-xs text-slate-300">No conflicts available.</div>
+                <div className="mt-3 flex items-center gap-2">
+                  <button
+                    type="button"
+                    className="px-3 py-2 rounded bg-rose-600 hover:bg-rose-700 text-xs disabled:opacity-50"
+                    disabled={deletingCables || !Object.values(deleteSel).some(Boolean)}
+                    onClick={async () => {
+                      const ids = Object.entries(deleteSel)
+                        .filter(([, v]) => v)
+                        .map(([id]) => Number(id));
+                      if (!ids.length) return;
+                      if (!cableScope?.site) return;
+                      if (!window.confirm(`Delete ${ids.length} unused cable(s) from NetBox?`)) {
+                        return;
+                      }
+                      setDeletingCables(true);
+                      setNbCablesError(null);
+                      try {
+                        await netboxDeleteCables({ cable_ids: ids });
+                        const rows = await netboxListCables({
+                          site: cableScope.site,
+                          location: cableScope.location ?? null,
+                        });
+                        if (isAlive()) {
+                          setNbCables(rows);
+                          setDeleteSel({});
+                        }
+                      } catch (e: any) {
+                        if (isAlive()) setNbCablesError(String(e?.message || e));
+                      } finally {
+                        if (isAlive()) setDeletingCables(false);
+                      }
+                    }}
+                  >
+                    {deletingCables ? "Deleting…" : "Delete selected unused cables"}
+                  </button>
+                </div>
+              </>
             )}
-            <div className="mt-3 flex gap-2">
-              <button
-                onClick={() => run({ devices: forceDevices, cables: forceCables })}
-                disabled={submitting || !hasForcedSelection}
-                className="px-3 py-2 rounded bg-purple-600 hover:bg-purple-700 text-xs"
-              >
-                Retry export (force selected)
-              </button>
-              <button
-                onClick={() => {
-                  setConflictPlan(null);
-                  setForceDevices({});
-                  setForceCables({});
-                }}
-                className="px-3 py-2 rounded bg-slate-700 text-xs"
-              >
-                Clear
-              </button>
-            </div>
           </div>
-        )}
+        </div>
 
         <div className="flex justify-end gap-2 mt-3">
           <button onClick={onClose} className="px-3 py-2 rounded bg-slate-700">
