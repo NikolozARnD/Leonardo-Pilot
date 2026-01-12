@@ -1018,8 +1018,7 @@ export function NetboxRegistryProvider({
   forceReload?: boolean;
 }) {
   const api = useMemo(() => buildRegistryApi(), []);
-  const sessionProjectId = getSessionProjectId();
-  const prevProjectIdRef = useRef<string | null>(projectId ?? getSessionProjectId());
+  const prevProjectIdRef = useRef<string | null>(projectId ?? null);
   const loadInitialRef = useRef(api.loadInitialForProject);
   const initProjectRef = useRef<string | null>(null);
   const didInitRef = useRef(false);
@@ -1029,10 +1028,13 @@ export function NetboxRegistryProvider({
   }, [api.loadInitialForProject]);
 
   useEffect(() => {
-    const current = projectId ?? getSessionProjectId();
-    if (prevProjectIdRef.current === current) return;
+    if (!projectId) {
+      prevProjectIdRef.current = null;
+      return;
+    }
+    if (prevProjectIdRef.current === projectId) return;
     api.resetNetboxRegistry();
-    prevProjectIdRef.current = current;
+    prevProjectIdRef.current = projectId;
   }, [api, projectId]);
 
   useEffect(() => {
