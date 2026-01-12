@@ -1733,8 +1733,8 @@ function LeonardoApp({
         updateGraph(pasteDevices(graph, clipboard));
         return;
       }
-      const target = e.target as HTMLElement;
-      const tag = target?.tagName?.toLowerCase();
+      const el = e.currentTarget as HTMLElement;
+      const tag = el?.tagName?.toLowerCase();
 
       if (
         tag === "input" ||
