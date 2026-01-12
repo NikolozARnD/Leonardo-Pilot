@@ -333,13 +333,13 @@ export default function AddEquipmentModal({ open, onClose, onSubmit }: Props) {
     setCustomRole("");
     if (!sites.length) void refreshSites();
     if (!manufacturers.length) void refreshManufacturers();
-    if (!deviceTypes.length) void refreshDeviceTypes();
+    if (!dedupedDeviceTypes.length) void refreshDeviceTypes();
     if (!roles.length) void refreshRoles();
     // Choices (interfaces/rear ports etc.)
     fetchNetboxChoices().then(setChoices).catch(() => setChoices(null));
     fetchNetboxRoleColors().then(setRoleColors).catch(() => setRoleColors([]));
   }, [
-    deviceTypes.length,
+    dedupedDeviceTypes.length,
     manufacturers.length,
     open,
     refreshDeviceTypes,
