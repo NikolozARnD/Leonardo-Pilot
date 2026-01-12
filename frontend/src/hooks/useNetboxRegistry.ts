@@ -116,7 +116,7 @@ function primeCacheFromStore() {
     resetRegistryCache();
     cachePrimedFromStore = false;
     cacheProjectId = currentProjectId;
-    registryInitializedFor = false;
+    registryInitializedFor = null;
     registryInitializer = null;
     useStore.setState((state) => ({ ...state, netbox: { ...EMPTY_NETBOX_STATE } }));
   }
@@ -1020,15 +1020,10 @@ export function NetboxRegistryProvider({
   projectId: string | null;
   forceReload?: boolean;
 }) {
-  const api = useMemo(() => buildRegistryApi(), []);
+  const api = buildRegistryApi();
   const prevProjectIdRef = useRef<string | null>(projectId ?? null);
-  const loadInitialRef = useRef(api.loadInitialForProject);
   const initProjectRef = useRef<string | null>(null);
   const didInitRef = useRef(false);
-
-  useEffect(() => {
-    loadInitialRef.current = api.loadInitialForProject;
-  }, [api.loadInitialForProject]);
 
   useEffect(() => {
     if (!projectId) {
@@ -1050,8 +1045,8 @@ export function NetboxRegistryProvider({
     if (!shouldReload && didInitRef.current) return;
     didInitRef.current = true;
     initProjectRef.current = projectId;
-    void loadInitialRef.current(projectId, { force: forceReload });
-  }, [forceReload, projectId]);
+    void api.loadInitialForProject(projectId, { force: forceReload });
+  }, [api, forceReload, projectId]);
 
   return React.createElement(
     NetboxRegistryContext.Provider,
