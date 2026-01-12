@@ -204,6 +204,30 @@ const normalizeSiteKey = (site: string) => {
   return (slug || raw).trim();
 };
 
+const dedupeDeviceTypes = (rows: NetboxDeviceType[]) => {
+  const seen = new Set<string>();
+  const next: NetboxDeviceType[] = [];
+  for (const row of rows || []) {
+    const id = (row as any)?.id;
+    const manufacturerId =
+      typeof (row as any)?.manufacturer === "number"
+        ? (row as any).manufacturer
+        : (row as any)?.manufacturer?.id;
+    const fallbackKey = [
+      manufacturerId ?? "",
+      (row as any)?.model ?? "",
+      (row as any)?.slug ?? "",
+    ]
+      .map((value) => String(value).trim())
+      .join("|");
+    const key = id != null ? `id:${String(id)}` : `fallback:${fallbackKey}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    next.push(row);
+  }
+  return next;
+};
+
 type RegistryContextValue = ReturnType<typeof buildRegistryApi>;
 
 const NetboxRegistryContext = createContext<RegistryContextValue | null>(null);
@@ -258,6 +282,43 @@ function buildRegistryApi() {
     locations: new Map<string, Promise<NetboxLocation[]>>(),
     racks: new Map<string, Promise<NetboxRack[]>>(),
   });
+
+  const resetNetboxRegistry = useCallback(() => {
+    resetRegistryCache();
+    inflight.clear();
+    cachePrimedFromStore = false;
+    registryInitializedFor = null;
+    registryInitializer = null;
+    lastFetchedRef.current = {
+      sites: 0,
+      roles: 0,
+      manufacturers: 0,
+      deviceTypes: 0,
+      locations: new Map(),
+      racks: new Map(),
+    };
+    inFlightRef.current = {
+      sites: null,
+      roles: null,
+      manufacturers: null,
+      deviceTypes: null,
+      locations: new Map(),
+      racks: new Map(),
+    };
+    initializedRef.current = false;
+    projectInitializedRef.current = null;
+    useStore.setState((state) => ({ ...state, netbox: EMPTY_NETBOX_STATE }));
+  }, []);
+
+  const sessionProjectId = getSessionProjectId();
+  const previousProjectRef = useRef<string | null>(sessionProjectId);
+  useEffect(() => {
+    const currentProjectId = getSessionProjectId();
+    if (previousProjectRef.current === currentProjectId) return;
+    resetNetboxRegistry();
+    cacheProjectId = currentProjectId;
+    previousProjectRef.current = currentProjectId;
+  }, [resetNetboxRegistry, sessionProjectId]);
 
   const refreshSites = useCallback(
     async ({ force = false }: { force?: boolean } = {}): Promise<NetboxSite[]> => {
@@ -420,17 +481,19 @@ function buildRegistryApi() {
             ? (registryCache.deviceTypes.data as NetboxDeviceType[])
             : currentState,
         );
+        const deduped = dedupeDeviceTypes(data);
         if (!ok) {
-          if (!data.length) return currentState;
+          const fallback = deduped.length ? deduped : dedupeDeviceTypes(currentState);
+          if (!fallback.length) return currentState;
           console.warn("[NetBox] device types refresh failed");
-          setNetboxDeviceTypes(data);
-          return data;
+          setNetboxDeviceTypes(fallback);
+          return fallback;
         }
         const fetchedAt = Date.now();
-        registryCache.deviceTypes = { data, lastFetchedAt: fetchedAt };
+        registryCache.deviceTypes = { data: deduped, lastFetchedAt: fetchedAt };
         lastFetchedRef.current.deviceTypes = fetchedAt;
-        setNetboxDeviceTypes(data);
-        return data;
+        setNetboxDeviceTypes(deduped);
+        return deduped;
       });
       inFlightRef.current.deviceTypes = task;
       task.finally(() => {
@@ -905,6 +968,7 @@ function buildRegistryApi() {
       refreshManufacturers,
       refreshDeviceTypes,
       refreshAll,
+      resetNetboxRegistry,
       loadInitialForProject,
       setNetboxLocations,
       setNetboxRacks,
@@ -938,6 +1002,7 @@ function buildRegistryApi() {
       refreshRoles,
       refreshSites,
       refreshAll,
+      resetNetboxRegistry,
       roles,
       refreshAllAfterSync,
       isSyncingNetbox,

@@ -23,11 +23,16 @@ export type DeviceTypeExtras = {
 };
 
 const STORAGE_KEY = "leo.deviceTypeExtras";
+const DEFAULT_PROJECT_KEY = "default";
 
-function loadAll(): DeviceTypeExtras[] {
+function storageKeyForProject(projectId?: string | null) {
+  return `${STORAGE_KEY}:${projectId || DEFAULT_PROJECT_KEY}`;
+}
+
+function loadAll(projectId?: string | null): DeviceTypeExtras[] {
   if (typeof localStorage === "undefined") return [];
   try {
-    const raw = localStorage.getItem(STORAGE_KEY);
+    const raw = localStorage.getItem(storageKeyForProject(projectId));
     if (!raw) return [];
     const parsed = JSON.parse(raw);
     if (!Array.isArray(parsed)) return [];
@@ -37,22 +42,29 @@ function loadAll(): DeviceTypeExtras[] {
   }
 }
 
-function persist(rows: DeviceTypeExtras[]) {
+function persist(rows: DeviceTypeExtras[], projectId?: string | null) {
   if (typeof localStorage === "undefined") return;
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(rows));
+    localStorage.setItem(storageKeyForProject(projectId), JSON.stringify(rows));
   } catch {
     // ignore
   }
 }
 
-export function loadDeviceTypeExtrasMap(): Record<string, DeviceTypeExtras> {
+export function loadDeviceTypeExtrasMap(projectId?: string | null): Record<string, DeviceTypeExtras> {
   const map: Record<string, DeviceTypeExtras> = {};
-  for (const row of loadAll()) {
+  for (const row of loadAll(projectId)) {
     const key = deviceTypeKey(row);
     if (key) map[key] = row;
   }
   return map;
+}
+
+export function saveDeviceTypeExtrasMap(
+  extrasMap: Record<string, DeviceTypeExtras>,
+  projectId?: string | null,
+) {
+  persist(Object.values(extrasMap), projectId);
 }
 
 export function deviceTypeKey(row: { id?: number; slug?: string | null; model?: string | null } | DeviceTypeExtras) {
@@ -66,12 +78,21 @@ export function deviceTypeKey(row: { id?: number; slug?: string | null; model?: 
   return "";
 }
 
-export function upsertDeviceTypeExtras(input: DeviceTypeExtras) {
-  const rows = loadAll();
+export function upsertDeviceTypeExtras(input: DeviceTypeExtras, projectId?: string | null) {
+  const rows = loadAll(projectId);
   const key = deviceTypeKey(input);
   const next = rows.filter((r) => deviceTypeKey(r) && deviceTypeKey(r) !== key);
   next.push({ ...input });
-  persist(next);
+  persist(next, projectId);
+}
+
+export function clearDeviceTypeExtrasMap(projectId?: string | null) {
+  if (typeof localStorage === "undefined") return;
+  try {
+    localStorage.removeItem(storageKeyForProject(projectId));
+  } catch {
+    // ignore
+  }
 }
 
 export function mergeExtras<T extends { id?: number; slug?: string | null; model?: string | null }>(
@@ -84,4 +105,3 @@ export function mergeExtras<T extends { id?: number; slug?: string | null; model
     return { ...row, ...extra } as T & DeviceTypeExtras;
   });
 }
-

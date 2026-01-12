@@ -311,6 +311,16 @@ export default function AddEquipmentModal({ open, onClose, onSubmit }: Props) {
   const [filterToSiteTypes, setFilterToSiteTypes] = useState(true);
   const [siteTypeIds, setSiteTypeIds] = useState<Set<number>>(new Set());
 
+  const dedupedDeviceTypes = useMemo(() => {
+    const seen = new Set<string>();
+    return (deviceTypes || []).filter((dt) => {
+      const key = dt.id != null ? String(dt.id) : `${dt.model || ""}:${dt.slug || ""}`;
+      if (!key || seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
+  }, [deviceTypes]);
+
   // Load base catalogs when modal opens
   useEffect(() => {
     if (!open) return;
@@ -420,14 +430,14 @@ export default function AddEquipmentModal({ open, onClose, onSubmit }: Props) {
 
   const filteredDeviceTypes = useMemo(() => {
     const mfgId = selectedMfgId ? Number(selectedMfgId) : null;
-    return (deviceTypes || []).filter((dt) => {
+    return dedupedDeviceTypes.filter((dt) => {
       if (!mfgId) return true;
       const manufacturerId = typeof dt.manufacturer === "number"
         ? dt.manufacturer
         : (dt.manufacturer as any)?.id;
       return manufacturerId == null || manufacturerId === mfgId;
     });
-  }, [deviceTypes, selectedMfgId]);
+  }, [dedupedDeviceTypes, selectedMfgId]);
 
   useEffect(() => {
     if (!open) return;
