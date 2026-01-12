@@ -2178,38 +2178,33 @@ function LeonardoApp({
   }
 
   // Produce next free labels with optional start+pad, skipping duplicates globally
-  function makeSequentialCableLabels(prefix: string, howMany: number, start?: number, pad?: number): string[] {
-    const p = (prefix || "").trim();
-    const existing = graph.connections.map(c => String(c.label || ""));
-    const usedUpper = new Set(existing.filter(Boolean).map(x => x.toUpperCase()));
-    const nPad = Math.max(1, pad ?? 4);
+  function makeSequentialCableLabels(prefix: string, count: number, start: number = 1, pad: number = 2) {
+    const match = prefix.match(/^(.*?)(\d+)$/);
+    let base = prefix;
+    let suffix = "";
+    let suffixLen = 0;
 
-    // numbers already taken for this prefix (case-insensitive)
-    const rx = new RegExp(`^${escapeRegex(p)}(\\d+)$`, "i");
-    const takenNums = new Set<number>();
-    for (const lbl of existing) {
-      const m = lbl.match(rx);
-      if (m) {
-        const n = parseInt(m[1], 10);
-        if (Number.isFinite(n)) takenNums.add(n);
+    if (match) {
+      base = match[1];
+      suffix = match[2];
+      suffixLen = suffix.length;
+    }
+
+    const labels: string[] = [];
+
+    for (let i = 0; i < count; i++) {
+      const n = start + i;
+
+      if (suffixLen === 0) {
+        labels.push(`${base}${String(n).padStart(4, "0")}`);
+      } else if (suffixLen < 4) {
+        labels.push(`${base}${suffix}${String(n).padStart(2, "0")}`);
+      } else {
+        labels.push(`${base}${suffix}${n}`);
       }
     }
 
-    const out: string[] = [];
-    let n = Math.max(1, start ?? 1);
-
-    // Generate, skipping already-used numbers for this prefix
-    while (out.length < howMany) {
-      while (takenNums.has(n)) n++;
-      const candidate = `${p}${String(n).padStart(nPad, "0")}`;
-      // double-check against the raw used labels too
-      if (!usedUpper.has(candidate.toUpperCase())) {
-        out.push(candidate);
-        takenNums.add(n);
-      }
-      n++;
-    }
-    return out;
+    return labels;
   }
 
   // Bulk-apply labels to selected cables with the current prefix
@@ -2243,28 +2238,41 @@ function LeonardoApp({
 
   // Parse a seed like "DV0105" or "0105" -> { prefix, start, pad }
   // start is *next* number (0106 in those examples)
-  function parseCableSeed(seed: string, fallbackPrefix: string) {
-    const s = (seed || "").trim();
-    if (!s) return null;
+  function parseCableSeed(seed: string, prefix: string) {
+    if (!seed) {
+      return {
+        prefix,
+        start: 1,
+        pad: 2,
+      };
+    }
 
-    const m = s.match(/^(.*?)(\d+)$/); // any prefix + trailing digits
-    if (m) {
-      const pref = m[1] ?? "";
-      const numStr = m[2];
-      const pad = numStr.length;
-      const start = parseInt(numStr, 10) + 1;
-      const prefix = pref !== "" ? pref : (fallbackPrefix || "");
-      return { prefix, start, pad };
+    const s = seed.trim().toUpperCase();
+
+    if (s.startsWith(prefix)) {
+      const rest = s.slice(prefix.length);
+      if (/^\d+$/.test(rest)) {
+        return {
+          prefix,
+          start: parseInt(rest, 10),
+          pad: Math.max(2, rest.length),
+        };
+      }
     }
 
     if (/^\d+$/.test(s)) {
-      const pad = s.length;
-      const start = parseInt(s, 10) + 1;
-      return { prefix: fallbackPrefix || "", start, pad };
+      return {
+        prefix,
+        start: parseInt(s, 10),
+        pad: Math.max(2, s.length),
+      };
     }
 
-    // unrecognized seed -> ignore
-    return null;
+    return {
+      prefix,
+      start: 1,
+      pad: 2,
+    };
   }
 
   // Accepts both the old modal payload and the new AddEquipmentModal payload
@@ -3627,7 +3635,7 @@ function LeonardoApp({
             title="Properties / NetBox"
             isCollapsed={isRightPanelCollapsed}
             onToggle={() => setRightPanelCollapsed(!isRightPanelCollapsed)}
-            width="22rem"
+            width="28rem"
           >
             <div className="h-full overflow-y-auto">
             <aside className="p-4 h-full">
