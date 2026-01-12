@@ -118,34 +118,37 @@ function primeCacheFromStore() {
     cacheProjectId = currentProjectId;
     registryInitializedFor = false;
     registryInitializer = null;
-    useStore.setState((state) => ({ ...state, netbox: EMPTY_NETBOX_STATE }));
+    useStore.setState((state) => ({ ...state, netbox: { ...EMPTY_NETBOX_STATE } }));
   }
   if (cachePrimedFromStore) return;
   cachePrimedFromStore = true;
   const persisted = loadNetboxState(currentProjectId);
   if (persisted) {
-    useStore.setState((state) => ({ ...state, netbox: persisted.netbox }));
+    useStore.setState((state) => ({
+      ...state,
+      netbox: { ...EMPTY_NETBOX_STATE, ...persisted.netbox },
+    }));
   }
-  const netbox = persisted?.netbox ?? useStore.getState().netbox;
+  const netbox = { ...EMPTY_NETBOX_STATE, ...(persisted?.netbox ?? useStore.getState().netbox) };
   const hydratedAt = (persisted?.savedAt ?? initialNetboxSavedAt) || Date.now();
 
-  if (netbox.sites.length) {
+  if ((netbox.sites ?? []).length) {
     registryCache.sites = { data: netbox.sites, lastFetchedAt: hydratedAt };
   }
-  if (netbox.roles.length) {
+  if ((netbox.roles ?? []).length) {
     registryCache.roles = { data: netbox.roles, lastFetchedAt: hydratedAt };
   }
-  if (netbox.manufacturers.length) {
+  if ((netbox.manufacturers ?? []).length) {
     registryCache.manufacturers = { data: netbox.manufacturers, lastFetchedAt: hydratedAt };
   }
-  if (netbox.deviceTypes.length) {
+  if ((netbox.deviceTypes ?? []).length) {
     registryCache.deviceTypes = { data: netbox.deviceTypes, lastFetchedAt: hydratedAt };
   }
   const normalizedLocationsKey = netbox.locationsLoadedForSiteSlug
     ? normalizeSiteKey(netbox.locationsLoadedForSiteSlug)
     : null;
 
-  if (netbox.locations.length && normalizedLocationsKey) {
+  if ((netbox.locations ?? []).length && normalizedLocationsKey) {
     registryCache.locationsBySiteSlug.set(normalizedLocationsKey, {
       data: netbox.locations,
       lastFetchedAt: hydratedAt,
@@ -163,7 +166,7 @@ function primeCacheFromStore() {
       netbox: { ...state.netbox, locationsLoadedForSiteSlug: normalizedLocationsKey },
     }));
   }
-  if (netbox.racks.length && netbox.racksLoadedForKey) {
+  if ((netbox.racks ?? []).length && netbox.racksLoadedForKey) {
     registryCache.racksBySiteLocation.set(netbox.racksLoadedForKey, {
       data: netbox.racks,
       lastFetchedAt: hydratedAt,
@@ -307,7 +310,7 @@ function buildRegistryApi() {
     };
     initializedRef.current = false;
     projectInitializedRef.current = null;
-    useStore.setState((state) => ({ ...state, netbox: EMPTY_NETBOX_STATE }));
+    useStore.setState((state) => ({ ...state, netbox: { ...EMPTY_NETBOX_STATE } }));
   }, []);
 
   const refreshSites = useCallback(
@@ -318,7 +321,7 @@ function buildRegistryApi() {
         lastFetchedRef.current.sites || 0,
       );
       if (!force && registryCache.sites.data.length && !isStale(lastFetchedAt)) {
-        if (!current.length) setNetboxSites(registryCache.sites.data);
+        if (!(current ?? []).length) setNetboxSites(registryCache.sites.data);
         return registryCache.sites.data;
       }
       if (!force && inFlightRef.current.sites) {
@@ -329,7 +332,7 @@ function buildRegistryApi() {
         const currentState = useStore.getState().netbox.sites;
         const { data, ok } = await safeFetch(
           () => fetchNetboxSites(500),
-          registryCache.sites.data.length ? registryCache.sites.data : currentState,
+          registryCache.sites.data.length ? registryCache.sites.data : (currentState ?? []),
         );
         if (!ok) {
           if (!data.length) return currentState;
@@ -360,7 +363,7 @@ function buildRegistryApi() {
         lastFetchedRef.current.roles || 0,
       );
       if (!force && registryCache.roles.data.length && !isStale(lastFetchedAt)) {
-        if (!current.length) setNetboxRoles(registryCache.roles.data);
+        if (!(current ?? []).length) setNetboxRoles(registryCache.roles.data);
         console.info("[NetBox] roles cache hit", registryCache.roles.data.length);
         return registryCache.roles.data;
       }
@@ -372,7 +375,7 @@ function buildRegistryApi() {
         const currentState = useStore.getState().netbox.roles;
         const { data, ok } = await safeFetch(
           () => fetchNetboxRoles(500),
-          registryCache.roles.data.length ? registryCache.roles.data : currentState,
+          registryCache.roles.data.length ? registryCache.roles.data : (currentState ?? []),
         );
         if (!ok) {
           if (!data.length) return currentState;
@@ -408,7 +411,7 @@ function buildRegistryApi() {
         registryCache.manufacturers.data.length &&
         !isStale(lastFetchedAt)
       ) {
-        if (!current.length) setNetboxManufacturers(registryCache.manufacturers.data);
+        if (!(current ?? []).length) setNetboxManufacturers(registryCache.manufacturers.data);
         return registryCache.manufacturers.data;
       }
       if (!force && inFlightRef.current.manufacturers) {
@@ -421,7 +424,7 @@ function buildRegistryApi() {
           () => fetchNetboxManufacturers(500),
           registryCache.manufacturers.data.length
             ? registryCache.manufacturers.data
-            : currentState,
+            : (currentState ?? []),
         );
         if (!ok) {
           if (!data.length) return currentState;
@@ -456,7 +459,7 @@ function buildRegistryApi() {
         registryCache.deviceTypes.data.length &&
         !isStale(lastFetchedAt)
       ) {
-        if (!current.length) setNetboxDeviceTypes(registryCache.deviceTypes.data);
+        if (!(current ?? []).length) setNetboxDeviceTypes(registryCache.deviceTypes.data);
         return registryCache.deviceTypes.data;
       }
       if (!force && inFlightRef.current.deviceTypes) {
@@ -469,7 +472,7 @@ function buildRegistryApi() {
           () => fetchNetboxDeviceTypes({}),
           (registryCache.deviceTypes.data as NetboxDeviceType[]).length
             ? (registryCache.deviceTypes.data as NetboxDeviceType[])
-            : currentState,
+            : (currentState ?? []),
         );
         const deduped = dedupeDeviceTypes(data);
         if (!ok) {
@@ -549,7 +552,7 @@ function buildRegistryApi() {
         const currentLocations = useStore.getState().netbox.locations;
         const { data, ok } = await safeFetch(
           () => fetchNetboxLocations(siteKey || undefined, 500),
-          cacheEntry?.data ?? allCache?.data ?? currentLocations,
+          cacheEntry?.data ?? allCache?.data ?? (currentLocations ?? []),
         );
         const filtered = filterLocationsForSite(data, siteKey);
         if (!ok) {
@@ -614,7 +617,7 @@ function buildRegistryApi() {
         const currentRacks = useStore.getState().netbox.racks;
         const { data, ok } = await safeFetch(
           () => fetchNetboxRacks({ site: siteKey, location_id: locationId, limit: 500 }),
-          cacheEntry?.data ?? currentRacks,
+          cacheEntry?.data ?? (currentRacks ?? []),
         );
         if (!ok) {
           if (data.length) {
