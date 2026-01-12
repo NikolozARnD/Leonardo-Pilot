@@ -22,18 +22,41 @@ def upgrade() -> None:
         "netbox_racks",
         type_="unique",
     )
-    op.create_unique_constraint(
-        "uq_netbox_racks_project_netbox_id",
-        "netbox_racks",
-        ["project_id", "netbox_id"],
+    op.execute(
+        """
+        DO $$
+        BEGIN
+            IF NOT EXISTS (
+                SELECT 1
+                FROM pg_constraint
+                WHERE conname = 'uq_netbox_racks_project_netbox_id'
+            ) THEN
+                ALTER TABLE netbox_racks
+                ADD CONSTRAINT uq_netbox_racks_project_netbox_id
+                UNIQUE (project_id, netbox_id);
+            END IF;
+        END
+        $$;
+        """
     )
 
 
 def downgrade() -> None:
-    op.drop_constraint(
-        "uq_netbox_racks_project_netbox_id",
-        "netbox_racks",
-        type_="unique",
+    op.execute(
+        """
+        DO $$
+        BEGIN
+            IF EXISTS (
+                SELECT 1
+                FROM pg_constraint
+                WHERE conname = 'uq_netbox_racks_project_netbox_id'
+            ) THEN
+                ALTER TABLE netbox_racks
+                DROP CONSTRAINT uq_netbox_racks_project_netbox_id;
+            END IF;
+        END
+        $$;
+        """
     )
     op.create_unique_constraint(
         "uq_netbox_racks_project_netbox",
