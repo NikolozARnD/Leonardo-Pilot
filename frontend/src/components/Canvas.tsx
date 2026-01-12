@@ -151,6 +151,12 @@ function getNetboxIdentityTokens(device: Device): string[] {
   return tokens;
 }
 
+function isTypingInField(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false;
+  const tagName = target.tagName.toLowerCase();
+  return tagName === "input" || tagName === "textarea" || target.isContentEditable;
+}
+
 /** Pin Y inside the BODY with even spacing incl. symmetric end margins */
 function pinYLocalBody(bodyH: number, count: number, idx: number): number {
   const innerTop = BODY_PAD_TOP;
@@ -2443,9 +2449,11 @@ export function Canvas({
 
   useEffect(() => {
     function onKeyDown(e: KeyboardEvent) {
-      const target = e.target as HTMLElement | null;
-      const isTypingTarget =
-        target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.isContentEditable);
+      const target = (e.composedPath?.()[0] ?? e.target) as EventTarget | null;
+      const isTypingTarget = isTypingInField(target);
+      if (isTypingTarget) {
+        return;
+      }
 
       // Finish current route draft
       if (e.key === "Enter" && routeDraft && routeDraft.points.length >= 2) {
@@ -2476,26 +2484,17 @@ export function Canvas({
       }
 
       if (e.key === "Escape" || e.key === "Esc") {
-        if (isTypingTarget) return;
         e.preventDefault();
         e.stopPropagation();
         cancelAllCanvasActions();
         return;
       }
 
-      const el = e.currentTarget as HTMLElement;
-      const tag = el?.tagName?.toLowerCase();
-
-      if (
-        tag === "input" ||
-        tag === "textarea" ||
-        target.isContentEditable
-      ) {
-        return; // allow normal typing; do NOT delete connections
-      }
-
       // Delete key: cables first (if any), else selected route segment
       if (e.key === "Delete" || e.key === "Backspace") {
+        if (isTypingTarget) {
+          return; // allow normal typing; do NOT delete connections
+        }
         // 1) delete selected cables
         if (selectedConnIds.size > 0) {
           const toDelete = new Set(selectedConnIds);
