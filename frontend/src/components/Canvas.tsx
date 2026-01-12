@@ -2483,6 +2483,17 @@ export function Canvas({
         return;
       }
 
+      const target = e.target as HTMLElement;
+      const tag = target?.tagName?.toLowerCase();
+
+      if (
+        tag === "input" ||
+        tag === "textarea" ||
+        target.isContentEditable
+      ) {
+        return; // allow normal typing; do NOT delete connections
+      }
+
       // Delete key: cables first (if any), else selected route segment
       if (e.key === "Delete" || e.key === "Backspace") {
         // 1) delete selected cables

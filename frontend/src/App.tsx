@@ -1733,6 +1733,16 @@ function LeonardoApp({
         updateGraph(pasteDevices(graph, clipboard));
         return;
       }
+      const target = e.target as HTMLElement;
+      const tag = target?.tagName?.toLowerCase();
+
+      if (
+        tag === "input" ||
+        tag === "textarea" ||
+        target.isContentEditable
+      ) {
+        return; // allow normal typing; do NOT delete connections
+      }
       if (e.key === "Delete" || e.key === "Backspace") {
         if (selectedVertexIds.size) {
           e.preventDefault();
