@@ -4218,6 +4218,7 @@ function LeonardoApp({
                                   <span className="text-slate-400">Prefix</span>
                                   <input
                                     value={cablePrefix}
+                                    onKeyDown={(e) => e.stopPropagation()}
                                     onChange={(e) => setCablePrefix(e.target.value.toUpperCase())}
                                     className="bg-slate-800 border border-slate-700 rounded px-2 py-1 w-24"
                                     placeholder="DV"
@@ -4228,6 +4229,7 @@ function LeonardoApp({
                                   <span className="text-slate-400">Start from</span>
                                   <input
                                     value={cableSeed}
+                                    onKeyDown={(e) => e.stopPropagation()}
                                     onChange={(e) => setCableSeed(e.target.value.toUpperCase())}
                                     className="bg-slate-800 border border-slate-700 rounded px-2 py-1 w-32"
                                     placeholder="DV0105 or 0105"
