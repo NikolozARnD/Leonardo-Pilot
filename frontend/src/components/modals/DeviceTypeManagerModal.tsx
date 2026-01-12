@@ -14,6 +14,7 @@ import {
 } from "../../lib/deviceTypeRegistry";
 import DeviceTypeBaysModal from "./DeviceTypeBaysModal";
 import { useNetboxRegistry } from "../../hooks/useNetboxRegistry";
+import { getSessionProjectId } from "../../lib/projectSession";
 
 type Props = {
   open: boolean;
@@ -32,6 +33,7 @@ export default function DeviceTypeManagerModal({ open, onClose, onRefreshTypes }
   const { refreshManufacturers, refreshDeviceTypes } = useNetboxRegistry();
   const prevOpenRef = useRef(false);
   const onRefreshTypesRef = useRef(onRefreshTypes);
+  const projectId = getSessionProjectId();
 
   useEffect(() => {
     onRefreshTypesRef.current = onRefreshTypes;
@@ -45,7 +47,7 @@ export default function DeviceTypeManagerModal({ open, onClose, onRefreshTypes }
             refreshManufacturers({ force: false }),
             refreshDeviceTypes({ force: false }),
           ]);
-          const extras = loadDeviceTypeExtrasMap();
+          const extras = loadDeviceTypeExtrasMap(projectId);
           const merged = mergeExtras(tp || [], extras);
           setMfgs(mf || []);
           setTypes(merged);
@@ -58,18 +60,28 @@ export default function DeviceTypeManagerModal({ open, onClose, onRefreshTypes }
       })();
     }
     prevOpenRef.current = open;
-  }, [open, refreshDeviceTypes, refreshManufacturers]);
+  }, [open, projectId, refreshDeviceTypes, refreshManufacturers]);
+
+  const dedupedTypes = useMemo(() => {
+    const seen = new Set<string>();
+    return types.filter((t) => {
+      const key = t.id != null ? String(t.id) : deviceTypeKey(t);
+      if (!key || seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
+  }, [types]);
 
   useEffect(() => {
-    if (!selectedDeviceTypeId && types.length > 0) {
-      const firstId = types[0].id ?? (deviceTypeKey(types[0]) || null);
+    if (!selectedDeviceTypeId && dedupedTypes.length > 0) {
+      const firstId = dedupedTypes[0].id ?? (deviceTypeKey(dedupedTypes[0]) || null);
       if (firstId !== null) setSelectedDeviceTypeId(String(firstId));
     }
-  }, [selectedDeviceTypeId, types]);
+  }, [dedupedTypes, selectedDeviceTypeId]);
 
   const selectedDeviceType = useMemo(
-    () => types.find((t) => String(t.id ?? deviceTypeKey(t)) === selectedDeviceTypeId) ?? null,
-    [types, selectedDeviceTypeId]
+    () => dedupedTypes.find((t) => String(t.id ?? deviceTypeKey(t)) === selectedDeviceTypeId) ?? null,
+    [dedupedTypes, selectedDeviceTypeId]
   );
 
   useEffect(() => {
@@ -101,21 +113,21 @@ export default function DeviceTypeManagerModal({ open, onClose, onRefreshTypes }
   }, [selectedDeviceTypeId]);
 
   useEffect(() => {
-    if (selectedDeviceTypeId && selectedDeviceTypeId !== "__new" && !selectedDeviceType && types.length > 0) {
-      const fallbackId = types[0].id ?? (deviceTypeKey(types[0]) || null);
+    if (selectedDeviceTypeId && selectedDeviceTypeId !== "__new" && !selectedDeviceType && dedupedTypes.length > 0) {
+      const fallbackId = dedupedTypes[0].id ?? (deviceTypeKey(dedupedTypes[0]) || null);
       if (fallbackId !== null) setSelectedDeviceTypeId(String(fallbackId));
     }
-  }, [selectedDeviceType, selectedDeviceTypeId, types]);
+  }, [dedupedTypes, selectedDeviceType, selectedDeviceTypeId]);
 
   const filteredTypes = useMemo(() => {
     const q = search.trim().toLowerCase();
-    if (!q) return types;
-    return types.filter((t) =>
+    if (!q) return dedupedTypes;
+    return dedupedTypes.filter((t) =>
       `${t.model || ""} ${t.slug || ""} ${t.manufacturer?.name || ""}`
         .toLowerCase()
         .includes(q)
     );
-  }, [search, types]);
+  }, [dedupedTypes, search]);
 
   if (!open) return null;
 
@@ -321,8 +333,8 @@ export default function DeviceTypeManagerModal({ open, onClose, onRefreshTypes }
                           bays: (draft as any)?.bays,
                           localOnly: false,
                         };
-                        upsertDeviceTypeExtras(extras);
-                        const extrasMap = loadDeviceTypeExtrasMap();
+                        upsertDeviceTypeExtras(extras, projectId);
+                        const extrasMap = loadDeviceTypeExtrasMap(projectId);
                         const merged = mergeExtras(
                           await refreshDeviceTypes({ force: true }),
                           extrasMap,

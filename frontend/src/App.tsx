@@ -533,7 +533,7 @@ function LeonardoApp({
   } = useNetboxRegistry();
   const [nbLoaded, setNbLoaded] = useState(false);
   const [deviceTypeExtras, setDeviceTypeExtras] = useState<Record<string, DeviceTypeExtras>>(() =>
-    loadDeviceTypeExtrasMap()
+    loadDeviceTypeExtrasMap(currentProjectId)
   );
   const lastRegistryProjectId = useRef<string | null>(null);
   useEffect(() => {
@@ -545,6 +545,10 @@ function LeonardoApp({
     lastRegistryProjectId.current = currentProjectId;
     void refreshRegistryAll({ force: true });
   }, [currentProjectId, refreshRegistryAll]);
+
+  useEffect(() => {
+    setDeviceTypeExtras(loadDeviceTypeExtrasMap(currentProjectId));
+  }, [currentProjectId]);
 
   // -- Control tab NetBox lists --
   const updateNetboxSelection = useCallback(
@@ -630,7 +634,7 @@ function LeonardoApp({
   const refreshNbTypes = useCallback(async (force = false) => {
     const previous = nbTypes as NetboxDeviceType[];
     try {
-      const extras = loadDeviceTypeExtrasMap();
+      const extras = loadDeviceTypeExtrasMap(currentProjectId);
       setDeviceTypeExtras(extras);
       const types = await reloadRegistryDeviceTypes(force);
       const merged = mergeExtras(types || [], extras);
@@ -641,7 +645,7 @@ function LeonardoApp({
       console.warn("[NetBox] control device types refresh failed", err);
       return previous;
     }
-  }, [nbTypes, reloadRegistryDeviceTypes]);
+  }, [currentProjectId, nbTypes, reloadRegistryDeviceTypes]);
 
   useEffect(() => {
     if (registrySites?.length) {
@@ -666,11 +670,11 @@ function LeonardoApp({
 
   useEffect(() => {
     if (registryDeviceTypes?.length) {
-      setDeviceTypeExtras(loadDeviceTypeExtrasMap());
+      setDeviceTypeExtras(loadDeviceTypeExtrasMap(currentProjectId));
       setNbTypes(registryDeviceTypes as NetboxDeviceType[]);
       setNbTypesList(registryDeviceTypes as NetboxDeviceType[]);
     }
-  }, [registryDeviceTypes]);
+  }, [currentProjectId, registryDeviceTypes]);
 
   const refreshNbRacks = useCallback(async (siteSlug: string) => {
     if (!siteSlug) return [] as NetboxRack[];
@@ -5087,7 +5091,7 @@ function LeonardoApp({
         open={registryTypeManagerOpen}
         onClose={() => setRegistryTypeManagerOpen(false)}
         onRefreshTypes={(list) => {
-          setDeviceTypeExtras(loadDeviceTypeExtrasMap());
+          setDeviceTypeExtras(loadDeviceTypeExtrasMap(currentProjectId));
           setNbTypes(list as NetboxDeviceType[]);
           setNbTypesList(list as NetboxDeviceType[]);
         }}
