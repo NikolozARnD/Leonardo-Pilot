@@ -310,16 +310,6 @@ function buildRegistryApi() {
     useStore.setState((state) => ({ ...state, netbox: EMPTY_NETBOX_STATE }));
   }, []);
 
-  const sessionProjectId = getSessionProjectId();
-  const previousProjectRef = useRef<string | null>(sessionProjectId);
-  useEffect(() => {
-    const currentProjectId = getSessionProjectId();
-    if (previousProjectRef.current === currentProjectId) return;
-    resetNetboxRegistry();
-    cacheProjectId = currentProjectId;
-    previousProjectRef.current = currentProjectId;
-  }, [resetNetboxRegistry, sessionProjectId]);
-
   const refreshSites = useCallback(
     async ({ force = false }: { force?: boolean } = {}): Promise<NetboxSite[]> => {
       const current = useStore.getState().netbox.sites;
@@ -1027,7 +1017,9 @@ export function NetboxRegistryProvider({
   projectId: string | null;
   forceReload?: boolean;
 }) {
-  const api = buildRegistryApi();
+  const api = useMemo(() => buildRegistryApi(), []);
+  const sessionProjectId = getSessionProjectId();
+  const prevProjectIdRef = useRef<string | null>(sessionProjectId);
   const loadInitialRef = useRef(api.loadInitialForProject);
   const initProjectRef = useRef<string | null>(null);
   const didInitRef = useRef(false);
@@ -1035,6 +1027,13 @@ export function NetboxRegistryProvider({
   useEffect(() => {
     loadInitialRef.current = api.loadInitialForProject;
   }, [api.loadInitialForProject]);
+
+  useEffect(() => {
+    const current = getSessionProjectId();
+    if (prevProjectIdRef.current === current) return;
+    api.resetNetboxRegistry();
+    prevProjectIdRef.current = current;
+  }, [api, sessionProjectId]);
 
   useEffect(() => {
     if (!projectId) {
