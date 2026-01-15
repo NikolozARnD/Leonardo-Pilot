@@ -17,7 +17,7 @@ import {
   type NetboxSite,
 } from "../lib/api";
 import { LAYER_META, type LayerId } from "../state/editorSlice";
-import { useNetboxRegistry } from "../hooks/useNetboxRegistry";
+import { useNetboxRegistry, type BayOccupancySummary } from "../hooks/useNetboxRegistry";
 import { SearchableSelect } from "./common/SearchableSelect";
 import { portDirectionFromText } from "../lib/portDirection";
 
@@ -45,9 +45,22 @@ type RackSelection = {
   uStart: number;
 } | null;
 
-function getDeviceLabel(devices: Device[], id: string) {
+function getDeviceLabel(
+  devices: Device[],
+  id: string,
+  occupancy?: Record<number, BayOccupancySummary>,
+) {
   const dev = devices.find((d) => d.id === id);
-  return getDeviceUiName(dev);
+  const baseLabel = getDeviceUiName(dev);
+  if (!dev || !occupancy) return baseLabel;
+  const nbId = (dev as any).netboxDeviceId ?? (dev as any).netbox?.id;
+  if (nbId == null) return baseLabel;
+  const occ = occupancy[Number(nbId)];
+  if (!occ) return baseLabel;
+  const total = occ.deviceBaysTotal + occ.moduleBaysTotal;
+  const used = occ.deviceBaysUsed + occ.moduleBaysUsed;
+  if (total <= 0) return baseLabel;
+  return `${baseLabel} (${used}/${total})`;
 }
 
 function getDeviceUnitHeight(device: Device): number | undefined {
@@ -266,13 +279,20 @@ const MasterCanvasInner: React.FC<Props> = ({
     racks: netboxRacks,
     roles: netboxRoles,
     deviceTypes: netboxDeviceTypes,
+    bayOccupancyByDeviceId,
     refreshSites,
     refreshLocations,
     refreshRacks,
     refreshRoles,
     refreshDeviceTypes,
+    refreshBayOccupancy,
     racksLoadedForKey,
   } = useNetboxRegistry();
+
+  useEffect(() => {
+    if (!projectId) return;
+    void refreshBayOccupancy();
+  }, [projectId, refreshBayOccupancy]);
   const roleColorLookup = useMemo(() => {
     const byId = new Map<string, string>();
     const bySlug = new Map<string, string>();
@@ -2275,8 +2295,11 @@ const MasterCanvasInner: React.FC<Props> = ({
               >
                 <div className="flex h-full flex-col px-2.5 py-1.5 leading-[1.2] gap-1">
                   <div className="flex items-start justify-between gap-2 text-[11px] font-semibold">
-                    <div className="truncate" title={device ? getDeviceLabel(devices, device.id) : "Device"}>
-                      {device ? getDeviceLabel(devices, device.id) : "Device"}
+                    <div
+                      className="truncate"
+                      title={device ? getDeviceLabel(devices, device.id, bayOccupancyByDeviceId) : "Device"}
+                    >
+                      {device ? getDeviceLabel(devices, device.id, bayOccupancyByDeviceId) : "Device"}
                     </div>
                     <div className="flex-none text-[10px] text-slate-50/90">
                       U{slot.uStart}–U{slot.uStart + slot.height - 1}
@@ -2977,7 +3000,9 @@ const MasterCanvasInner: React.FC<Props> = ({
                           {realSlots.map((d, idx) => (
                             <div key={`${d.deviceId}-${idx}`} className="flex items-center justify-between rounded bg-slate-900 px-2 py-1">
                               <div>
-                                <span className="font-semibold mr-2">{getDeviceLabel(devices, d.deviceId)}</span>
+                                <span className="font-semibold mr-2">
+                                  {getDeviceLabel(devices, d.deviceId, bayOccupancyByDeviceId)}
+                                </span>
                                 <span className="text-slate-400">
                                   {d.face} • U{d.uStart} – U{d.uStart + d.height - 1}
                                 </span>
