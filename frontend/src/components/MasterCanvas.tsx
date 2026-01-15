@@ -3115,6 +3115,7 @@ const MasterCanvasInner: React.FC<Props> = ({
                                 <div className="space-y-1">
                                   {occupied.map((b) => {
                                     const netboxChildId =
+                                      (b as any).occupant_netbox_id ??
                                       (b as any).occupant_device?.id ??
                                       (b as any).occupant_device_id ??
                                       null;
@@ -3122,38 +3123,86 @@ const MasterCanvasInner: React.FC<Props> = ({
                                       devices,
                                       netboxChildId,
                                     );
+                                    const childDevice = childDeviceId
+                                      ? devices.find((d) => d.id === childDeviceId)
+                                      : null;
+                                    const {
+                                      manufacturerName,
+                                      modelName,
+                                      deviceTypeName,
+                                      roleName,
+                                    } = getDeviceDisplayMeta(childDevice);
+                                    const roleDisplay = roleName ? safeUpper(roleName) : null;
+                                    const displayDeviceTypeLabel =
+                                      typeof deviceTypeName === "string" &&
+                                      deviceTypeName.trim().toLowerCase() === "device"
+                                        ? ""
+                                        : deviceTypeName;
+                                    const metaParts = [
+                                      roleDisplay,
+                                      manufacturerName,
+                                      displayDeviceTypeLabel,
+                                      modelName,
+                                    ].filter(Boolean);
+                                    const metaLine = metaParts.join(" • ");
+                                    const baseColor = resolveSlotColor(childDeviceId, "#020617");
+                                    const isImported = !!childDeviceId;
 
                                     const isSelectedChild =
                                       childDeviceId && childDeviceId === focusedDeviceId;
+                                    const buttonClasses = `w-full flex items-center justify-between px-3 py-1 rounded border text-xs ${
+                                      isSelectedChild
+                                        ? "border-emerald-400 ring-2 ring-emerald-400 text-slate-50"
+                                        : "border-slate-700 text-slate-100"
+                                    } ${
+                                      !isImported
+                                        ? "opacity-60 cursor-not-allowed"
+                                        : "bg-slate-900/60 hover:bg-slate-800/80 cursor-pointer"
+                                    }`;
+                                    const backgroundStyle: React.CSSProperties = {
+                                      backgroundColor: baseColor || "#020617",
+                                    };
 
                                     return (
                                       <button
                                         key={`${b.id}-${netboxChildId ?? "empty"}`}
                                         type="button"
-                                        className={`w-full flex items-center justify-between rounded px-2 py-1 text-left text-xs ${
-                                          isSelectedChild
-                                            ? "bg-blue-700/70 text-white"
-                                            : "bg-slate-800/80 hover:bg-slate-700/80 text-slate-100"
-                                        }`}
+                                        className={buttonClasses}
+                                        style={backgroundStyle}
+                                        disabled={!isImported}
                                         onClick={() => {
-                                          if (childDeviceId) {
-                                            setFocusedDeviceId(childDeviceId);
-                                          }
+                                          if (!childDeviceId) return;
+                                          setSelectedAssignment(null);
+                                          setFocusedDeviceId(childDeviceId);
                                         }}
                                       >
-                                        <div className="truncate">
-                                          <span className="font-semibold mr-1">
-                                            {b.occupant_name || "(unnamed device)"}
+                                        <div className="flex flex-col text-left">
+                                          <span className="font-semibold truncate">
+                                            {b.occupant_name || "(unnamed device)"}{" "}
+                                            <span className="font-normal text-slate-300">
+                                              {b.name ? `— ${b.name}` : ""}{" "}
+                                              {b.position != null
+                                                ? `(Bay ${b.position})`
+                                                : ""}
+                                            </span>
                                           </span>
-                                          <span className="text-slate-300">
-                                            • {b.name}
-                                            {b.position != null ? ` (Bay ${b.position})` : ""}
-                                            {b.type ? ` • ${b.type} bay` : ""}
-                                          </span>
+                                          {metaLine && (
+                                            <span
+                                              className="text-[11px] text-slate-100/90 truncate mt-0.5"
+                                              title={metaLine}
+                                            >
+                                              {metaLine}
+                                            </span>
+                                          )}
+                                          {!isImported && (
+                                            <span className="text-[11px] text-amber-300 mt-0.5">
+                                              Not imported in Leonardo
+                                            </span>
+                                          )}
                                         </div>
-                                        {!childDeviceId && (
-                                          <span className="ml-2 text-[10px] text-amber-300">
-                                            Not imported in Leonardo
+                                        {isImported && (
+                                          <span className="text-[11px] px-2 py-0.5 rounded bg-slate-800 text-slate-200 ml-2 whitespace-nowrap">
+                                            Imported in Leonardo
                                           </span>
                                         )}
                                       </button>
