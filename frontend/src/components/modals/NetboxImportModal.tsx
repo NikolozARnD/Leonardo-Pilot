@@ -96,6 +96,22 @@ export default function NetboxImportModal({ open, onClose, graph, setGraph }: Pr
         w: 200,
         h: 100,
         ports: d.ports || [],
+        deviceBays: (d.device_bays || []).map((bay) => ({
+          id: String(bay.id ?? bay.name ?? ""),
+          name: bay.name || String(bay.id ?? "Bay"),
+          position: bay.position ?? undefined,
+          occupantDeviceId: bay.installed_device?.name,
+          netboxId: bay.id ?? undefined,
+        })),
+        moduleBays: (d.module_bays || []).map((bay) => ({
+          id: String(bay.id ?? bay.name ?? ""),
+          name: bay.name || String(bay.id ?? "Module Bay"),
+          position: bay.position ?? undefined,
+          occupantModuleId: bay.installed_module?.name,
+          netboxId: bay.id ?? undefined,
+        })),
+        parentDeviceId: d.parent_device?.name,
+        parentBayId: d.device_bay?.id ? String(d.device_bay.id) : d.device_bay?.name,
       };
 
       toAdd.push(dev);

@@ -305,12 +305,12 @@ export default function PropertiesTab({
         </div>
       </div>
 
-      {selectedDevice?.installedIn ? (
+      {selectedDevice?.parentDeviceId || selectedDevice?.installedIn ? (
         <div className="px-3">
           <div className="text-xs uppercase tracking-wide text-slate-400 mb-1">Installed In</div>
           <div className="text-xs text-slate-100 bg-slate-800/60 border border-slate-700 rounded px-3 py-2">
-            {displayNameForDeviceId(selectedDevice.installedIn.parentDeviceId)} · bay{" "}
-            {selectedDevice.installedIn.bayId}
+            {displayNameForDeviceId(selectedDevice.parentDeviceId || selectedDevice.installedIn?.parentDeviceId)} · bay{" "}
+            {selectedDevice.parentBayId || selectedDevice.installedIn?.bayId}
           </div>
         </div>
       ) : null}
@@ -323,8 +323,8 @@ export default function PropertiesTab({
               .slice()
               .sort((a, b) => (a.position ?? 0) - (b.position ?? 0))
               .map((bay) => {
-                const installed = bay.installedDeviceId
-                  ? graph.devices.find((d) => d.id === bay.installedDeviceId)
+                const installed = bay.occupantDeviceId
+                  ? graph.devices.find((d) => d.id === bay.occupantDeviceId)
                   : null;
                 const choice = baySelections[bay.id] || "";
                 return (

@@ -17,16 +17,35 @@ export interface DeviceVertex {
   yBottom: number;
 }
 
-export interface DeviceBay {
+export interface DeviceBayInstance {
   id: string;
+  templateId?: string;
   name: string;
-  position: number;
-  installedDeviceId?: string;
+  position?: number;
+  occupantDeviceId?: string;
+  netboxId?: number;
 }
 
 export interface DeviceParenting {
   parentDeviceId: string;
   bayId: string;
+}
+
+export interface ModuleBayInstance {
+  id: string;
+  templateId?: string;
+  name: string;
+  position?: number;
+  occupantModuleId?: string;
+  netboxId?: number;
+}
+
+export interface LeonardoModule {
+  id: string;
+  netboxId?: number;
+  moduleTypeId: number;
+  parentModuleBayId: string;
+  parentDeviceId: string;
 }
 
 export interface SerializedDeviceVertex {
@@ -116,8 +135,11 @@ export interface Device {
   deviceTypeId?: string | number;
   deviceTypeRole?: "parent" | "child" | "neither";
   uHeight?: number | null;
-  deviceBays?: DeviceBay[];
+  deviceBays?: DeviceBayInstance[];
+  moduleBays?: ModuleBayInstance[];
   installedIn?: DeviceParenting;
+  parentDeviceId?: string;
+  parentBayId?: string;
   ports: Port[];
   // Optional NetBox metadata snapshot preserved across canvases
   netbox?: DeviceNetboxMeta;
@@ -501,8 +523,11 @@ export function addDevice(
     deviceTypeId?: string | number;
     deviceTypeRole?: "parent" | "child" | "neither";
     uHeight?: number | null;
-    deviceBays?: DeviceBay[];
+    deviceBays?: DeviceBayInstance[];
+    moduleBays?: ModuleBayInstance[];
     installedIn?: DeviceParenting;
+    parentDeviceId?: string;
+    parentBayId?: string;
     netbox?: DeviceNetboxMeta;
   }
 ): GraphState {
@@ -523,7 +548,10 @@ export function addDevice(
     deviceTypeRole,
     uHeight,
     deviceBays,
+    moduleBays,
     installedIn,
+    parentDeviceId,
+    parentBayId,
     netbox,
   } = payload;
 
@@ -575,7 +603,10 @@ export function addDevice(
           deviceTypeRole,
           uHeight,
           deviceBays: deviceBays?.map((b) => ({ ...b })),
+          moduleBays: moduleBays?.map((b) => ({ ...b })),
           installedIn,
+          parentDeviceId,
+          parentBayId,
           ports: portsNorm,
           netbox: netbox ? { ...netbox } : undefined,
         },
@@ -596,12 +627,20 @@ export function deleteSelectedDevices(
     .filter((d) => keep.has(d.id))
     .map((d) => {
       const bays = d.deviceBays?.map((b) =>
-        keep.has(b.installedDeviceId || "") ? b : { ...b, installedDeviceId: undefined }
+        keep.has(b.occupantDeviceId || "") ? b : { ...b, occupantDeviceId: undefined }
       );
       const installedIn = d.installedIn && keep.has(d.installedIn.parentDeviceId)
         ? { ...d.installedIn }
         : undefined;
-      return { ...d, deviceBays: bays, installedIn } as Device;
+      const parentDeviceId = d.parentDeviceId && keep.has(d.parentDeviceId) ? d.parentDeviceId : undefined;
+      const parentBayId = parentDeviceId ? d.parentBayId : undefined;
+      return {
+        ...d,
+        deviceBays: bays,
+        installedIn,
+        parentDeviceId,
+        parentBayId,
+      } as Device;
     });
   return {
     ...state,
@@ -673,6 +712,7 @@ export function cloneDeviceForCanvas(
     }))
   );
   const deviceBays = cleaned.deviceBays?.map((bay) => ({ ...bay }));
+  const moduleBays = cleaned.moduleBays?.map((bay) => ({ ...bay }));
   const installedIn = cleaned.installedIn ? { ...cleaned.installedIn } : undefined;
   return {
     ...cleaned,
@@ -680,6 +720,7 @@ export function cloneDeviceForCanvas(
     x: (cleaned.x ?? 0) + offsetX,
     y: (cleaned.y ?? 0) + offsetY,
     deviceBays,
+    moduleBays,
     installedIn,
     ports,
   };

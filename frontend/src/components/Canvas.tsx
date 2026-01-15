@@ -1280,6 +1280,7 @@ export function Canvas({
   // Drag devices
   const [drag, setDrag] = useState<{
     ids: string[];
+    moveIds?: string[];
     startX: number;
     startY: number;
     orig: Record<string, { x: number; y: number }>;
@@ -1315,13 +1316,14 @@ export function Canvas({
       }
       const dx = (e.clientX - drag.startX) / zoom;
       const dy = (e.clientY - drag.startY) / zoom;
+      const moveIds = drag.moveIds || drag.ids;
       cancelAnimationFrame(drag.raf ?? 0);
       const raf = requestAnimationFrame(() => {
         const next: GraphState = {
           ...graph,
           devices: graph.devices.map((d) => {
-            if (!drag.ids.includes(d.id)) return d;
-            const start = drag.orig[d.id];
+            if (!moveIds.includes(d.id)) return d;
+            const start = drag.orig[d.id] ?? { x: d.x ?? 0, y: d.y ?? 0 };
             return moveDevice({ ...d, x: start.x, y: start.y }, dx, dy, {
               snapToGrid: snapEnabled,
               gridSize,
@@ -1921,25 +1923,33 @@ export function Canvas({
 
       if (ids.length === 0) return;
 
+      const childIds = devices
+        .filter((device) => {
+          const parentId = device.parentDeviceId || (device as any).installedIn?.parentDeviceId;
+          return parentId ? ids.includes(parentId) : false;
+        })
+        .map((device) => device.id);
+      const moveIds = Array.from(new Set([...ids, ...childIds]));
+
+      const vertexOrig = Object.fromEntries(
+        deviceVertices
+          .filter((vertex) => moveIds.includes(vertex.deviceId) || currentVertexSelection.includes(vertex.id))
+          .map((vertex) => [vertex.id, vertex])
+      );
+
       setDrag({
         ids,
+        moveIds,
         startX: e.clientX,
         startY: e.clientY,
         orig: Object.fromEntries(
-          ids.map((id) => {
+          moveIds.map((id) => {
             const dev = devices.find((x) => x.id === id)!;
             return [id, { x: dev.x ?? 0, y: dev.y ?? 0 }];
           })
         ),
         vertexIds: currentVertexSelection,
-        vertexOrig: Object.fromEntries(
-          currentVertexSelection
-            .map((id) => {
-              const vertex = deviceVertices.find((x) => x.id === id);
-              return vertex ? [id, vertex] : null;
-            })
-            .filter(Boolean) as [string, DeviceVertex][]
-        ),
+        vertexOrig,
       });
     },
     [devices, deviceVertices, selectDevicesByIds, selectedIds, vertexIdsSafe]

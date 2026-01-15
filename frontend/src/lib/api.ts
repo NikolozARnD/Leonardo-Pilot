@@ -117,6 +117,22 @@ export type NetboxDeviceType = {
   u_height?: number | null;
   subdevice_role?: "parent" | "child" | "" | null;
   description?: string | null;
+  device_bays?: Array<{ id?: number; name?: string; position?: number | null }>;
+  module_bays?: Array<{ id?: number; name?: string; position?: number | null }>;
+};
+export type NetboxDeviceBay = {
+  id: number;
+  name: string;
+  position?: number | null;
+  device?: { id?: number; name?: string };
+  installed_device?: { id?: number; name?: string } | null;
+};
+export type NetboxModuleBay = {
+  id: number;
+  name: string;
+  position?: number | null;
+  device?: { id?: number; name?: string };
+  installed_module?: { id?: number; name?: string } | null;
 };
 export type NetboxRack = {
   id: number;
@@ -138,6 +154,10 @@ export type NetboxDevice = {
   device_type?: { model?: string; slug?: string };
   site?: { name?: string; slug?: string };
   ports?: NetboxPort[];
+  parent_device?: { id?: number; name?: string };
+  device_bay?: { id?: number; name?: string };
+  device_bays?: NetboxDeviceBay[];
+  module_bays?: NetboxModuleBay[];
 };
 export type NetboxRole = { id: number; name: string; slug?: string; color?: string };
 
@@ -299,6 +319,7 @@ export async function fetchNetboxDeviceTypes(params?: {
   offset?: number;
   model?: string;
   slug?: string;
+  include_bays?: boolean;
 }): Promise<any[]> {
   const url = `${API_ROOT}/netbox/device-types${qs({ limit: params?.limit ?? 200, ...(params || {}) })}`;
   const res = await fetch(url, { headers: authHeaders() });
@@ -1082,7 +1103,14 @@ export async function createNetboxDeviceType(input: {
 
 export async function patchNetboxDeviceType(
   deviceTypeId: number,
-  payload: Partial<{ manufacturer: number | string; model: string; slug: string; description?: string | null }>,
+  payload: Partial<{
+    manufacturer: number | string;
+    model: string;
+    slug: string;
+    description?: string | null;
+    u_height?: number;
+    subdevice_role?: "parent" | "child" | "" | null;
+  }>,
 ) {
   const res = await fetch(`${API_ROOT}/netbox/device-types/${deviceTypeId}`, {
     method: "PATCH",
@@ -1174,6 +1202,10 @@ export async function ensureNetboxDeviceType(
     ) {
       updates.u_height = desiredHeight;
     }
+    const desiredRole = options?.subdevice_role;
+    if (desiredRole != null && (hit.subdevice_role ?? "") !== desiredRole) {
+      updates.subdevice_role = desiredRole;
+    }
     if (options?.description && hit.description !== options.description) updates.description = options.description;
     if (Object.keys(updates).length) {
       try {
@@ -1194,6 +1226,17 @@ export async function ensureNetboxDeviceType(
     description: options?.description,
   });
   return created;
+}
+
+export async function syncNetboxDeviceTypeBays(
+  deviceTypeId: number,
+  deviceBays: Array<{ id: string; name: string; position?: number }>,
+  moduleBays: Array<{ id: string; name: string; position?: number }>,
+) {
+  return http(`/netbox/device-types/${deviceTypeId}/bays`, {
+    method: "POST",
+    body: JSON.stringify({ device_bays: deviceBays, module_bays: moduleBays }),
+  });
 }
 
 // Device type components (templates)

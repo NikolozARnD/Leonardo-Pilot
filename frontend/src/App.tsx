@@ -2520,7 +2520,8 @@ function LeonardoApp({
       const nbType = p.deviceTypeId ? nbTypes.find((t) => t.id === p.deviceTypeId) : undefined;
       const typeRole = (p.deviceTypeRole as any) || typeExtras?.deviceTypeRole || nbRoleToLocal(nbType?.subdevice_role);
       const typeHeight = p.uHeight ?? typeExtras?.uHeight ?? (nbType?.u_height ?? 1);
-      const bayTemplates = typeRole === "parent" ? (typeExtras?.bays || []) : [];
+      const bayTemplates = typeRole === "parent" ? (typeExtras?.deviceBays || typeExtras?.bays || []) : [];
+      const moduleBayTemplates = typeRole === "parent" ? (typeExtras?.moduleBays || []) : [];
       const roleSource = p.roleSource ?? "netbox";
       const manufacturerSource = p.manufacturerSource ?? "netbox";
       const deviceTypeSource = p.deviceTypeSource ?? "netbox";
@@ -2574,7 +2575,16 @@ function LeonardoApp({
                   id: b.id || mkUid(),
                   name: b.name,
                   position: b.position,
-                  installedDeviceId: undefined,
+                  occupantDeviceId: undefined,
+                }))
+              : undefined,
+          moduleBays:
+            typeRole === "parent"
+              ? moduleBayTemplates.map((b) => ({
+                  id: b.id || mkUid(),
+                  name: b.name,
+                  position: b.position,
+                  occupantModuleId: undefined,
                 }))
               : undefined,
           defaultPorts: visualPorts, // what Leonardo renders
@@ -2772,28 +2782,40 @@ function LeonardoApp({
       if (!parent.deviceBays) return g;
 
       // Clear child's previous placement
-      if (child.installedIn) {
-        const prevParent = devices.find((d) => d.id === child.installedIn?.parentDeviceId);
+      if (child.parentDeviceId || child.installedIn?.parentDeviceId) {
+        const prevParentId = child.parentDeviceId || child.installedIn?.parentDeviceId;
+        const prevBayId = child.parentBayId || child.installedIn?.bayId;
+        const prevParent = devices.find((d) => d.id === prevParentId);
         if (prevParent?.deviceBays) {
           prevParent.deviceBays = prevParent.deviceBays.map((b) =>
-            b.id === child.installedIn?.bayId ? { ...b, installedDeviceId: undefined } : b
+            b.id === prevBayId ? { ...b, occupantDeviceId: undefined } : b
           );
         }
       }
 
       // If bay already occupied, clear the old child's installedIn
       const targetBay = parent.deviceBays.find((b) => b.id === bayId);
-      if (targetBay?.installedDeviceId) {
-        const existingChild = devices.find((d) => d.id === targetBay.installedDeviceId);
+      if (targetBay?.occupantDeviceId) {
+        const existingChild = devices.find((d) => d.id === targetBay.occupantDeviceId);
         if (existingChild) {
           existingChild.installedIn = undefined;
+          existingChild.parentDeviceId = undefined;
+          existingChild.parentBayId = undefined;
         }
       }
 
       parent.deviceBays = parent.deviceBays.map((b) =>
-        b.id === bayId ? { ...b, installedDeviceId: child.id } : b
+        b.id === bayId ? { ...b, occupantDeviceId: child.id } : b
       );
       child.installedIn = { parentDeviceId: parent.id, bayId };
+      child.parentDeviceId = parent.id;
+      child.parentBayId = bayId;
+
+      const bayIndex = parent.deviceBays.findIndex((b) => b.id === bayId);
+      const offsetX = 20;
+      const offsetY = 30 + Math.max(0, bayIndex) * 20;
+      child.x = (parent.x ?? 0) + offsetX;
+      child.y = (parent.y ?? 0) + offsetY;
 
       devices[parentIdx] = { ...parent };
       devices[childIdx] = { ...child };
@@ -2815,14 +2837,19 @@ function LeonardoApp({
       if (!parent.deviceBays) return g;
       const bay = parent.deviceBays.find((b) => b.id === bayId);
       if (!bay) return g;
-      if (bay.installedDeviceId) {
-        const childIdx = devices.findIndex((d) => d.id === bay.installedDeviceId);
+      if (bay.occupantDeviceId) {
+        const childIdx = devices.findIndex((d) => d.id === bay.occupantDeviceId);
         if (childIdx >= 0) {
-          devices[childIdx] = { ...devices[childIdx], installedIn: undefined };
+          devices[childIdx] = {
+            ...devices[childIdx],
+            installedIn: undefined,
+            parentDeviceId: undefined,
+            parentBayId: undefined,
+          };
         }
       }
       parent.deviceBays = parent.deviceBays.map((b) =>
-        b.id === bayId ? { ...b, installedDeviceId: undefined } : b
+        b.id === bayId ? { ...b, occupantDeviceId: undefined } : b
       );
       devices[parentIdx] = { ...parent };
       return { ...g, devices };

@@ -15,10 +15,10 @@ function makeId() {
 export default function DeviceTypeBaysModal({ open, deviceType, onSave, onClose }: Props) {
   const [count, setCount] = useState(1);
   const [pattern, setPattern] = useState("Bay {n}");
-  const [bays, setBays] = useState<DeviceBayTemplate[]>(deviceType?.bays || []);
+  const [bays, setBays] = useState<DeviceBayTemplate[]>(deviceType?.deviceBays || deviceType?.bays || []);
 
   React.useEffect(() => {
-    setBays(deviceType?.bays || []);
+    setBays(deviceType?.deviceBays || deviceType?.bays || []);
   }, [deviceType]);
 
   const sortedBays = useMemo(() => {
@@ -147,4 +147,3 @@ export default function DeviceTypeBaysModal({ open, deviceType, onSave, onClose 
     </div>
   );
 }
-

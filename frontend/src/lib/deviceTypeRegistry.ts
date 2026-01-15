@@ -2,12 +2,18 @@
 // The NetBox proxy may not expose every field we need (role, height, bay templates),
 // so we persist lightweight extras in localStorage keyed by device-type id/slug.
 
-export type DeviceTypeRole = "parent" | "child" | "neither";
+export type SubdeviceRole = "parent" | "child" | "neither";
 
 export type DeviceBayTemplate = {
   id: string;
   name: string;
-  position: number;
+  position?: number;
+};
+
+export type ModuleBayTemplate = {
+  id: string;
+  name: string;
+  position?: number;
 };
 
 export type DeviceTypeExtras = {
@@ -16,8 +22,10 @@ export type DeviceTypeExtras = {
   model?: string | null;
   manufacturer?: string | null;
   uHeight?: number | null;
-  deviceTypeRole?: DeviceTypeRole;
+  deviceTypeRole?: SubdeviceRole;
   comments?: string | null;
+  deviceBays?: DeviceBayTemplate[];
+  moduleBays?: ModuleBayTemplate[];
   bays?: DeviceBayTemplate[];
   localOnly?: boolean;
 };
@@ -36,7 +44,11 @@ function loadAll(projectId?: string | null): DeviceTypeExtras[] {
     if (!raw) return [];
     const parsed = JSON.parse(raw);
     if (!Array.isArray(parsed)) return [];
-    return parsed as DeviceTypeExtras[];
+    return parsed.map((row) => {
+      if (!row || typeof row !== "object") return row;
+      const deviceBays = row.deviceBays ?? row.bays;
+      return { ...row, deviceBays } as DeviceTypeExtras;
+    }) as DeviceTypeExtras[];
   } catch {
     return [];
   }

@@ -13,8 +13,10 @@ import {
   upsertDeviceTypeExtras,
 } from "../../lib/deviceTypeRegistry";
 import DeviceTypeBaysModal from "./DeviceTypeBaysModal";
+import DeviceTypeModuleBaysModal from "./DeviceTypeModuleBaysModal";
 import { useNetboxRegistry } from "../../hooks/useNetboxRegistry";
 import { getSessionProjectId } from "../../lib/projectSession";
+import { syncNetboxDeviceTypeBays } from "../../lib/api";
 
 type Props = {
   open: boolean;
@@ -30,6 +32,7 @@ export default function DeviceTypeManagerModal({ open, onClose, onRefreshTypes }
 
   const [draft, setDraft] = useState<Partial<NetboxDeviceType & DeviceTypeExtras> | null>(null);
   const [baysOpen, setBaysOpen] = useState(false);
+  const [moduleBaysOpen, setModuleBaysOpen] = useState(false);
   const { refreshManufacturers, refreshDeviceTypes } = useNetboxRegistry();
   const prevOpenRef = useRef(false);
   const onRefreshTypesRef = useRef(onRefreshTypes);
@@ -93,7 +96,8 @@ export default function DeviceTypeManagerModal({ open, onClose, onRefreshTypes }
         uHeight: 1,
         deviceTypeRole: "neither",
         comments: "",
-        bays: [],
+        deviceBays: [],
+        moduleBays: [],
       });
       return;
     }
@@ -106,7 +110,8 @@ export default function DeviceTypeManagerModal({ open, onClose, onRefreshTypes }
       deviceTypeRole:
         (selectedDeviceType as any).deviceTypeRole ?? (selectedDeviceType as any).subdevice_role ?? "neither",
       comments: (selectedDeviceType as any).comments ?? (selectedDeviceType as any).description ?? "",
-      bays: (selectedDeviceType as any).bays || [],
+      deviceBays: (selectedDeviceType as any).deviceBays || (selectedDeviceType as any).bays || [],
+      moduleBays: (selectedDeviceType as any).moduleBays || [],
       id: (selectedDeviceType as any).id ?? (selectedDeviceType as any).deviceTypeId,
       deviceTypeId: (selectedDeviceType as any).id ?? (selectedDeviceType as any).deviceTypeId,
     });
@@ -160,7 +165,8 @@ export default function DeviceTypeManagerModal({ open, onClose, onRefreshTypes }
                     slug: "",
                     deviceTypeRole: "neither",
                     uHeight: 1,
-                    bays: [],
+                    deviceBays: [],
+                    moduleBays: [],
                   });
                   setSelectedDeviceTypeId("__new");
                 }}
@@ -280,6 +286,13 @@ export default function DeviceTypeManagerModal({ open, onClose, onRefreshTypes }
                   >
                     Device Bays…
                   </button>
+                  <button
+                    className="px-3 py-2 rounded bg-slate-700"
+                    onClick={() => setModuleBaysOpen(true)}
+                    disabled={(((draft as any)?.deviceTypeRole || "neither") as string) !== "parent"}
+                  >
+                    Module Bays…
+                  </button>
                   <div className="text-xs text-slate-400 self-center">
                     Bays are templates copied to devices when created.
                   </div>
@@ -330,10 +343,22 @@ export default function DeviceTypeManagerModal({ open, onClose, onRefreshTypes }
                           uHeight: height,
                           deviceTypeRole: role as any,
                           comments: (draft as any)?.comments || (draft as any)?.description || null,
-                          bays: (draft as any)?.bays,
+                          deviceBays: (draft as any)?.deviceBays || (draft as any)?.bays,
+                          moduleBays: (draft as any)?.moduleBays,
                           localOnly: false,
                         };
                         upsertDeviceTypeExtras(extras, projectId);
+                        if (ensured?.id) {
+                          try {
+                            await syncNetboxDeviceTypeBays(
+                              ensured.id,
+                              (draft as any)?.deviceBays || (draft as any)?.bays || [],
+                              (draft as any)?.moduleBays || [],
+                            );
+                          } catch (syncErr) {
+                            console.warn("Failed syncing device bay templates", syncErr);
+                          }
+                        }
                         const extrasMap = loadDeviceTypeExtrasMap(projectId);
                         const merged = mergeExtras(
                           await refreshDeviceTypes({ force: true }),
@@ -363,14 +388,30 @@ export default function DeviceTypeManagerModal({ open, onClose, onRefreshTypes }
         deviceType={{
           ...(draft || {}),
           deviceTypeId: (draft as any)?.id || (draft as any)?.deviceTypeId,
-          bays: (draft as any)?.bays || [],
+          deviceBays: (draft as any)?.deviceBays || (draft as any)?.bays || [],
           deviceTypeRole: (draft as any)?.deviceTypeRole || (draft as any)?.subdevice_role,
           uHeight: (draft as any)?.uHeight ?? (draft as any)?.u_height,
           localOnly: !selectedDeviceType,
         }}
         onClose={() => setBaysOpen(false)}
         onSave={(bays) => {
-          setDraft((prev) => ({ ...(prev || {}), bays }));
+          setDraft((prev) => ({ ...(prev || {}), deviceBays: bays }));
+        }}
+      />
+
+      <DeviceTypeModuleBaysModal
+        open={moduleBaysOpen}
+        deviceType={{
+          ...(draft || {}),
+          deviceTypeId: (draft as any)?.id || (draft as any)?.deviceTypeId,
+          moduleBays: (draft as any)?.moduleBays || [],
+          deviceTypeRole: (draft as any)?.deviceTypeRole || (draft as any)?.subdevice_role,
+          uHeight: (draft as any)?.uHeight ?? (draft as any)?.u_height,
+          localOnly: !selectedDeviceType,
+        }}
+        onClose={() => setModuleBaysOpen(false)}
+        onSave={(moduleBays) => {
+          setDraft((prev) => ({ ...(prev || {}), moduleBays }));
         }}
       />
     </div>
