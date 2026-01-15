@@ -51,7 +51,7 @@ export default function BayManagerModal({ isOpen, onClose }: BayManagerModalProp
   const [deviceName, setDeviceName] = useState("");
   const [deviceTypeId, setDeviceTypeId] = useState<number | "">("");
   const [manufacturerFilterId, setManufacturerFilterId] = useState<number | "">("");
-  const [deviceRoleId, setDeviceRoleId] = useState<number | "">("");
+  const [deviceRoleId, setDeviceRoleId] = useState<number | null>(null);
   const [moduleName, setModuleName] = useState("");
   const [moduleTypeId, setModuleTypeId] = useState<number | "">("");
   const [savingBayId, setSavingBayId] = useState<number | null>(null);
@@ -147,7 +147,7 @@ export default function BayManagerModal({ isOpen, onClose }: BayManagerModalProp
     const parentRoleId = selectedParent.role?.id;
     const defaultRole =
       (deviceRoles || []).find((role) => role.id === parentRoleId) || (deviceRoles || [])[0];
-    setDeviceRoleId(defaultRole ? defaultRole.id : "");
+    setDeviceRoleId(defaultRole ? defaultRole.id : null);
   };
 
   const handleStartModuleInstall = (bay: NetboxBaySummary) => {
@@ -170,7 +170,7 @@ export default function BayManagerModal({ isOpen, onClose }: BayManagerModalProp
       setError("Provide a device name and type.");
       return;
     }
-    if (!deviceRoleId) {
+    if (deviceRoleId == null) {
       setError("Select a device role.");
       return;
     }
@@ -183,7 +183,7 @@ export default function BayManagerModal({ isOpen, onClose }: BayManagerModalProp
         bay_id: bay.id,
         bay_type: "device",
         device_type_id: Number(deviceTypeId),
-        device_role_id: Number(deviceRoleId),
+        device_role_id: deviceRoleId ?? undefined,
         name: deviceName.trim(),
       });
       if (isAlive()) {
@@ -324,8 +324,10 @@ export default function BayManagerModal({ isOpen, onClose }: BayManagerModalProp
                         <label className="block">
                           <div className="text-xs text-slate-400">Device role</div>
                           <select
-                            value={deviceRoleId === "" ? "" : String(deviceRoleId)}
-                            onChange={(e) => setDeviceRoleId(e.target.value ? Number(e.target.value) : "")}
+                            value={deviceRoleId == null ? "" : String(deviceRoleId)}
+                            onChange={(e) =>
+                              setDeviceRoleId(e.target.value ? Number(e.target.value) : null)
+                            }
                             className="w-full bg-slate-800 border border-slate-700 rounded px-2 py-1 text-sm"
                           >
                             {!deviceRoles?.length && <option value="">No roles available</option>}
