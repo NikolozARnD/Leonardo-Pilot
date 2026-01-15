@@ -1546,6 +1546,7 @@ async def list_device_types(
     limit: int = 200,
     manufacturer: Optional[str] = None,
     model_ic: Optional[str] = None,
+    include_bays: bool = Query(False),
     source: str = Query("cache"),
     project_id: Optional[str] = Query(None),
 ):
@@ -1576,6 +1577,24 @@ async def list_device_types(
             raise e
 
     normalized = _normalize_payload_list(result_raw, _normalize_device_type_payload)
+    if include_bays:
+        results = normalized.get("results") or []
+        for row in results:
+            device_type_id = row.get("id")
+            if not device_type_id:
+                continue
+            try:
+                row["device_bays"] = await _nb_list_results(
+                    "/api/dcim/device-bay-templates/", {"device_type_id": device_type_id, "limit": 2000}
+                )
+            except Exception:
+                row["device_bays"] = []
+            try:
+                row["module_bays"] = await _nb_list_results(
+                    "/api/dcim/module-bay-templates/", {"device_type_id": device_type_id, "limit": 2000}
+                )
+            except Exception:
+                row["module_bays"] = []
     _upsert_registry("device_types", normalized.get("results") or [], project_id)
     if source != "netbox":
         _metadata_cache_set(cache_key, normalized)
@@ -2081,6 +2100,20 @@ async def list_devices_by_site(site: str, limit: int = 200, include_ports: bool 
             )
             dev["ports"] = []
 
+        try:
+            dev["device_bays"] = await _nb_list_results(
+                "/api/dcim/device-bays/", {"device_id": dev_id, "limit": 2000}
+            )
+        except Exception:
+            dev["device_bays"] = []
+
+        try:
+            dev["module_bays"] = await _nb_list_results(
+                "/api/dcim/module-bays/", {"device_id": dev_id, "limit": 2000}
+            )
+        except Exception:
+            dev["module_bays"] = []
+
     return container
 
 @router.get("/locations")
@@ -2507,6 +2540,10 @@ async def create_device_type(body: Dict[str, Any]):
     model = (body.get("model") or "").strip()
     slug = (body.get("slug") or "").strip()
     u_height = body.get("u_height")
+    subdevice_role = body.get("subdevice_role")
+    description = body.get("description")
+    device_bays = body.get("device_bays") or body.get("deviceBays") or body.get("bays") or []
+    module_bays = body.get("module_bays") or body.get("moduleBays") or []
 
     if not manufacturer:
         raise HTTPException(400, "manufacturer is required")
@@ -2530,26 +2567,157 @@ async def create_device_type(body: Dict[str, Any]):
     try:
         created = await mcp_call_tool(
             "netbox_create_device_type",
-            {"manufacturer": mfr_id, "model": model, "slug": slug, "u_height": u_height},
+            {
+                "manufacturer": mfr_id,
+                "model": model,
+                "slug": slug,
+                "u_height": u_height,
+                "subdevice_role": subdevice_role,
+                "description": description,
+            },
         )
-        return unwrap_result(created)
+        result = unwrap_result(created)
+        if result and result.get("id"):
+            await sync_device_type_bays_to_netbox(result["id"], device_bays, module_bays)
+        return result
     except HTTPException:
         pass
 
     payload = {"manufacturer": mfr_id, "model": model, "slug": slug}
     if u_height is not None:
         payload["u_height"] = u_height
+    if subdevice_role is not None:
+        payload["subdevice_role"] = subdevice_role
+    if description is not None:
+        payload["description"] = description
 
     try:
-        return await nb_post("/api/dcim/device-types/", json=payload)
+        created = await nb_post("/api/dcim/device-types/", json=payload)
     except HTTPException as e:
         if getattr(e, "status_code", 400) in (400, 409):
             rows = await _nb_list_results("/api/dcim/device-types/", {
                 "manufacturer_id": mfr_id, "model": model, "limit": 1
             })
             if rows:
-                return rows[0]
-        raise
+                created = rows[0]
+            else:
+                raise
+        else:
+            raise
+
+    if created and created.get("id"):
+        await sync_device_type_bays_to_netbox(created["id"], device_bays, module_bays)
+    return created
+
+
+@router.patch("/device-types/{device_type_id}")
+async def patch_device_type(device_type_id: int, body: Dict[str, Any]):
+    payload = {}
+    for key in ("manufacturer", "model", "slug", "u_height", "subdevice_role", "description"):
+        if key in body and body.get(key) is not None:
+            payload[key] = body.get(key)
+    if not payload:
+        raise HTTPException(400, "No fields provided")
+
+    try:
+        patched = await _mcp_patch(f"/dcim/device-types/{device_type_id}/", payload)
+        result = unwrap_result(patched)
+    except HTTPException:
+        result = await nb_patch(f"/api/dcim/device-types/{device_type_id}/", json=payload)
+
+    device_bays = body.get("device_bays") or body.get("deviceBays") or body.get("bays") or []
+    module_bays = body.get("module_bays") or body.get("moduleBays") or []
+    if device_bays or module_bays:
+        await sync_device_type_bays_to_netbox(device_type_id, device_bays, module_bays)
+    return result
+
+
+async def _sync_bay_templates(
+    *,
+    device_type_id: int,
+    kind: str,
+    desired: List[Dict[str, Any]],
+) -> Dict[str, int]:
+    if kind == "module":
+        path = "/api/dcim/module-bay-templates/"
+        payload_key = "module"
+    else:
+        path = "/api/dcim/device-bay-templates/"
+        payload_key = "device"
+
+    existing = await _nb_list_results(path, {"device_type_id": device_type_id, "limit": 2000})
+    existing_by_name = {
+        (str(row.get("name") or "").strip().lower()): row
+        for row in existing or []
+        if row.get("name")
+    }
+    desired_by_name: Dict[str, Dict[str, Any]] = {}
+    for row in desired or []:
+        if not isinstance(row, dict):
+            continue
+        name = (row.get("name") or "").strip()
+        if not name:
+            continue
+        desired_by_name[name.lower()] = row
+
+    created = 0
+    updated = 0
+    deleted = 0
+
+    for name_key, row in desired_by_name.items():
+        payload = {
+            "device_type": device_type_id,
+            "name": row.get("name"),
+        }
+        if row.get("position") is not None:
+            payload["position"] = row.get("position")
+        existing_row = existing_by_name.get(name_key)
+        if existing_row and existing_row.get("id"):
+            patch_payload = {}
+            if payload.get("position") is not None and existing_row.get("position") != payload.get("position"):
+                patch_payload["position"] = payload.get("position")
+            if patch_payload:
+                await nb_patch(f"{path}{existing_row['id']}/", json=patch_payload)
+                updated += 1
+        else:
+            await nb_post(path, json=payload)
+            created += 1
+
+    for name_key, row in existing_by_name.items():
+        if name_key in desired_by_name:
+            continue
+        if row.get("id"):
+            await nb_delete(f"{path}{row['id']}/")
+            deleted += 1
+
+    return {"created": created, "updated": updated, "deleted": deleted, "kind": payload_key}
+
+
+async def sync_device_type_bays_to_netbox(
+    device_type_id: int,
+    device_bays: List[Dict[str, Any]] | None,
+    module_bays: List[Dict[str, Any]] | None,
+) -> Dict[str, Any]:
+    device_bays = device_bays or []
+    module_bays = module_bays or []
+    device_summary = await _sync_bay_templates(
+        device_type_id=device_type_id,
+        kind="device",
+        desired=device_bays,
+    )
+    module_summary = await _sync_bay_templates(
+        device_type_id=device_type_id,
+        kind="module",
+        desired=module_bays,
+    )
+    return {"device_bays": device_summary, "module_bays": module_summary}
+
+
+@router.post("/device-types/{device_type_id}/bays")
+async def sync_device_type_bays(device_type_id: int, body: Dict[str, Any]):
+    device_bays = body.get("device_bays") or body.get("deviceBays") or body.get("bays") or []
+    module_bays = body.get("module_bays") or body.get("moduleBays") or []
+    return await sync_device_type_bays_to_netbox(device_type_id, device_bays, module_bays)
 
 
 async def _device_type_rear_lookup(device_type_id: int) -> Dict[str, int]:
@@ -3607,6 +3775,8 @@ async def apply_export(body: ApplyExportIn, user: User = Depends(get_current_use
     for item in raw_devices:
         if isinstance(item, dict) and item.get("id"):
             raw_device_by_id[item["id"]] = item
+    device_name_by_graph_id = {device.source_graph_id: device.name for device in plan.devices}
+    device_id_by_name: Dict[str, int] = {}
 
     port_ref_by_name: Dict[Tuple[str, str], Dict[str, Any]] = {}
     port_ref_by_id: Dict[Tuple[str, str], Dict[str, Any]] = {}
@@ -3661,6 +3831,7 @@ async def apply_export(body: ApplyExportIn, user: User = Depends(get_current_use
 
     manufacturers: set[str] = set()
     device_types: set[Tuple[str, str]] = set()
+    device_type_meta: Dict[Tuple[str, str], Dict[str, Any]] = {}
     for device in plan.devices:
         raw_device = raw_device_by_id.get(device.source_graph_id, {})
         manufacturer = _coerce(
@@ -3676,7 +3847,24 @@ async def apply_export(body: ApplyExportIn, user: User = Depends(get_current_use
             or (raw_device.get("netbox") or {}).get("device_type")
         )
         if manufacturer and dtype:
-            device_types.add((manufacturer, dtype))
+            key = (manufacturer, dtype)
+            device_types.add(key)
+            role_raw = (
+                raw_device.get("deviceTypeRole")
+                or raw_device.get("device_type_role")
+                or raw_device.get("device_type_role")
+            )
+            if isinstance(role_raw, dict):
+                role_raw = role_raw.get("value") or role_raw.get("slug") or role_raw.get("name")
+            role_clean = _coerce(role_raw)
+            if role_clean == "neither":
+                role_clean = ""
+            meta = device_type_meta.setdefault(key, {})
+            if role_clean is not None:
+                meta["subdevice_role"] = role_clean
+            height_value = raw_device.get("uHeight") or raw_device.get("u_height")
+            if height_value is not None:
+                meta["u_height"] = height_value
 
     for manufacturer in sorted(manufacturers):
         try:
@@ -3690,7 +3878,9 @@ async def apply_export(body: ApplyExportIn, user: User = Depends(get_current_use
 
     for manufacturer, model in sorted(device_types):
         try:
-            await create_device_type({"manufacturer": manufacturer, "model": model, "slug": _nb_slugify(model)})
+            payload = {"manufacturer": manufacturer, "model": model, "slug": _nb_slugify(model)}
+            payload.update(device_type_meta.get((manufacturer, model), {}))
+            await create_device_type(payload)
         except HTTPException as exc:
             NETBOX_FAILURES.labels(operation="create_device_type").inc()
             raise HTTPException(
@@ -3954,6 +4144,7 @@ async def apply_export(body: ApplyExportIn, user: User = Depends(get_current_use
             continue
 
         device_id = device_obj["id"]
+        device_id_by_name[device.name] = device_id
         updates: Dict[str, Any] = {}
         allow_device_updates = not device.exists or device.name in forced_device_names
         desired_role = desired_payload.get("role")
@@ -3990,6 +4181,209 @@ async def apply_export(body: ApplyExportIn, user: User = Depends(get_current_use
             except HTTPException as exc:
                 NETBOX_FAILURES.labels(operation="update_device").inc()
                 device_errors.append(f"Failed to update device '{device.name}': {exc.detail}")
+
+    parent_bay_name_by_local: Dict[Tuple[str, str], str] = {}
+    parent_bay_id_by_name: Dict[Tuple[str, str], int] = {}
+    module_bay_name_by_local: Dict[Tuple[str, str], str] = {}
+    module_bay_id_by_name: Dict[Tuple[str, str], int] = {}
+    for raw_device in raw_devices:
+        if not isinstance(raw_device, dict):
+            continue
+        local_id = raw_device.get("id")
+        if not local_id:
+            continue
+        parent_name = device_name_by_graph_id.get(local_id)
+        if not parent_name:
+            continue
+        parent_device_id = device_id_by_name.get(parent_name)
+        if not parent_device_id:
+            parent_obj = await client.get_device(parent_name, site_obj)
+            if parent_obj and parent_obj.get("id"):
+                parent_device_id = parent_obj["id"]
+                device_id_by_name[parent_name] = parent_device_id
+        if not parent_device_id:
+            continue
+
+        device_bays = raw_device.get("deviceBays") or raw_device.get("device_bays") or []
+        module_bays = raw_device.get("moduleBays") or raw_device.get("module_bays") or []
+
+        if device_bays:
+            existing = await _nb_list_results(
+                "/api/dcim/device-bays/", {"device_id": parent_device_id, "limit": 2000}
+            )
+            existing_by_name = {
+                (row.get("name") or "").strip(): row
+                for row in existing or []
+                if row.get("name")
+            }
+            for bay in device_bays:
+                if not isinstance(bay, dict):
+                    continue
+                bay_name = (bay.get("name") or "").strip()
+                bay_id = str(bay.get("id") or "")
+                if bay_name:
+                    if bay_id:
+                        parent_bay_name_by_local[(str(local_id), bay_id)] = bay_name
+                    row = existing_by_name.get(bay_name)
+                    if row and row.get("id"):
+                        if bay.get("position") is not None and row.get("position") != bay.get("position"):
+                            await nb_patch(
+                                f"/api/dcim/device-bays/{row['id']}/",
+                                json={"position": bay.get("position")},
+                            )
+                        parent_bay_id_by_name[(parent_name, bay_name)] = int(row["id"])
+                    else:
+                        created = await nb_post(
+                            "/api/dcim/device-bays/",
+                            json={
+                                "device": parent_device_id,
+                                "name": bay_name,
+                                "position": bay.get("position"),
+                            },
+                        )
+                        if created and created.get("id"):
+                            parent_bay_id_by_name[(parent_name, bay_name)] = int(created["id"])
+
+        if module_bays:
+            existing = await _nb_list_results(
+                "/api/dcim/module-bays/", {"device_id": parent_device_id, "limit": 2000}
+            )
+            existing_by_name = {
+                (row.get("name") or "").strip(): row
+                for row in existing or []
+                if row.get("name")
+            }
+            for bay in module_bays:
+                if not isinstance(bay, dict):
+                    continue
+                bay_name = (bay.get("name") or "").strip()
+                bay_id = str(bay.get("id") or "")
+                if not bay_name:
+                    continue
+                if bay_id:
+                    module_bay_name_by_local[(str(local_id), bay_id)] = bay_name
+                row = existing_by_name.get(bay_name)
+                if row and row.get("id"):
+                    module_bay_id_by_name[(parent_name, bay_name)] = int(row["id"])
+                    if bay.get("position") is not None and row.get("position") != bay.get("position"):
+                        await nb_patch(
+                            f"/api/dcim/module-bays/{row['id']}/",
+                            json={"position": bay.get("position")},
+                        )
+                else:
+                    created = await nb_post(
+                        "/api/dcim/module-bays/",
+                        json={
+                            "device": parent_device_id,
+                            "name": bay_name,
+                            "position": bay.get("position"),
+                        },
+                    )
+                    if created and created.get("id"):
+                        module_bay_id_by_name[(parent_name, bay_name)] = int(created["id"])
+
+    for raw_device in raw_devices:
+        if not isinstance(raw_device, dict):
+            continue
+        local_id = raw_device.get("id")
+        if not local_id:
+            continue
+        child_name = device_name_by_graph_id.get(local_id)
+        if not child_name:
+            continue
+        parent_device_id = raw_device.get("parentDeviceId") or raw_device.get("parent_device_id")
+        parent_bay_id = raw_device.get("parentBayId") or raw_device.get("parent_bay_id")
+        installed_in = raw_device.get("installedIn") if isinstance(raw_device.get("installedIn"), dict) else {}
+        if not parent_device_id:
+            parent_device_id = installed_in.get("parentDeviceId")
+        if not parent_bay_id:
+            parent_bay_id = installed_in.get("bayId")
+        if not parent_device_id or not parent_bay_id:
+            continue
+        parent_name = device_name_by_graph_id.get(str(parent_device_id))
+        if not parent_name:
+            continue
+        parent_device_nb_id = device_id_by_name.get(parent_name)
+        if not parent_device_nb_id:
+            parent_obj = await client.get_device(parent_name, site_obj)
+            if parent_obj and parent_obj.get("id"):
+                parent_device_nb_id = parent_obj["id"]
+                device_id_by_name[parent_name] = parent_device_nb_id
+        if not parent_device_nb_id:
+            continue
+        bay_name = parent_bay_name_by_local.get((str(parent_device_id), str(parent_bay_id))) or str(parent_bay_id)
+        bay_id = parent_bay_id_by_name.get((parent_name, bay_name))
+        if bay_id is None:
+            existing = await _nb_list_results(
+                "/api/dcim/device-bays/", {"device_id": parent_device_nb_id, "limit": 2000}
+            )
+            for row in existing or []:
+                if (row.get("name") or "").strip() == bay_name and row.get("id"):
+                    bay_id = int(row["id"])
+                    parent_bay_id_by_name[(parent_name, bay_name)] = bay_id
+                    break
+        child_device_id = device_id_by_name.get(child_name)
+        if not child_device_id:
+            child_obj = await client.get_device(child_name, site_obj)
+            if child_obj and child_obj.get("id"):
+                child_device_id = child_obj["id"]
+                device_id_by_name[child_name] = child_device_id
+        if bay_id and child_device_id:
+            await nb_patch(
+                f"/api/dcim/device-bays/{bay_id}/",
+                json={"installed_device": child_device_id},
+            )
+
+    for raw_device in raw_devices:
+        if not isinstance(raw_device, dict):
+            continue
+        modules = raw_device.get("modules") or []
+        if not isinstance(modules, list):
+            continue
+        for module in modules:
+            if not isinstance(module, dict):
+                continue
+            module_type_id = module.get("moduleTypeId") or module.get("module_type_id")
+            parent_device_id = module.get("parentDeviceId") or raw_device.get("id")
+            parent_module_bay_id = module.get("parentModuleBayId") or module.get("parent_module_bay_id")
+            if not module_type_id or not parent_device_id or not parent_module_bay_id:
+                continue
+            parent_name = device_name_by_graph_id.get(str(parent_device_id))
+            if not parent_name:
+                continue
+            parent_nb_id = device_id_by_name.get(parent_name)
+            if not parent_nb_id:
+                parent_obj = await client.get_device(parent_name, site_obj)
+                if parent_obj and parent_obj.get("id"):
+                    parent_nb_id = parent_obj["id"]
+                    device_id_by_name[parent_name] = parent_nb_id
+            if not parent_nb_id:
+                continue
+            bay_name = module_bay_name_by_local.get(
+                (str(parent_device_id), str(parent_module_bay_id))
+            ) or str(parent_module_bay_id)
+            module_bay_id = module_bay_id_by_name.get((parent_name, bay_name))
+            if module_bay_id is None:
+                existing = await _nb_list_results(
+                    "/api/dcim/module-bays/", {"device_id": parent_nb_id, "limit": 2000}
+                )
+                for row in existing or []:
+                    if (row.get("name") or "").strip() == bay_name and row.get("id"):
+                        module_bay_id = int(row["id"])
+                        module_bay_id_by_name[(parent_name, bay_name)] = module_bay_id
+                        break
+            if module_bay_id:
+                try:
+                    await nb_post(
+                        "/api/dcim/modules/",
+                        json={
+                            "device": parent_nb_id,
+                            "module_bay": module_bay_id,
+                            "module_type": module_type_id,
+                        },
+                    )
+                except HTTPException:
+                    pass
 
     port_plans_by_device: Dict[str, DevicePortsPlan] = {}
     for device in plan.devices:

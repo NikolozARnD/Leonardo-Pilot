@@ -25,6 +25,12 @@ import {
   netboxSync,
   type NetboxSyncResult,
 } from "../lib/api";
+import {
+  deviceTypeKey,
+  loadDeviceTypeExtrasMap,
+  saveDeviceTypeExtrasMap,
+  type DeviceTypeExtras,
+} from "../lib/deviceTypeRegistry";
 import { initialNetboxSavedAt, useStore, type NetboxState } from "../store/useStore";
 import { getSessionProjectId } from "../lib/projectSession";
 import { loadNetboxState } from "../state/netboxPersistence";
@@ -469,7 +475,7 @@ function buildRegistryApi() {
       const task = withInflight("deviceTypes", async () => {
         const currentState = useStore.getState().netbox.deviceTypes as NetboxDeviceType[];
         const { data, ok } = await safeFetch(
-          () => fetchNetboxDeviceTypes({}),
+          () => fetchNetboxDeviceTypes({ include_bays: true }),
           (registryCache.deviceTypes.data as NetboxDeviceType[]).length
             ? (registryCache.deviceTypes.data as NetboxDeviceType[])
             : (currentState ?? []),
@@ -486,6 +492,41 @@ function buildRegistryApi() {
         registryCache.deviceTypes = { data: deduped, lastFetchedAt: fetchedAt };
         lastFetchedRef.current.deviceTypes = fetchedAt;
         setNetboxDeviceTypes(deduped);
+        if (deduped.length) {
+          const projectId = getSessionProjectId();
+          const extrasMap = loadDeviceTypeExtrasMap(projectId);
+          let updated = false;
+          deduped.forEach((dtype) => {
+            const key = deviceTypeKey(dtype);
+            if (!key) return;
+            const deviceBays = (dtype as any).device_bays as Array<{ id?: number; name?: string; position?: number }>;
+            const moduleBays = (dtype as any).module_bays as Array<{ id?: number; name?: string; position?: number }>;
+            if (!deviceBays?.length && !moduleBays?.length) return;
+            const existing = extrasMap[key] || ({} as DeviceTypeExtras);
+            extrasMap[key] = {
+              ...existing,
+              deviceTypeId: existing.deviceTypeId ?? dtype.id,
+              slug: existing.slug ?? dtype.slug,
+              model: existing.model ?? dtype.model,
+              manufacturer: existing.manufacturer ?? dtype.manufacturer?.name,
+              deviceTypeRole: existing.deviceTypeRole ?? ((dtype.subdevice_role as any) || "neither"),
+              deviceBays:
+                deviceBays?.map((bay) => ({
+                  id: String(bay.id ?? bay.name ?? ""),
+                  name: bay.name || String(bay.id ?? "Bay"),
+                  position: bay.position ?? undefined,
+                })) || existing.deviceBays,
+              moduleBays:
+                moduleBays?.map((bay) => ({
+                  id: String(bay.id ?? bay.name ?? ""),
+                  name: bay.name || String(bay.id ?? "Module Bay"),
+                  position: bay.position ?? undefined,
+                })) || existing.moduleBays,
+            };
+            updated = true;
+          });
+          if (updated) saveDeviceTypeExtrasMap(extrasMap, projectId);
+        }
         return deduped;
       });
       inFlightRef.current.deviceTypes = task;

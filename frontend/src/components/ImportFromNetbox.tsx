@@ -41,6 +41,22 @@ export default function ImportFromNetbox({ graph, setGraph }: Props) {
             w: 200,
             h: 100,
             ports: (d as any).ports || [], // populate from NetBox interfaces when available
+            deviceBays: (d.device_bays || []).map((bay) => ({
+              id: String(bay.id ?? bay.name ?? ""),
+              name: bay.name || String(bay.id ?? "Bay"),
+              position: bay.position ?? undefined,
+              occupantDeviceId: bay.installed_device?.name,
+              netboxId: bay.id ?? undefined,
+            })),
+            moduleBays: (d.module_bays || []).map((bay) => ({
+              id: String(bay.id ?? bay.name ?? ""),
+              name: bay.name || String(bay.id ?? "Module Bay"),
+              position: bay.position ?? undefined,
+              occupantModuleId: bay.installed_module?.name,
+              netboxId: bay.id ?? undefined,
+            })),
+            parentDeviceId: d.parent_device?.name,
+            parentBayId: d.device_bay?.id ? String(d.device_bay.id) : d.device_bay?.name,
           };
           i += 1;
           return node;
