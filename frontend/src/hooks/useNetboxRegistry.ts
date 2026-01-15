@@ -71,6 +71,19 @@ export type BayOccupancySummary = {
   moduleBaysUsed: number;
 };
 
+export type BayChildDeviceSummary = {
+  parentNetboxDeviceId: number;
+  bayId: number | null;
+  bayName: string | null;
+  bayType: "device" | "module" | null;
+  occupantNetboxDeviceId: number;
+  occupantName: string;
+  occupantRoleSlug?: string | null;
+  occupantRoleName?: string | null;
+  occupantManufacturerName?: string | null;
+  occupantModel?: string | null;
+};
+
 type WaitForRegistryTotalsArgs = {
   projectId: string;
   expectedSiteCount: number;
@@ -275,6 +288,9 @@ function buildRegistryApi() {
   const setNetboxRacksLoadedForKey = useStore((s) => s.setNetboxRacksLoadedForKey);
   const [isSyncingNetbox, setIsSyncingNetbox] = useState(false);
   const [bayOccupancyByDeviceId, setBayOccupancyByDeviceId] = useState<Record<number, BayOccupancySummary>>({});
+  const [bayChildrenByDeviceId, setBayChildrenByDeviceId] = useState<
+    Record<number, BayChildDeviceSummary[]>
+  >({});
   const buildAuthedHeaders = useCallback(() => {
     const headers = new Headers(authHeaders());
     const projectId = getSessionProjectId();
@@ -310,6 +326,7 @@ function buildRegistryApi() {
     registryInitializedFor = null;
     registryInitializer = null;
     setBayOccupancyByDeviceId({});
+    setBayChildrenByDeviceId({});
     lastFetchedRef.current = {
       sites: 0,
       roles: 0,
@@ -554,18 +571,81 @@ function buildRegistryApi() {
     try {
       const res = await fetchNetboxBayParents();
       const next: Record<number, BayOccupancySummary> = {};
+      const nextChildren: Record<number, BayChildDeviceSummary[]> = {};
       (res.devices || []).forEach((dev) => {
+        const parentId = dev.id != null ? Number(dev.id) : null;
+        if (parentId == null) return;
         const occ = (dev as any)?.bay_occupancy || (dev as any)?.bayOccupancy;
-        if (!occ || dev.id == null) return;
-        next[Number(dev.id)] = {
-          deviceId: Number(dev.id),
-          deviceBaysTotal: Number(occ.device_bays_total ?? occ.deviceBaysTotal ?? 0),
-          deviceBaysUsed: Number(occ.device_bays_used ?? occ.deviceBaysUsed ?? 0),
-          moduleBaysTotal: Number(occ.module_bays_total ?? occ.moduleBaysTotal ?? 0),
-          moduleBaysUsed: Number(occ.module_bays_used ?? occ.moduleBaysUsed ?? 0),
-        };
+        if (occ) {
+          next[parentId] = {
+            deviceId: parentId,
+            deviceBaysTotal: Number(occ.device_bays_total ?? occ.deviceBaysTotal ?? 0),
+            deviceBaysUsed: Number(occ.device_bays_used ?? occ.deviceBaysUsed ?? 0),
+            moduleBaysTotal: Number(occ.module_bays_total ?? occ.moduleBaysTotal ?? 0),
+            moduleBaysUsed: Number(occ.module_bays_used ?? occ.moduleBaysUsed ?? 0),
+          };
+        }
+
+        const children: BayChildDeviceSummary[] = [];
+        const deviceBays = ((dev as any)?.device_bays || []) as Array<any>;
+        const moduleBays = ((dev as any)?.module_bays || []) as Array<any>;
+
+        deviceBays.forEach((bay) => {
+          const occupant = bay?.occupied_device || bay?.occupied || bay?.occupant || null;
+          if (!occupant) return;
+          children.push({
+            parentNetboxDeviceId: parentId,
+            bayId: bay?.id ?? null,
+            bayName: bay?.name ?? null,
+            bayType: "device",
+            occupantNetboxDeviceId: Number(occupant?.id),
+            occupantName:
+              occupant?.name ??
+              occupant?.display ??
+              occupant?.label ??
+              `Device ${occupant?.id ?? "?"}`,
+            occupantRoleSlug: occupant?.device_role?.slug ?? null,
+            occupantRoleName: occupant?.device_role?.name ?? null,
+            occupantManufacturerName: occupant?.manufacturer?.name ?? occupant?.manufacturer ?? null,
+            occupantModel:
+              occupant?.device_type?.model ??
+              occupant?.device_type?.name ??
+              occupant?.device_type ??
+              null,
+          });
+        });
+
+        moduleBays.forEach((bay) => {
+          const occupant = bay?.installed_module || bay?.occupied_module || bay?.occupant || null;
+          if (!occupant) return;
+          children.push({
+            parentNetboxDeviceId: parentId,
+            bayId: bay?.id ?? null,
+            bayName: bay?.name ?? null,
+            bayType: "module",
+            occupantNetboxDeviceId: Number(occupant?.id),
+            occupantName:
+              occupant?.name ??
+              occupant?.display ??
+              occupant?.label ??
+              `Module ${occupant?.id ?? "?"}`,
+            occupantRoleSlug: occupant?.role?.slug ?? null,
+            occupantRoleName: occupant?.role?.name ?? null,
+            occupantManufacturerName: occupant?.manufacturer?.name ?? occupant?.manufacturer ?? null,
+            occupantModel:
+              occupant?.module_type?.model ??
+              occupant?.module_type?.name ??
+              occupant?.module_type ??
+              null,
+          });
+        });
+
+        if (children.length) {
+          nextChildren[parentId] = children;
+        }
       });
       setBayOccupancyByDeviceId(next);
+      setBayChildrenByDeviceId(nextChildren);
       return next;
     } catch (err) {
       console.warn("[NetBox] bay occupancy refresh failed", err);
@@ -1031,6 +1111,7 @@ function buildRegistryApi() {
       manufacturers,
       deviceTypes,
       bayOccupancyByDeviceId,
+      bayChildrenByDeviceId,
       refreshSites,
       refreshLocations,
       refreshRacks,
@@ -1060,6 +1141,7 @@ function buildRegistryApi() {
     }),
     [
       bayOccupancyByDeviceId,
+      bayChildrenByDeviceId,
       deviceTypes,
       loadInitialForProject,
       locations,

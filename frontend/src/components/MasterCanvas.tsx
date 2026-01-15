@@ -17,7 +17,11 @@ import {
   type NetboxSite,
 } from "../lib/api";
 import { LAYER_META, type LayerId } from "../state/editorSlice";
-import { useNetboxRegistry, type BayOccupancySummary } from "../hooks/useNetboxRegistry";
+import {
+  useNetboxRegistry,
+  type BayChildDeviceSummary,
+  type BayOccupancySummary,
+} from "../hooks/useNetboxRegistry";
 import { SearchableSelect } from "./common/SearchableSelect";
 import { portDirectionFromText } from "../lib/portDirection";
 
@@ -61,6 +65,33 @@ function getDeviceLabel(
   const used = occ.deviceBaysUsed + occ.moduleBaysUsed;
   if (total <= 0) return baseLabel;
   return `${baseLabel} (${used}/${total})`;
+}
+
+function findDeviceByNetboxChild(
+  devices: Device[],
+  child: BayChildDeviceSummary,
+): Device | null {
+  const byNetboxId = devices.find((d) => {
+    const nbId =
+      (d as any).netboxDeviceId ??
+      (d as any).netbox?.id ??
+      (d as any).__nb_device_id ??
+      null;
+    return nbId != null && Number(nbId) === child.occupantNetboxDeviceId;
+  });
+  if (byNetboxId) return byNetboxId;
+
+  const name = (child.occupantName || "").toString().trim();
+  if (!name) return null;
+  const byName = devices.find((d) => {
+    const label =
+      (d as any).name ??
+      (d as any).label ??
+      (d as any).display ??
+      d.id;
+    return String(label).trim() === name;
+  });
+  return byName || null;
 }
 
 function getDeviceUnitHeight(device: Device): number | undefined {
@@ -280,6 +311,7 @@ const MasterCanvasInner: React.FC<Props> = ({
     roles: netboxRoles,
     deviceTypes: netboxDeviceTypes,
     bayOccupancyByDeviceId,
+    bayChildrenByDeviceId,
     refreshSites,
     refreshLocations,
     refreshRacks,
@@ -856,6 +888,31 @@ const MasterCanvasInner: React.FC<Props> = ({
     }
     return ids;
   }, [rackLayout.racks, devices]);
+
+  const selectedParentNetboxId = useMemo(() => {
+    if (!selectedAssignment) return null;
+    const rack = rackLayout.racks.find((r) => r.id === selectedAssignment.rackId);
+    if (!rack) return null;
+    const slots = getRealSlotsForRack(rack);
+    const primarySlot =
+      slots.find(
+        (s) =>
+          s.deviceId === selectedAssignment.deviceId &&
+          s.face === selectedAssignment.face &&
+          s.uStart === selectedAssignment.uStart,
+      ) || slots.find((s) => s.deviceId === selectedAssignment.deviceId);
+    const nbId =
+      primarySlot?.netboxDeviceId ??
+      (devices.find((d) => d.id === selectedAssignment.deviceId) as any)?.netboxDeviceId ??
+      (devices.find((d) => d.id === selectedAssignment.deviceId) as any)?.netbox?.id ??
+      null;
+    return nbId != null ? Number(nbId) : null;
+  }, [selectedAssignment, rackLayout.racks, devices]);
+
+  const selectedParentChildren: BayChildDeviceSummary[] = useMemo(() => {
+    if (selectedParentNetboxId == null) return [];
+    return bayChildrenByDeviceId?.[selectedParentNetboxId] || [];
+  }, [bayChildrenByDeviceId, selectedParentNetboxId]);
 
   const nbRoleOptions = useMemo(
     () =>
@@ -2995,32 +3052,73 @@ const MasterCanvasInner: React.FC<Props> = ({
                       </div>
                     </div>
 
-                    {realSlots.length > 0 && (
-                      <div className="text-sm">
-                        <div className="font-semibold mb-2">Assignments</div>
-                        <div className="space-y-1">
-                          {realSlots.map((d, idx) => (
-                            <div key={`${d.deviceId}-${idx}`} className="flex items-center justify-between rounded bg-slate-900 px-2 py-1">
-                              <div>
-                                <span className="font-semibold mr-2">
-                                  {getDeviceLabel(devices, d.deviceId, bayOccupancyByDeviceId)}
-                                </span>
-                                <span className="text-slate-400">
-                                  {d.face} • U{d.uStart} – U{d.uStart + d.height - 1}
-                                </span>
-                              </div>
-                              <button
-                                type="button"
-                                className="text-xs rounded bg-slate-700 hover:bg-slate-600 px-2 py-1"
-                                onClick={() => void removeDeviceFromRack(rack.id, d.deviceId)}
-                              >
-                                Remove
-                              </button>
+                    {selectedAssignment &&
+                      selectedAssignment.rackId === rack.id &&
+                      selectedParentChildren.length > 0 && (
+                        <div className="mt-3 rounded border border-slate-700 bg-slate-900/80 p-3 text-xs">
+                          <div className="flex items-center justify-between mb-2">
+                            <div className="font-semibold text-slate-200">
+                              Devices in bays of{" "}
+                              {getDeviceLabel(devices, selectedAssignment.deviceId, bayOccupancyByDeviceId)}
                             </div>
-                          ))}
+                            <div className="text-[11px] text-slate-400">
+                              Select a card and press 1–9 to send it to a canvas.
+                            </div>
+                          </div>
+                          <div className="max-h-44 overflow-y-auto divide-y divide-slate-800">
+                            {selectedParentChildren.map((child) => {
+                              const graphDevice = findDeviceByNetboxChild(devices, child);
+                              const isSelected = !!graphDevice && focusedDeviceId === graphDevice.id;
+                              const label = graphDevice
+                                ? getDeviceLabel(devices, graphDevice.id, bayOccupancyByDeviceId)
+                                : child.occupantName;
+                              const metaParts: string[] = [];
+                              if (child.bayName) metaParts.push(child.bayName);
+                              if (child.bayType === "module") metaParts.push("Module");
+                              if (child.occupantRoleName || child.occupantRoleSlug) {
+                                metaParts.push(child.occupantRoleName || child.occupantRoleSlug || "");
+                              }
+                              if (child.occupantManufacturerName) {
+                                metaParts.push(child.occupantManufacturerName);
+                              }
+                              if (child.occupantModel) metaParts.push(child.occupantModel);
+                              const metaLine = metaParts.filter(Boolean).join(" • ");
+
+                              return (
+                                <button
+                                  key={`${child.parentNetboxDeviceId}-${child.bayId}-${child.occupantNetboxDeviceId}`}
+                                  type="button"
+                                  className={`w-full text-left px-2.5 py-1.5 flex items-center justify-between gap-3 rounded hover:bg-slate-800 ${
+                                    isSelected ? "bg-slate-800 ring-1 ring-emerald-400" : ""
+                                  }`}
+                                  onClick={() => {
+                                    if (!graphDevice) return;
+                                    setFocusedDeviceId(graphDevice.id);
+                                    onDeviceSelected?.(graphDevice.id);
+                                  }}
+                                  disabled={!graphDevice}
+                                >
+                                  <div className="min-w-0">
+                                    <div className="truncate text-[11px] font-semibold text-slate-100">
+                                      {label}
+                                    </div>
+                                    {metaLine && (
+                                      <div className="truncate text-[11px] text-slate-400">
+                                        {metaLine}
+                                      </div>
+                                    )}
+                                  </div>
+                                  {!graphDevice && (
+                                    <span className="ml-2 text-[10px] text-amber-300 whitespace-nowrap">
+                                      NetBox only
+                                    </span>
+                                  )}
+                                </button>
+                              );
+                            })}
+                          </div>
                         </div>
-                      </div>
-                    )}
+                      )}
                   </div>
                 );
               })}
