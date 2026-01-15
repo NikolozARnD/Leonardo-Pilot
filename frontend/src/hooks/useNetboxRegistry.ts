@@ -16,12 +16,14 @@ import {
   fetchNetboxRacks,
   fetchNetboxRoles,
   fetchNetboxSites,
+  fetchNetboxBayParents,
   type NetboxDeviceType,
   type NetboxLocation,
   type NetboxManufacturer,
   type NetboxRack,
   type NetboxRole,
   type NetboxSite,
+  type NetboxBayOccupancy,
   netboxSync,
   type NetboxSyncResult,
 } from "../lib/api";
@@ -59,6 +61,14 @@ type RegistryTotals = {
   siteCount: number;
   locationCount: number;
   rackCount: number;
+};
+
+export type BayOccupancySummary = {
+  deviceId: number;
+  deviceBaysTotal: number;
+  deviceBaysUsed: number;
+  moduleBaysTotal: number;
+  moduleBaysUsed: number;
 };
 
 type WaitForRegistryTotalsArgs = {
@@ -264,6 +274,7 @@ function buildRegistryApi() {
   );
   const setNetboxRacksLoadedForKey = useStore((s) => s.setNetboxRacksLoadedForKey);
   const [isSyncingNetbox, setIsSyncingNetbox] = useState(false);
+  const [bayOccupancyByDeviceId, setBayOccupancyByDeviceId] = useState<Record<number, BayOccupancySummary>>({});
   const buildAuthedHeaders = useCallback(() => {
     const headers = new Headers(authHeaders());
     const projectId = getSessionProjectId();
@@ -298,6 +309,7 @@ function buildRegistryApi() {
     cachePrimedFromStore = false;
     registryInitializedFor = null;
     registryInitializer = null;
+    setBayOccupancyByDeviceId({});
     lastFetchedRef.current = {
       sites: 0,
       roles: 0,
@@ -537,6 +549,29 @@ function buildRegistryApi() {
     },
     [setNetboxDeviceTypes],
   );
+
+  const refreshBayOccupancy = useCallback(async () => {
+    try {
+      const res = await fetchNetboxBayParents();
+      const next: Record<number, BayOccupancySummary> = {};
+      (res.devices || []).forEach((dev) => {
+        const occ = (dev as any)?.bay_occupancy || (dev as any)?.bayOccupancy;
+        if (!occ || dev.id == null) return;
+        next[Number(dev.id)] = {
+          deviceId: Number(dev.id),
+          deviceBaysTotal: Number(occ.device_bays_total ?? occ.deviceBaysTotal ?? 0),
+          deviceBaysUsed: Number(occ.device_bays_used ?? occ.deviceBaysUsed ?? 0),
+          moduleBaysTotal: Number(occ.module_bays_total ?? occ.moduleBaysTotal ?? 0),
+          moduleBaysUsed: Number(occ.module_bays_used ?? occ.moduleBaysUsed ?? 0),
+        };
+      });
+      setBayOccupancyByDeviceId(next);
+      return next;
+    } catch (err) {
+      console.warn("[NetBox] bay occupancy refresh failed", err);
+      return bayOccupancyByDeviceId;
+    }
+  }, [bayOccupancyByDeviceId]);
 
   const filterLocationsForSite = useCallback((rows: NetboxLocation[], siteSlug?: string) => {
     const normalized = (siteSlug || "").trim().toLowerCase();
@@ -995,12 +1030,14 @@ function buildRegistryApi() {
       roles,
       manufacturers,
       deviceTypes,
+      bayOccupancyByDeviceId,
       refreshSites,
       refreshLocations,
       refreshRacks,
       refreshRoles,
       refreshManufacturers,
       refreshDeviceTypes,
+      refreshBayOccupancy,
       refreshAll,
       resetNetboxRegistry,
       loadInitialForProject,
@@ -1022,6 +1059,7 @@ function buildRegistryApi() {
       reloadDeviceTypes: refreshDeviceTypes,
     }),
     [
+      bayOccupancyByDeviceId,
       deviceTypes,
       loadInitialForProject,
       locations,
@@ -1032,6 +1070,7 @@ function buildRegistryApi() {
       refreshDeviceTypes,
       refreshLocations,
       refreshManufacturers,
+      refreshBayOccupancy,
       refreshRacks,
       refreshRoles,
       refreshSites,

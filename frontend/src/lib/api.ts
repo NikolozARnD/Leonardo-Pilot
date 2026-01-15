@@ -120,6 +120,12 @@ export type NetboxDeviceType = {
   device_bays?: Array<{ id?: number; name?: string; position?: number | null }>;
   module_bays?: Array<{ id?: number; name?: string; position?: number | null }>;
 };
+export type NetboxModuleType = {
+  id: number;
+  model: string;
+  slug?: string;
+  manufacturer?: { id?: number; name?: string; slug?: string };
+};
 export type NetboxDeviceBay = {
   id: number;
   name: string;
@@ -160,6 +166,41 @@ export type NetboxDevice = {
   module_bays?: NetboxModuleBay[];
 };
 export type NetboxRole = { id: number; name: string; slug?: string; color?: string };
+export type NetboxBaySummary = {
+  id: number;
+  name: string;
+  position?: number | null;
+  type: "device" | "module";
+  occupant_name?: string | null;
+  occupant_id?: number | null;
+};
+export type NetboxBayOccupancy = {
+  device_bays_total: number;
+  device_bays_used: number;
+  module_bays_total: number;
+  module_bays_used: number;
+};
+export type NetboxBayParentDevice = {
+  id: number;
+  name: string;
+  device_type?: NetboxDeviceType;
+  role?: NetboxRole;
+  rack?: NetboxRack;
+  site?: NetboxSite;
+  manufacturer?: NetboxManufacturer;
+  bay_occupancy?: NetboxBayOccupancy;
+};
+export type NetboxBayParentsResponse = { devices: NetboxBayParentDevice[] };
+export type NetboxBaysResponse = { device_id: number; bays: NetboxBaySummary[] };
+export type NetboxInstallBayRequest = {
+  project_id: string;
+  parent_device_id: number;
+  bay_id: number;
+  bay_type: "device" | "module";
+  device_type_id?: number | null;
+  module_type_id?: number | null;
+  name: string;
+};
 
 export type NetboxPlannedDevice = {
   name: string;
@@ -329,6 +370,20 @@ export async function fetchNetboxDeviceTypes(params?: {
   return Array.isArray(data) ? data : (data.results ?? []);
 }
 
+export async function fetchNetboxModuleTypes(params?: {
+  manufacturer?: number | string;
+  limit?: number;
+  offset?: number;
+  model?: string;
+  slug?: string;
+}): Promise<NetboxModuleType[]> {
+  const url = `${API_ROOT}/netbox/module-types${qs({ limit: params?.limit ?? 200, ...(params || {}) })}`;
+  const res = await fetch(url, { headers: authHeaders() });
+  if (!res.ok) throw new Error(`module-types failed: ${res.status}`);
+  const data = await res.json();
+  return Array.isArray(data) ? data : (data.results ?? []);
+}
+
 export async function fetchNetboxDeviceTypeComponents(deviceTypeId: number): Promise<{
   interfaces: any[];
   rear_ports: any[];
@@ -336,6 +391,21 @@ export async function fetchNetboxDeviceTypeComponents(deviceTypeId: number): Pro
   power_ports: any[];
 }> {
   return http(`/netbox/device-type-components/${deviceTypeId}`);
+}
+
+export async function fetchNetboxBayParents(): Promise<NetboxBayParentsResponse> {
+  return http("/netbox/bays/parents");
+}
+
+export async function fetchNetboxBays(deviceId: number): Promise<NetboxBaysResponse> {
+  return http(`/netbox/bays/${deviceId}`);
+}
+
+export async function installNetboxBayDevice(payload: NetboxInstallBayRequest): Promise<NetboxBaysResponse> {
+  return http("/netbox/bays/install", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
 }
 
 export async function fetchNetboxDevicesBySite(

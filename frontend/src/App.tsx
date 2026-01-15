@@ -33,6 +33,7 @@ import RegistryRackModal from "./components/modals/RegistryRackModal";
 import RegistryManufacturerModal from "./components/modals/RegistryManufacturerModal";
 import RegistryDeviceTypeModal from "./components/modals/RegistryDeviceTypeModal";
 import RegistryRoleModal from "./components/modals/RegistryRoleModal";
+import BayManagerModal from "./components/modals/BayManagerModal";
 import DeviceTypeManagerModal from "./components/modals/DeviceTypeManagerModal";
 import NetboxExportCanvasModal from "./components/modals/NetboxExportCanvasModal";
 import NetboxExportPortsModal from "./components/modals/NetboxExportPortsModal";
@@ -715,6 +716,7 @@ function LeonardoApp({
   const [registryTypeOpen, setRegistryTypeOpen] = useState(false);
   const [registryTypeManagerOpen, setRegistryTypeManagerOpen] = useState(false);
   const [registryRoleOpen, setRegistryRoleOpen] = useState(false);
+  const [bayManagerOpen, setBayManagerOpen] = useState(false);
 
   // NB port modal
   const [portModalOpen, setPortModalOpen] = useState(false);
@@ -3426,6 +3428,14 @@ function LeonardoApp({
               >
                 Device Role
               </button>
+              <button
+                type="button"
+                onClick={() => setBayManagerOpen(true)}
+                className="w-full px-3 py-2 rounded-lg font-medium bg-blue-600 hover:bg-blue-700"
+                title="Manage device/module bays for frames"
+              >
+                Bay Manager
+              </button>
             </div>
           </div>
 
@@ -5159,6 +5169,11 @@ function LeonardoApp({
         onCreated={() => {
           refreshNbRoles(true);
         }}
+      />
+
+      <BayManagerModal
+        isOpen={bayManagerOpen}
+        onClose={() => setBayManagerOpen(false)}
       />
 
       <NBPortModal

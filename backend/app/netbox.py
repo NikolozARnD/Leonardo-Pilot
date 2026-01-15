@@ -15,7 +15,7 @@ from dataclasses import dataclass
 from typing import Any, Dict, Iterable, List, Mapping, Optional, Tuple
 import ast
 import json
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import httpx
 from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request
@@ -51,6 +51,34 @@ class NetBoxError(HTTPException):
     def __init__(self, *, status_code: int, detail: str, context: Optional[Dict[str, Any]] = None):
         super().__init__(status_code=status_code, detail=detail)
         self.context: Dict[str, Any] = context or {}
+
+
+class ListParentDevicesResponse(BaseModel):
+    devices: list[dict]
+
+
+class BaySummary(BaseModel):
+    id: int
+    name: str
+    position: int | None = None
+    type: str
+    occupant_name: str | None = None
+    occupant_id: int | None = None
+
+
+class GetBaysResponse(BaseModel):
+    device_id: int
+    bays: list[BaySummary]
+
+
+class InstallChildDeviceRequest(BaseModel):
+    project_id: UUID
+    parent_device_id: int
+    bay_id: int
+    bay_type: str
+    device_type_id: int | None = None
+    module_type_id: int | None = None
+    name: str
 
 
 def _log_mcp_used(route: str, tool: str) -> None:
@@ -408,6 +436,14 @@ async def _mcp_patch(path: str, payload: Dict[str, Any]) -> Any:
     except HTTPException as exc:
         raise exc
 
+
+async def _mcp_post(path: str, payload: Dict[str, Any]) -> Any:
+    """Attempt a generic MCP write (POST) before falling back to REST."""
+
+    data = await mcp_call_tool("netbox_write", {"method": "post", "path": path, "payload": payload})
+    _log_mcp_used(path, "netbox_write")
+    return unwrap_result(data)
+
 # ---- NetBox direct helpers with retry and better error reporting ----
 _NETBOX_TIMEOUT = 10.0   # seconds
 _NETBOX_RETRY   = 2      # retry count for 502/504/connect errors
@@ -709,6 +745,17 @@ async def _nb_list_results(path: str, params: Dict[str, Any]) -> List[Dict[str, 
     if isinstance(data, list):
         return data
     return []
+
+
+async def _mcp_or_rest_list(route: str, tool: str | None, path: str, params: Dict[str, Any]) -> List[Dict[str, Any]]:
+    if tool:
+        try:
+            data = await mcp_call_tool(tool, params)
+            _log_mcp_used(route, tool)
+            return ExportPlannerClient._extract_results(unwrap_result(data))
+        except Exception as exc:
+            _log_rest_fallback(route, str(getattr(exc, "detail", exc)))
+    return await _nb_list_results(path, params)
 
 
 class ExportPlannerClient:
@@ -1203,6 +1250,28 @@ def _project_from_request(request: Request, explicit: Optional[str] = None) -> O
     return None
 
 
+def _extract_project_netbox_device_ids(project: Dict[str, Any]) -> List[int]:
+    state = project.get("state") if isinstance(project, dict) else None
+    devices = (state or {}).get("devices") if isinstance(state, dict) else None
+    if not isinstance(devices, list):
+        return []
+    ids: List[int] = []
+    seen: set[int] = set()
+    for device in devices:
+        if not isinstance(device, dict):
+            continue
+        candidate = device.get("netboxDeviceId") or device.get("netbox_device_id") or None
+        try:
+            nb_id = int(candidate) if candidate is not None else None
+        except Exception:
+            nb_id = None
+        if nb_id is None or nb_id in seen:
+            continue
+        seen.add(nb_id)
+        ids.append(nb_id)
+    return ids
+
+
 def _clear_registry(project_id: Optional[str]) -> None:
     if not project_id or not is_db_enabled():
         return
@@ -1612,6 +1681,265 @@ async def list_device_types(
     if source != "netbox":
         _metadata_cache_set(cache_key, normalized)
     return normalized
+
+
+@router.get("/module-types")
+async def list_module_types(
+    limit: int = Query(200),
+    manufacturer: Optional[str] = Query(None),
+):
+    """
+    List NetBox module types (lightweight passthrough).
+    """
+    params: Dict[str, Any] = {"limit": limit}
+    if manufacturer:
+        params["manufacturer"] = manufacturer
+
+    mcp_tool = await _pick_mcp_tool("netbox_get_module_types", "get_module_types")
+    rows = await _mcp_or_rest_list("/api/netbox/module-types[GET]", mcp_tool, "/api/dcim/module-types/", params)
+    payload = _normalize_payload_list(rows, _normalize_device_type_payload)
+    return payload
+
+
+async def _fetch_device_bays(device_id: int) -> List[Dict[str, Any]]:
+    params = {"device_id": device_id, "limit": 2000}
+    tool = await _pick_mcp_tool("netbox_get_device_bays", "get_device_bays")
+    return await _mcp_or_rest_list(
+        f"/api/netbox/bays/{device_id}[device_bays]",
+        tool,
+        "/api/dcim/device-bays/",
+        params,
+    )
+
+
+async def _fetch_module_bays(device_id: int) -> List[Dict[str, Any]]:
+    params = {"device_id": device_id, "limit": 2000}
+    tool = await _pick_mcp_tool("netbox_get_module_bays", "get_module_bays")
+    return await _mcp_or_rest_list(
+        f"/api/netbox/bays/{device_id}[module_bays]",
+        tool,
+        "/api/dcim/module-bays/",
+        params,
+    )
+
+
+def _summarize_bays(
+    device_id: int,
+    device_bays: List[Dict[str, Any]],
+    module_bays: List[Dict[str, Any]],
+) -> GetBaysResponse:
+    summaries: List[BaySummary] = []
+    for bay in device_bays or []:
+        installed = bay.get("installed_device") if isinstance(bay.get("installed_device"), dict) else None
+        summaries.append(
+            BaySummary(
+                id=int(bay.get("id")),
+                name=str(bay.get("name") or bay.get("label") or bay.get("id")),
+                position=bay.get("position"),
+                type="device",
+                occupant_name=(installed or {}).get("name"),
+                occupant_id=(installed or {}).get("id"),
+            )
+        )
+    for bay in module_bays or []:
+        installed = bay.get("installed_module") if isinstance(bay.get("installed_module"), dict) else None
+        summaries.append(
+            BaySummary(
+                id=int(bay.get("id")),
+                name=str(bay.get("name") or bay.get("label") or bay.get("id")),
+                position=bay.get("position"),
+                type="module",
+                occupant_name=(installed or {}).get("name"),
+                occupant_id=(installed or {}).get("id"),
+            )
+        )
+    return GetBaysResponse(device_id=device_id, bays=summaries)
+
+
+def _compute_bay_occupancy(device_bays: List[Dict[str, Any]], module_bays: List[Dict[str, Any]]) -> Dict[str, int]:
+    device_total = len(device_bays or [])
+    module_total = len(module_bays or [])
+    device_used = sum(1 for bay in device_bays or [] if bay.get("installed_device"))
+    module_used = sum(1 for bay in module_bays or [] if bay.get("installed_module"))
+    return {
+        "device_bays_total": device_total,
+        "device_bays_used": device_used,
+        "module_bays_total": module_total,
+        "module_bays_used": module_used,
+    }
+
+
+async def _fetch_device_detail(device_id: int) -> Dict[str, Any]:
+    try:
+        res = await mcp_call_tool("netbox_get_devices", {"id": device_id, "limit": 1})
+        _log_mcp_used(f"/api/netbox/devices/{device_id}[GET]", "netbox_get_devices")
+        rows = ExportPlannerClient._extract_results(unwrap_result(res))
+    except Exception as exc:
+        _log_rest_fallback(f"/api/netbox/devices/{device_id}[GET]", str(getattr(exc, "detail", exc)))
+        rows = await _nb_list_results("/api/dcim/devices/", {"id": device_id, "limit": 1})
+    if not rows:
+        raise HTTPException(404, f"Device not found: {device_id}")
+    return rows[0]
+
+
+@router.get("/bays/parents", response_model=ListParentDevicesResponse)
+async def list_parent_devices(
+    request: Request,
+    project_id: Optional[str] = Query(None),
+):
+    """
+    Return NetBox devices belonging to this project that have parent-type device types.
+    """
+    project_id = _project_from_request(request, project_id)
+    if not project_id:
+        raise HTTPException(status_code=400, detail="Missing project id")
+    project = load_project(project_id)
+    if not project:
+        raise HTTPException(status_code=404, detail="Project not found")
+
+    device_ids = _extract_project_netbox_device_ids(project)
+    if not device_ids:
+        return ListParentDevicesResponse(devices=[])
+
+    parent_type_ids: set[int] = set()
+    cached_types = _try_cached_registry(lambda session, pid=None: _registry_repo.list_device_types(session, project_id=pid), project_id)
+    if cached_types:
+        for dtype in cached_types:
+            if (dtype or {}).get("subdevice_role") == "parent" and dtype.get("id") is not None:
+                parent_type_ids.add(int(dtype["id"]))
+
+    if not parent_type_ids:
+        params = {"subdevice_role": "parent", "limit": 2000}
+        mcp_tool = await _pick_mcp_tool("netbox_get_device_types", "get_device_types")
+        rows = await _mcp_or_rest_list("/api/netbox/device-types[GET]", mcp_tool, "/api/dcim/device-types/", params)
+        parent_type_ids = {
+            int(row["id"])
+            for row in rows
+            if isinstance(row, dict) and row.get("id") is not None
+        }
+
+    if not parent_type_ids:
+        return ListParentDevicesResponse(devices=[])
+
+    devices: List[Dict[str, Any]] = []
+    chunk_size = 200
+    mcp_tool = await _pick_mcp_tool("netbox_get_devices", "get_devices")
+    for i in range(0, len(device_ids), chunk_size):
+        chunk = device_ids[i : i + chunk_size]
+        params = {"id": chunk, "limit": len(chunk)}
+        rows = await _mcp_or_rest_list("/api/netbox/bays/parents[GET]", mcp_tool, "/api/dcim/devices/", params)
+        devices.extend(rows or [])
+
+    parent_devices = [
+        dev
+        for dev in devices
+        if isinstance(dev, dict)
+        and isinstance(dev.get("device_type"), dict)
+        and dev["device_type"].get("id") in parent_type_ids
+    ]
+
+    async def _hydrate_parent(dev: Dict[str, Any]) -> Dict[str, Any]:
+        dev_id = dev.get("id")
+        if not isinstance(dev_id, int):
+            return dev
+        device_bays, module_bays = await asyncio.gather(
+            _fetch_device_bays(dev_id),
+            _fetch_module_bays(dev_id),
+        )
+        return {**dev, "bay_occupancy": _compute_bay_occupancy(device_bays, module_bays)}
+
+    hydrated = await asyncio.gather(*[_hydrate_parent(dev) for dev in parent_devices])
+    return ListParentDevicesResponse(devices=hydrated)
+
+
+@router.get("/bays/{device_id}", response_model=GetBaysResponse)
+async def get_bays_for_parent(
+    device_id: int,
+    request: Request,
+    project_id: Optional[str] = Query(None),
+):
+    """
+    Return device bays and module bays for the given parent device, including occupancy.
+    """
+    project_id = _project_from_request(request, project_id)
+    if not project_id:
+        raise HTTPException(status_code=400, detail="Missing project id")
+    device_bays, module_bays = await asyncio.gather(
+        _fetch_device_bays(device_id),
+        _fetch_module_bays(device_id),
+    )
+    return _summarize_bays(device_id, device_bays, module_bays)
+
+
+@router.post("/bays/install", response_model=GetBaysResponse)
+async def install_child_device(req: InstallChildDeviceRequest, request: Request):
+    """
+    Create a child device or module and install it in the given bay.
+    """
+    bay_type = (req.bay_type or "").lower()
+    if bay_type not in {"device", "module"}:
+        raise HTTPException(status_code=400, detail="Invalid bay type")
+
+    parent_device = await _fetch_device_detail(req.parent_device_id)
+    site_obj = parent_device.get("site") or {}
+    rack_obj = parent_device.get("rack") or {}
+    location_obj = parent_device.get("location") or {}
+    role_obj = parent_device.get("role") or {}
+    tenant_obj = parent_device.get("tenant") or {}
+
+    if bay_type == "device":
+        if req.device_type_id is None:
+            raise HTTPException(status_code=400, detail="Missing device_type_id")
+        payload: Dict[str, Any] = {
+            "name": req.name,
+            "device_type": req.device_type_id,
+            "site": site_obj.get("id"),
+            "rack": rack_obj.get("id"),
+            "location": location_obj.get("id"),
+            "role": role_obj.get("id"),
+            "tenant": tenant_obj.get("id"),
+        }
+        payload = {k: v for k, v in payload.items() if v is not None}
+        try:
+            created = await mcp_call_tool("netbox_create_device", {"payload": payload})
+            _log_mcp_used("/api/netbox/bays/install[POST]", "netbox_create_device")
+            created_device = unwrap_result(created)
+        except Exception as exc:
+            _log_rest_fallback("/api/netbox/bays/install[POST]", str(getattr(exc, "detail", exc)))
+            created_device = await nb_post("/api/dcim/devices/", json=payload)
+
+        device_id = created_device.get("id")
+        if device_id is None:
+            raise HTTPException(status_code=502, detail="Failed to create child device")
+        try:
+            await _mcp_patch(f"/dcim/device-bays/{req.bay_id}/", {"installed_device": device_id})
+        except Exception:
+            await nb_patch(f"/api/dcim/device-bays/{req.bay_id}/", json={"installed_device": device_id})
+    else:
+        if req.module_type_id is None:
+            raise HTTPException(status_code=400, detail="Missing module_type_id")
+        module_payload = {
+            "module_bay": req.bay_id,
+            "module_type": req.module_type_id,
+        }
+        try:
+            created_module = await _mcp_post("/dcim/modules/", module_payload)
+        except Exception as exc:
+            _log_rest_fallback("/api/netbox/bays/install[POST]", str(getattr(exc, "detail", exc)))
+            created_module = await nb_post("/api/dcim/modules/", json=module_payload)
+        module_id = created_module.get("id")
+        if module_id is None:
+            raise HTTPException(status_code=502, detail="Failed to create module")
+        try:
+            await _mcp_patch(f"/dcim/module-bays/{req.bay_id}/", {"installed_module": module_id})
+        except Exception:
+            await nb_patch(f"/api/dcim/module-bays/{req.bay_id}/", json={"installed_module": module_id})
+
+    device_bays, module_bays = await asyncio.gather(
+        _fetch_device_bays(req.parent_device_id),
+        _fetch_module_bays(req.parent_device_id),
+    )
+    return _summarize_bays(req.parent_device_id, device_bays, module_bays)
 
 
 class NetboxSyncBody(BaseModel):
