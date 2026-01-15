@@ -569,9 +569,9 @@ function buildRegistryApi() {
       return next;
     } catch (err) {
       console.warn("[NetBox] bay occupancy refresh failed", err);
-      return bayOccupancyByDeviceId;
+      return {};
     }
-  }, [bayOccupancyByDeviceId]);
+  }, []);
 
   const filterLocationsForSite = useCallback((rows: NetboxLocation[], siteSlug?: string) => {
     const normalized = (siteSlug || "").trim().toLowerCase();
