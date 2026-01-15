@@ -29,7 +29,13 @@ const bayNameSuggestion = (parentName: string, bayName: string) =>
 
 export default function BayManagerModal({ isOpen, onClose }: BayManagerModalProps) {
   const isAlive = useSafeAsync();
-  const { deviceTypes, refreshDeviceTypes, refreshBayOccupancy } = useNetboxRegistry();
+  const {
+    deviceTypes,
+    roles: deviceRoles,
+    manufacturers,
+    refreshDeviceTypes,
+    refreshBayOccupancy,
+  } = useNetboxRegistry();
   const [parents, setParents] = useState<NetboxBayParentDevice[]>([]);
   const [parentId, setParentId] = useState<number | "">("");
   const [bays, setBays] = useState<NetboxBaySummary[]>([]);
@@ -44,6 +50,8 @@ export default function BayManagerModal({ isOpen, onClose }: BayManagerModalProp
   const [activeModuleBayId, setActiveModuleBayId] = useState<number | null>(null);
   const [deviceName, setDeviceName] = useState("");
   const [deviceTypeId, setDeviceTypeId] = useState<number | "">("");
+  const [manufacturerFilterId, setManufacturerFilterId] = useState<number | "">("");
+  const [deviceRoleId, setDeviceRoleId] = useState<number | "">("");
   const [moduleName, setModuleName] = useState("");
   const [moduleTypeId, setModuleTypeId] = useState<number | "">("");
   const [savingBayId, setSavingBayId] = useState<number | null>(null);
@@ -51,9 +59,14 @@ export default function BayManagerModal({ isOpen, onClose }: BayManagerModalProp
   const selectedParent = parents.find((p) => p.id === parentId) || null;
 
   const childDeviceTypes = useMemo(() => {
-    const childTypes = (deviceTypes || []).filter((dt) => (dt.subdevice_role || "") === "child");
+    let childTypes = (deviceTypes || []).filter((dt) => (dt.subdevice_role || "") === "child");
+    if (manufacturerFilterId !== "") {
+      childTypes = childTypes.filter(
+        (dt) => dt.manufacturer && dt.manufacturer.id === Number(manufacturerFilterId),
+      );
+    }
     return [...childTypes].sort((a, b) => (a.u_height || 0) - (b.u_height || 0));
-  }, [deviceTypes]);
+  }, [deviceTypes, manufacturerFilterId]);
 
   const deviceBays = useMemo(() => bays.filter((bay) => bay.type === "device"), [bays]);
   const moduleBays = useMemo(() => bays.filter((bay) => bay.type === "module"), [bays]);
@@ -117,10 +130,24 @@ export default function BayManagerModal({ isOpen, onClose }: BayManagerModalProp
     if (!selectedParent) return;
     setActiveModuleBayId(null);
     setActiveDeviceBayId(bay.id);
-    setDeviceName(bayNameSuggestion(selectedParent.name || "device", bay.name));
-    setDeviceTypeId(childDeviceTypes[0]?.id ?? "");
     setNotice(null);
     setError(null);
+    setDeviceName(bayNameSuggestion(selectedParent.name || "device", bay.name));
+
+    const parentMfgId =
+      selectedParent.device_type?.manufacturer?.id ?? selectedParent.manufacturer?.id ?? "";
+    setManufacturerFilterId(parentMfgId);
+
+    const childTypes = (deviceTypes || []).filter((dt) => (dt.subdevice_role || "") === "child");
+    const defaultType =
+      childTypes.find((dt) => !parentMfgId || dt.manufacturer?.id === Number(parentMfgId)) ||
+      childTypes[0];
+    setDeviceTypeId(defaultType?.id ?? "");
+
+    const parentRoleId = selectedParent.role?.id;
+    const defaultRole =
+      (deviceRoles || []).find((role) => role.id === parentRoleId) || (deviceRoles || [])[0];
+    setDeviceRoleId(defaultRole ? defaultRole.id : "");
   };
 
   const handleStartModuleInstall = (bay: NetboxBaySummary) => {
@@ -143,6 +170,10 @@ export default function BayManagerModal({ isOpen, onClose }: BayManagerModalProp
       setError("Provide a device name and type.");
       return;
     }
+    if (!deviceRoleId) {
+      setError("Select a device role.");
+      return;
+    }
     setSavingBayId(bay.id);
     setError(null);
     try {
@@ -152,6 +183,7 @@ export default function BayManagerModal({ isOpen, onClose }: BayManagerModalProp
         bay_id: bay.id,
         bay_type: "device",
         device_type_id: Number(deviceTypeId),
+        device_role_id: Number(deviceRoleId),
         name: deviceName.trim(),
       });
       if (isAlive()) {
@@ -271,6 +303,40 @@ export default function BayManagerModal({ isOpen, onClose }: BayManagerModalProp
                   </div>
                   {activeDeviceBayId === bay.id && (
                     <div className="rounded border border-slate-700 bg-slate-900/50 p-3 space-y-3">
+                      <div className="grid grid-cols-2 gap-3">
+                        <label className="block">
+                          <div className="text-xs text-slate-400">Manufacturer (filter)</div>
+                          <select
+                            value={manufacturerFilterId === "" ? "" : String(manufacturerFilterId)}
+                            onChange={(e) =>
+                              setManufacturerFilterId(e.target.value ? Number(e.target.value) : "")
+                            }
+                            className="w-full bg-slate-800 border border-slate-700 rounded px-2 py-1 text-sm"
+                          >
+                            <option value="">All manufacturers</option>
+                            {(manufacturers || []).map((mfg) => (
+                              <option key={mfg.id} value={String(mfg.id)}>
+                                {mfg.name}
+                              </option>
+                            ))}
+                          </select>
+                        </label>
+                        <label className="block">
+                          <div className="text-xs text-slate-400">Device role</div>
+                          <select
+                            value={deviceRoleId === "" ? "" : String(deviceRoleId)}
+                            onChange={(e) => setDeviceRoleId(e.target.value ? Number(e.target.value) : "")}
+                            className="w-full bg-slate-800 border border-slate-700 rounded px-2 py-1 text-sm"
+                          >
+                            {!deviceRoles?.length && <option value="">No roles available</option>}
+                            {deviceRoles?.map((role) => (
+                              <option key={role.id} value={String(role.id)}>
+                                {role.name}
+                              </option>
+                            ))}
+                          </select>
+                        </label>
+                      </div>
                       <div className="grid grid-cols-2 gap-3">
                         <label className="block">
                           <div className="text-xs text-slate-400">Device name</div>
