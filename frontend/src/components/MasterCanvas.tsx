@@ -8,8 +8,10 @@ import {
   ensureNetboxRack,
   patchNetboxRack,
   applyNetboxRack,
+  fetchNetboxBays,
   fetchNetboxRackDevices,
   unrackNetboxDevice,
+  type NetboxBaySummary,
   type NetboxLocation,
   type NetboxRackDevice,
   type NetboxRackDevicesResponse,
@@ -19,7 +21,6 @@ import {
 import { LAYER_META, type LayerId } from "../state/editorSlice";
 import {
   useNetboxRegistry,
-  type BayChildDeviceSummary,
   type BayOccupancySummary,
 } from "../hooks/useNetboxRegistry";
 import { SearchableSelect } from "./common/SearchableSelect";
@@ -67,31 +68,21 @@ function getDeviceLabel(
   return `${baseLabel} (${used}/${total})`;
 }
 
-function findDeviceByNetboxChild(
+function findDeviceIdByNetboxId(
   devices: Device[],
-  child: BayChildDeviceSummary,
-): Device | null {
-  const byNetboxId = devices.find((d) => {
-    const nbId =
-      (d as any).netboxDeviceId ??
-      (d as any).netbox?.id ??
-      (d as any).__nb_device_id ??
-      null;
-    return nbId != null && Number(nbId) === child.occupantNetboxDeviceId;
+  netboxDeviceId: number | null | undefined,
+): string | null {
+  if (!netboxDeviceId) return null;
+  const dev = devices.find((d) => {
+    const nb = (d as any).netbox || (d as any).netbox_meta || (d as any).netboxMeta;
+    if (!nb) return false;
+    return (
+      nb.id === netboxDeviceId ||
+      nb.device_id === netboxDeviceId ||
+      nb.netboxDeviceId === netboxDeviceId
+    );
   });
-  if (byNetboxId) return byNetboxId;
-
-  const name = (child.occupantName || "").toString().trim();
-  if (!name) return null;
-  const byName = devices.find((d) => {
-    const label =
-      (d as any).name ??
-      (d as any).label ??
-      (d as any).display ??
-      d.id;
-    return String(label).trim() === name;
-  });
-  return byName || null;
+  return dev?.id ?? null;
 }
 
 function getDeviceUnitHeight(device: Device): number | undefined {
@@ -311,7 +302,6 @@ const MasterCanvasInner: React.FC<Props> = ({
     roles: netboxRoles,
     deviceTypes: netboxDeviceTypes,
     bayOccupancyByDeviceId,
-    bayChildrenByDeviceId,
     refreshSites,
     refreshLocations,
     refreshRacks,
@@ -411,6 +401,13 @@ const MasterCanvasInner: React.FC<Props> = ({
   const [viewMode, setViewMode] = useState<MasterViewMode>("layout");
   const [selectedAssignment, setSelectedAssignment] = useState<RackSelection>(null);
   const [focusedDeviceId, setFocusedDeviceId] = useState<string | null>(null);
+  const [selectedBayParentNetboxId, setSelectedBayParentNetboxId] = useState<number | null>(null);
+  const [selectedBayChildren, setSelectedBayChildren] = useState<NetboxBaySummary[]>([]);
+  const [loadingSelectedBayChildren, setLoadingSelectedBayChildren] = useState(false);
+  const [bayChildrenError, setBayChildrenError] = useState<string | null>(null);
+
+  // simple cache so we don't hammer the API when clicking the same parent repeatedly
+  const bayChildrenCacheRef = useRef<Map<number, NetboxBaySummary[]>>(new Map());
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [selectedSiteId, setSelectedSiteId] = useState<string | null>(() => {
     const initial = initialSelection?.siteId ?? rackLayout.ui?.netboxSiteId ?? rackLayout.defaultSite ?? null;
@@ -889,31 +886,6 @@ const MasterCanvasInner: React.FC<Props> = ({
     return ids;
   }, [rackLayout.racks, devices]);
 
-  const selectedParentNetboxId = useMemo(() => {
-    if (!selectedAssignment) return null;
-    const rack = rackLayout.racks.find((r) => r.id === selectedAssignment.rackId);
-    if (!rack) return null;
-    const slots = getRealSlotsForRack(rack);
-    const primarySlot =
-      slots.find(
-        (s) =>
-          s.deviceId === selectedAssignment.deviceId &&
-          s.face === selectedAssignment.face &&
-          s.uStart === selectedAssignment.uStart,
-      ) || slots.find((s) => s.deviceId === selectedAssignment.deviceId);
-    const nbId =
-      primarySlot?.netboxDeviceId ??
-      (devices.find((d) => d.id === selectedAssignment.deviceId) as any)?.netboxDeviceId ??
-      (devices.find((d) => d.id === selectedAssignment.deviceId) as any)?.netbox?.id ??
-      null;
-    return nbId != null ? Number(nbId) : null;
-  }, [selectedAssignment, rackLayout.racks, devices]);
-
-  const selectedParentChildren: BayChildDeviceSummary[] = useMemo(() => {
-    if (selectedParentNetboxId == null) return [];
-    return bayChildrenByDeviceId?.[selectedParentNetboxId] || [];
-  }, [bayChildrenByDeviceId, selectedParentNetboxId]);
-
   const nbRoleOptions = useMemo(
     () =>
       (netboxRoles || []).map((r) => ({
@@ -962,6 +934,39 @@ const MasterCanvasInner: React.FC<Props> = ({
       }
     }
   }, [netboxSites, rackLayout.racks, selectedAssignment, selectedSiteId]);
+
+  useEffect(() => {
+    if (!selectedBayParentNetboxId) {
+      setSelectedBayChildren([]);
+      setBayChildrenError(null);
+      return;
+    }
+
+    // cached?
+    const cached = bayChildrenCacheRef.current.get(selectedBayParentNetboxId);
+    if (cached) {
+      setSelectedBayChildren(cached);
+      setBayChildrenError(null);
+      return;
+    }
+
+    setLoadingSelectedBayChildren(true);
+    setBayChildrenError(null);
+
+    fetchNetboxBays(selectedBayParentNetboxId)
+      .then((res) => {
+        const bays = res?.bays ?? [];
+        bayChildrenCacheRef.current.set(selectedBayParentNetboxId, bays);
+        setSelectedBayChildren(bays);
+      })
+      .catch((err: any) => {
+        setBayChildrenError(err?.message || "Failed to load bay children.");
+        setSelectedBayChildren([]);
+      })
+      .finally(() => {
+        setLoadingSelectedBayChildren(false);
+      });
+  }, [selectedBayParentNetboxId]);
 
   useEffect(() => {
     if (!selectedDeviceId) return;
@@ -2350,6 +2355,26 @@ const MasterCanvasInner: React.FC<Props> = ({
                     uStart: target.uStart,
                   });
                   setFocusedDeviceId(target.deviceId);
+
+                  // resolve NetBox device id for this Leonardo device
+                  const netboxDeviceId =
+                    target.netboxDeviceId ?? resolveNetboxDeviceId(target.deviceId);
+
+                  if (netboxDeviceId != null) {
+                    const occ = bayOccupancyByDeviceId?.[netboxDeviceId];
+                    const hasBays =
+                      occ &&
+                      ((occ.deviceBaysTotal ?? 0) > 0 ||
+                        (occ.moduleBaysTotal ?? 0) > 0);
+
+                    if (hasBays) {
+                      setSelectedBayParentNetboxId(Number(netboxDeviceId));
+                    } else {
+                      setSelectedBayParentNetboxId(null);
+                    }
+                  } else {
+                    setSelectedBayParentNetboxId(null);
+                  }
                 }}
               >
                 <div className="flex h-full flex-col px-2.5 py-1.5 leading-[1.2] gap-1">
@@ -3052,71 +3077,91 @@ const MasterCanvasInner: React.FC<Props> = ({
                       </div>
                     </div>
 
+                    {/* Installed child devices for selected bay parent */}
                     {selectedAssignment &&
-                      selectedAssignment.rackId === rack.id &&
-                      selectedParentChildren.length > 0 && (
-                        <div className="mt-3 rounded border border-slate-700 bg-slate-900/80 p-3 text-xs">
-                          <div className="flex items-center justify-between mb-2">
-                            <div className="font-semibold text-slate-200">
-                              Devices in bays of{" "}
-                              {getDeviceLabel(devices, selectedAssignment.deviceId, bayOccupancyByDeviceId)}
-                            </div>
-                            <div className="text-[11px] text-slate-400">
-                              Select a card and press 1–9 to send it to a canvas.
-                            </div>
+                      selectedBayParentNetboxId &&
+                      selectedAssignment.rackId === rack.id && (
+                        <div className="mt-4 rounded border border-slate-700 bg-slate-900/80 p-3">
+                          <div className="text-sm font-semibold mb-2">
+                            Installed devices in selected bay parent
                           </div>
-                          <div className="max-h-44 overflow-y-auto divide-y divide-slate-800">
-                            {selectedParentChildren.map((child) => {
-                              const graphDevice = findDeviceByNetboxChild(devices, child);
-                              const isSelected = !!graphDevice && focusedDeviceId === graphDevice.id;
-                              const label = graphDevice
-                                ? getDeviceLabel(devices, graphDevice.id, bayOccupancyByDeviceId)
-                                : child.occupantName;
-                              const metaParts: string[] = [];
-                              if (child.bayName) metaParts.push(child.bayName);
-                              if (child.bayType === "module") metaParts.push("Module");
-                              if (child.occupantRoleName || child.occupantRoleSlug) {
-                                metaParts.push(child.occupantRoleName || child.occupantRoleSlug || "");
+
+                          {loadingSelectedBayChildren && (
+                            <div className="text-xs text-slate-400">Loading bay devices…</div>
+                          )}
+
+                          {!loadingSelectedBayChildren && bayChildrenError && (
+                            <div className="text-xs text-red-400">{bayChildrenError}</div>
+                          )}
+
+                          {!loadingSelectedBayChildren &&
+                            !bayChildrenError && (() => {
+                              const occupied = (selectedBayChildren || []).filter(
+                                (b) =>
+                                  b.occupant_name ||
+                                  b.occupant_device_id ||
+                                  (b as any).occupant_device?.id,
+                              );
+
+                              if (!occupied.length) {
+                                return (
+                                  <div className="text-xs text-slate-500">
+                                    No installed devices in this bay parent.
+                                  </div>
+                                );
                               }
-                              if (child.occupantManufacturerName) {
-                                metaParts.push(child.occupantManufacturerName);
-                              }
-                              if (child.occupantModel) metaParts.push(child.occupantModel);
-                              const metaLine = metaParts.filter(Boolean).join(" • ");
 
                               return (
-                                <button
-                                  key={`${child.parentNetboxDeviceId}-${child.bayId}-${child.occupantNetboxDeviceId}`}
-                                  type="button"
-                                  className={`w-full text-left px-2.5 py-1.5 flex items-center justify-between gap-3 rounded hover:bg-slate-800 ${
-                                    isSelected ? "bg-slate-800 ring-1 ring-emerald-400" : ""
-                                  }`}
-                                  onClick={() => {
-                                    if (!graphDevice) return;
-                                    setFocusedDeviceId(graphDevice.id);
-                                    onDeviceSelected?.(graphDevice.id);
-                                  }}
-                                  disabled={!graphDevice}
-                                >
-                                  <div className="min-w-0">
-                                    <div className="truncate text-[11px] font-semibold text-slate-100">
-                                      {label}
-                                    </div>
-                                    {metaLine && (
-                                      <div className="truncate text-[11px] text-slate-400">
-                                        {metaLine}
-                                      </div>
-                                    )}
-                                  </div>
-                                  {!graphDevice && (
-                                    <span className="ml-2 text-[10px] text-amber-300 whitespace-nowrap">
-                                      NetBox only
-                                    </span>
-                                  )}
-                                </button>
+                                <div className="space-y-1">
+                                  {occupied.map((b) => {
+                                    const netboxChildId =
+                                      (b as any).occupant_device?.id ??
+                                      (b as any).occupant_device_id ??
+                                      null;
+                                    const childDeviceId = findDeviceIdByNetboxId(
+                                      devices,
+                                      netboxChildId,
+                                    );
+
+                                    const isSelectedChild =
+                                      childDeviceId && childDeviceId === focusedDeviceId;
+
+                                    return (
+                                      <button
+                                        key={`${b.id}-${netboxChildId ?? "empty"}`}
+                                        type="button"
+                                        className={`w-full flex items-center justify-between rounded px-2 py-1 text-left text-xs ${
+                                          isSelectedChild
+                                            ? "bg-blue-700/70 text-white"
+                                            : "bg-slate-800/80 hover:bg-slate-700/80 text-slate-100"
+                                        }`}
+                                        onClick={() => {
+                                          if (childDeviceId) {
+                                            setFocusedDeviceId(childDeviceId);
+                                          }
+                                        }}
+                                      >
+                                        <div className="truncate">
+                                          <span className="font-semibold mr-1">
+                                            {b.occupant_name || "(unnamed device)"}
+                                          </span>
+                                          <span className="text-slate-300">
+                                            • {b.name}
+                                            {b.position != null ? ` (Bay ${b.position})` : ""}
+                                            {b.type ? ` • ${b.type} bay` : ""}
+                                          </span>
+                                        </div>
+                                        {!childDeviceId && (
+                                          <span className="ml-2 text-[10px] text-amber-300">
+                                            Not imported in Leonardo
+                                          </span>
+                                        )}
+                                      </button>
+                                    );
+                                  })}
+                                </div>
                               );
-                            })}
-                          </div>
+                            })()}
                         </div>
                       )}
                   </div>
