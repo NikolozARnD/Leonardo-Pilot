@@ -292,7 +292,9 @@ const MasterCanvasInner: React.FC<Props> = ({
   useEffect(() => {
     if (!projectId) return;
     void refreshBayOccupancy();
-  }, [projectId, refreshBayOccupancy]);
+    // Intentionally run once per project change to avoid polling.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [projectId]);
   const roleColorLookup = useMemo(() => {
     const byId = new Map<string, string>();
     const bySlug = new Map<string, string>();
