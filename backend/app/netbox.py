@@ -153,6 +153,13 @@ def _normalize_device_type_payload(row: Any) -> Dict[str, Any]:
         return {}
     manufacturer = row.get("manufacturer") if isinstance(row.get("manufacturer"), dict) else None
     manufacturer_id = row.get("manufacturer_id") or (manufacturer or {}).get("id")
+    subdevice_role = row.get("subdevice_role")
+    if isinstance(subdevice_role, dict):
+        subdevice_role = (
+            subdevice_role.get("value")
+            or subdevice_role.get("slug")
+            or subdevice_role.get("name")
+        )
     return {
         "id": row.get("id") or row.get("netbox_id"),
         "model": row.get("model") or row.get("slug"),
@@ -163,7 +170,7 @@ def _normalize_device_type_payload(row: Any) -> Dict[str, Any]:
             "slug": _safe_slug((manufacturer or {}).get("slug")),
         } if manufacturer or manufacturer_id else None,
         "u_height": row.get("u_height"),
-        "subdevice_role": row.get("subdevice_role"),
+        "subdevice_role": subdevice_role,
     }
 
 
@@ -1227,7 +1234,13 @@ def _upsert_registry(kind: str, rows: List[Dict[str, Any]], project_id: Optional
                 logger.info("Caching %s NetBox device roles", len(rows))
                 _registry_repo.upsert_device_roles(session, rows, project_id=project_id)
             elif target == "device_types":
-                _registry_repo.upsert_device_types(session, rows, project_id=project_id)
+                cleaned_rows: List[Dict[str, Any]] = []
+                for row in rows:
+                    subdevice_role = row.get("subdevice_role")
+                    if isinstance(subdevice_role, dict):
+                        subdevice_role = subdevice_role.get("value") or None
+                    cleaned_rows.append({**row, "subdevice_role": subdevice_role})
+                _registry_repo.upsert_device_types(session, cleaned_rows, project_id=project_id)
             else:
                 logger.warning("Unknown NetBox registry kind '%s' (len=%s)", kind, len(rows))
             session.commit()
