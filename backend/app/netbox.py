@@ -79,6 +79,7 @@ class InstallChildDeviceRequest(BaseModel):
     device_type_id: int | None = None
     module_type_id: int | None = None
     name: str
+    device_role_id: int | None = None
 
 
 def _log_mcp_used(route: str, tool: str) -> None:
@@ -1899,6 +1900,8 @@ async def install_child_device(req: InstallChildDeviceRequest, request: Request)
             "role": role_obj.get("id"),
             "tenant": tenant_obj.get("id"),
         }
+        if req.device_role_id:
+            payload["device_role"] = req.device_role_id
         payload = {k: v for k, v in payload.items() if v is not None}
         try:
             created = await mcp_call_tool("netbox_create_device", {"payload": payload})
