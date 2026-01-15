@@ -173,6 +173,8 @@ export type NetboxBaySummary = {
   type: "device" | "module";
   occupant_name?: string | null;
   occupant_id?: number | null;
+  occupant_netbox_id?: number | null;
+  occupant_device_id?: string | null;
 };
 export type NetboxBayOccupancy = {
   device_bays_total: number;
@@ -191,7 +193,11 @@ export type NetboxBayParentDevice = {
   bay_occupancy?: NetboxBayOccupancy;
 };
 export type NetboxBayParentsResponse = { devices: NetboxBayParentDevice[] };
-export type NetboxBaysResponse = { device_id: number; bays: NetboxBaySummary[] };
+export type NetboxBaysResponse = {
+  device_id: number;
+  bays: NetboxBaySummary[];
+  created_device?: Record<string, any> | null;
+};
 export type NetboxInstallBayRequest = {
   project_id: string;
   parent_device_id: number;

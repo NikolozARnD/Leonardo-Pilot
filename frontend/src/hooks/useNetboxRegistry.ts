@@ -591,7 +591,8 @@ function buildRegistryApi() {
         const moduleBays = ((dev as any)?.module_bays || []) as Array<any>;
 
         deviceBays.forEach((bay) => {
-          const occupant = bay?.occupied_device || bay?.occupied || bay?.occupant || null;
+          const occupant =
+            bay?.occupied_device || bay?.installed_device || bay?.occupied || bay?.occupant || null;
           if (!occupant) return;
           children.push({
             parentNetboxDeviceId: parentId,

@@ -15,6 +15,7 @@ import { useNetboxRegistry } from "../../hooks/useNetboxRegistry";
 export type BayManagerModalProps = {
   isOpen: boolean;
   onClose: () => void;
+  onProjectRefresh?: () => void;
 };
 
 const formatParentLabel = (device: NetboxBayParentDevice) => {
@@ -27,7 +28,7 @@ const formatParentLabel = (device: NetboxBayParentDevice) => {
 const bayNameSuggestion = (parentName: string, bayName: string) =>
   [parentName, bayName].filter(Boolean).join("-").replace(/\s+/g, "");
 
-export default function BayManagerModal({ isOpen, onClose }: BayManagerModalProps) {
+export default function BayManagerModal({ isOpen, onClose, onProjectRefresh }: BayManagerModalProps) {
   const isAlive = useSafeAsync();
   const {
     deviceTypes,
@@ -191,6 +192,7 @@ export default function BayManagerModal({ isOpen, onClose }: BayManagerModalProp
         setActiveDeviceBayId(null);
         setNotice("Child device installed.");
         void refreshBayOccupancy();
+        onProjectRefresh?.();
       }
     } catch (err: any) {
       if (isAlive()) setError(err?.message || "Failed to install device.");
@@ -225,6 +227,7 @@ export default function BayManagerModal({ isOpen, onClose }: BayManagerModalProp
         setActiveModuleBayId(null);
         setNotice("Module installed.");
         void refreshBayOccupancy();
+        onProjectRefresh?.();
       }
     } catch (err: any) {
       if (isAlive()) setError(err?.message || "Failed to install module.");
