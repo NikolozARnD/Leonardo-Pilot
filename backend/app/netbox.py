@@ -64,11 +64,17 @@ class BaySummary(BaseModel):
     type: str
     occupant_name: str | None = None
     occupant_id: int | None = None
+    occupant_netbox_id: int | None = None
+    occupant_device_id: str | None = None
 
 
 class GetBaysResponse(BaseModel):
     device_id: int
     bays: list[BaySummary]
+
+
+class InstallBaysResponse(GetBaysResponse):
+    created_device: Optional[Dict[str, Any]] = None
 
 
 class InstallChildDeviceRequest(BaseModel):
@@ -1728,10 +1734,15 @@ def _summarize_bays(
     device_id: int,
     device_bays: List[Dict[str, Any]],
     module_bays: List[Dict[str, Any]],
+    netbox_device_map: Optional[Dict[int, str]] = None,
 ) -> GetBaysResponse:
     summaries: List[BaySummary] = []
     for bay in device_bays or []:
         installed = bay.get("installed_device") if isinstance(bay.get("installed_device"), dict) else None
+        occupant_netbox_id = (installed or {}).get("id")
+        occupant_device_id = None
+        if netbox_device_map and occupant_netbox_id is not None:
+            occupant_device_id = netbox_device_map.get(int(occupant_netbox_id))
         summaries.append(
             BaySummary(
                 id=int(bay.get("id")),
@@ -1740,10 +1751,13 @@ def _summarize_bays(
                 type="device",
                 occupant_name=(installed or {}).get("name"),
                 occupant_id=(installed or {}).get("id"),
+                occupant_netbox_id=occupant_netbox_id,
+                occupant_device_id=occupant_device_id,
             )
         )
     for bay in module_bays or []:
         installed = bay.get("installed_module") if isinstance(bay.get("installed_module"), dict) else None
+        occupant_netbox_id = (installed or {}).get("id")
         summaries.append(
             BaySummary(
                 id=int(bay.get("id")),
@@ -1752,6 +1766,7 @@ def _summarize_bays(
                 type="module",
                 occupant_name=(installed or {}).get("name"),
                 occupant_id=(installed or {}).get("id"),
+                occupant_netbox_id=occupant_netbox_id,
             )
         )
     return GetBaysResponse(device_id=device_id, bays=summaries)
@@ -1847,7 +1862,12 @@ async def list_parent_devices(
             _fetch_device_bays(dev_id),
             _fetch_module_bays(dev_id),
         )
-        return {**dev, "bay_occupancy": _compute_bay_occupancy(device_bays, module_bays)}
+        return {
+            **dev,
+            "bay_occupancy": _compute_bay_occupancy(device_bays, module_bays),
+            "device_bays": device_bays,
+            "module_bays": module_bays,
+        }
 
     hydrated = await asyncio.gather(*[_hydrate_parent(dev) for dev in parent_devices])
     return ListParentDevicesResponse(devices=hydrated)
@@ -1869,10 +1889,15 @@ async def get_bays_for_parent(
         _fetch_device_bays(device_id),
         _fetch_module_bays(device_id),
     )
-    return _summarize_bays(device_id, device_bays, module_bays)
+    netbox_device_map: Dict[int, str] = {}
+    if project_id:
+        project = load_project(project_id)
+        if project:
+            netbox_device_map = _project_netbox_device_map(project)
+    return _summarize_bays(device_id, device_bays, module_bays, netbox_device_map)
 
 
-@router.post("/bays/install", response_model=GetBaysResponse)
+@router.post("/bays/install", response_model=InstallBaysResponse)
 async def install_child_device(req: InstallChildDeviceRequest, request: Request):
     """
     Create a child device or module and install it in the given bay.
@@ -1887,6 +1912,8 @@ async def install_child_device(req: InstallChildDeviceRequest, request: Request)
     location_obj = parent_device.get("location") or {}
     role_obj = parent_device.get("role") or {}
     tenant_obj = parent_device.get("tenant") or {}
+
+    created_project_device: Optional[Dict[str, Any]] = None
 
     if bay_type == "device":
         if req.device_type_id is None:
@@ -1927,6 +1954,14 @@ async def install_child_device(req: InstallChildDeviceRequest, request: Request)
             await _mcp_patch(f"/dcim/device-bays/{req.bay_id}/", {"installed_device": device_id})
         except Exception:
             await nb_patch(f"/api/dcim/device-bays/{req.bay_id}/", json={"installed_device": device_id})
+        try:
+            nb_device = await _fetch_device_detail(int(device_id))
+            created_project_device = await _import_netbox_device_to_project(str(req.project_id), nb_device)
+        except Exception as exc:
+            logger.warning(
+                "Failed to import NetBox child device into project",
+                extra={"event": "netbox.bay_child.import_failed", "device_id": device_id, "error": str(exc)},
+            )
     else:
         if req.module_type_id is None:
             raise HTTPException(status_code=400, detail="Missing module_type_id")
@@ -1951,7 +1986,12 @@ async def install_child_device(req: InstallChildDeviceRequest, request: Request)
         _fetch_device_bays(req.parent_device_id),
         _fetch_module_bays(req.parent_device_id),
     )
-    return _summarize_bays(req.parent_device_id, device_bays, module_bays)
+    netbox_device_map: Dict[int, str] = {}
+    project = load_project(str(req.project_id))
+    if project:
+        netbox_device_map = _project_netbox_device_map(project)
+    summary = _summarize_bays(req.parent_device_id, device_bays, module_bays, netbox_device_map)
+    return {**summary.dict(), "created_device": created_project_device}
 
 
 class NetboxSyncBody(BaseModel):
@@ -2387,6 +2427,213 @@ def _map_nb_ports(
         )
 
     return ports
+
+
+def _normalize_nb_role(role: Any) -> Optional[Dict[str, Any]]:
+    if role is None:
+        return None
+    if isinstance(role, dict):
+        name = role.get("name") or role.get("slug") or role.get("label") or role.get("display")
+        slug = role.get("slug") or role.get("name")
+        color = role.get("color") or role.get("colour")
+        return {**role, "name": name, "slug": slug, "color": color}
+    if isinstance(role, str):
+        return {"name": role, "slug": role}
+    if isinstance(role, int):
+        return {"id": role}
+    return None
+
+
+def _normalize_nb_manufacturer(manufacturer: Any) -> Optional[Dict[str, Any]]:
+    if manufacturer is None:
+        return None
+    if isinstance(manufacturer, dict):
+        name = manufacturer.get("name") or manufacturer.get("slug") or manufacturer.get("label") or manufacturer.get("display")
+        slug = manufacturer.get("slug") or manufacturer.get("name")
+        return {**manufacturer, "name": name, "slug": slug}
+    if isinstance(manufacturer, str):
+        return {"name": manufacturer, "slug": manufacturer}
+    if isinstance(manufacturer, int):
+        return {"id": manufacturer}
+    return None
+
+
+def _normalize_nb_device_type(device_type: Any) -> Optional[Dict[str, Any]]:
+    if device_type is None:
+        return None
+    if isinstance(device_type, dict):
+        model = device_type.get("model") or device_type.get("name") or device_type.get("slug") or device_type.get("display")
+        slug = device_type.get("slug") or device_type.get("model") or device_type.get("name")
+        name = device_type.get("name") or model or slug
+        return {**device_type, "model": model, "slug": slug, "name": name}
+    if isinstance(device_type, str):
+        return {"model": device_type, "name": device_type, "slug": device_type}
+    if isinstance(device_type, int):
+        return {"id": device_type}
+    return None
+
+
+def _ensure_unique_device_id(existing_ids: set[str], base_id: str) -> str:
+    base = base_id.strip() or "netbox-device"
+    candidate = base
+    suffix = 2
+    while candidate in existing_ids:
+        candidate = f"{base}-{suffix}"
+        suffix += 1
+    return candidate
+
+
+def _project_netbox_device_map(project: Dict[str, Any]) -> Dict[int, str]:
+    state = project.get("state") if isinstance(project, dict) else None
+    devices = (state or {}).get("devices") if isinstance(state, dict) else None
+    if not isinstance(devices, list):
+        return {}
+    mapping: Dict[int, str] = {}
+    for device in devices:
+        if not isinstance(device, dict):
+            continue
+        candidate = (
+            device.get("netboxDeviceId")
+            or device.get("netbox_device_id")
+            or (device.get("netbox") or {}).get("id")
+        )
+        try:
+            nb_id = int(candidate) if candidate is not None else None
+        except Exception:
+            nb_id = None
+        if nb_id is None or nb_id in mapping:
+            continue
+        mapping[nb_id] = str(device.get("id"))
+    return mapping
+
+
+def _find_device_by_netbox_id(devices: List[Dict[str, Any]], netbox_id: Optional[int]) -> Optional[Dict[str, Any]]:
+    if netbox_id is None:
+        return None
+    for device in devices:
+        if not isinstance(device, dict):
+            continue
+        candidate = (
+            device.get("netboxDeviceId")
+            or device.get("netbox_device_id")
+            or (device.get("netbox") or {}).get("id")
+        )
+        try:
+            nb_id = int(candidate) if candidate is not None else None
+        except Exception:
+            nb_id = None
+        if nb_id == netbox_id:
+            return device
+    return None
+
+
+async def _import_netbox_device_to_project(
+    project_id: str,
+    nb_device: Dict[str, Any],
+) -> Optional[Dict[str, Any]]:
+    project = load_project(project_id)
+    if not project:
+        return None
+
+    state = project.setdefault("state", {})
+    state_devices = state.setdefault("devices", [])
+    graphs = state.get("graphsByCanvas")
+    master_devices: Optional[List[Dict[str, Any]]] = None
+    if isinstance(graphs, dict):
+        master_graph = graphs.get("master")
+        if isinstance(master_graph, dict):
+            master_devices = master_graph.setdefault("devices", [])
+
+    devices_for_lookup = master_devices if master_devices is not None else state_devices
+    existing_ids = {str(d.get("id")) for d in devices_for_lookup if isinstance(d, dict) and d.get("id")}
+
+    nb_id = nb_device.get("id")
+    nb_id_int = None
+    try:
+        nb_id_int = int(nb_id) if nb_id is not None else None
+    except Exception:
+        nb_id_int = None
+
+    existing = _find_device_by_netbox_id(devices_for_lookup, nb_id_int)
+    base_name = str(nb_device.get("name") or nb_device.get("display") or f"netbox-{nb_id or uuid4()}").strip()
+    device_id = existing.get("id") if existing else _ensure_unique_device_id(existing_ids, base_name)
+
+    role = _normalize_nb_role(nb_device.get("role") or nb_device.get("device_role"))
+    device_type = _normalize_nb_device_type(nb_device.get("device_type"))
+    manufacturer = _normalize_nb_manufacturer(nb_device.get("manufacturer") or (device_type or {}).get("manufacturer"))
+
+    ports = nb_device.get("ports")
+    if ports is None and nb_id_int is not None:
+        try:
+            ints, fps, rps = await _fetch_device_ports(nb_id_int)
+            ports = _map_nb_ports(ints, fps, rps)
+        except Exception:
+            ports = None
+
+    device_payload = dict(existing or {})
+    device_payload.update(
+        {
+            "id": device_id,
+            "type": (role or {}).get("slug")
+            or (role or {}).get("name")
+            or (device_type or {}).get("model")
+            or (device_type or {}).get("name")
+            or "device",
+            "netboxDeviceId": nb_id_int,
+            "role": (role or {}).get("slug") or (role or {}).get("name") or device_payload.get("role"),
+            "manufacturer": (manufacturer or {}).get("name")
+            or (manufacturer or {}).get("slug")
+            or device_payload.get("manufacturer"),
+            "model": (device_type or {}).get("model") or (device_type or {}).get("name") or device_payload.get("model"),
+            "deviceTypeId": (device_type or {}).get("id") or device_payload.get("deviceTypeId"),
+            "netbox": {
+                **(device_payload.get("netbox") or {}),
+                "id": nb_id_int,
+                "role": role,
+                "manufacturer": manufacturer,
+                "deviceType": device_type,
+                "site": nb_device.get("site"),
+                "location": nb_device.get("location"),
+                "rack": nb_device.get("rack"),
+                "parentDevice": nb_device.get("parent_device"),
+                "deviceBay": nb_device.get("device_bay"),
+            },
+        }
+    )
+    if ports is not None:
+        device_payload["ports"] = ports
+
+    parent_device = nb_device.get("parent_device") or {}
+    if parent_device and device_payload.get("parentDeviceId") is None:
+        device_payload["parentDeviceId"] = parent_device.get("name") or parent_device.get("id")
+
+    parent_bay = nb_device.get("device_bay") or {}
+    if parent_bay and device_payload.get("parentBayId") is None:
+        device_payload["parentBayId"] = str(parent_bay.get("id") or parent_bay.get("name") or "")
+
+    if not existing:
+        index = len(existing_ids)
+        col = index % 4
+        row = index // 4
+        device_payload.setdefault("x", 60 + col * 260)
+        device_payload.setdefault("y", 60 + row * 160)
+        device_payload.setdefault("w", 200)
+        device_payload.setdefault("h", 100)
+        device_payload.setdefault("ports", ports or [])
+
+    def _upsert(devices_list: List[Dict[str, Any]]) -> None:
+        for idx, item in enumerate(devices_list):
+            if str(item.get("id")) == str(device_id):
+                devices_list[idx] = device_payload
+                return
+        devices_list.append(device_payload)
+
+    _upsert(state_devices)
+    if master_devices is not None:
+        _upsert(master_devices)
+
+    save_project(project)
+    return device_payload
 
 
 @router.get("/devices-by-site")

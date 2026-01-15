@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
+import clsx from "clsx";
 import type { Device, GraphState, MultiCanvasState } from "../lib/editor";
 import { removeDeviceEverywhere } from "../lib/editor";
 import type { Rack, RackId, RackLayoutState, RackFace, RackSlotDevice } from "../lib/racks";
@@ -1216,7 +1217,15 @@ const MasterCanvasInner: React.FC<Props> = ({
       for (const entry of netboxDevices) {
         const nbDevice = (entry?.device as any) || {};
         const position = nbDevice.position == null ? null : Number(nbDevice.position);
-        if (position == null || Number.isNaN(position)) continue;
+        const subdeviceRole =
+          nbDevice?.device_type?.subdevice_role ??
+          nbDevice?.device_type?.subdeviceRole ??
+          nbDevice?.subdevice_role ??
+          nbDevice?.subdeviceRole ??
+          null;
+        const isChildDevice = String(subdeviceRole || "").toLowerCase() === "child";
+        const hasRackPosition = position != null && !Number.isNaN(position);
+        if (!hasRackPosition && !isChildDevice) continue;
         const nbIdStr = nbDevice.id != null ? String(nbDevice.id) : null;
         let matched: Device | undefined;
         if (nbIdStr) {
@@ -1242,7 +1251,7 @@ const MasterCanvasInner: React.FC<Props> = ({
           );
         }
         const face = normalizeRackFace(nbDevice.face ?? matched?.netbox?.face ?? matched?.netbox?.placement?.face);
-        const placementEnd = position + slotHeight - 1;
+        const placementEnd = hasRackPosition ? position + slotHeight - 1 : null;
         const normalizedRole = normalizeNetboxRole(nbDevice.role ?? matched?.netbox?.role ?? (matched as any)?.__nb_role);
         const normalizedManufacturer = normalizeNetboxManufacturer(
           nbDevice.manufacturer ??
@@ -1283,7 +1292,7 @@ const MasterCanvasInner: React.FC<Props> = ({
           rackId: rackIdValue,
           rackName: rackNameValue,
           rack: nbDevice.rack ?? matched?.netbox?.rack ?? { id: rackIdValue, name: rackNameValue },
-          position,
+          position: hasRackPosition ? position : null,
           face,
           site: siteMeta ?? matched?.netbox?.site,
           siteId: siteMeta?.id ?? matched?.netbox?.siteId ?? netboxSiteId ?? null,
@@ -1295,8 +1304,8 @@ const MasterCanvasInner: React.FC<Props> = ({
             rackId: rackIdValue,
             rackName: rackNameValue ?? matched?.netbox?.placement?.rackName ?? rackId,
             face,
-            uStart: position ?? matched?.netbox?.placement?.uStart ?? null,
-            uEnd: placementEnd ?? matched?.netbox?.placement?.uEnd ?? null,
+            uStart: hasRackPosition ? position ?? matched?.netbox?.placement?.uStart ?? null : null,
+            uEnd: hasRackPosition ? placementEnd ?? matched?.netbox?.placement?.uEnd ?? null : null,
           },
           lastImportedRackVersion: rackVersion ?? matched?.netbox?.lastImportedRackVersion ?? null,
           role: normalizedRole
@@ -1386,19 +1395,21 @@ const MasterCanvasInner: React.FC<Props> = ({
           deviceUpdates[deviceId] = patch;
         }
 
-        const resolvedHeight =
-          slotHeight ||
-          getDeviceUnitHeight(devices.find((d) => d.id === deviceId) as Device) ||
-          1;
+        if (hasRackPosition) {
+          const resolvedHeight =
+            slotHeight ||
+            getDeviceUnitHeight(devices.find((d) => d.id === deviceId) as Device) ||
+            1;
 
-        importedSlots.push({
-          deviceId,
-          uStart: position,
-          height: resolvedHeight,
-          face,
-          color: resolvedColor,
-          netboxDeviceId: nbDevice.id,
-        });
+          importedSlots.push({
+            deviceId,
+            uStart: position,
+            height: resolvedHeight,
+            face,
+            color: resolvedColor,
+            netboxDeviceId: nbDevice.id,
+          });
+        }
       }
 
       setGraphs((prev) => {
@@ -3116,69 +3127,63 @@ const MasterCanvasInner: React.FC<Props> = ({
                                   {occupied.map((b) => {
                                     const netboxChildId =
                                       (b as any).occupant_netbox_id ??
+                                      (b as any).occupant_id ??
                                       (b as any).occupant_device?.id ??
-                                      (b as any).occupant_device_id ??
                                       null;
-                                    const childDeviceId = findDeviceIdByNetboxId(
-                                      devices,
-                                      netboxChildId,
-                                    );
-                                    const childDevice = childDeviceId
-                                      ? devices.find((d) => d.id === childDeviceId)
+                                    const mappedDeviceId =
+                                      (b as any).occupant_device_id ??
+                                      findDeviceIdByNetboxId(devices, netboxChildId);
+                                    const childDevice = mappedDeviceId
+                                      ? devices.find((d) => d.id === mappedDeviceId)
                                       : null;
+                                    const label = childDevice
+                                      ? getDeviceLabel(devices, childDevice.id, bayOccupancyByDeviceId)
+                                      : b.occupant_name || "(unnamed device)";
                                     const {
                                       manufacturerName,
                                       modelName,
-                                      deviceTypeName,
                                       roleName,
                                     } = getDeviceDisplayMeta(childDevice);
-                                    const roleDisplay = roleName ? safeUpper(roleName) : null;
-                                    const displayDeviceTypeLabel =
-                                      typeof deviceTypeName === "string" &&
-                                      deviceTypeName.trim().toLowerCase() === "device"
-                                        ? ""
-                                        : deviceTypeName;
                                     const metaParts = [
-                                      roleDisplay,
+                                      roleName ? safeUpper(roleName) : null,
                                       manufacturerName,
-                                      displayDeviceTypeLabel,
                                       modelName,
                                     ].filter(Boolean);
                                     const metaLine = metaParts.join(" • ");
-                                    const baseColor = resolveSlotColor(childDeviceId, "#020617");
-                                    const isImported = !!childDeviceId;
+                                    const baseColor = resolveSlotColor(mappedDeviceId, "#020617");
+                                    const isImported = !!mappedDeviceId;
 
                                     const isSelectedChild =
-                                      childDeviceId && childDeviceId === focusedDeviceId;
-                                    const buttonClasses = `w-full flex items-center justify-between px-3 py-1 rounded border text-xs ${
-                                      isSelectedChild
-                                        ? "border-emerald-400 ring-2 ring-emerald-400 text-slate-50"
-                                        : "border-slate-700 text-slate-100"
-                                    } ${
-                                      !isImported
-                                        ? "opacity-60 cursor-not-allowed"
-                                        : "bg-slate-900/60 hover:bg-slate-800/80 cursor-pointer"
-                                    }`;
+                                      mappedDeviceId && mappedDeviceId === focusedDeviceId;
                                     const backgroundStyle: React.CSSProperties = {
-                                      backgroundColor: baseColor || "#020617",
+                                      borderLeftColor: baseColor || "#020617",
+                                      borderLeftWidth: baseColor ? 3 : undefined,
                                     };
 
                                     return (
                                       <button
                                         key={`${b.id}-${netboxChildId ?? "empty"}`}
                                         type="button"
-                                        className={buttonClasses}
+                                        className={clsx(
+                                          "w-full flex items-center justify-between rounded border px-3 py-1 text-xs text-left",
+                                          isSelectedChild
+                                            ? "bg-slate-700/80 ring-1 ring-sky-400 text-slate-50"
+                                            : "bg-slate-900/60 text-slate-100",
+                                          isImported
+                                            ? "cursor-pointer hover:bg-slate-800/80"
+                                            : "opacity-60 cursor-not-allowed",
+                                        )}
                                         style={backgroundStyle}
                                         disabled={!isImported}
                                         onClick={() => {
-                                          if (!childDeviceId) return;
+                                          if (!mappedDeviceId) return;
                                           setSelectedAssignment(null);
-                                          setFocusedDeviceId(childDeviceId);
+                                          setFocusedDeviceId(mappedDeviceId);
                                         }}
                                       >
                                         <div className="flex flex-col text-left">
                                           <span className="font-semibold truncate">
-                                            {b.occupant_name || "(unnamed device)"}{" "}
+                                            {label}{" "}
                                             <span className="font-normal text-slate-300">
                                               {b.name ? `— ${b.name}` : ""}{" "}
                                               {b.position != null

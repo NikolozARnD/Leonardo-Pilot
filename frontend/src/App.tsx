@@ -1020,6 +1020,10 @@ function LeonardoApp({
     [currentProjectId, setCanvasView],
   );
 
+  const refreshProjectFromServer = useCallback(() => {
+    void syncProjectFromServer();
+  }, [syncProjectFromServer]);
+
   useProjectPresence({
     projectId: currentProjectId,
     enabled: presencePollingEnabled,
@@ -5174,6 +5178,7 @@ function LeonardoApp({
       <BayManagerModal
         isOpen={bayManagerOpen}
         onClose={() => setBayManagerOpen(false)}
+        onProjectRefresh={refreshProjectFromServer}
       />
 
       <NBPortModal
