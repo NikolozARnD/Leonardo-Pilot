@@ -198,7 +198,7 @@ export type NetboxInstallBayRequest = {
   bay_id: number;
   bay_type: "device" | "module";
   device_type_id?: number | null;
-  device_role_id?: number | null;
+  device_role_id?: number;
   module_type_id?: number | null;
   name: string;
 };

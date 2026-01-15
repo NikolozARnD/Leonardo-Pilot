@@ -1891,7 +1891,7 @@ async def install_child_device(req: InstallChildDeviceRequest, request: Request)
     if bay_type == "device":
         if req.device_type_id is None:
             raise HTTPException(status_code=400, detail="Missing device_type_id")
-        payload: Dict[str, Any] = {
+        device_payload: Dict[str, Any] = {
             "name": req.name,
             "device_type": req.device_type_id,
             "site": site_obj.get("id"),
@@ -1900,16 +1900,25 @@ async def install_child_device(req: InstallChildDeviceRequest, request: Request)
             "role": role_obj.get("id"),
             "tenant": tenant_obj.get("id"),
         }
-        if req.device_role_id:
-            payload["device_role"] = req.device_role_id
-        payload = {k: v for k, v in payload.items() if v is not None}
+        if req.device_role_id is not None:
+            device_payload["device_role"] = req.device_role_id
+            device_payload["role"] = req.device_role_id
+        device_payload = {k: v for k, v in device_payload.items() if v is not None}
+        logger.debug(
+            "Creating NetBox child device via MCP",
+            extra={
+                "payload": device_payload,
+                "parent_id": req.parent_device_id,
+                "bay_id": req.bay_id,
+            },
+        )
         try:
-            created = await mcp_call_tool("netbox_create_device", {"payload": payload})
+            created = await mcp_call_tool("netbox_create_device", {"payload": device_payload})
             _log_mcp_used("/api/netbox/bays/install[POST]", "netbox_create_device")
             created_device = unwrap_result(created)
         except Exception as exc:
             _log_rest_fallback("/api/netbox/bays/install[POST]", str(getattr(exc, "detail", exc)))
-            created_device = await nb_post("/api/dcim/devices/", json=payload)
+            created_device = await nb_post("/api/dcim/devices/", json=device_payload)
 
         device_id = created_device.get("id")
         if device_id is None:
