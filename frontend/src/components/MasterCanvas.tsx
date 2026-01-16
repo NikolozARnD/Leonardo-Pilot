@@ -89,6 +89,8 @@ function findLeonardoDeviceByNetboxId(
     devices.find((d) => {
       const nbMeta = (d as any).netbox || (d as any).netbox_meta || (d as any).netboxMeta || {};
       const candidate =
+        (d as any).netbox_id ??
+        (d as any).netboxId ??
         (d as any).netbox_device_id ??
         (d as any).netboxDeviceId ??
         nbMeta.id ??
