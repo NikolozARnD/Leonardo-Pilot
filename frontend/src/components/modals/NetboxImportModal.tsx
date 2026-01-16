@@ -1,17 +1,30 @@
 import React, { useEffect, useState } from "react";
-import { fetchNetboxDevicesBySite, type NetboxSite, type NetboxDevice } from "../../lib/api";
-import type { GraphState, Device } from "../../lib/editor";
+import {
+  fetchNetboxDevicesBySite,
+  importSingleNetboxDeviceToProject,
+  type NetboxDevice,
+  type NetboxSite,
+} from "../../lib/api";
+import type { GraphState } from "../../lib/editor";
 import { useSafeAsync } from "../../hooks/useSafeAsync";
 import { useNetboxRegistry } from "../../hooks/useNetboxRegistry";
+import { getSessionProjectId } from "../../lib/projectSession";
 
 type Props = {
   open: boolean;
   onClose: () => void;
   graph: GraphState;
   setGraph: (g: GraphState) => void;
+  onProjectRefresh?: () => void;
 };
 
-export default function NetboxImportModal({ open, onClose, graph, setGraph }: Props) {
+export default function NetboxImportModal({
+  open,
+  onClose,
+  graph,
+  setGraph,
+  onProjectRefresh,
+}: Props) {
   const isAlive = useSafeAsync();
   const { sites, refreshSites } = useNetboxRegistry();
   const [site, setSite] = useState<string>("");
@@ -19,6 +32,8 @@ export default function NetboxImportModal({ open, onClose, graph, setGraph }: Pr
   const [loading, setLoading] = useState(false);
   const [checked, setChecked] = useState<Record<number, boolean>>({});
   const [q, setQ] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const [importing, setImporting] = useState(false);
 
   // Load sites when modal opens
   useEffect(() => {
@@ -58,68 +73,52 @@ export default function NetboxImportModal({ open, onClose, graph, setGraph }: Pr
   });
 
   const importSelected = async () => {
-    // existing device names to avoid duplicates
-    const existing = new Set(graph.devices.map((d) => String(d.id)));
-    let i = 0,
-      x0 = 60,
-      y0 = 60,
-      dx = 260,
-      dy = 160,
-      perRow = 4;
+    setError(null);
+    const projectId = getSessionProjectId();
+    if (!projectId) {
+      setError("No active project found for import.");
+      return;
+    }
 
-    const toAdd: Device[] = [];
+    const deviceIds = new Set<number>();
+    const addId = (id?: number | null) => {
+      if (typeof id === "number") deviceIds.add(id);
+    };
 
     for (const d of devices) {
       if (!checked[d.id]) continue;
-      if (!d.name) continue;
-
-      // auto-unique the name if needed
-      let base = String(d.name);
-      let name = base;
-      let k = 2;
-      while (existing.has(name)) name = `${base}-${k++}`;
-      existing.add(name);
-
-      const col = i % perRow;
-      const row = Math.floor(i / perRow);
-      i++;
-
-      const type =
-        d.device_role?.slug || (d as any).role?.slug || d.device_type?.model || "device";
-
-      // Build the device shell first
-      const dev: Device = {
-        id: name,
-        type,
-        x: x0 + col * dx,
-        y: y0 + row * dy,
-        w: 200,
-        h: 100,
-        ports: d.ports || [],
-        deviceBays: (d.device_bays || []).map((bay) => ({
-          id: String(bay.id ?? bay.name ?? ""),
-          name: bay.name || String(bay.id ?? "Bay"),
-          position: bay.position ?? undefined,
-          occupantDeviceId: bay.installed_device?.name,
-          netboxId: bay.id ?? undefined,
-        })),
-        moduleBays: (d.module_bays || []).map((bay) => ({
-          id: String(bay.id ?? bay.name ?? ""),
-          name: bay.name || String(bay.id ?? "Module Bay"),
-          position: bay.position ?? undefined,
-          occupantModuleId: bay.installed_module?.name,
-          netboxId: bay.id ?? undefined,
-        })),
-        parentDeviceId: d.parent_device?.name,
-        parentBayId: d.device_bay?.id ? String(d.device_bay.id) : d.device_bay?.name,
-      };
-
-      toAdd.push(dev);
+      addId(d.id);
+      addId(d.parent_device?.id);
+      (d.device_bays || []).forEach((bay) => addId(bay.installed_device?.id));
+      (d.module_bays || []).forEach((bay) => addId(bay.installed_module?.id));
     }
 
-    if (toAdd.length) {
-      setGraph({ ...graph, devices: [...graph.devices, ...toAdd] });
+    if (!deviceIds.size) {
+      onClose();
+      return;
     }
+
+    setImporting(true);
+    const failures: number[] = [];
+
+    for (const deviceId of deviceIds) {
+      try {
+        // Use backend import to ensure full NetBox metadata matches sync behavior.
+        await importSingleNetboxDeviceToProject({ project_id: projectId, device_id: deviceId });
+      } catch (err) {
+        console.error("NetBox import failed for device:", deviceId, err);
+        failures.push(deviceId);
+      }
+    }
+
+    setImporting(false);
+    onProjectRefresh?.();
+
+    if (failures.length) {
+      setError(`Failed to import ${failures.length} device${failures.length > 1 ? "s" : ""}.`);
+      return;
+    }
+
     onClose();
   };
 
@@ -227,11 +226,16 @@ export default function NetboxImportModal({ open, onClose, graph, setGraph }: Pr
             )}
           </div>
 
+          {error ? (
+            <div style={{ marginTop: 10, color: "#f87171", fontSize: 12 }}>{error}</div>
+          ) : null}
+
           <div style={{ display: "flex", justifyContent: "flex-end", gap: 8, marginTop: 14 }}>
             <button
               onClick={onClose}
               className="px-3 py-2 rounded"
               style={{ background: "#1f2937", border: "1px solid #334155" }}
+              disabled={importing}
             >
               Cancel
             </button>
@@ -239,8 +243,9 @@ export default function NetboxImportModal({ open, onClose, graph, setGraph }: Pr
               onClick={importSelected}
               className="px-3 py-2 rounded"
               style={{ background: "#16a34a", border: "1px solid #046a28" }}
+              disabled={importing}
             >
-              Import
+              {importing ? "Importing..." : "Import"}
             </button>
           </div>
         </div>

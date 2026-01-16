@@ -4912,6 +4912,7 @@ function LeonardoApp({
         onClose={() => setImportOpen(false)}
         graph={graph}
         setGraph={setGraph}
+        onProjectRefresh={refreshProjectFromServer}
       />
 
       <NetboxExportDeviceModal
