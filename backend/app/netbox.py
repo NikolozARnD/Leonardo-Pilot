@@ -2590,13 +2590,21 @@ async def _import_netbox_device_to_project(
         return None
 
     state = project.setdefault("state", {})
-    state_devices = state.setdefault("devices", [])
+    state_devices = state.get("devices")
+    if not isinstance(state_devices, list):
+        state_devices = []
+        state["devices"] = state_devices
     graphs = state.get("graphsByCanvas")
     master_devices: Optional[List[Dict[str, Any]]] = None
     if isinstance(graphs, dict):
         master_graph = graphs.get("master")
-        if isinstance(master_graph, dict):
-            master_devices = master_graph.setdefault("devices", [])
+        if not isinstance(master_graph, dict):
+            master_graph = {"devices": []}
+            graphs["master"] = master_graph
+        master_devices = master_graph.get("devices")
+        if not isinstance(master_devices, list):
+            master_devices = []
+            master_graph["devices"] = master_devices
 
     devices_for_lookup = master_devices if master_devices is not None else state_devices
     existing_ids = {str(d.get("id")) for d in devices_for_lookup if isinstance(d, dict) and d.get("id")}
@@ -2615,6 +2623,20 @@ async def _import_netbox_device_to_project(
     role = _normalize_nb_role(nb_device.get("role") or nb_device.get("device_role"))
     device_type = _normalize_nb_device_type(nb_device.get("device_type"))
     manufacturer = _normalize_nb_manufacturer(nb_device.get("manufacturer") or (device_type or {}).get("manufacturer"))
+    role_color = (role or {}).get("color") or (role or {}).get("colour")
+    parent_device = nb_device.get("parent_device") if isinstance(nb_device.get("parent_device"), dict) else {}
+    site = nb_device.get("site") if isinstance(nb_device.get("site"), dict) else None
+    location = nb_device.get("location") if isinstance(nb_device.get("location"), dict) else None
+    rack = nb_device.get("rack") if isinstance(nb_device.get("rack"), dict) else None
+    if not site and isinstance(parent_device.get("site"), dict):
+        site = parent_device.get("site")
+    if not location and isinstance(parent_device.get("location"), dict):
+        location = parent_device.get("location")
+    if not rack and isinstance(parent_device.get("rack"), dict):
+        rack = parent_device.get("rack")
+    site_id = nb_device.get("site_id") or (site or {}).get("id")
+    location_id = nb_device.get("location_id") or (location or {}).get("id")
+    rack_id = nb_device.get("rack_id") or (rack or {}).get("id")
 
     ports = nb_device.get("ports")
     if ports is None and nb_id_int is not None:
@@ -2628,28 +2650,39 @@ async def _import_netbox_device_to_project(
     device_payload.update(
         {
             "id": device_id,
+            "name": base_name,
             "type": (role or {}).get("slug")
             or (role or {}).get("name")
             or (device_type or {}).get("model")
             or (device_type or {}).get("name")
             or "device",
             "netboxDeviceId": nb_id_int,
+            "netbox_device_id": nb_id_int,
             "role": (role or {}).get("slug") or (role or {}).get("name") or device_payload.get("role"),
             "manufacturer": (manufacturer or {}).get("name")
             or (manufacturer or {}).get("slug")
             or device_payload.get("manufacturer"),
             "model": (device_type or {}).get("model") or (device_type or {}).get("name") or device_payload.get("model"),
             "deviceTypeId": (device_type or {}).get("id") or device_payload.get("deviceTypeId"),
+            "color": device_payload.get("color") or role_color or device_payload.get("netboxRoleColor"),
+            "netboxRoleColor": device_payload.get("netboxRoleColor") or role_color,
             "netbox": {
                 **(device_payload.get("netbox") or {}),
                 "id": nb_id_int,
+                "name": base_name,
                 "role": role,
+                "deviceRoleId": (role or {}).get("id"),
                 "manufacturer": manufacturer,
+                "manufacturerId": (manufacturer or {}).get("id"),
                 "deviceType": device_type,
-                "site": nb_device.get("site"),
-                "location": nb_device.get("location"),
-                "rack": nb_device.get("rack"),
-                "parentDevice": nb_device.get("parent_device"),
+                "deviceTypeId": (device_type or {}).get("id"),
+                "site": site,
+                "siteId": site_id,
+                "location": location,
+                "locationId": location_id,
+                "rack": rack,
+                "rackId": rack_id,
+                "parentDevice": parent_device,
                 "deviceBay": nb_device.get("device_bay"),
             },
         }
@@ -2657,7 +2690,6 @@ async def _import_netbox_device_to_project(
     if ports is not None:
         device_payload["ports"] = ports
 
-    parent_device = nb_device.get("parent_device") or {}
     if parent_device and device_payload.get("parentDeviceId") is None:
         device_payload["parentDeviceId"] = parent_device.get("name") or parent_device.get("id")
 
