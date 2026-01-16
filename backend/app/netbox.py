@@ -2000,9 +2000,6 @@ async def install_child_device(req: InstallChildDeviceRequest, request: Request)
         try:
             nb_device = await _fetch_device_detail(int(device_id))
             created_project_device = await _import_netbox_device_to_project(str(req.project_id), nb_device)
-            project = load_project(str(req.project_id))
-            if project:
-                _commit_project_change(project, bump_version=True, snapshot=True)
         except Exception as exc:
             logger.warning(
                 "Failed to import NetBox child device into project",
@@ -2053,6 +2050,8 @@ async def import_device_to_project(req: ImportNetboxDeviceRequest, request: Requ
     if not device_ids:
         raise HTTPException(status_code=400, detail="Missing device id")
 
+    created_devices: List[Dict[str, Any]] = []
+
     nb_devices: List[Dict[str, Any]] = []
     try:
         params = {"id": device_ids, "limit": max(len(device_ids), 1)}
@@ -2080,12 +2079,12 @@ async def import_device_to_project(req: ImportNetboxDeviceRequest, request: Requ
         created_device = await _import_netbox_device_to_project(project_id, nb_device)
         if not created_device:
             raise HTTPException(status_code=502, detail="Failed to import NetBox device into project")
+        created_devices.append(created_device)
 
     project = load_project(project_id)
     if not project:
         raise HTTPException(status_code=404, detail="Project not found")
-    _commit_project_change(project, bump_version=True, snapshot=True)
-    return project
+    return {"project": project, "devices": created_devices}
 
 
 class NetboxSyncBody(BaseModel):
@@ -2802,6 +2801,7 @@ async def _import_netbox_device_to_project(
         len(state_devices),
     )
 
+    _commit_project_change(project, bump_version=True, snapshot=True)
     return device_payload
 
 
