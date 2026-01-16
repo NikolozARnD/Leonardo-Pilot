@@ -103,6 +103,7 @@ class ImportNetboxDeviceRequest(BaseModel):
     project_id: UUID
     device_id: int | None = None
     device_ids: List[int] | None = None
+    canvas_key: Optional[str] = None
 
 
 def _log_mcp_used(route: str, tool: str) -> None:
@@ -2077,7 +2078,7 @@ async def import_device_to_project(req: ImportNetboxDeviceRequest, request: Requ
         nb_device = nb_device_map.get(device_id)
         if not nb_device:
             nb_device = await _fetch_device_detail(device_id)
-        created_device = await _import_netbox_device_to_project(project_id, nb_device)
+        created_device = await _import_netbox_device_to_project(project_id, nb_device, canvas_key=req.canvas_key)
         if not created_device:
             raise HTTPException(status_code=502, detail="Failed to import NetBox device into project")
         created_devices.append(created_device)
@@ -2623,6 +2624,7 @@ def _find_device_by_netbox_id(devices: List[Dict[str, Any]], netbox_id: Optional
 async def _import_netbox_device_to_project(
     project_id: str,
     nb_device: Dict[str, Any],
+    canvas_key: Optional[str] = None,
 ) -> Optional[Dict[str, Any]]:
     project = load_project(project_id)
     if not project:
@@ -2645,6 +2647,21 @@ async def _import_netbox_device_to_project(
     if not isinstance(master_devices, list):
         master_devices = []
         master_graph["devices"] = master_devices
+    effective_canvas_key = canvas_key or "master"
+    target_graph = master_graph
+    if effective_canvas_key != "master":
+        layers_graphs = graphs.get("layers")
+        if not isinstance(layers_graphs, dict):
+            layers_graphs = {}
+            graphs["layers"] = layers_graphs
+        target_graph = layers_graphs.get(effective_canvas_key)
+        if not isinstance(target_graph, dict):
+            target_graph = {"devices": []}
+            layers_graphs[effective_canvas_key] = target_graph
+    target_devices = target_graph.get("devices")
+    if not isinstance(target_devices, list):
+        target_devices = []
+        target_graph["devices"] = target_devices
 
     devices_for_lookup = master_devices or state_devices
     if devices_for_lookup is None:
@@ -2774,8 +2791,8 @@ async def _import_netbox_device_to_project(
     def _has_number(value: Any) -> bool:
         return isinstance(value, (int, float)) and not math.isnan(value)
 
-    master_match = any(str(item.get("id")) == str(device_id) for item in master_devices)
-    needs_placement = not master_match or not all(
+    target_match = any(str(item.get("id")) == str(device_id) for item in target_devices)
+    needs_placement = not target_match or not all(
         _has_number(device_payload.get(key)) for key in ("x", "y", "w", "h")
     )
     if needs_placement:
@@ -2798,8 +2815,9 @@ async def _import_netbox_device_to_project(
     before_len = len(state_devices)
     _upsert(state_devices)
     _upsert(master_devices)
+    _upsert(target_devices)
     logger.info(
-        "NetBox import: project=%s nb_id=%s name=%s device_id=%s existing=%s needs_placement=%s devices_before=%d devices_after=%d",
+        "NetBox import: project=%s nb_id=%s name=%s device_id=%s existing=%s needs_placement=%s devices_before=%d devices_after=%d canvas_key=%s master_count_after=%d target_count_after=%d",
         project_id,
         nb_id_int,
         base_name,
@@ -2808,6 +2826,9 @@ async def _import_netbox_device_to_project(
         needs_placement,
         before_len,
         len(state_devices),
+        effective_canvas_key,
+        len(master_devices),
+        len(target_devices),
     )
 
     _commit_project_change(project, bump_version=True, snapshot=True)

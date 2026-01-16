@@ -16,6 +16,7 @@ type Props = {
   graph: GraphState;
   setGraph: (g: GraphState) => void;
   onProjectRefresh?: () => void;
+  activeCanvasKey: string;
 };
 
 export default function NetboxImportModal({
@@ -24,6 +25,7 @@ export default function NetboxImportModal({
   graph,
   setGraph,
   onProjectRefresh,
+  activeCanvasKey,
 }: Props) {
   const isAlive = useSafeAsync();
   const { sites, refreshSites } = useNetboxRegistry();
@@ -104,7 +106,11 @@ export default function NetboxImportModal({
     for (const deviceId of deviceIds) {
       try {
         // Use backend import to ensure full NetBox metadata matches sync behavior.
-        await importSingleNetboxDeviceToProject({ project_id: projectId, device_id: deviceId });
+        await importSingleNetboxDeviceToProject({
+          project_id: projectId,
+          device_id: deviceId,
+          canvas_key: activeCanvasKey,
+        });
       } catch (err) {
         console.error("NetBox import failed for device:", deviceId, err);
         failures.push(deviceId);
