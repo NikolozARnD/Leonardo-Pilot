@@ -1,9 +1,8 @@
 import React, { useEffect, useState } from "react";
 import {
   fetchNetboxDevicesBySite,
-  importSingleNetboxDeviceToProject,
+  importNetboxDeviceToProject,
   type NetboxDevice,
-  type NetboxSite,
 } from "../../lib/api";
 import type { GraphState, MultiCanvasState } from "../../lib/editor";
 import { useSafeAsync } from "../../hooks/useSafeAsync";
@@ -132,24 +131,22 @@ export default function NetboxImportModal({
     }
 
     setImporting(true);
-    const failures: number[] = [];
     let updatedProjectState: Record<string, any> | null = null;
 
-    for (const deviceId of deviceIds) {
-      try {
-        // Use backend import to ensure full NetBox metadata matches sync behavior.
-        const response = await importSingleNetboxDeviceToProject({
-          project_id: projectId,
-          device_id: deviceId,
-          canvas_key: activeCanvasKey,
-        });
-        if (response?.project?.state) {
-          updatedProjectState = response.project.state as Record<string, any>;
-        }
-      } catch (err) {
-        console.error("NetBox import failed for device:", deviceId, err);
-        failures.push(deviceId);
+    try {
+      const response = await importNetboxDeviceToProject({
+        project_id: projectId,
+        device_ids: Array.from(deviceIds),
+        canvas_key: activeCanvasKey,
+      });
+      if (response?.project?.state) {
+        updatedProjectState = response.project.state as Record<string, any>;
       }
+    } catch (err) {
+      console.error("NetBox import failed for devices:", Array.from(deviceIds), err);
+      setImporting(false);
+      setError("Failed to import selected devices.");
+      return;
     }
 
     setImporting(false);
@@ -161,11 +158,6 @@ export default function NetboxImportModal({
       onProjectRefresh?.();
     } else {
       onProjectRefresh?.();
-    }
-
-    if (failures.length) {
-      setError(`Failed to import ${failures.length} device${failures.length > 1 ? "s" : ""}.`);
-      return;
     }
 
     onClose();
