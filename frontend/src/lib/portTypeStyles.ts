@@ -139,6 +139,15 @@ export function getPortTypeColor(port?: Port | null): string | null {
   return null;
 }
 
+export function getPortTypeColorFromType(type?: string | null): string | null {
+  if (!type) return null;
+  const typeKey = normalizePortTypeKey(String(type));
+  for (const rule of COLOR_RULES) {
+    if (matchesRule(typeKey, rule)) return rule.color;
+  }
+  return null;
+}
+
 function inferInterfaceConnector(typeKey: string): string | null {
   if (!typeKey) return null;
   if (typeKey.includes("BASET") || typeKey.includes("8P8C") || typeKey.includes("RJ45")) {

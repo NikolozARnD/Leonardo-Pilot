@@ -1,10 +1,18 @@
 // frontend/src/components/Canvas.tsx
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { ConnectionEnd, GraphState, Device, Port, DeviceVertex } from "../lib/editor";
+import type {
+  ConnectionEnd,
+  GraphState,
+  Device,
+  Port,
+  DeviceVertex,
+  MultiCanvasState,
+  PatchPanelTermination,
+} from "../lib/editor";
 import { getDeviceUiName } from "../lib/deviceDisplay";
 import { clampZoom, addConnection, moveDevice, isFamilyInLayer } from "../lib/editor";
 import { normalizeHexColor } from "../lib/colors";
-import { formatPortTypeLabel } from "../lib/portTypeStyles";
+import { formatPortTypeLabel, getPortTypeColorFromType } from "../lib/portTypeStyles";
 import {
   eventToCanvasPoint,
   worldToScreen,
@@ -24,6 +32,7 @@ import { LAYER_META } from "../state/editorSlice";
 import { useStore } from "../store/useStore";
 import { useNetboxRegistry } from "../hooks/useNetboxRegistry";
 import { DeviceNode } from "./DeviceNode";
+import PatchPanelModal from "./modals/PatchPanelModal";
 
 type Mode =
   | "selectAll"
@@ -38,6 +47,7 @@ type Mode =
 
 type Props = {
   graph: GraphState;
+  allGraphs: MultiCanvasState;
   selectedIds: Set<string>;
   selectedConnIds: Set<string>;
   selectedVertexIds?: Set<string>;
@@ -92,6 +102,9 @@ type Props = {
 
   /** central relabel hook App can use too (we’ll call it locally as well) */
   onRelabelSegment?: (routeId: string, segIndex: number) => void;
+
+  patchPanelOpen?: boolean;
+  onPatchPanelClose?: () => void;
 };
 
 const BOX_W = 160;
@@ -324,6 +337,7 @@ function pathFromPoints(points: { x: number; y: number }[]) {
 
 export function Canvas({
   graph,
+  allGraphs,
   selectedIds,
   selectedConnIds,
   selectedVertexIds,
@@ -353,6 +367,8 @@ export function Canvas({
   gridSize = 16,
   onAnchorSelect,
   abortToken,
+  patchPanelOpen,
+  onPatchPanelClose,
 }: Props) {
   const [connIdsSafe, setConnIdsSafe] = useState<Set<string>>(
     selectedConnIds ?? new Set<string>()
@@ -548,6 +564,29 @@ export function Canvas({
 
   const viewport = useMemo<Viewport>(() => ({ pan, zoom }), [pan, zoom]);
 
+  const patchPanelAnchor = useMemo(() => {
+    if (!patchPanelOpen || selectedConnIds.size === 0) return null;
+    const selected = visibleConnections.filter((conn) => selectedConnIds.has(conn.id));
+    if (!selected.length) return null;
+    const points = selected
+      .map((conn) => getConnectionPoints(conn))
+      .filter(Boolean)
+      .map((entry) => {
+        const { points: worldPoints } = entry!;
+        const first = worldPoints[0];
+        const last = worldPoints[worldPoints.length - 1];
+        return {
+          x: (first.x + last.x) / 2,
+          y: (first.y + last.y) / 2,
+        };
+      });
+    if (!points.length) return null;
+    const lowest = points.reduce((acc, point) =>
+      point.y > acc.y ? point : acc
+    );
+    return worldToScreen(lowest, viewport);
+  }, [patchPanelOpen, selectedConnIds, visibleConnections, viewport]);
+
   useEffect(() => {
     setConnIdsSafe(selectedConnIds ?? new Set<string>());
   }, [selectedConnIds]);
@@ -558,6 +597,41 @@ export function Canvas({
       onSelectedConnectionsChange(next, opts);
     },
     [onSelectedConnectionsChange]
+  );
+
+  const handlePatchPanelApply = useCallback(
+    ({
+      patchPanel,
+      terminationsByConnection,
+    }: {
+      patchPanel: { enabled: true; ppDeviceName: string; ppNetboxDeviceId?: number };
+      terminationsByConnection: Record<
+        string,
+        { terminationIn: PatchPanelTermination; terminationOut: PatchPanelTermination }
+      >;
+    }) => {
+      onChange(
+        {
+          ...graph,
+          connections: graph.connections.map((conn) => {
+            if (!selectedConnIds.has(conn.id)) return conn;
+            const terminations = terminationsByConnection[conn.id];
+            if (!terminations) return conn;
+            return {
+              ...conn,
+              patchPanel: {
+                ...patchPanel,
+                terminationIn: terminations.terminationIn,
+                terminationOut: terminations.terminationOut,
+              },
+            };
+          }),
+        },
+        { markDirty: true },
+      );
+      onPatchPanelClose?.();
+    },
+    [graph, onChange, onPatchPanelClose, selectedConnIds],
   );
 
   const vertexCrosspoints = useMemo(() => {
@@ -771,6 +845,66 @@ export function Canvas({
     const midX = (A.x + B.x) / 2;
     const d = `M ${A.x},${A.y} C ${midX},${A.y} ${midX},${B.y} ${B.x},${B.y}`;
     return { paths: [{ d }], fromLabel, toLabel };
+  }
+
+  function getConnectionPoints(
+    c: typeof visibleConnections[number]
+  ): { points: { x: number; y: number }[]; A: { x: number; y: number }; B: { x: number; y: number } } | null {
+    const Adev = deviceMap.get(c.from.deviceId);
+    const Bdev = deviceMap.get(c.to.deviceId);
+    const Aports = visiblePortsByDevice.get(Adev?.id ?? "") ?? Adev?.ports ?? [];
+    const Bports = visiblePortsByDevice.get(Bdev?.id ?? "") ?? Bdev?.ports ?? [];
+    const Aport = resolvePortForDevice(Adev, c.from, Aports);
+    const Bport = resolvePortForDevice(Bdev, c.to, Bports);
+
+    if (!Adev || !Bdev) return null;
+
+    const A = Aport ? getPortWorldPosition(Adev, Aport, Aports) : deviceCenter(Adev);
+    const B = Bport ? getPortWorldPosition(Bdev, Bport, Bports) : deviceCenter(Bdev);
+
+    const fromVertex = c.sourceVertexId ? verticesById[c.sourceVertexId] ?? null : null;
+    const toVertex = c.targetVertexId ? verticesById[c.targetVertexId] ?? null : null;
+    const hasVertexRouting = Boolean(fromVertex || toVertex);
+
+    const points = hasVertexRouting
+      ? buildVertexConnectionPoints(A, B, fromVertex, toVertex)
+      : [A, B];
+
+    return { points, A, B };
+  }
+
+  function labelPointForSide(
+    points: { x: number; y: number }[],
+    side: "left" | "right"
+  ) {
+    if (points.length < 2) return null;
+    if (side === "left") {
+      const start = points[0];
+      const next = points[1];
+      return {
+        x: start.x + (next.x - start.x) * 0.25,
+        y: start.y + (next.y - start.y) * 0.25,
+      };
+    }
+    const end = points[points.length - 1];
+    const prev = points[points.length - 2];
+    return {
+      x: end.x + (prev.x - end.x) * 0.25,
+      y: end.y + (prev.y - end.y) * 0.25,
+    };
+  }
+
+  function splitPointForPatchPanel(
+    points: { x: number; y: number }[],
+    inSide: "left" | "right",
+    outSide: "left" | "right"
+  ) {
+    if (inSide === outSide) {
+      return labelPointForSide(points, inSide);
+    }
+    const first = points[0];
+    const last = points[points.length - 1];
+    return { x: (first.x + last.x) / 2, y: (first.y + last.y) / 2 };
   }
 
   // --- Route drawing (draft) ---
@@ -3084,6 +3218,36 @@ export function Canvas({
               const isSelected = selectedConnIds.has(c.id);
               const hasVertexRouting = Boolean(c.sourceVertexId || c.targetVertexId);
               const hideLegacyLabels = hasVertexRouting && hideVertexLines;
+              const patchPanel = c.patchPanel;
+              const terminationIn = patchPanel?.terminationIn;
+              const terminationOut = patchPanel?.terminationOut;
+              const shouldShowPatchPanel =
+                patchPanel?.enabled &&
+                !!terminationIn?.rowLetter &&
+                !!terminationOut?.rowLetter &&
+                terminationIn?.portNumber != null &&
+                terminationOut?.portNumber != null;
+              const patchPanelGeometry = shouldShowPatchPanel ? getConnectionPoints(c) : null;
+              const patchPanelColor =
+                getPortTypeColorFromType(terminationIn?.ppType || terminationOut?.ppType) ??
+                c.color ??
+                "rgba(148,163,184,0.9)";
+              const inLabelPoint =
+                patchPanelGeometry && terminationIn
+                  ? labelPointForSide(patchPanelGeometry.points, terminationIn.side)
+                  : null;
+              const outLabelPoint =
+                patchPanelGeometry && terminationOut
+                  ? labelPointForSide(patchPanelGeometry.points, terminationOut.side)
+                  : null;
+              const splitPoint =
+                patchPanelGeometry && terminationIn && terminationOut
+                  ? splitPointForPatchPanel(
+                      patchPanelGeometry.points,
+                      terminationIn.side,
+                      terminationOut.side
+                    )
+                  : null;
 
               return (
                 <g key={c.id}>
@@ -3145,6 +3309,44 @@ export function Canvas({
                     >
                       {endPortLabel(Bdev, c.to)}
                     </text>
+                  ) : null}
+
+                  {shouldShowPatchPanel && splitPoint ? (
+                    <>
+                      <circle
+                        cx={splitPoint.x}
+                        cy={splitPoint.y}
+                        r={4 / zoom}
+                        fill={patchPanelColor}
+                        stroke="#0f172a"
+                        strokeWidth={1 / zoom}
+                        pointerEvents="none"
+                      />
+                      {inLabelPoint && terminationIn ? (
+                        <text
+                          x={inLabelPoint.x + (terminationIn.side === "right" ? 6 / zoom : -6 / zoom)}
+                          y={inLabelPoint.y - 6 / zoom}
+                          fontSize={10 / zoom}
+                          fill={patchPanelColor}
+                          textAnchor={terminationIn.side === "right" ? "start" : "end"}
+                          pointerEvents="none"
+                        >
+                          {`${terminationIn.rowLetter}-${terminationIn.portNumber}`}
+                        </text>
+                      ) : null}
+                      {outLabelPoint && terminationOut ? (
+                        <text
+                          x={outLabelPoint.x + (terminationOut.side === "right" ? 6 / zoom : -6 / zoom)}
+                          y={outLabelPoint.y - 6 / zoom}
+                          fontSize={10 / zoom}
+                          fill={patchPanelColor}
+                          textAnchor={terminationOut.side === "right" ? "start" : "end"}
+                          pointerEvents="none"
+                        >
+                          {`${terminationOut.rowLetter}-${terminationOut.portNumber}`}
+                        </text>
+                      ) : null}
+                    </>
                   ) : null}
                 </g>
               );
@@ -3996,6 +4198,18 @@ export function Canvas({
           </div>
         </div>
       )}
+
+      {patchPanelOpen ? (
+        <PatchPanelModal
+          open={patchPanelOpen}
+          anchor={patchPanelAnchor}
+          graph={graph}
+          allGraphs={allGraphs}
+          selectedConnectionIds={selectedConnIds}
+          onClose={() => onPatchPanelClose?.()}
+          onApply={handlePatchPanelApply}
+        />
+      ) : null}
 
       {/* Diagnostics */}
       <div className="absolute bottom-2 right-3 text-[11px] text-slate-200 bg-black/40 px-2 py-1 rounded border border-white/10">
