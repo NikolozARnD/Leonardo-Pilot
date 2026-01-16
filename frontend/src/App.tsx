@@ -74,6 +74,7 @@ import {
   removeDeviceEverywhere,
 } from "./lib/editor";
 import { getDeviceUiName } from "./lib/deviceDisplay";
+import { normalizeHexColor } from "./lib/colors";
 import { DEFAULT_ROUTE_STYLE, RouteAnchor, RoutePoint, RouteShape, RouteStyle } from "./lib/routes";
 import { createEmptyRackLayout, type Rack, type RackLayoutState } from "./lib/racks";
 import { portDirectionFromText } from "./lib/portDirection";
@@ -3672,6 +3673,11 @@ function LeonardoApp({
                   const dev = graph.devices[devIdx];
                   const devNetbox = dev.netbox || {};
                   const ports = dev.ports || [];
+                  const resolvedDeviceColor =
+                    normalizeHexColor((dev as any).color) ??
+                    normalizeHexColor((dev as any).netboxRoleColor) ??
+                    normalizeHexColor(devNetbox?.role?.color ?? devNetbox?.role?.colour ?? null) ??
+                    "#334155";
                   const placementFromNetbox =
                     typeof devNetbox.position === "object" && devNetbox.position
                       ? (devNetbox.position as any)
@@ -3752,7 +3758,7 @@ function LeonardoApp({
                         <div className="flex items-center gap-2 mt-1">
                           <input
                             type="color"
-                            value={(dev as any).color || "#334155"}
+                            value={resolvedDeviceColor}
                             onChange={(e) => {
                               const color = e.target.value;
                               updateGraph((g) => ({
@@ -3764,7 +3770,7 @@ function LeonardoApp({
                             title="Device color"
                           />
                           <input
-                            value={(dev as any).color || "#334155"}
+                            value={resolvedDeviceColor}
                             onChange={(e) => {
                               const color = e.target.value;
                               updateGraph((g) => ({

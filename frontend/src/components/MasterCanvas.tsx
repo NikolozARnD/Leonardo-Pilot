@@ -422,6 +422,7 @@ const MasterCanvasInner: React.FC<Props> = ({
   const [selectedAssignment, setSelectedAssignment] = useState<RackSelection>(null);
   const [focusedDeviceId, setFocusedDeviceId] = useState<string | null>(null);
   const [selectedBayChildDeviceId, setSelectedBayChildDeviceId] = useState<string | null>(null);
+  const [selectedBayParentDeviceId, setSelectedBayParentDeviceId] = useState<string | null>(null);
   const [importingBayChildId, setImportingBayChildId] = useState<number | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [selectedSiteId, setSelectedSiteId] = useState<string | null>(() => {
@@ -527,6 +528,7 @@ const MasterCanvasInner: React.FC<Props> = ({
           uStart: placement.uStart,
         });
         setFocusedDeviceId(placement.deviceId);
+        setSelectedBayChildDeviceId(null);
       }
       const rackEl = rackRefs.current[rack.id];
       if (rackEl?.scrollIntoView) {
@@ -958,21 +960,25 @@ const MasterCanvasInner: React.FC<Props> = ({
     () => devices.find((device) => device.id === selectedDeviceId) ?? null,
     [devices, selectedDeviceId],
   );
-  const selectedRackNetboxId = useMemo(() => {
-    if (!selectedDevice) return null;
+  const selectedBayParentDevice = useMemo(() => {
+    if (!selectedBayParentDeviceId) return null;
+    return devices.find((device) => device.id === selectedBayParentDeviceId) ?? null;
+  }, [devices, selectedBayParentDeviceId]);
+  const selectedBayParentNetboxId = useMemo(() => {
+    if (!selectedBayParentDevice) return null;
     const nbId =
-      (selectedDevice as any).netboxDeviceId ??
-      (selectedDevice as any).netbox?.id ??
-      (selectedDevice as any).netbox_id ??
-      (selectedDevice as any).netbox?.device_id ??
+      (selectedBayParentDevice as any).netboxDeviceId ??
+      (selectedBayParentDevice as any).netbox?.id ??
+      (selectedBayParentDevice as any).netbox_id ??
+      (selectedBayParentDevice as any).netbox?.device_id ??
       null;
     return nbId != null ? Number(nbId) : null;
-  }, [selectedDevice]);
+  }, [selectedBayParentDevice]);
   const selectedBayChildren = useMemo<BayChildInfo[]>(() => {
-    if (!selectedRackNetboxId) return [];
-    const occupancy = bayOccupancyByDeviceId?.[selectedRackNetboxId];
+    if (!selectedBayParentNetboxId) return [];
+    const occupancy = bayOccupancyByDeviceId?.[selectedBayParentNetboxId];
     const children =
-      (bayChildrenByDeviceId?.[selectedRackNetboxId] ?? []).filter((child) => child.bayType !== "module");
+      (bayChildrenByDeviceId?.[selectedBayParentNetboxId] ?? []).filter((child) => child.bayType !== "module");
     if (!occupancy && !children.length) return [];
 
     return children.map((child) => ({
@@ -986,7 +992,7 @@ const MasterCanvasInner: React.FC<Props> = ({
       occupantManufacturerName: child.occupantManufacturerName ?? null,
       occupantModel: child.occupantModel ?? null,
     }));
-  }, [bayChildrenByDeviceId, bayOccupancyByDeviceId, selectedRackNetboxId]);
+  }, [bayChildrenByDeviceId, bayOccupancyByDeviceId, selectedBayParentNetboxId]);
   const activeDevice = useMemo(() => {
     if (!selectedBayChildDeviceId) return selectedDevice;
     return devices.find((d) => d.id === selectedBayChildDeviceId) ?? selectedDevice;
@@ -996,6 +1002,18 @@ const MasterCanvasInner: React.FC<Props> = ({
   useEffect(() => {
     onDeviceSelected?.(selectedDeviceId);
   }, [onDeviceSelected, selectedDeviceId]);
+
+  useEffect(() => {
+    if (!selectedDeviceId && !selectedBayChildDeviceId) {
+      if (selectedBayParentDeviceId) {
+        setSelectedBayParentDeviceId(null);
+      }
+      return;
+    }
+    if (!selectedBayChildDeviceId && selectedDeviceId && selectedDeviceId !== selectedBayParentDeviceId) {
+      setSelectedBayParentDeviceId(selectedDeviceId);
+    }
+  }, [selectedBayChildDeviceId, selectedBayParentDeviceId, selectedDeviceId]);
 
   useEffect(() => {
     if (!selectedAssignment) return;
@@ -2663,7 +2681,10 @@ const MasterCanvasInner: React.FC<Props> = ({
                         onDragStart={(e) => {
                           e.dataTransfer.setData("application/x-device-id", device.id);
                         }}
-                        onClick={() => setFocusedDeviceId(device.id)}
+                        onClick={() => {
+                          setFocusedDeviceId(device.id);
+                          setSelectedBayChildDeviceId(null);
+                        }}
                         className={`border-t border-slate-700 cursor-move hover:bg-slate-800/60 ${
                           focusedDeviceId === device.id ? "bg-slate-800/80" : ""
                         }`}
@@ -3117,7 +3138,7 @@ const MasterCanvasInner: React.FC<Props> = ({
                       </div>
                     </div>
 
-                    {selectedDevice && selectedBayChildren.length > 0 && (
+                    {selectedBayParentDevice && selectedBayChildren.length > 0 && (
                       <div className="mt-4 border border-slate-800 rounded bg-slate-950">
                         <div className="px-3 py-2 text-xs font-semibold uppercase tracking-wide text-slate-400">
                           Installed devices in selected bay parent
