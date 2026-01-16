@@ -732,6 +732,7 @@ function LeonardoApp({
   const [exportDeviceOpen, setExportDeviceOpen] = useState(false);
   const [exportPortsOpen, setExportPortsOpen] = useState(false);
   const [vertexConnectOpen, setVertexConnectOpen] = useState(false);
+  const [patchPanelOpen, setPatchPanelOpen] = useState(false);
 
   // bulk assign modal
   const [bulkAssignOpen, setBulkAssignOpen] = useState(false);
@@ -778,6 +779,12 @@ function LeonardoApp({
   const [cableSeed, setCableSeed] = useState<string>("");
   const [showInComments, setShowInComments] = useState(false);
   const [showOutComments, setShowOutComments] = useState(false);
+
+  useEffect(() => {
+    if (selectedCableIds.size === 0) {
+      setPatchPanelOpen(false);
+    }
+  }, [selectedCableIds]);
 
 
 
@@ -3135,6 +3142,16 @@ function LeonardoApp({
             </button>
           </div>
 
+          {selectedCableIds.size > 0 && (
+            <button
+              type="button"
+              className="w-full mb-3 rounded bg-slate-800 px-3 py-2 text-xs font-semibold text-slate-100 hover:bg-slate-700"
+              onClick={() => setPatchPanelOpen(true)}
+            >
+              Patch panel
+            </button>
+          )}
+
           {/* Add Equipment */}
           <button
             type="button"
@@ -3444,6 +3461,7 @@ function LeonardoApp({
               <>
                 <Canvas
                   graph={graph}
+                  allGraphs={graphs}
                   selectedIds={selectedIds}
                   selectedConnIds={selectedCableIds}
                   selectedVertexIds={selectedVertexIds}
@@ -3509,6 +3527,8 @@ function LeonardoApp({
                   portLabelBasePx={portBasePx}
                   portLabelScale={portScale}
                   onAnchorSelect={setSelectedAnchor}
+                  patchPanelOpen={patchPanelOpen}
+                  onPatchPanelClose={() => setPatchPanelOpen(false)}
                 />
 
                 {/* Route tool panel (only when Route Draw is active) */}
