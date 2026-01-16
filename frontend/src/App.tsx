@@ -579,14 +579,6 @@ function LeonardoApp({
   const [nbMfgsList, setNbMfgsList] = useState<NetboxManufacturer[]>([]);
   const [nbTypesList, setNbTypesList] = useState<NetboxDeviceType[]>([]);
 
-  const availableChildDevices = useMemo(
-    () =>
-      graph.devices
-        .filter((d) => (d.deviceTypeRole || "neither") === "child")
-        .map((d) => ({ id: d.id, label: getDeviceUiName(d) })),
-    [graph.devices]
-  );
-
   const refreshNbSites = useCallback(async (force = false) => {
     const previous = nbSites;
     try {
@@ -2761,97 +2753,6 @@ function LeonardoApp({
     [updateGraph]
   );
 
-  const installChildInBay = (parentId: string, bayId: string, childId: string) => {
-    updateGraph((g) => {
-      const devices = g.devices.map((d) => ({
-        ...d,
-        deviceBays: d.deviceBays?.map((b) => ({ ...b })),
-        installedIn: d.installedIn ? { ...d.installedIn } : undefined,
-      }));
-
-      const parentIdx = devices.findIndex((d) => d.id === parentId);
-      const childIdx = devices.findIndex((d) => d.id === childId);
-      if (parentIdx < 0 || childIdx < 0) return g;
-
-      const parent = devices[parentIdx];
-      const child = devices[childIdx];
-      if (!parent.deviceBays) return g;
-
-      // Clear child's previous placement
-      if (child.parentDeviceId || child.installedIn?.parentDeviceId) {
-        const prevParentId = child.parentDeviceId || child.installedIn?.parentDeviceId;
-        const prevBayId = child.parentBayId || child.installedIn?.bayId;
-        const prevParent = devices.find((d) => d.id === prevParentId);
-        if (prevParent?.deviceBays) {
-          prevParent.deviceBays = prevParent.deviceBays.map((b) =>
-            b.id === prevBayId ? { ...b, occupantDeviceId: undefined } : b
-          );
-        }
-      }
-
-      // If bay already occupied, clear the old child's installedIn
-      const targetBay = parent.deviceBays.find((b) => b.id === bayId);
-      if (targetBay?.occupantDeviceId) {
-        const existingChild = devices.find((d) => d.id === targetBay.occupantDeviceId);
-        if (existingChild) {
-          existingChild.installedIn = undefined;
-          existingChild.parentDeviceId = undefined;
-          existingChild.parentBayId = undefined;
-        }
-      }
-
-      parent.deviceBays = parent.deviceBays.map((b) =>
-        b.id === bayId ? { ...b, occupantDeviceId: child.id } : b
-      );
-      child.installedIn = { parentDeviceId: parent.id, bayId };
-      child.parentDeviceId = parent.id;
-      child.parentBayId = bayId;
-
-      const bayIndex = parent.deviceBays.findIndex((b) => b.id === bayId);
-      const offsetX = 20;
-      const offsetY = 30 + Math.max(0, bayIndex) * 20;
-      child.x = (parent.x ?? 0) + offsetX;
-      child.y = (parent.y ?? 0) + offsetY;
-
-      devices[parentIdx] = { ...parent };
-      devices[childIdx] = { ...child };
-
-      return { ...g, devices };
-    });
-  };
-
-  const removeChildFromBay = (parentId: string, bayId: string) => {
-    updateGraph((g) => {
-      const devices = g.devices.map((d) => ({
-        ...d,
-        deviceBays: d.deviceBays?.map((b) => ({ ...b })),
-        installedIn: d.installedIn ? { ...d.installedIn } : undefined,
-      }));
-      const parentIdx = devices.findIndex((d) => d.id === parentId);
-      if (parentIdx < 0) return g;
-      const parent = devices[parentIdx];
-      if (!parent.deviceBays) return g;
-      const bay = parent.deviceBays.find((b) => b.id === bayId);
-      if (!bay) return g;
-      if (bay.occupantDeviceId) {
-        const childIdx = devices.findIndex((d) => d.id === bay.occupantDeviceId);
-        if (childIdx >= 0) {
-          devices[childIdx] = {
-            ...devices[childIdx],
-            installedIn: undefined,
-            parentDeviceId: undefined,
-            parentBayId: undefined,
-          };
-        }
-      }
-      parent.deviceBays = parent.deviceBays.map((b) =>
-        b.id === bayId ? { ...b, occupantDeviceId: undefined } : b
-      );
-      devices[parentIdx] = { ...parent };
-      return { ...g, devices };
-    });
-  };
-
   const getSelectedDevice = (): [Device | undefined, number] => {
     const id = Array.from(selectedIds)[0];
     const idx = graph.devices.findIndex((d) => d.id === id);
@@ -3500,6 +3401,7 @@ function LeonardoApp({
                 onDeviceSelected={handleMasterDeviceSelected}
                 netboxSelection={netboxSelection}
                 onNetboxSelectionChange={handleNetboxSelectionChange}
+                onProjectRefresh={refreshProjectFromServer}
               />
             ) : (
               <>
@@ -3719,9 +3621,6 @@ function LeonardoApp({
                   graph={graph}
                   selectedDeviceId={selectedIds.size ? Array.from(selectedIds)[0] : null}
                   mcpOnline={mcpOnline}
-                  availableChildren={availableChildDevices}
-                  onInstallChild={installChildInBay}
-                  onRemoveChild={removeChildFromBay}
                   onUpdateDevice={handleUpdateDevice}
                 />
               </div>

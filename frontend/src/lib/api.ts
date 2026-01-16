@@ -175,6 +175,7 @@ export type NetboxBaySummary = {
   occupant_id?: number | null;
   occupant_netbox_id?: number | null;
   occupant_device_id?: string | null;
+  occupant_project_device_id?: string | null;
 };
 export type NetboxBayOccupancy = {
   device_bays_total: number;
@@ -192,7 +193,18 @@ export type NetboxBayParentDevice = {
   manufacturer?: NetboxManufacturer;
   bay_occupancy?: NetboxBayOccupancy;
 };
-export type NetboxBayParentsResponse = { devices: NetboxBayParentDevice[] };
+export type NetboxBayParentsResponse = {
+  devices: NetboxBayParentDevice[];
+  installed_by_device_id?: Record<
+    string,
+    {
+      parent_device_id: number;
+      parent_name?: string | null;
+      bay_name?: string | null;
+      bay_position?: number | null;
+    }
+  >;
+};
 export type NetboxBaysResponse = {
   device_id: number;
   bays: NetboxBaySummary[];
@@ -207,6 +219,11 @@ export type NetboxInstallBayRequest = {
   device_role_id?: number;
   module_type_id?: number | null;
   name: string;
+};
+
+export type NetboxImportDeviceRequest = {
+  project_id: string;
+  device_id: number;
 };
 
 export type NetboxPlannedDevice = {
@@ -410,6 +427,15 @@ export async function fetchNetboxBays(deviceId: number): Promise<NetboxBaysRespo
 
 export async function installNetboxBayDevice(payload: NetboxInstallBayRequest): Promise<NetboxBaysResponse> {
   return http("/netbox/bays/install", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function importNetboxDeviceToProject(
+  payload: NetboxImportDeviceRequest,
+): Promise<{ device: Record<string, any> | null }> {
+  return http("/netbox/devices/import", {
     method: "POST",
     body: JSON.stringify(payload),
   });
