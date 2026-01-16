@@ -209,6 +209,7 @@ export type NetboxBaysResponse = {
   device_id: number;
   bays: NetboxBaySummary[];
   created_device?: Record<string, any> | null;
+  child_device_id?: number | null;
 };
 export type NetboxInstallBayRequest = {
   project_id: string;
@@ -439,6 +440,12 @@ export async function importNetboxDeviceToProject(
     method: "POST",
     body: JSON.stringify(payload),
   });
+}
+
+export async function importSingleNetboxDeviceToProject(
+  payload: NetboxImportDeviceRequest,
+): Promise<{ device: Record<string, any> | null }> {
+  return importNetboxDeviceToProject(payload);
 }
 
 export async function fetchNetboxDevicesBySite(

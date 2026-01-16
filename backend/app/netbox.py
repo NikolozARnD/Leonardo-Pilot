@@ -84,6 +84,7 @@ class GetBaysResponse(BaseModel):
 
 class InstallBaysResponse(GetBaysResponse):
     created_device: Optional[Dict[str, Any]] = None
+    child_device_id: int | None = None
 
 
 class InstallChildDeviceRequest(BaseModel):
@@ -1953,6 +1954,7 @@ async def install_child_device(req: InstallChildDeviceRequest, request: Request)
     tenant_obj = parent_device.get("tenant") or {}
 
     created_project_device: Optional[Dict[str, Any]] = None
+    child_device_id: int | None = None
 
     if bay_type == "device":
         if req.device_type_id is None:
@@ -1989,6 +1991,7 @@ async def install_child_device(req: InstallChildDeviceRequest, request: Request)
         device_id = created_device.get("id")
         if device_id is None:
             raise HTTPException(status_code=502, detail="Failed to create child device")
+        child_device_id = int(device_id)
         try:
             await _mcp_patch(f"/dcim/device-bays/{req.bay_id}/", {"installed_device": device_id})
         except Exception:
@@ -2030,7 +2033,7 @@ async def install_child_device(req: InstallChildDeviceRequest, request: Request)
     if project:
         netbox_device_map = _project_netbox_device_map(project)
     summary = _summarize_bays(req.parent_device_id, device_bays, module_bays, netbox_device_map)
-    return {**summary.dict(), "created_device": created_project_device}
+    return {**summary.dict(), "created_device": created_project_device, "child_device_id": child_device_id}
 
 
 @router.post("/devices/import")
