@@ -2607,29 +2607,24 @@ async def _import_netbox_device_to_project(
         state_devices = []
         state["devices"] = state_devices
     graphs = state.get("graphsByCanvas")
-    master_devices: Optional[List[Dict[str, Any]]] = None
-    if isinstance(graphs, dict):
-        master_graph = graphs.get("master")
-        if not isinstance(master_graph, dict):
-            master_graph = {"devices": []}
-            graphs["master"] = master_graph
-        master_devices = master_graph.get("devices")
-        if not isinstance(master_devices, list):
-            master_devices = []
-            master_graph["devices"] = master_devices
+    if not isinstance(graphs, dict):
+        graphs = {}
+        state["graphsByCanvas"] = graphs
+    master_graph = graphs.get("master")
+    if not isinstance(master_graph, dict):
+        master_graph = {"devices": []}
+        graphs["master"] = master_graph
+    master_devices = master_graph.get("devices")
+    if not isinstance(master_devices, list):
+        master_devices = []
+        master_graph["devices"] = master_devices
 
     devices_for_lookup = master_devices if master_devices is not None else state_devices
     existing_ids = {
         str(d.get("id"))
-        for d in (state_devices or [])
+        for d in (devices_for_lookup or [])
         if isinstance(d, dict) and d.get("id")
     }
-    if master_devices is not None:
-        existing_ids.update(
-            str(d.get("id"))
-            for d in master_devices
-            if isinstance(d, dict) and d.get("id")
-        )
 
     nb_id = nb_device.get("id")
     nb_id_int = None
@@ -2638,16 +2633,16 @@ async def _import_netbox_device_to_project(
     except Exception:
         nb_id_int = None
 
-    existing = _find_device_by_netbox_id(state_devices, nb_id_int)
-    if not existing and master_devices is not None:
-        existing = _find_device_by_netbox_id(master_devices, nb_id_int)
-    base_name = str(nb_device.get("name") or nb_device.get("display") or f"netbox-{nb_id or uuid4()}").strip()
+    existing = _find_device_by_netbox_id(devices_for_lookup, nb_id_int)
+    base_name = str(nb_device.get("name") or nb_device.get("display") or f"netbox-{nb_id}").strip()
     device_id = existing.get("id") if existing else _ensure_unique_device_id(existing_ids, base_name)
 
     role = _normalize_nb_role(nb_device.get("role") or nb_device.get("device_role"))
     device_type = _normalize_nb_device_type(nb_device.get("device_type"))
     manufacturer = _normalize_nb_manufacturer(nb_device.get("manufacturer") or (device_type or {}).get("manufacturer"))
     role_color = (role or {}).get("color") or (role or {}).get("colour")
+    if not role_color and isinstance(nb_device.get("role"), dict):
+        role_color = (nb_device.get("role") or {}).get("color") or (nb_device.get("role") or {}).get("colour")
     parent_device = nb_device.get("parent_device") if isinstance(nb_device.get("parent_device"), dict) else {}
     site = nb_device.get("site") if isinstance(nb_device.get("site"), dict) else None
     location = nb_device.get("location") if isinstance(nb_device.get("location"), dict) else None
@@ -2661,6 +2656,17 @@ async def _import_netbox_device_to_project(
     site_id = nb_device.get("site_id") or (site or {}).get("id")
     location_id = nb_device.get("location_id") or (location or {}).get("id")
     rack_id = nb_device.get("rack_id") or (rack or {}).get("id")
+    u_height = (device_type or {}).get("u_height")
+    if u_height is None:
+        u_height = nb_device.get("u_height")
+    try:
+        u_height = int(u_height) if u_height is not None else None
+    except Exception:
+        u_height = (
+            (device_type or {}).get("u_height")
+            if (device_type or {}).get("u_height") is not None
+            else nb_device.get("u_height")
+        )
 
     ports = nb_device.get("ports")
     if ports is None and nb_id_int is not None:
@@ -2675,6 +2681,7 @@ async def _import_netbox_device_to_project(
         {
             "id": device_id,
             "name": base_name,
+            "customName": base_name,
             "type": (role or {}).get("slug")
             or (role or {}).get("name")
             or (device_type or {}).get("model")
@@ -2688,8 +2695,10 @@ async def _import_netbox_device_to_project(
             or device_payload.get("manufacturer"),
             "model": (device_type or {}).get("model") or (device_type or {}).get("name") or device_payload.get("model"),
             "deviceTypeId": (device_type or {}).get("id") or device_payload.get("deviceTypeId"),
+            "uHeight": u_height if u_height is not None else device_payload.get("uHeight"),
+            "u_height": u_height if u_height is not None else device_payload.get("u_height"),
             "color": device_payload.get("color") or role_color or device_payload.get("netboxRoleColor"),
-            "netboxRoleColor": device_payload.get("netboxRoleColor") or role_color,
+            "netboxRoleColor": role_color or device_payload.get("netboxRoleColor"),
             "netbox": {
                 **(device_payload.get("netbox") or {}),
                 "id": nb_id_int,
@@ -2715,7 +2724,23 @@ async def _import_netbox_device_to_project(
         device_payload["ports"] = ports
 
     if parent_device and device_payload.get("parentDeviceId") is None:
-        device_payload["parentDeviceId"] = parent_device.get("name") or parent_device.get("id")
+        parent_netbox_id = parent_device.get("id")
+        parent_netbox_id_int = None
+        try:
+            parent_netbox_id_int = int(parent_netbox_id) if parent_netbox_id is not None else None
+        except Exception:
+            parent_netbox_id_int = None
+        parent_match = _find_device_by_netbox_id(devices_for_lookup, parent_netbox_id_int)
+        if not parent_match and parent_device.get("name"):
+            parent_name = str(parent_device.get("name"))
+            for candidate in devices_for_lookup:
+                if str(candidate.get("id")) == parent_name:
+                    parent_match = candidate
+                    break
+        if parent_match:
+            device_payload["parentDeviceId"] = parent_match.get("id")
+        else:
+            device_payload["parentDeviceId"] = parent_device.get("name") or parent_device.get("id")
 
     parent_bay = nb_device.get("device_bay") or {}
     if parent_bay and device_payload.get("parentBayId") is None:
