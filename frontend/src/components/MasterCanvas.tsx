@@ -1,5 +1,4 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import clsx from "clsx";
 import type { Device, GraphState, MultiCanvasState } from "../lib/editor";
 import { removeDeviceEverywhere } from "../lib/editor";
 import type { Rack, RackId, RackLayoutState, RackFace, RackSlotDevice } from "../lib/racks";
@@ -3155,6 +3154,15 @@ const MasterCanvasInner: React.FC<Props> = ({
 
                                     const isSelectedChild =
                                       mappedDeviceId && mappedDeviceId === focusedDeviceId;
+                                    const childRowClassName =
+                                      "w-full flex items-center justify-between rounded border px-3 py-1 text-xs text-left " +
+                                      (isSelectedChild
+                                        ? "bg-slate-700/80 ring-1 ring-sky-400 text-slate-50"
+                                        : "bg-slate-900/60 text-slate-100") +
+                                      " " +
+                                      (isImported
+                                        ? "cursor-pointer hover:bg-slate-800/80"
+                                        : "opacity-60 cursor-not-allowed");
                                     const backgroundStyle: React.CSSProperties = {
                                       borderLeftColor: baseColor || "#020617",
                                       borderLeftWidth: baseColor ? 3 : undefined,
@@ -3164,15 +3172,7 @@ const MasterCanvasInner: React.FC<Props> = ({
                                       <button
                                         key={`${b.id}-${netboxChildId ?? "empty"}`}
                                         type="button"
-                                        className={clsx(
-                                          "w-full flex items-center justify-between rounded border px-3 py-1 text-xs text-left",
-                                          isSelectedChild
-                                            ? "bg-slate-700/80 ring-1 ring-sky-400 text-slate-50"
-                                            : "bg-slate-900/60 text-slate-100",
-                                          isImported
-                                            ? "cursor-pointer hover:bg-slate-800/80"
-                                            : "opacity-60 cursor-not-allowed",
-                                        )}
+                                        className={childRowClassName}
                                         style={backgroundStyle}
                                         disabled={!isImported}
                                         onClick={() => {
