@@ -4,6 +4,7 @@ import type { ConnectionEnd, GraphState, Device, Port, DeviceVertex } from "../l
 import { getDeviceUiName } from "../lib/deviceDisplay";
 import { clampZoom, addConnection, moveDevice, isFamilyInLayer } from "../lib/editor";
 import { normalizeHexColor } from "../lib/colors";
+import { formatPortTypeLabel } from "../lib/portTypeStyles";
 import {
   eventToCanvasPoint,
   worldToScreen,
@@ -908,9 +909,9 @@ export function Canvas({
 
   function endPortLabel(dev: Device | undefined, end: ConnectionEnd): string {
     const p = findPort(dev, end);
-    const a = p?.name ? String(p.name) : "";
-    const b = end.portName ? String(end.portName) : "";
-    const out = a || b || "";
+    const typeLabel = formatPortTypeLabel(p);
+    const fallback = end.portName ? String(end.portName) : "";
+    const out = typeLabel || fallback;
     return looksLikeUuid(out) ? "" : out;
   }
 

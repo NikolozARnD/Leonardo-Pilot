@@ -2,6 +2,7 @@
 import { DEFAULT_ROUTE_STYLE, type RouteShape, type RouteStyle } from "./routes";
 import type { LayerId } from "../state/editorSlice";
 import { portDirectionFromText } from "./portDirection";
+import { getPortTypeColor } from "./portTypeStyles";
 
 export type PortDirection = "IN" | "OUT";
 export type PortType = string;
@@ -975,6 +976,8 @@ export function createConnectionsFromVertexMapping(
       explicitLabel || `${labelPrefix}${String(n).padStart(2, "0")}`;
     n += 1;
 
+    const autoColor = getPortTypeColor(actualFromPort);
+
     nextState = addConnection(
       nextState,
       {
@@ -991,7 +994,7 @@ export function createConnectionsFromVertexMapping(
         nbFamily: inferNetboxFamily(actualToPort),
         portKind: inferNetboxFamily(actualToPort),
       },
-      null,
+      autoColor,
       {
         label,
         family: family ?? actualFromPort.family ?? actualToPort.family ?? null,
