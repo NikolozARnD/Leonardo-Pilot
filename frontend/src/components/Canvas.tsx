@@ -3,6 +3,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import type { ConnectionEnd, GraphState, Device, Port, DeviceVertex } from "../lib/editor";
 import { getDeviceUiName } from "../lib/deviceDisplay";
 import { clampZoom, addConnection, moveDevice, isFamilyInLayer } from "../lib/editor";
+import { normalizeHexColor } from "../lib/colors";
 import {
   eventToCanvasPoint,
   worldToScreen,
@@ -20,6 +21,7 @@ import type {
 import type { LayerId } from "../state/editorSlice";
 import { LAYER_META } from "../state/editorSlice";
 import { useStore } from "../store/useStore";
+import { useNetboxRegistry } from "../hooks/useNetboxRegistry";
 import { DeviceNode } from "./DeviceNode";
 
 type Mode =
@@ -448,6 +450,47 @@ export function Canvas({
   const activeLayer = useStore((state) => state.ui.activeLayer);
   const hideVertexLines = useStore((state) => state.ui.hideVertexLines);
   const setActiveLayer = useStore((state) => state.setActiveLayer);
+  const { roles: netboxRoles } = useNetboxRegistry();
+
+  const roleColorLookup = useMemo(() => {
+    const byId = new Map<string, string>();
+    const bySlug = new Map<string, string>();
+    (netboxRoles || []).forEach((role) => {
+      const color = normalizeHexColor((role as any)?.color ?? (role as any)?.colour ?? null);
+      if (!color) return;
+      if (role.id != null) byId.set(String(role.id), color);
+      const slug = (role.slug || role.name || (role as any)?.label || (role as any)?.display || "")
+        .toString()
+        .toLowerCase();
+      if (slug) bySlug.set(slug, color);
+    });
+    return { byId, bySlug };
+  }, [netboxRoles]);
+
+  const resolveRoleColorFromRegistry = useCallback(
+    (role?: { id?: number | string | null; slug?: string | null; name?: string | null } | string | number | null) => {
+      if (!role) return null;
+      if (typeof role === "string" || typeof role === "number") {
+        const asString = String(role);
+        const byIdDirect = roleColorLookup.byId.get(asString);
+        if (byIdDirect) return byIdDirect;
+        const slugDirect = asString.toLowerCase();
+        if (slugDirect && roleColorLookup.bySlug.has(slugDirect)) {
+          return roleColorLookup.bySlug.get(slugDirect) ?? null;
+        }
+      }
+      const byId = (role as any).id != null ? roleColorLookup.byId.get(String((role as any).id)) : null;
+      if (byId) return byId;
+      const slug = ((role as any).slug || (role as any).name || (role as any)?.value || (role as any)?.label || "")
+        .toString()
+        .toLowerCase();
+      if (slug && roleColorLookup.bySlug.has(slug)) {
+        return roleColorLookup.bySlug.get(slug) ?? null;
+      }
+      return null;
+    },
+    [roleColorLookup],
+  );
 
   const visiblePortsByDevice = useMemo(() => {
     const map = new Map<string, Port[]>();
@@ -3712,7 +3755,22 @@ export function Canvas({
           const w = d.w ?? BOX_W; // BODY width
           const h = d.h ?? BOX_H; // BODY height
           const selected = selectedIds.has(d.id);
-          const bodyColor = d.color || "#334155";
+          const normalizedDeviceColor = normalizeHexColor((d as any)?.color);
+          const normalizedRoleColor =
+            normalizeHexColor((d as any)?.netboxRoleColor) ||
+            normalizeHexColor((d as any)?.netbox?.role?.color) ||
+            normalizeHexColor((d as any)?.netbox?.role?.colour);
+          const registryRoleColor =
+            resolveRoleColorFromRegistry((d as any)?.netbox?.role) ||
+            resolveRoleColorFromRegistry((d as any)?.netbox?.deviceRoleId) ||
+            resolveRoleColorFromRegistry((d as any)?.role ?? (d as any)?.__nb_role);
+          const bodyColor =
+            normalizedDeviceColor ??
+            normalizedRoleColor ??
+            registryRoleColor ??
+            (d as any)?.color ??
+            (d as any)?.netboxRoleColor ??
+            "#334155";
 
           const netboxMeta = (d as any).netbox || {};
           const manufacturerRaw =
