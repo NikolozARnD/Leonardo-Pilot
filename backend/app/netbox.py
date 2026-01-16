@@ -2649,6 +2649,7 @@ async def _import_netbox_device_to_project(
         master_graph["devices"] = master_devices
     effective_canvas_key = canvas_key or "master"
     target_graph = master_graph
+    target_path = "graphsByCanvas.master"
     if effective_canvas_key != "master":
         layers_graphs = graphs.get("layers")
         if not isinstance(layers_graphs, dict):
@@ -2656,8 +2657,9 @@ async def _import_netbox_device_to_project(
             graphs["layers"] = layers_graphs
         target_graph = layers_graphs.get(effective_canvas_key)
         if not isinstance(target_graph, dict):
-            target_graph = {"devices": []}
+            target_graph = {"devices": [], "connections": []}
             layers_graphs[effective_canvas_key] = target_graph
+        target_path = f"graphsByCanvas.layers.{effective_canvas_key}"
     target_devices = target_graph.get("devices")
     if not isinstance(target_devices, list):
         target_devices = []
@@ -2817,7 +2819,7 @@ async def _import_netbox_device_to_project(
     _upsert(master_devices)
     _upsert(target_devices)
     logger.info(
-        "NetBox import: project=%s nb_id=%s name=%s device_id=%s existing=%s needs_placement=%s devices_before=%d devices_after=%d canvas_key=%s master_count_after=%d target_count_after=%d",
+        "NetBox import: project=%s nb_id=%s name=%s device_id=%s existing=%s needs_placement=%s devices_before=%d devices_after=%d canvas_key=%s target_path=%s master_count_after=%d target_count_after=%d",
         project_id,
         nb_id_int,
         base_name,
@@ -2827,6 +2829,7 @@ async def _import_netbox_device_to_project(
         before_len,
         len(state_devices),
         effective_canvas_key,
+        target_path,
         len(master_devices),
         len(target_devices),
     )
