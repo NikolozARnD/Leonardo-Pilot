@@ -3,6 +3,7 @@ import {
   fetchNetboxBayParents,
   fetchNetboxBays,
   fetchNetboxModuleTypes,
+  importSingleNetboxDeviceToProject,
   installNetboxBayDevice,
   type NetboxBayParentDevice,
   type NetboxBaySummary,
@@ -187,6 +188,12 @@ export default function BayManagerModal({ isOpen, onClose, onProjectRefresh }: B
         device_role_id: deviceRoleId ?? undefined,
         name: deviceName.trim(),
       });
+      if (res.child_device_id != null) {
+        await importSingleNetboxDeviceToProject({
+          project_id: projectId,
+          device_id: res.child_device_id,
+        });
+      }
       if (isAlive()) {
         setBays(res.bays || []);
         setActiveDeviceBayId(null);
@@ -222,6 +229,12 @@ export default function BayManagerModal({ isOpen, onClose, onProjectRefresh }: B
         module_type_id: Number(moduleTypeId),
         name: moduleName.trim() || bayNameSuggestion(selectedParent?.name || "module", bay.name),
       });
+      if (res.child_device_id != null) {
+        await importSingleNetboxDeviceToProject({
+          project_id: projectId,
+          device_id: res.child_device_id,
+        });
+      }
       if (isAlive()) {
         setBays(res.bays || []);
         setActiveModuleBayId(null);
