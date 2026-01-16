@@ -2,14 +2,12 @@ import React from "react";
 import { BsCircleFill } from "react-icons/bs";
 import type { GraphState } from "../lib/editor";
 import { getDeviceUiName } from "../lib/deviceDisplay";
+import { useNetboxRegistry } from "../hooks/useNetboxRegistry";
 
 interface PropertiesTabProps {
   graph: GraphState;
   selectedDeviceId: string | null;
   mcpOnline: boolean;
-  availableChildren?: { id: string; label: string }[];
-  onInstallChild?: (parentId: string, bayId: string, childId: string) => void;
-  onRemoveChild?: (parentId: string, bayId: string) => void;
   onUpdateDevice: (deviceId: string, updates: Record<string, unknown>) => void;
 }
 
@@ -28,20 +26,20 @@ export default function PropertiesTab({
   graph,
   selectedDeviceId,
   mcpOnline,
-  availableChildren = [],
-  onInstallChild,
-  onRemoveChild,
   onUpdateDevice,
 }: PropertiesTabProps) {
+  const { bayInstallationsByChildId } = useNetboxRegistry();
   const selectedDevice = graph.devices.find((d) => d.id === selectedDeviceId) || null;
   const devicePorts = selectedDevice?.ports ?? [];
   const deviceConnections = (graph.connections ?? []).filter(
     (c) => c.from.deviceId === selectedDeviceId || c.to.deviceId === selectedDeviceId
   );
   const netboxMeta = selectedDevice?.netbox;
+  const netboxDeviceId = (selectedDevice as any)?.netboxDeviceId ?? netboxMeta?.id ?? null;
+  const bayInstall =
+    netboxDeviceId != null ? bayInstallationsByChildId[Number(netboxDeviceId)] : null;
   const unitHeight = getDisplayUnitHeight(selectedDevice);
 
-  const [baySelections, setBaySelections] = React.useState<Record<string, string>>({});
   const [customManufacturer, setCustomManufacturer] = React.useState("");
   const [customDeviceType, setCustomDeviceType] = React.useState("");
   const [customRole, setCustomRole] = React.useState("");
@@ -53,10 +51,6 @@ export default function PropertiesTab({
     },
     [graph.devices]
   );
-
-  React.useEffect(() => {
-    setBaySelections({});
-  }, [selectedDeviceId]);
 
   React.useEffect(() => {
     if (!selectedDevice) {
@@ -262,6 +256,25 @@ export default function PropertiesTab({
         </div>
       ) : null}
 
+      {bayInstall ? (
+        <div className="px-3">
+          <div className="text-xs uppercase tracking-wide text-slate-400 mb-1">Bay installation</div>
+          <div className="rounded border border-slate-800 bg-slate-900/60 divide-y divide-slate-800 text-[11px]">
+            <div className="px-3 py-2 flex justify-between">
+              <span className="text-slate-400">Parent device</span>
+              <span className="text-slate-100">{bayInstall.parentName || "—"}</span>
+            </div>
+            <div className="px-3 py-2 flex justify-between">
+              <span className="text-slate-400">Bay</span>
+              <span className="text-slate-100">
+                {bayInstall.bayName || "—"}
+                {bayInstall.bayPosition != null ? ` (pos ${bayInstall.bayPosition})` : ""}
+              </span>
+            </div>
+          </div>
+        </div>
+      ) : null}
+
       <div className="px-3">
         <div className="text-xs uppercase tracking-wide text-slate-400 mb-1">Ports</div>
         <div className="max-h-48 overflow-y-auto rounded border border-slate-800 bg-slate-900/60">
@@ -304,77 +317,6 @@ export default function PropertiesTab({
           )}
         </div>
       </div>
-
-      {selectedDevice?.parentDeviceId || selectedDevice?.installedIn ? (
-        <div className="px-3">
-          <div className="text-xs uppercase tracking-wide text-slate-400 mb-1">Installed In</div>
-          <div className="text-xs text-slate-100 bg-slate-800/60 border border-slate-700 rounded px-3 py-2">
-            {displayNameForDeviceId(selectedDevice.parentDeviceId || selectedDevice.installedIn?.parentDeviceId)} · bay{" "}
-            {selectedDevice.parentBayId || selectedDevice.installedIn?.bayId}
-          </div>
-        </div>
-      ) : null}
-
-      {selectedDevice?.deviceBays?.length ? (
-        <div className="px-3 pb-2">
-          <div className="text-xs uppercase tracking-wide text-slate-400 mb-1">Device Bays</div>
-          <div className="rounded border border-slate-800 bg-slate-900/60 max-h-60 overflow-y-auto divide-y divide-slate-800">
-            {selectedDevice.deviceBays
-              .slice()
-              .sort((a, b) => (a.position ?? 0) - (b.position ?? 0))
-              .map((bay) => {
-                const installed = bay.occupantDeviceId
-                  ? graph.devices.find((d) => d.id === bay.occupantDeviceId)
-                  : null;
-                const choice = baySelections[bay.id] || "";
-                return (
-                  <div key={bay.id} className="px-3 py-2 text-xs space-y-1">
-                    <div className="flex items-center justify-between">
-                      <div className="font-semibold text-slate-100">{bay.name}</div>
-                      <div className="text-slate-400">Pos {bay.position}</div>
-                    </div>
-                    {installed ? (
-                      <div className="flex items-center justify-between">
-                        <div className="text-slate-200">{displayNameForDeviceId(installed.id)}</div>
-                        <button
-                          className="text-red-300 hover:text-red-200"
-                          onClick={() => onRemoveChild?.(selectedDevice.id, bay.id)}
-                        >
-                          Remove
-                        </button>
-                      </div>
-                    ) : (
-                      <div className="flex items-center gap-2">
-                        <select
-                          value={choice}
-                          onChange={(e) =>
-                            setBaySelections((prev) => ({ ...prev, [bay.id]: e.target.value }))
-                          }
-                          className="bg-slate-800 border border-slate-700 rounded px-2 py-1 flex-1"
-                        >
-                          <option value="">— choose device —</option>
-                          {availableChildren.map((c) => (
-                            <option key={c.id} value={c.id}>
-                              {c.label}
-                            </option>
-                          ))}
-                        </select>
-                        <button
-                          className="px-2 py-1 rounded bg-slate-700 hover:bg-slate-600"
-                          onClick={() => {
-                            if (choice) onInstallChild?.(selectedDevice.id, bay.id, choice);
-                          }}
-                        >
-                          Install
-                        </button>
-                      </div>
-                    )}
-                  </div>
-                );
-              })}
-          </div>
-        </div>
-      ) : null}
 
       <div className="mt-auto flex items-center justify-center pb-3">
         <BsCircleFill

@@ -53,8 +53,16 @@ class NetBoxError(HTTPException):
         self.context: Dict[str, Any] = context or {}
 
 
+class InstalledBayInfo(BaseModel):
+    parent_device_id: int
+    parent_name: str | None = None
+    bay_name: str | None = None
+    bay_position: int | None = None
+
+
 class ListParentDevicesResponse(BaseModel):
     devices: list[dict]
+    installed_by_device_id: Dict[int, InstalledBayInfo] = Field(default_factory=dict)
 
 
 class BaySummary(BaseModel):
@@ -66,6 +74,7 @@ class BaySummary(BaseModel):
     occupant_id: int | None = None
     occupant_netbox_id: int | None = None
     occupant_device_id: str | None = None
+    occupant_project_device_id: str | None = None
 
 
 class GetBaysResponse(BaseModel):
@@ -86,6 +95,11 @@ class InstallChildDeviceRequest(BaseModel):
     module_type_id: int | None = None
     name: str
     device_role_id: int | None = None
+
+
+class ImportNetboxDeviceRequest(BaseModel):
+    project_id: UUID
+    device_id: int
 
 
 def _log_mcp_used(route: str, tool: str) -> None:
@@ -1743,6 +1757,7 @@ def _summarize_bays(
         occupant_device_id = None
         if netbox_device_map and occupant_netbox_id is not None:
             occupant_device_id = netbox_device_map.get(int(occupant_netbox_id))
+        occupant_project_device_id = occupant_device_id
         summaries.append(
             BaySummary(
                 id=int(bay.get("id")),
@@ -1753,6 +1768,7 @@ def _summarize_bays(
                 occupant_id=(installed or {}).get("id"),
                 occupant_netbox_id=occupant_netbox_id,
                 occupant_device_id=occupant_device_id,
+                occupant_project_device_id=occupant_project_device_id,
             )
         )
     for bay in module_bays or []:
@@ -1870,7 +1886,30 @@ async def list_parent_devices(
         }
 
     hydrated = await asyncio.gather(*[_hydrate_parent(dev) for dev in parent_devices])
-    return ListParentDevicesResponse(devices=hydrated)
+    installed_by_device_id: Dict[int, InstalledBayInfo] = {}
+    for dev in hydrated:
+        parent_id = dev.get("id")
+        if not isinstance(parent_id, int):
+            continue
+        parent_name = dev.get("name")
+        for bay in dev.get("device_bays") or []:
+            if not isinstance(bay, dict):
+                continue
+            installed = bay.get("installed_device") if isinstance(bay.get("installed_device"), dict) else None
+            child_id = (installed or {}).get("id")
+            if child_id is None:
+                continue
+            try:
+                child_id_int = int(child_id)
+            except Exception:
+                continue
+            installed_by_device_id[child_id_int] = InstalledBayInfo(
+                parent_device_id=parent_id,
+                parent_name=parent_name,
+                bay_name=str(bay.get("name") or bay.get("label") or bay.get("id")),
+                bay_position=bay.get("position"),
+            )
+    return ListParentDevicesResponse(devices=hydrated, installed_by_device_id=installed_by_device_id)
 
 
 @router.get("/bays/{device_id}", response_model=GetBaysResponse)
@@ -1992,6 +2031,18 @@ async def install_child_device(req: InstallChildDeviceRequest, request: Request)
         netbox_device_map = _project_netbox_device_map(project)
     summary = _summarize_bays(req.parent_device_id, device_bays, module_bays, netbox_device_map)
     return {**summary.dict(), "created_device": created_project_device}
+
+
+@router.post("/devices/import")
+async def import_device_to_project(req: ImportNetboxDeviceRequest, request: Request):
+    project_id = _project_from_request(request, str(req.project_id))
+    if not project_id:
+        raise HTTPException(status_code=400, detail="Missing project id")
+    nb_device = await _fetch_device_detail(req.device_id)
+    created_device = await _import_netbox_device_to_project(project_id, nb_device)
+    if not created_device:
+        raise HTTPException(status_code=502, detail="Failed to import NetBox device into project")
+    return {"device": created_device}
 
 
 class NetboxSyncBody(BaseModel):
@@ -3032,8 +3083,41 @@ async def list_rack_devices(rack_id: int):
             "cables": [],  # TODO: add cable fetch when available
         }
 
+    async def _fetch_child_devices(parent_ids: List[int]) -> List[Dict[str, Any]]:
+        if not parent_ids:
+            return []
+        tool = await _pick_mcp_tool("netbox_get_devices", "get_devices")
+
+        async def _fetch_for_parent(parent_id: int) -> List[Dict[str, Any]]:
+            params = {"parent_device_id": parent_id, "limit": 2000}
+            return await _mcp_or_rest_list(
+                f"/api/netbox/racks/{rack_id}/devices[children]",
+                tool,
+                "/api/dcim/devices/",
+                params,
+            )
+
+        tasks = [_fetch_for_parent(pid) for pid in parent_ids]
+        results = await asyncio.gather(*tasks)
+        combined: List[Dict[str, Any]] = []
+        for rows in results:
+            combined.extend(rows or [])
+        return combined
+
     rack_obj = await _fetch_rack_metadata(rack_id)
     devices = await _mcp_or_rest_devices(rack_id)
+    parent_ids = [dev.get("id") for dev in devices if isinstance(dev, dict) and isinstance(dev.get("id"), int)]
+    child_devices = await _fetch_child_devices(parent_ids)
+    if child_devices:
+        seen_ids = {dev.get("id") for dev in devices if isinstance(dev, dict)}
+        for child in child_devices:
+            if not isinstance(child, dict):
+                continue
+            child_id = child.get("id")
+            if child_id is None or child_id in seen_ids:
+                continue
+            devices.append(child)
+            seen_ids.add(child_id)
 
     async def _enrich_device(dev: Dict[str, Any]) -> Dict[str, Any]:
         device_type = dev.get("device_type") or {}
@@ -3044,11 +3128,13 @@ async def list_rack_devices(rack_id: int):
         role = _normalize_role(dev.get("role") or {})
         face_raw = dev.get("face") or "front"
         face = str(face_raw).lower() if isinstance(face_raw, str) else "front"
-        u_height = device_type.get("u_height") or dev.get("u_height")
+        u_height = device_type.get("u_height")
+        if u_height is None:
+            u_height = dev.get("u_height")
         try:
             u_height = int(u_height) if u_height is not None else None
         except Exception:
-            u_height = device_type.get("u_height") or dev.get("u_height")
+            u_height = device_type.get("u_height") if device_type.get("u_height") is not None else dev.get("u_height")
 
         base_device = {
             **dev,

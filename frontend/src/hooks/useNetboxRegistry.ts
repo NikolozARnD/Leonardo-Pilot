@@ -84,6 +84,13 @@ export type BayChildDeviceSummary = {
   occupantModel?: string | null;
 };
 
+export type BayInstallationInfo = {
+  parentId: number;
+  parentName: string | null;
+  bayName: string | null;
+  bayPosition: number | null;
+};
+
 type WaitForRegistryTotalsArgs = {
   projectId: string;
   expectedSiteCount: number;
@@ -291,6 +298,9 @@ function buildRegistryApi() {
   const [bayChildrenByDeviceId, setBayChildrenByDeviceId] = useState<
     Record<number, BayChildDeviceSummary[]>
   >({});
+  const [bayInstallationsByChildId, setBayInstallationsByChildId] = useState<
+    Record<number, BayInstallationInfo>
+  >({});
   const buildAuthedHeaders = useCallback(() => {
     const headers = new Headers(authHeaders());
     const projectId = getSessionProjectId();
@@ -327,6 +337,7 @@ function buildRegistryApi() {
     registryInitializer = null;
     setBayOccupancyByDeviceId({});
     setBayChildrenByDeviceId({});
+    setBayInstallationsByChildId({});
     lastFetchedRef.current = {
       sites: 0,
       roles: 0,
@@ -572,6 +583,18 @@ function buildRegistryApi() {
       const res = await fetchNetboxBayParents();
       const next: Record<number, BayOccupancySummary> = {};
       const nextChildren: Record<number, BayChildDeviceSummary[]> = {};
+      const nextInstallations: Record<number, BayInstallationInfo> = {};
+      const installedMap = res?.installed_by_device_id ?? {};
+      Object.entries(installedMap).forEach(([childId, entry]) => {
+        const childKey = Number(childId);
+        if (!Number.isFinite(childKey)) return;
+        nextInstallations[childKey] = {
+          parentId: Number(entry?.parent_device_id),
+          parentName: entry?.parent_name ?? null,
+          bayName: entry?.bay_name ?? null,
+          bayPosition: entry?.bay_position ?? null,
+        };
+      });
       (res.devices || []).forEach((dev) => {
         const parentId = dev.id != null ? Number(dev.id) : null;
         if (parentId == null) return;
@@ -647,6 +670,7 @@ function buildRegistryApi() {
       });
       setBayOccupancyByDeviceId(next);
       setBayChildrenByDeviceId(nextChildren);
+      setBayInstallationsByChildId(nextInstallations);
       return next;
     } catch (err) {
       console.warn("[NetBox] bay occupancy refresh failed", err);
@@ -1113,6 +1137,7 @@ function buildRegistryApi() {
       deviceTypes,
       bayOccupancyByDeviceId,
       bayChildrenByDeviceId,
+      bayInstallationsByChildId,
       refreshSites,
       refreshLocations,
       refreshRacks,
@@ -1143,6 +1168,7 @@ function buildRegistryApi() {
     [
       bayOccupancyByDeviceId,
       bayChildrenByDeviceId,
+      bayInstallationsByChildId,
       deviceTypes,
       loadInitialForProject,
       locations,

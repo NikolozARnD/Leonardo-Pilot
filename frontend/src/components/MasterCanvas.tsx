@@ -10,6 +10,7 @@ import {
   applyNetboxRack,
   fetchNetboxBays,
   fetchNetboxRackDevices,
+  importNetboxDeviceToProject,
   unrackNetboxDevice,
   type NetboxBaySummary,
   type NetboxLocation,
@@ -39,6 +40,7 @@ type Props = {
   onDeviceSelected?: (deviceId: string | null) => void;
   netboxSelection?: { siteSlug: string | null; locationId: string | null } | null;
   onNetboxSelectionChange?: (selection: { siteSlug: string | null; locationId: string | null }) => void;
+  onProjectRefresh?: () => void;
 };
 
 type MasterViewMode = "layout" | "elevations";
@@ -293,6 +295,7 @@ const MasterCanvasInner: React.FC<Props> = ({
   onDeviceSelected,
   netboxSelection,
   onNetboxSelectionChange,
+  onProjectRefresh,
 }) => {
   const devices = graphs.master.devices || [];
   const {
@@ -405,6 +408,7 @@ const MasterCanvasInner: React.FC<Props> = ({
   const [selectedBayChildren, setSelectedBayChildren] = useState<NetboxBaySummary[]>([]);
   const [loadingSelectedBayChildren, setLoadingSelectedBayChildren] = useState(false);
   const [bayChildrenError, setBayChildrenError] = useState<string | null>(null);
+  const [importingBayChildId, setImportingBayChildId] = useState<number | null>(null);
 
   // simple cache so we don't hammer the API when clicking the same parent repeatedly
   const bayChildrenCacheRef = useRef<Map<number, NetboxBaySummary[]>>(new Map());
@@ -526,6 +530,31 @@ const MasterCanvasInner: React.FC<Props> = ({
     if (rackNoticeTimeout.current) window.clearTimeout(rackNoticeTimeout.current);
     setRackNotice({ message, kind });
     rackNoticeTimeout.current = window.setTimeout(() => setRackNotice(null), 3000);
+  };
+
+  const importBayChildDevice = async (netboxDeviceId: number, parentNetboxId: number | null) => {
+    if (!projectId) {
+      showRackNotice("Missing project id for import", "error");
+      return;
+    }
+    if (importingBayChildId === netboxDeviceId) return;
+    setImportingBayChildId(netboxDeviceId);
+    try {
+      await importNetboxDeviceToProject({ project_id: projectId, device_id: netboxDeviceId });
+      await refreshBayOccupancy();
+      if (parentNetboxId != null) {
+        const res = await fetchNetboxBays(parentNetboxId);
+        const bays = res?.bays ?? [];
+        bayChildrenCacheRef.current.set(parentNetboxId, bays);
+        setSelectedBayChildren(bays);
+      }
+      onProjectRefresh?.();
+      showRackNotice("Imported device into Leonardo", "success");
+    } catch (err: any) {
+      showRackNotice(err?.message || "Failed to import device into Leonardo", "error");
+    } finally {
+      setImportingBayChildId(null);
+    }
   };
 
   useEffect(() => {
@@ -3108,9 +3137,10 @@ const MasterCanvasInner: React.FC<Props> = ({
                             !bayChildrenError && (() => {
                               const occupied = (selectedBayChildren || []).filter(
                                 (b) =>
-                                  b.occupant_name ||
-                                  b.occupant_device_id ||
-                                  (b as any).occupant_device?.id,
+                                  b.type === "device" &&
+                                  (b.occupant_name ||
+                                    b.occupant_device_id ||
+                                    (b as any).occupant_device?.id),
                               );
 
                               if (!occupied.length) {
@@ -3130,14 +3160,16 @@ const MasterCanvasInner: React.FC<Props> = ({
                                       (b as any).occupant_device?.id ??
                                       null;
                                     const mappedDeviceId =
+                                      (b as any).occupant_project_device_id ??
                                       (b as any).occupant_device_id ??
                                       findDeviceIdByNetboxId(devices, netboxChildId);
                                     const childDevice = mappedDeviceId
                                       ? devices.find((d) => d.id === mappedDeviceId)
                                       : null;
-                                    const label = childDevice
-                                      ? getDeviceLabel(devices, childDevice.id, bayOccupancyByDeviceId)
-                                      : b.occupant_name || "(unnamed device)";
+                                    const label =
+                                      (childDevice as any)?.display_id ??
+                                      (childDevice as any)?.displayId ??
+                                      (childDevice ? getDeviceUiName(childDevice) : b.occupant_name || "(unnamed device)");
                                     const {
                                       manufacturerName,
                                       modelName,
@@ -3149,66 +3181,60 @@ const MasterCanvasInner: React.FC<Props> = ({
                                       modelName,
                                     ].filter(Boolean);
                                     const metaLine = metaParts.join(" • ");
-                                    const baseColor = resolveSlotColor(mappedDeviceId, "#020617");
+                                    const baseColor = resolveSlotColor(mappedDeviceId, "#0f172a");
                                     const isImported = !!mappedDeviceId;
-
                                     const isSelectedChild =
-                                      mappedDeviceId && mappedDeviceId === focusedDeviceId;
-                                    const childRowClassName =
-                                      "w-full flex items-center justify-between rounded border px-3 py-1 text-xs text-left " +
-                                      (isSelectedChild
-                                        ? "bg-slate-700/80 ring-1 ring-sky-400 text-slate-50"
-                                        : "bg-slate-900/60 text-slate-100") +
-                                      " " +
-                                      (isImported
-                                        ? "cursor-pointer hover:bg-slate-800/80"
-                                        : "opacity-60 cursor-not-allowed");
-                                    const backgroundStyle: React.CSSProperties = {
-                                      borderLeftColor: baseColor || "#020617",
-                                      borderLeftWidth: baseColor ? 3 : undefined,
-                                    };
+                                      mappedDeviceId && mappedDeviceId === selectedDeviceId;
+
+                                    if (!isImported) {
+                                      return (
+                                        <div
+                                          key={`${b.id}-${netboxChildId ?? "empty"}`}
+                                          className="w-full flex items-center justify-between rounded border border-slate-800 bg-slate-900/60 px-3 py-1.5 text-xs text-slate-100"
+                                        >
+                                          <div className="flex flex-col text-left">
+                                            <span className="font-semibold truncate">{label}</span>
+                                            <span className="text-[10px] text-slate-400 mt-0.5">
+                                              Not imported in Leonardo
+                                            </span>
+                                          </div>
+                                          <button
+                                            type="button"
+                                            className="text-[10px] px-2 py-1 rounded bg-slate-800 text-slate-200 hover:bg-slate-700 disabled:opacity-50"
+                                            disabled={!netboxChildId || importingBayChildId === netboxChildId}
+                                            onClick={() => {
+                                              if (!netboxChildId) return;
+                                              void importBayChildDevice(netboxChildId, selectedBayParentNetboxId);
+                                            }}
+                                          >
+                                            {importingBayChildId === netboxChildId
+                                              ? "Importing…"
+                                              : "Import into Leonardo"}
+                                          </button>
+                                        </div>
+                                      );
+                                    }
 
                                     return (
                                       <button
                                         key={`${b.id}-${netboxChildId ?? "empty"}`}
                                         type="button"
-                                        className={childRowClassName}
-                                        style={backgroundStyle}
-                                        disabled={!isImported}
+                                        className={
+                                          "w-full flex flex-col items-start rounded-md px-3 py-1.5 text-xs text-left text-slate-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 " +
+                                          (isSelectedChild ? "ring-2 ring-sky-400" : "hover:brightness-110")
+                                        }
+                                        style={{ backgroundColor: baseColor || "#0f172a" }}
                                         onClick={() => {
                                           if (!mappedDeviceId) return;
                                           setSelectedAssignment(null);
                                           setFocusedDeviceId(mappedDeviceId);
                                         }}
                                       >
-                                        <div className="flex flex-col text-left">
-                                          <span className="font-semibold truncate">
-                                            {label}{" "}
-                                            <span className="font-normal text-slate-300">
-                                              {b.name ? `— ${b.name}` : ""}{" "}
-                                              {b.position != null
-                                                ? `(Bay ${b.position})`
-                                                : ""}
-                                            </span>
-                                          </span>
-                                          {metaLine && (
-                                            <span
-                                              className="text-[11px] text-slate-100/90 truncate mt-0.5"
-                                              title={metaLine}
-                                            >
-                                              {metaLine}
-                                            </span>
-                                          )}
-                                          {!isImported && (
-                                            <span className="text-[11px] text-amber-300 mt-0.5">
-                                              Not imported in Leonardo
-                                            </span>
-                                          )}
-                                        </div>
-                                        {isImported && (
-                                          <span className="text-[11px] px-2 py-0.5 rounded bg-slate-800 text-slate-200 ml-2 whitespace-nowrap">
-                                            Imported in Leonardo
-                                          </span>
+                                        <div className="font-semibold truncate text-slate-100">{label}</div>
+                                        {metaLine && (
+                                          <div className="text-[10px] opacity-80 text-slate-100" title={metaLine}>
+                                            {metaLine}
+                                          </div>
                                         )}
                                       </button>
                                     );
