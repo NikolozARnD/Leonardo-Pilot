@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 import copy
 import hashlib
+import math
 import functools
 import logging
 import os
@@ -2770,7 +2771,14 @@ async def _import_netbox_device_to_project(
     if parent_bay and device_payload.get("parentBayId") is None:
         device_payload["parentBayId"] = str(parent_bay.get("id") or parent_bay.get("name") or "")
 
-    if not existing:
+    def _has_number(value: Any) -> bool:
+        return isinstance(value, (int, float)) and not math.isnan(value)
+
+    master_match = any(str(item.get("id")) == str(device_id) for item in master_devices)
+    needs_placement = not master_match or not all(
+        _has_number(device_payload.get(key)) for key in ("x", "y", "w", "h")
+    )
+    if needs_placement:
         index = len(existing_ids)
         col = index % 4
         row = index // 4
@@ -2791,12 +2799,13 @@ async def _import_netbox_device_to_project(
     _upsert(state_devices)
     _upsert(master_devices)
     logger.info(
-        "NetBox import: project=%s nb_id=%s name=%s device_id=%s existing=%s devices_before=%d devices_after=%d",
+        "NetBox import: project=%s nb_id=%s name=%s device_id=%s existing=%s needs_placement=%s devices_before=%d devices_after=%d",
         project_id,
         nb_id_int,
         base_name,
         device_id,
         bool(existing),
+        needs_placement,
         before_len,
         len(state_devices),
     )
