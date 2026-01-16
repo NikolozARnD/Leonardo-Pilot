@@ -29,7 +29,7 @@ from .db.engine import get_sessionmaker, is_db_enabled
 from .db.repositories.netbox_registry import NetboxRegistryIntegrityError, NetboxRegistryRepository
 from .metrics import EXPORT_ATTEMPTS, NETBOX_FAILURES, observe_graph
 from .netbox_export import DEFAULT_INTERFACE_TYPES, ExportPlan, PlannedPort, build_export_plan
-from .projects import load_project, save_project
+from .projects import _commit_project_change, load_project, save_project
 from .users import User
 
 
@@ -2686,7 +2686,7 @@ async def _import_netbox_device_to_project(
     if master_devices is not None:
         _upsert(master_devices)
 
-    save_project(project)
+    _commit_project_change(project, bump_version=True, snapshot=True)
     return device_payload
 
 
