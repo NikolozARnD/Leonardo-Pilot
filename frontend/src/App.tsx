@@ -179,6 +179,25 @@ function mkUid() {
     : Math.random().toString(36).slice(2);
 }
 
+function normalizeLayerId(raw?: string | null): LayerId {
+  const fallback: LayerId = "video";
+  if (!raw) return fallback;
+  const value = raw.toString().toLowerCase().trim();
+  const direct = LAYER_META.find((meta) => meta.id === (value as LayerId));
+  if (direct) return direct.id;
+  const labelMatch = LAYER_META.find((meta) => meta.label.toLowerCase() === value);
+  if (labelMatch) return labelMatch.id;
+  const condensed = value.replace(/[^a-z]/g, "");
+  const condensedMatch = LAYER_META.find((meta) => meta.id === (condensed as LayerId));
+  if (condensedMatch) return condensedMatch.id;
+  if (condensed === "kvmip" || condensed === "kvm") return "ip";
+  for (const meta of LAYER_META) {
+    const label = meta.label.toLowerCase();
+    if (value.includes(meta.id) || value.includes(label)) return meta.id;
+  }
+  return fallback;
+}
+
 function nbRoleToLocal(role?: string | null): "parent" | "child" | "neither" {
   if (role === "parent" || role === "child") return role;
   return "neither";
@@ -250,16 +269,26 @@ function LeonardoApp({
   const [canvasKind, setCanvasKind] = useState<CanvasKind>("layer");
   const activeLayer = useStore((s) => s.ui.activeLayer);
   const setActiveLayer = useStore((s) => s.setActiveLayer);
-  const activeLayerRef = useRef(activeLayer);
+  const normalizedActiveLayer = useMemo(() => normalizeLayerId(activeLayer), [activeLayer]);
+  const activeLayerRef = useRef(normalizedActiveLayer);
   useEffect(() => {
-    activeLayerRef.current = activeLayer;
-  }, [activeLayer]);
+    activeLayerRef.current = normalizedActiveLayer;
+  }, [normalizedActiveLayer]);
+  useEffect(() => {
+    if (normalizedActiveLayer !== activeLayer) {
+      setActiveLayer(normalizedActiveLayer);
+    }
+  }, [activeLayer, normalizedActiveLayer, setActiveLayer]);
   const setCanvasView = useCallback(
-    (nextCanvasKind: CanvasKind, nextLayer: LayerId) => {
+    (nextCanvasKind: CanvasKind, nextLayer: LayerId | string) => {
+      const normalizedLayer = normalizeLayerId(nextLayer);
       setCanvasKind(nextCanvasKind);
-      setActiveLayer(nextLayer);
+      setActiveLayer(normalizedLayer);
       if (currentProjectId) {
-        saveUiView(currentProjectId, { canvasKind: nextCanvasKind, activeLayer: nextLayer });
+        saveUiView(currentProjectId, {
+          canvasKind: nextCanvasKind,
+          activeLayer: normalizedLayer,
+        });
       }
     },
     [currentProjectId, setActiveLayer]
@@ -293,8 +322,12 @@ function LeonardoApp({
     { vertexId: string; side: VertexSide } | null
   >(null);
 
-  const currentGraph = getGraphForCanvas(graphs, canvasKind, activeLayer);
-  const activeCanvasKey = canvasKind === "master" ? "master" : activeLayer;
+  useEffect(() => {
+    console.log("activeLayer", activeLayer, "layer keys", Object.keys(graphs.layers || {}));
+  }, [activeLayer, graphs.layers]);
+
+  const currentGraph = getGraphForCanvas(graphs, canvasKind, normalizedActiveLayer);
+  const activeCanvasKey = canvasKind === "master" ? "master" : normalizedActiveLayer;
   // Keep this alias near the top so hooks that depend on `graph` don't hit a TDZ when evaluating deps.
   const graph = currentGraph;
   const selectedDeviceUiName = useMemo(() => {
@@ -971,7 +1004,9 @@ function LeonardoApp({
           const persistedView = currentProjectId ? loadUiView(currentProjectId) : null;
           const inferredCanvasKind =
             persistedView?.canvasKind ?? (nextRackLayout.racks.length > 0 ? "master" : "layer");
-          const inferredActiveLayer = persistedView?.activeLayer ?? activeLayerRef.current ?? "video";
+          const inferredActiveLayer = normalizeLayerId(
+            persistedView?.activeLayer ?? activeLayerRef.current ?? "video"
+          );
 
           setCanvasView(inferredCanvasKind, inferredActiveLayer);
           initialRackLoadRef.current = true;
@@ -1037,7 +1072,7 @@ function LeonardoApp({
     const prevSelectedRouteId = selectedRouteId;
     const prevSelectedAnchor = selectedAnchor;
 
-    const nextCurrent = getGraphForCanvas(next, canvasKind, activeLayer);
+  const nextCurrent = getGraphForCanvas(next, canvasKind, normalizedActiveLayer);
     const nextDevices = Array.isArray(nextCurrent.devices) ? nextCurrent.devices : [];
     const nextConnections = Array.isArray(nextCurrent.connections) ? nextCurrent.connections : [];
     const nextVertices = Array.isArray(nextCurrent.deviceVertices) ? nextCurrent.deviceVertices : [];
@@ -1250,7 +1285,7 @@ function LeonardoApp({
     setRackLayout(nextRackLayout);
     const persistedView = proj.id ? loadUiView(proj.id) : null;
     if (persistedView) {
-      setCanvasView(persistedView.canvasKind, persistedView.activeLayer);
+      setCanvasView(persistedView.canvasKind, normalizeLayerId(persistedView.activeLayer));
     } else if (nextRackLayout.racks.length > 0) {
       setCanvasKind("master");
     }
@@ -1347,7 +1382,7 @@ function LeonardoApp({
   ) {
     updateGraphsWithHistory(
       (prevGraphs) => {
-        const current = getGraphForCanvas(prevGraphs, canvasKind, activeLayer);
+        const current = getGraphForCanvas(prevGraphs, canvasKind, normalizedActiveLayer);
         const resolved =
           typeof next === "function" ? (next as any)(normalizeGraphState(current)) : next;
         const normalized = normalizeGraphState({
@@ -1358,7 +1393,7 @@ function LeonardoApp({
         const prevIds = new Set(current.devices.map((d) => d.id));
         const addedDevices = normalized.devices.filter((d) => !prevIds.has(d.id));
 
-        const nextGraphs = updateGraphForCanvas(prevGraphs, canvasKind, activeLayer, normalized);
+        const nextGraphs = updateGraphForCanvas(prevGraphs, canvasKind, normalizedActiveLayer, normalized);
 
         return addedDevices.reduce(
           (acc, device) => ensureDeviceInMaster(acc, device),
@@ -1434,13 +1469,13 @@ function LeonardoApp({
 
   function setCurrentGraph(next: GraphState | ((g: GraphState) => GraphState)) {
     updateGraphsWithHistory((prev) => {
-      const current = getGraphForCanvas(prev, canvasKind, activeLayer);
+      const current = getGraphForCanvas(prev, canvasKind, normalizedActiveLayer);
       const updated =
         typeof next === "function" ? (next as (g: GraphState) => GraphState)(current) : next;
       const prevIds = new Set(current.devices.map((d) => d.id));
       const addedDevices = updated.devices.filter((d) => !prevIds.has(d.id));
 
-      const nextGraphs = updateGraphForCanvas(prev, canvasKind, activeLayer, updated);
+      const nextGraphs = updateGraphForCanvas(prev, canvasKind, normalizedActiveLayer, updated);
 
       return addedDevices.reduce(
         (acc, device) => ensureDeviceInMaster(acc, device),
@@ -1465,7 +1500,7 @@ function LeonardoApp({
 
         const sourceDevice =
           mc.master.devices.find((d) => d.id === deviceId) ??
-          getGraphForCanvas(mc, canvasKind, activeLayer).devices.find((d) => d.id === deviceId);
+          getGraphForCanvas(mc, canvasKind, normalizedActiveLayer).devices.find((d) => d.id === deviceId);
         if (!sourceDevice) return mc;
 
         const usedNames = new Set<string>();
@@ -1495,7 +1530,7 @@ function LeonardoApp({
         };
       });
     },
-    [activeLayer, canvasKind, setCanvasView, updateGraphsWithHistory]
+    [canvasKind, normalizedActiveLayer, setCanvasView, updateGraphsWithHistory]
   );
   const clearSelection = useCallback(() => {
     setSelectedIds(new Set());
@@ -1568,9 +1603,9 @@ function LeonardoApp({
     const resolved = typeof next === "function" ? (next as any)(routes) : next;
     updateGraphsWithHistory(
       (prevGraphs) => {
-        const current = normalizeGraphState(getGraphForCanvas(prevGraphs, canvasKind, activeLayer));
+        const current = normalizeGraphState(getGraphForCanvas(prevGraphs, canvasKind, normalizedActiveLayer));
         const updated = { ...current, routes: resolved };
-        return updateGraphForCanvas(prevGraphs, canvasKind, activeLayer, updated);
+        return updateGraphForCanvas(prevGraphs, canvasKind, normalizedActiveLayer, updated);
       },
       opts,
     );
@@ -1584,9 +1619,9 @@ function LeonardoApp({
     const resolved = typeof next === "function" ? (next as any)(routeStyle) : next;
     updateGraphsWithHistory(
       (prevGraphs) => {
-        const current = normalizeGraphState(getGraphForCanvas(prevGraphs, canvasKind, activeLayer));
+        const current = normalizeGraphState(getGraphForCanvas(prevGraphs, canvasKind, normalizedActiveLayer));
         const updated = { ...current, routeStyle: resolved };
-        return updateGraphForCanvas(prevGraphs, canvasKind, activeLayer, updated);
+        return updateGraphForCanvas(prevGraphs, canvasKind, normalizedActiveLayer, updated);
       },
       opts,
     );
