@@ -225,6 +225,7 @@ export type NetboxInstallBayRequest = {
 export type NetboxImportDeviceRequest = {
   project_id: string;
   device_id: number;
+  canvas_key?: string;
 };
 
 export type NetboxPlannedDevice = {

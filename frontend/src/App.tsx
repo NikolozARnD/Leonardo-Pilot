@@ -294,6 +294,7 @@ function LeonardoApp({
   >(null);
 
   const currentGraph = getGraphForCanvas(graphs, canvasKind, activeLayer);
+  const activeCanvasKey = canvasKind === "master" ? "master" : activeLayer;
   // Keep this alias near the top so hooks that depend on `graph` don't hit a TDZ when evaluating deps.
   const graph = currentGraph;
   const selectedDeviceUiName = useMemo(() => {
@@ -4912,6 +4913,7 @@ function LeonardoApp({
         onClose={() => setImportOpen(false)}
         graph={graph}
         setGraph={setGraph}
+        activeCanvasKey={activeCanvasKey}
         onProjectRefresh={refreshProjectFromServer}
       />
 
