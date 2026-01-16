@@ -5,7 +5,7 @@ import {
   type NetboxDevice,
   type NetboxSite,
 } from "../../lib/api";
-import type { GraphState } from "../../lib/editor";
+import type { GraphState, MultiCanvasState } from "../../lib/editor";
 import { useSafeAsync } from "../../hooks/useSafeAsync";
 import { useNetboxRegistry } from "../../hooks/useNetboxRegistry";
 import { getSessionProjectId } from "../../lib/projectSession";
@@ -17,6 +17,37 @@ type Props = {
   setGraph: (g: GraphState) => void;
   onProjectRefresh?: () => void;
   activeCanvasKey: string;
+};
+
+const ensureCanvasGraph = (base: GraphState | undefined | null): GraphState => ({
+  devices: Array.isArray(base?.devices) ? base?.devices ?? [] : [],
+  connections: Array.isArray(base?.connections) ? base?.connections ?? [] : [],
+  deviceVertices: Array.isArray(base?.deviceVertices) ? base?.deviceVertices ?? [] : [],
+  routes: Array.isArray(base?.routes) ? base?.routes ?? [] : [],
+  routeStyle: base?.routeStyle,
+  policy: base?.policy,
+});
+
+const hydrateGraphsFromProject = (
+  projectState: Record<string, any> | null | undefined,
+  activeCanvasKey: string,
+): { graphs?: MultiCanvasState; activeGraph?: GraphState } | null => {
+  const state = projectState || {};
+  const graphs = state.graphsByCanvas as MultiCanvasState | undefined;
+  if (!graphs || typeof graphs !== "object") return null;
+  const masterGraph = ensureCanvasGraph(graphs.master);
+  const layers = graphs.layers && typeof graphs.layers === "object" ? graphs.layers : {};
+  const activeGraph =
+    activeCanvasKey === "master"
+      ? masterGraph
+      : ensureCanvasGraph((layers as Record<string, GraphState | undefined>)[activeCanvasKey]);
+  return {
+    graphs: {
+      master: masterGraph,
+      layers: layers as Record<string, GraphState>,
+    },
+    activeGraph,
+  };
 };
 
 export default function NetboxImportModal({
@@ -102,15 +133,19 @@ export default function NetboxImportModal({
 
     setImporting(true);
     const failures: number[] = [];
+    let updatedProjectState: Record<string, any> | null = null;
 
     for (const deviceId of deviceIds) {
       try {
         // Use backend import to ensure full NetBox metadata matches sync behavior.
-        await importSingleNetboxDeviceToProject({
+        const response = await importSingleNetboxDeviceToProject({
           project_id: projectId,
           device_id: deviceId,
           canvas_key: activeCanvasKey,
         });
+        if (response?.project?.state) {
+          updatedProjectState = response.project.state as Record<string, any>;
+        }
       } catch (err) {
         console.error("NetBox import failed for device:", deviceId, err);
         failures.push(deviceId);
@@ -118,7 +153,15 @@ export default function NetboxImportModal({
     }
 
     setImporting(false);
-    onProjectRefresh?.();
+    if (updatedProjectState) {
+      const hydrated = hydrateGraphsFromProject(updatedProjectState, activeCanvasKey);
+      if (hydrated?.graphs) {
+        setGraph(hydrated.activeGraph ?? graph);
+      }
+      onProjectRefresh?.();
+    } else {
+      onProjectRefresh?.();
+    }
 
     if (failures.length) {
       setError(`Failed to import ${failures.length} device${failures.length > 1 ? "s" : ""}.`);

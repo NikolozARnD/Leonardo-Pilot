@@ -436,7 +436,7 @@ export async function installNetboxBayDevice(payload: NetboxInstallBayRequest): 
 
 export async function importNetboxDeviceToProject(
   payload: NetboxImportDeviceRequest,
-): Promise<{ device: Record<string, any> | null }> {
+): Promise<{ device?: Record<string, any> | null; devices?: Record<string, any>[] | null; project?: Record<string, any> | null }> {
   return http("/netbox/devices/import", {
     method: "POST",
     body: JSON.stringify(payload),
@@ -445,7 +445,7 @@ export async function importNetboxDeviceToProject(
 
 export async function importSingleNetboxDeviceToProject(
   payload: NetboxImportDeviceRequest,
-): Promise<{ device: Record<string, any> | null }> {
+): Promise<{ device?: Record<string, any> | null; devices?: Record<string, any>[] | null; project?: Record<string, any> | null }> {
   return importNetboxDeviceToProject(payload);
 }
 
