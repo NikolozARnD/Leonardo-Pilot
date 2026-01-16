@@ -100,7 +100,8 @@ class InstallChildDeviceRequest(BaseModel):
 
 class ImportNetboxDeviceRequest(BaseModel):
     project_id: UUID
-    device_id: int
+    device_id: int | None = None
+    device_ids: List[int] | None = None
 
 
 def _log_mcp_used(route: str, tool: str) -> None:
@@ -2041,11 +2042,23 @@ async def import_device_to_project(req: ImportNetboxDeviceRequest, request: Requ
     project_id = _project_from_request(request, str(req.project_id))
     if not project_id:
         raise HTTPException(status_code=400, detail="Missing project id")
-    nb_device = await _fetch_device_detail(req.device_id)
-    created_device = await _import_netbox_device_to_project(project_id, nb_device)
-    if not created_device:
-        raise HTTPException(status_code=502, detail="Failed to import NetBox device into project")
-    return {"device": created_device}
+    device_ids: List[int] = []
+    if req.device_id is not None:
+        device_ids.append(int(req.device_id))
+    if req.device_ids:
+        device_ids.extend(int(device_id) for device_id in req.device_ids)
+    if not device_ids:
+        raise HTTPException(status_code=400, detail="Missing device id")
+
+    created_devices: List[Dict[str, Any]] = []
+    for device_id in device_ids:
+        nb_device = await _fetch_device_detail(device_id)
+        created_device = await _import_netbox_device_to_project(project_id, nb_device)
+        if not created_device:
+            raise HTTPException(status_code=502, detail="Failed to import NetBox device into project")
+        created_devices.append(created_device)
+    project = load_project(project_id)
+    return {"project": project, "devices": created_devices}
 
 
 class NetboxSyncBody(BaseModel):
@@ -2544,38 +2557,37 @@ def _project_netbox_device_map(project: Dict[str, Any]) -> Dict[int, str]:
         return {}
     mapping: Dict[int, str] = {}
     for device in devices:
-        if not isinstance(device, dict):
-            continue
-        candidate = (
-            device.get("netboxDeviceId")
-            or device.get("netbox_device_id")
-            or (device.get("netbox") or {}).get("id")
-        )
-        try:
-            nb_id = int(candidate) if candidate is not None else None
-        except Exception:
-            nb_id = None
+        nb_id = _extract_netbox_device_id(device)
         if nb_id is None or nb_id in mapping:
             continue
         mapping[nb_id] = str(device.get("id"))
     return mapping
 
 
+def _extract_netbox_device_id(device: Any) -> Optional[int]:
+    if not isinstance(device, dict):
+        return None
+    for key in ("netboxDeviceId", "netbox_device_id"):
+        candidate = device.get(key)
+        if candidate is not None:
+            try:
+                return int(candidate)
+            except Exception:
+                return None
+    netbox = device.get("netbox")
+    if isinstance(netbox, dict) and netbox.get("id") is not None:
+        try:
+            return int(netbox.get("id"))
+        except Exception:
+            return None
+    return None
+
+
 def _find_device_by_netbox_id(devices: List[Dict[str, Any]], netbox_id: Optional[int]) -> Optional[Dict[str, Any]]:
     if netbox_id is None:
         return None
     for device in devices:
-        if not isinstance(device, dict):
-            continue
-        candidate = (
-            device.get("netboxDeviceId")
-            or device.get("netbox_device_id")
-            or (device.get("netbox") or {}).get("id")
-        )
-        try:
-            nb_id = int(candidate) if candidate is not None else None
-        except Exception:
-            nb_id = None
+        nb_id = _extract_netbox_device_id(device)
         if nb_id == netbox_id:
             return device
     return None
@@ -2607,7 +2619,17 @@ async def _import_netbox_device_to_project(
             master_graph["devices"] = master_devices
 
     devices_for_lookup = master_devices if master_devices is not None else state_devices
-    existing_ids = {str(d.get("id")) for d in devices_for_lookup if isinstance(d, dict) and d.get("id")}
+    existing_ids = {
+        str(d.get("id"))
+        for d in (state_devices or [])
+        if isinstance(d, dict) and d.get("id")
+    }
+    if master_devices is not None:
+        existing_ids.update(
+            str(d.get("id"))
+            for d in master_devices
+            if isinstance(d, dict) and d.get("id")
+        )
 
     nb_id = nb_device.get("id")
     nb_id_int = None
@@ -2616,7 +2638,9 @@ async def _import_netbox_device_to_project(
     except Exception:
         nb_id_int = None
 
-    existing = _find_device_by_netbox_id(devices_for_lookup, nb_id_int)
+    existing = _find_device_by_netbox_id(state_devices, nb_id_int)
+    if not existing and master_devices is not None:
+        existing = _find_device_by_netbox_id(master_devices, nb_id_int)
     base_name = str(nb_device.get("name") or nb_device.get("display") or f"netbox-{nb_id or uuid4()}").strip()
     device_id = existing.get("id") if existing else _ensure_unique_device_id(existing_ids, base_name)
 
@@ -2714,9 +2738,20 @@ async def _import_netbox_device_to_project(
                 return
         devices_list.append(device_payload)
 
+    before_len = len(state_devices)
     _upsert(state_devices)
     if master_devices is not None:
         _upsert(master_devices)
+    logger.info(
+        "NetBox import: project=%s nb_id=%s name=%s device_id=%s existing=%s devices_before=%d devices_after=%d",
+        project_id,
+        nb_id_int,
+        base_name,
+        device_id,
+        bool(existing),
+        before_len,
+        len(state_devices),
+    )
 
     _commit_project_change(project, bump_version=True, snapshot=True)
     return device_payload
