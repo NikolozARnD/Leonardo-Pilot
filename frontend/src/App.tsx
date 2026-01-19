@@ -17,6 +17,7 @@ import {
   LuHand,
   LuLink2,
   LuMilestone,
+  LuGrid,
 } from "react-icons/lu";
 import { useStore } from "./store/useStore";
 import { SearchableSelect } from "./components/common/SearchableSelect";
@@ -127,7 +128,8 @@ type Mode =
   | "selectVertices"
   | "routeDraw"
   | "routePick"
-  | "vertexConnect";
+  | "vertexConnect"
+  | "patchPanel";
 
 /** Local project storage key (legacy autosave for canvas content) */
 const LS_KEY = "leonardo.graph.v1";
@@ -733,6 +735,18 @@ function LeonardoApp({
   const [exportPortsOpen, setExportPortsOpen] = useState(false);
   const [vertexConnectOpen, setVertexConnectOpen] = useState(false);
   const [patchPanelOpen, setPatchPanelOpen] = useState(false);
+
+  useEffect(() => {
+    if (mode !== "patchPanel") {
+      setPatchPanelOpen(false);
+      return;
+    }
+    if (selectedCableIds.size === 0) {
+      setPatchPanelOpen(false);
+      return;
+    }
+    setPatchPanelOpen(true);
+  }, [mode, selectedCableIds]);
 
   // bulk assign modal
   const [bulkAssignOpen, setBulkAssignOpen] = useState(false);
@@ -3140,17 +3154,19 @@ function LeonardoApp({
             >
               <LuLink2 />
             </button>
-          </div>
 
-          {selectedCableIds.size > 0 && (
             <button
               type="button"
-              className="w-full mb-3 rounded bg-slate-800 px-3 py-2 text-xs font-semibold text-slate-100 hover:bg-slate-700"
-              onClick={() => setPatchPanelOpen(true)}
+              className={`w-8 h-8 grid place-items-center rounded-md border ${mode === "patchPanel" ? "bg-slate-800 border-emerald-500" : "bg-slate-900 border-slate-700"} text-slate-200`}
+              onClick={() => {
+                setMode("patchPanel");
+                setPatchPanelOpen(selectedCableIds.size > 0);
+              }}
+              title="Patch panel"
             >
-              Patch panel
+              <LuGrid />
             </button>
-          )}
+          </div>
 
           {/* Add Equipment */}
           <button
@@ -3461,7 +3477,6 @@ function LeonardoApp({
               <>
                 <Canvas
                   graph={graph}
-                  allGraphs={graphs}
                   selectedIds={selectedIds}
                   selectedConnIds={selectedCableIds}
                   selectedVertexIds={selectedVertexIds}
@@ -3528,7 +3543,10 @@ function LeonardoApp({
                   portLabelScale={portScale}
                   onAnchorSelect={setSelectedAnchor}
                   patchPanelOpen={patchPanelOpen}
-                  onPatchPanelClose={() => setPatchPanelOpen(false)}
+                  onPatchPanelClose={() => {
+                    setPatchPanelOpen(false);
+                    if (mode === "patchPanel") setMode("selectAll");
+                  }}
                 />
 
                 {/* Route tool panel (only when Route Draw is active) */}
