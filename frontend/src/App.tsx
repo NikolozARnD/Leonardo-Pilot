@@ -735,6 +735,7 @@ function LeonardoApp({
   const [exportPortsOpen, setExportPortsOpen] = useState(false);
   const [vertexConnectOpen, setVertexConnectOpen] = useState(false);
   const [patchPanelOpen, setPatchPanelOpen] = useState(false);
+  const [selectedCableIds, setSelectedCableIds] = useState<Set<string>>(new Set());
 
   useEffect(() => {
     if (mode !== "patchPanel") {
@@ -788,7 +789,6 @@ function LeonardoApp({
   const [idOpacityFactor, setIdOpacityFactor] = useState<number>(2);
 
   // --- Cable control state (Control tab) ---
-  const [selectedCableIds, setSelectedCableIds] = useState<Set<string>>(new Set());
   const [cablePrefix, setCablePrefix] = useState<string>("DV, IP, SYS, MGMT, USB, PWR, CON, AUX, SER, AA, HDMI, DP, VGA, DVI, LC, SC, ST, FC, MPO, RJ45");
   const [cableSeed, setCableSeed] = useState<string>("");
   const [showInComments, setShowInComments] = useState(false);
