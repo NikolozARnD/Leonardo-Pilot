@@ -353,6 +353,7 @@ export default function NetboxExportCanvasModal({
         family: conn.family ?? null,
         type: conn.type ?? null,
         connectionType: conn.connectionType ?? null,
+        patchPanel: conn.patchPanel ?? null,
 
         fromDevice: conn.from.deviceId,
         fromPort: fromPortName,

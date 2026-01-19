@@ -897,6 +897,16 @@ export function Canvas({
     return { before: points, after: [last], point: last, tangent };
   }
 
+  function getPatchPanelIndex(pick: PatchPanelInsert["in"] | PatchPanelInsert["out"]) {
+    const index = pick?.index ?? (pick as any)?.port;
+    if (!pick?.row || index == null) return null;
+    return { row: pick.row, index };
+  }
+
+  function getPatchPanelName(patchPanel?: PatchPanelInsert | null) {
+    return patchPanel?.ppNetboxDeviceName || patchPanel?.netboxDeviceName || "Patch Panel";
+  }
+
   function tForPointOnPolyline(points: { x: number; y: number }[], p: { x: number; y: number }) {
     if (points.length < 2) return 0;
     const segmentLengths: number[] = [];
@@ -3211,12 +3221,14 @@ export function Canvas({
           const patchPanel = c.patchPanel;
           const terminationIn = patchPanel?.in;
           const terminationOut = patchPanel?.out;
+          const inIndex = getPatchPanelIndex(terminationIn);
+          const outIndex = getPatchPanelIndex(terminationOut);
           const shouldShowPatchPanel =
             patchPanel?.enabled &&
-            !!terminationIn?.row &&
-            !!terminationOut?.row &&
-            terminationIn?.port != null &&
-            terminationOut?.port != null;
+            !!inIndex?.row &&
+            !!outIndex?.row &&
+            inIndex?.index != null &&
+            outIndex?.index != null;
           const breakT = Math.max(0.02, Math.min(0.98, patchPanel?.breakT ?? 0.5));
           const patchPanelGeometry = shouldShowPatchPanel ? getConnectionPoints(c) : null;
           const split = patchPanelGeometry
@@ -3260,34 +3272,50 @@ export function Canvas({
               const patchPanel = c.patchPanel;
               const terminationIn = patchPanel?.in;
               const terminationOut = patchPanel?.out;
+              const inIndex = getPatchPanelIndex(terminationIn);
+              const outIndex = getPatchPanelIndex(terminationOut);
               const shouldShowPatchPanel =
                 patchPanel?.enabled &&
-                !!terminationIn?.row &&
-                !!terminationOut?.row &&
-                terminationIn?.port != null &&
-                terminationOut?.port != null;
+                !!inIndex?.row &&
+                !!outIndex?.row &&
+                inIndex?.index != null &&
+                outIndex?.index != null;
               const patchPanelGeometry = shouldShowPatchPanel ? getConnectionPoints(c) : null;
               const breakT = Math.max(0.02, Math.min(0.98, patchPanel?.breakT ?? 0.5));
               const split = patchPanelGeometry
                 ? splitPolylineAtT(patchPanelGeometry.points, breakT)
                 : null;
               const patchPanelColor =
-                getPortTypeColorFromType(terminationIn?.ppType || terminationOut?.ppType) ??
+                getPortTypeColorFromType(patchPanel?.ppType || terminationIn?.ppType || terminationOut?.ppType) ??
                 c.color ??
                 "rgba(148,163,184,0.9)";
               const labelOffset = 14 / zoom;
-              const leftLabelPoint = split
+              const markerOffset = 8 / zoom;
+              const leftMarkerPoint = split
                 ? {
-                    x: split.point.x - split.tangent.x * labelOffset,
-                    y: split.point.y - split.tangent.y * labelOffset,
+                    x: split.point.x - split.tangent.x * markerOffset,
+                    y: split.point.y - split.tangent.y * markerOffset,
                   }
                 : null;
-              const rightLabelPoint = split
+              const rightMarkerPoint = split
                 ? {
-                    x: split.point.x + split.tangent.x * labelOffset,
-                    y: split.point.y + split.tangent.y * labelOffset,
+                    x: split.point.x + split.tangent.x * markerOffset,
+                    y: split.point.y + split.tangent.y * markerOffset,
                   }
                 : null;
+              const leftLabelPoint = leftMarkerPoint
+                ? {
+                    x: leftMarkerPoint.x - split!.tangent.x * labelOffset,
+                    y: leftMarkerPoint.y - split!.tangent.y * labelOffset,
+                  }
+                : null;
+              const rightLabelPoint = rightMarkerPoint
+                ? {
+                    x: rightMarkerPoint.x + split!.tangent.x * labelOffset,
+                    y: rightMarkerPoint.y + split!.tangent.y * labelOffset,
+                  }
+                : null;
+              const patchPanelName = getPatchPanelName(patchPanel);
               const renderPaths = split
                 ? [{ d: pathFromPoints(split.before) }, { d: pathFromPoints(split.after) }]
                 : geom.paths;
@@ -3359,10 +3387,8 @@ export function Canvas({
                       <circle
                         cx={split.point.x}
                         cy={split.point.y}
-                        r={4 / zoom}
-                        fill={patchPanelColor}
-                        stroke="#0f172a"
-                        strokeWidth={1 / zoom}
+                        r={8 / zoom}
+                        fill="transparent"
                         pointerEvents={mode === "patchPanel" ? "visible" : "none"}
                         style={{ cursor: mode === "patchPanel" ? "ew-resize" : "default" }}
                         onMouseDown={(e) => {
@@ -3402,7 +3428,29 @@ export function Canvas({
                           window.addEventListener("mouseup", onUp);
                         }}
                       />
-                      {leftLabelPoint && terminationIn ? (
+                      {leftMarkerPoint ? (
+                        <circle
+                          cx={leftMarkerPoint.x}
+                          cy={leftMarkerPoint.y}
+                          r={6 / zoom}
+                          fill={patchPanelColor}
+                          stroke="#0f172a"
+                          strokeWidth={1 / zoom}
+                          pointerEvents="none"
+                        />
+                      ) : null}
+                      {rightMarkerPoint ? (
+                        <circle
+                          cx={rightMarkerPoint.x}
+                          cy={rightMarkerPoint.y}
+                          r={6 / zoom}
+                          fill={patchPanelColor}
+                          stroke="#0f172a"
+                          strokeWidth={1 / zoom}
+                          pointerEvents="none"
+                        />
+                      ) : null}
+                      {leftLabelPoint && inIndex ? (
                         <text
                           x={leftLabelPoint.x}
                           y={leftLabelPoint.y - 6 / zoom}
@@ -3411,10 +3459,10 @@ export function Canvas({
                           textAnchor="end"
                           pointerEvents="none"
                         >
-                          {`${terminationIn.row}-${terminationIn.port}`}
+                          {`${patchPanelName} ${inIndex.row}-${inIndex.index}`}
                         </text>
                       ) : null}
-                      {rightLabelPoint && terminationOut ? (
+                      {rightLabelPoint && outIndex ? (
                         <text
                           x={rightLabelPoint.x}
                           y={rightLabelPoint.y - 6 / zoom}
@@ -3423,7 +3471,7 @@ export function Canvas({
                           textAnchor="start"
                           pointerEvents="none"
                         >
-                          {`${terminationOut.row}-${terminationOut.port}`}
+                          {`${patchPanelName} ${outIndex.row}-${outIndex.index}`}
                         </text>
                       ) : null}
                     </>

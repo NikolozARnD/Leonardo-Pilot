@@ -1,5 +1,11 @@
 import React, { useEffect, useMemo, useState } from "react";
-import type { GraphState, PatchPanelInsert } from "../../lib/editor";
+import type {
+  GraphState,
+  PatchPanelInsert,
+  PatchPanelPortPick,
+  PatchPanelPortRef,
+} from "../../lib/editor";
+import { getDeviceUiName } from "../../lib/deviceDisplay";
 import { getPortTypeColorFromType, PORT_TYPE_PRESETS } from "../../lib/portTypeStyles";
 
 type PatchPanelModalProps = {
@@ -10,10 +16,7 @@ type PatchPanelModalProps = {
   onApply: (payload: { patchPanelsByConnection: Record<string, PatchPanelInsert> }) => void;
 };
 
-type DraftPort = {
-  row: string;
-  port: number;
-};
+type DraftPort = PatchPanelPortPick;
 
 type CableDraft = {
   in?: DraftPort;
@@ -21,11 +24,32 @@ type CableDraft = {
   breakT?: number;
 };
 
-const ROWS = ["A", "B", "C", "D", "E", "F", "G", "H"];
-const PORT_COUNT = 12;
+const ROWS: Array<"A" | "B"> = ["A", "B"];
 
-function buildPortList() {
-  return Array.from({ length: PORT_COUNT }, (_, idx) => idx + 1);
+type MappingState = {
+  mapping: { A: PatchPanelPortPick[]; B: PatchPanelPortPick[] };
+  hasMarkers: boolean;
+  deviceName?: string;
+};
+
+const LEONARDO_DIR_RE = /\[leonardo\][\s\S]*?\bdir\s*=\s*(in|out)\b/i;
+
+function resolvePatchPanelPick(
+  ref: PatchPanelPortRef | undefined,
+  mapping: MappingState["mapping"]
+): PatchPanelPortPick | undefined {
+  if (!ref) return undefined;
+  if (typeof ref.netboxPortId === "number") {
+    const found =
+      mapping.A.find((entry) => entry.netboxPortId === ref.netboxPortId) ||
+      mapping.B.find((entry) => entry.netboxPortId === ref.netboxPortId);
+    if (found) return found;
+  }
+  const row = ref.row === "A" || ref.row === "B" ? ref.row : null;
+  const index = ref.index ?? ref.port;
+  if (!row || !index) return undefined;
+  const list = row === "A" ? mapping.A : mapping.B;
+  return list[index - 1];
 }
 
 export default function PatchPanelModal({
@@ -43,7 +67,90 @@ export default function PatchPanelModal({
   const [activeCableId, setActiveCableId] = useState<string | null>(null);
   const [editingSide, setEditingSide] = useState<"in" | "out">("in");
   const [patchPanelType, setPatchPanelType] = useState("");
+  const [patchPanelDeviceId, setPatchPanelDeviceId] = useState<number | null>(null);
   const [drafts, setDrafts] = useState<Record<string, CableDraft>>({});
+
+  const netboxDevices = useMemo(() => {
+    return (graph.devices ?? [])
+      .map((device) => {
+        const nbIdRaw = (device as any)?.netboxDeviceId ?? (device as any)?.netbox?.id;
+        const nbId = typeof nbIdRaw === "number" ? nbIdRaw : Number(nbIdRaw);
+        if (!Number.isFinite(nbId)) return null;
+        const netboxName =
+          (device as any)?.netbox?.name || (device as any)?.name || getDeviceUiName(device);
+        return {
+          netboxId: nbId,
+          name: netboxName,
+          device,
+        };
+      })
+      .filter(Boolean) as Array<{ netboxId: number; name: string; device: GraphState["devices"][number] }>;
+  }, [graph.devices]);
+
+  const selectedDevice = useMemo(() => {
+    if (!patchPanelDeviceId) return null;
+    return netboxDevices.find((entry) => entry.netboxId === patchPanelDeviceId) ?? null;
+  }, [netboxDevices, patchPanelDeviceId]);
+
+  const mappingState = useMemo<MappingState>(() => {
+    const ports = selectedDevice?.device?.ports ?? [];
+    const validPorts = ports.filter((port) => typeof port.netboxObjectId === "number");
+    const markedPorts = validPorts.filter((port) => {
+      const desc = port.description ?? "";
+      return LEONARDO_DIR_RE.test(desc);
+    });
+    const hasMarkers = markedPorts.length > 0;
+    const mapping: MappingState["mapping"] = { A: [], B: [] };
+
+    if (hasMarkers) {
+      let aIndex = 0;
+      let bIndex = 0;
+      validPorts.forEach((port) => {
+        const desc = port.description ?? "";
+        const match = desc.match(LEONARDO_DIR_RE);
+        const dir = match?.[1]?.toLowerCase();
+        if (dir === "in") {
+          aIndex += 1;
+          mapping.A.push({
+            row: "A",
+            index: aIndex,
+            netboxPortId: port.netboxObjectId as number,
+            netboxPortName: port.name,
+          });
+        }
+        if (dir === "out") {
+          bIndex += 1;
+          mapping.B.push({
+            row: "B",
+            index: bIndex,
+            netboxPortId: port.netboxObjectId as number,
+            netboxPortName: port.name,
+          });
+        }
+      });
+    } else {
+      const half = Math.floor(validPorts.length / 2);
+      validPorts.forEach((port, idx) => {
+        if (idx < half) {
+          mapping.A.push({
+            row: "A",
+            index: idx + 1,
+            netboxPortId: port.netboxObjectId as number,
+            netboxPortName: port.name,
+          });
+        } else {
+          mapping.B.push({
+            row: "B",
+            index: idx - half + 1,
+            netboxPortId: port.netboxObjectId as number,
+            netboxPortName: port.name,
+          });
+        }
+      });
+    }
+
+    return { mapping, hasMarkers, deviceName: selectedDevice?.name };
+  }, [selectedDevice]);
 
   useEffect(() => {
     if (!open) return;
@@ -56,36 +163,83 @@ export default function PatchPanelModal({
   useEffect(() => {
     if (!open) return;
     const existingType =
+      selectedConnections.find((c) => c.patchPanel?.ppType)?.patchPanel?.ppType ||
       selectedConnections.find((c) => c.patchPanel?.in?.ppType)?.patchPanel?.in?.ppType ||
       selectedConnections.find((c) => c.patchPanel?.out?.ppType)?.patchPanel?.out?.ppType ||
       "";
     setPatchPanelType(existingType);
 
+    const existingDeviceId =
+      selectedConnections.find((c) => c.patchPanel?.ppNetboxDeviceId)?.patchPanel?.ppNetboxDeviceId ||
+      selectedConnections.find((c) => c.patchPanel?.netboxDeviceId)?.patchPanel?.netboxDeviceId ||
+      null;
+    setPatchPanelDeviceId(
+      typeof existingDeviceId === "number" ? existingDeviceId : Number(existingDeviceId) || null
+    );
+
     const nextDrafts: Record<string, CableDraft> = {};
     selectedConnections.forEach((conn) => {
       const patch = conn.patchPanel;
       nextDrafts[conn.id] = {
-        in: patch?.in ? { row: patch.in.row, port: patch.in.port } : undefined,
-        out: patch?.out ? { row: patch.out.row, port: patch.out.port } : undefined,
+        in:
+          patch?.in && typeof patch.in.row === "string"
+            ? {
+                row: patch.in.row === "A" || patch.in.row === "B" ? patch.in.row : "A",
+                index: patch.in.index ?? patch.in.port ?? 1,
+                netboxPortId: patch.in.netboxPortId ?? -1,
+                netboxPortName: patch.in.netboxPortName,
+              }
+            : undefined,
+        out:
+          patch?.out && typeof patch.out.row === "string"
+            ? {
+                row: patch.out.row === "A" || patch.out.row === "B" ? patch.out.row : "B",
+                index: patch.out.index ?? patch.out.port ?? 1,
+                netboxPortId: patch.out.netboxPortId ?? -1,
+                netboxPortName: patch.out.netboxPortName,
+              }
+            : undefined,
         breakT: patch?.breakT,
       };
     });
     setDrafts(nextDrafts);
   }, [open, selectedConnections]);
 
+  useEffect(() => {
+    if (!open) return;
+    const mapping = mappingState.mapping;
+    setDrafts((prev) => {
+      const next: Record<string, CableDraft> = {};
+      Object.entries(prev).forEach(([id, draft]) => {
+        next[id] = {
+          ...draft,
+          in: resolvePatchPanelPick(draft.in as PatchPanelPortRef | undefined, mapping),
+          out: resolvePatchPanelPick(draft.out as PatchPanelPortRef | undefined, mapping),
+        };
+      });
+      return next;
+    });
+  }, [mappingState.mapping, open]);
+
   const activeDraft = activeCableId ? drafts[activeCableId] : undefined;
   const panelColor = getPortTypeColorFromType(patchPanelType) ?? "#1f2937";
-  const portList = useMemo(() => buildPortList(), []);
+  const mapping = mappingState.mapping;
 
   const isReady = useMemo(() => {
-    if (!patchPanelType) return false;
+    if (!patchPanelType || !patchPanelDeviceId) return false;
     return selectedConnections.every((conn) => {
       const draft = drafts[conn.id];
-      return Boolean(draft?.in && draft?.out);
+      return (
+        Boolean(draft?.in && draft?.out) &&
+        typeof draft.in?.netboxPortId === "number" &&
+        typeof draft.out?.netboxPortId === "number" &&
+        draft.in.netboxPortId > 0 &&
+        draft.out.netboxPortId > 0
+      );
     });
-  }, [drafts, patchPanelType, selectedConnections]);
+  }, [drafts, patchPanelDeviceId, patchPanelType, selectedConnections]);
 
-  const handlePortClick = (row: string, port: number) => {
+  const handlePortClick = (entry: PatchPanelPortPick) => {
     if (!activeCableId) return;
     let nextEditing: "in" | "out" | null = null;
     setDrafts((prev) => {
@@ -95,7 +249,7 @@ export default function PatchPanelModal({
       else if (!existing.out) side = "out";
       const updated: CableDraft = {
         ...existing,
-        [side]: { row, port },
+        [side]: entry,
       };
       if (side === "in" && !existing.out) {
         nextEditing = "out";
@@ -191,6 +345,46 @@ export default function PatchPanelModal({
                 </div>
               </label>
 
+              <label className="block text-xs text-slate-400">
+                Patch panel device (A row)
+                <div className="mt-1">
+                  <select
+                    className="w-full rounded border border-slate-700 bg-slate-800 px-2 py-1 text-sm text-slate-100"
+                    value={patchPanelDeviceId ?? ""}
+                    onChange={(e) =>
+                      setPatchPanelDeviceId(e.target.value ? Number(e.target.value) : null)
+                    }
+                  >
+                    <option value="">Select device...</option>
+                    {netboxDevices.map((device) => (
+                      <option key={device.netboxId} value={device.netboxId}>
+                        {device.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </label>
+
+              <label className="block text-xs text-slate-400">
+                Patch panel device (B row)
+                <div className="mt-1">
+                  <select
+                    className="w-full rounded border border-slate-700 bg-slate-800 px-2 py-1 text-sm text-slate-100"
+                    value={patchPanelDeviceId ?? ""}
+                    onChange={(e) =>
+                      setPatchPanelDeviceId(e.target.value ? Number(e.target.value) : null)
+                    }
+                  >
+                    <option value="">Select device...</option>
+                    {netboxDevices.map((device) => (
+                      <option key={`${device.netboxId}-b`} value={device.netboxId}>
+                        {device.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </label>
+
               <div className="rounded border border-slate-700 bg-slate-900/50 p-3 text-xs text-slate-300">
                 <div className="text-[10px] uppercase tracking-wide text-slate-400 mb-2">
                   Editing termination
@@ -223,13 +417,13 @@ export default function PatchPanelModal({
                   <div>
                     IN:{" "}
                     {activeDraft?.in
-                      ? `${activeDraft.in.row}-${activeDraft.in.port}`
+                      ? `${activeDraft.in.row}-${activeDraft.in.index}`
                       : "—"}
                   </div>
                   <div>
                     OUT:{" "}
                     {activeDraft?.out
-                      ? `${activeDraft.out.row}-${activeDraft.out.port}`
+                      ? `${activeDraft.out.row}-${activeDraft.out.index}`
                       : "—"}
                   </div>
                 </div>
@@ -240,40 +434,51 @@ export default function PatchPanelModal({
               <div className="text-[10px] uppercase tracking-wide text-slate-400 mb-3">
                 Patch Panel Layout
               </div>
-              <div className="space-y-3">
-                {ROWS.map((row) => (
-                  <div key={row} className="flex items-center gap-3">
-                    <div className="w-6 text-center text-sm font-semibold text-slate-200">
-                      {row}
-                    </div>
-                    <div className="grid grid-cols-12 gap-2">
-                      {portList.map((port) => {
-                        const isIn =
-                          activeDraft?.in?.row === row && activeDraft?.in?.port === port;
-                        const isOut =
-                          activeDraft?.out?.row === row && activeDraft?.out?.port === port;
-                        return (
-                          <button
-                            key={`${row}-${port}`}
-                            type="button"
-                            onClick={() => handlePortClick(row, port)}
-                            className={`h-8 w-10 rounded border text-[10px] font-semibold transition ${
-                              isIn || isOut
-                                ? "border-emerald-400 text-white"
-                                : "border-slate-700 text-slate-200 hover:border-slate-500"
-                            }`}
-                            style={{
-                              backgroundColor: isIn || isOut ? panelColor : "rgba(15,23,42,0.8)",
-                            }}
-                          >
-                            {port}
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
-                ))}
-              </div>
+              {patchPanelDeviceId && (mapping.A.length || mapping.B.length) ? (
+                <div className="space-y-3">
+                  {ROWS.map((row) => {
+                    const ports = row === "A" ? mapping.A : mapping.B;
+                    return (
+                      <div key={row} className="flex items-center gap-3">
+                        <div className="w-6 text-center text-sm font-semibold text-slate-200">
+                          {row}
+                        </div>
+                        <div className="grid grid-cols-12 gap-2">
+                          {ports.map((entry) => {
+                            const isIn = activeDraft?.in?.netboxPortId === entry.netboxPortId;
+                            const isOut = activeDraft?.out?.netboxPortId === entry.netboxPortId;
+                            const displayLabel = mappingState.hasMarkers
+                              ? entry.netboxPortName ?? entry.index
+                              : entry.index;
+                            return (
+                              <button
+                                key={`${row}-${entry.netboxPortId}`}
+                                type="button"
+                                onClick={() => handlePortClick(entry)}
+                                className={`h-8 w-10 rounded border text-[10px] font-semibold transition ${
+                                  isIn || isOut
+                                    ? "border-emerald-400 text-white"
+                                    : "border-slate-700 text-slate-200 hover:border-slate-500"
+                                }`}
+                                style={{
+                                  backgroundColor:
+                                    isIn || isOut ? panelColor : "rgba(15,23,42,0.8)",
+                                }}
+                              >
+                                {displayLabel}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              ) : (
+                <div className="text-xs text-slate-400">
+                  Select a NetBox patch panel device with ports to populate the grid.
+                </div>
+              )}
             </div>
           </div>
 
@@ -295,16 +500,14 @@ export default function PatchPanelModal({
                   if (!draft?.in || !draft?.out) return;
                   patchPanelsByConnection[conn.id] = {
                     enabled: true,
-                    in: {
-                      ppType: patchPanelType,
-                      row: draft.in.row,
-                      port: draft.in.port,
-                    },
-                    out: {
-                      ppType: patchPanelType,
-                      row: draft.out.row,
-                      port: draft.out.port,
-                    },
+                    ppNetboxDeviceId: patchPanelDeviceId ?? undefined,
+                    ppNetboxDeviceName: mappingState.deviceName ?? undefined,
+                    ppType: patchPanelType,
+                    mapping: mappingState.mapping,
+                    netboxDeviceId: patchPanelDeviceId ?? undefined,
+                    netboxDeviceName: mappingState.deviceName ?? undefined,
+                    in: draft.in,
+                    out: draft.out,
                     breakT: conn.patchPanel?.breakT ?? draft.breakT ?? 0.5,
                   };
                 });

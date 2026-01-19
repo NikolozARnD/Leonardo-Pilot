@@ -243,6 +243,40 @@ def _infer_family_fallback(raw_port: Dict[str, Any]) -> Optional[str]:
     return None
 
 
+def _extract_patch_panel_pick(
+    pick: Optional[Dict[str, Any]], mapping: Optional[Dict[str, Any]] = None
+) -> Optional[Dict[str, Any]]:
+    if not isinstance(pick, dict):
+        return None
+    row = pick.get("row")
+    if row not in ("A", "B"):
+        row = None
+    index = pick.get("index") or pick.get("port")
+    port_id = pick.get("netboxPortId") or pick.get("netbox_port_id")
+    port_name = pick.get("netboxPortName") or pick.get("netbox_port_name")
+
+    if mapping and isinstance(mapping, dict):
+        row_map = mapping.get(row) if row else None
+        if isinstance(row_map, list):
+            if port_id is None and isinstance(index, int) and index > 0:
+                entry = row_map[index - 1] if index - 1 < len(row_map) else None
+                if isinstance(entry, dict):
+                    port_id = entry.get("netboxPortId") or entry.get("netbox_port_id") or port_id
+                    port_name = entry.get("netboxPortName") or entry.get("netbox_port_name") or port_name
+            if port_id is not None and not port_name:
+                for entry in row_map:
+                    if isinstance(entry, dict) and entry.get("netboxPortId") == port_id:
+                        port_name = entry.get("netboxPortName") or entry.get("netbox_port_name")
+                        break
+
+    return {
+        "row": row,
+        "index": index,
+        "netboxPortId": port_id,
+        "netboxPortName": port_name,
+    }
+
+
 def _infer_family_from_port_family(value: Optional[str]) -> Optional[str]:
     if not value:
         return None
@@ -516,6 +550,7 @@ async def build_export_plan(graph: Dict[str, Any], config: Dict[str, Any], nb_cl
     port_lookup: Dict[Tuple[str, str, str], Optional[Dict[str, Any]]] = {}
     cable_cache: Dict[int, Optional[Dict[str, Any]]] = {}
     existing_cables_by_pair: Dict[str, Dict[str, Any]] = {}
+    patch_panel_port_cache: Dict[Tuple[str, str], Tuple[str, Optional[Dict[str, Any]]]] = {}
 
     for idx, device in enumerate(graph_model.devices):
         raw_device = raw_devices[idx] if idx < len(raw_devices) and isinstance(raw_devices[idx], dict) else {}
@@ -779,6 +814,32 @@ async def build_export_plan(graph: Dict[str, Any], config: Dict[str, Any], nb_cl
         if not existing_label and candidate_label:
             existing_cables_by_pair[pair_key] = cable
 
+    async def _resolve_patch_panel_port(
+        device_name: str, port_name: str
+    ) -> Tuple[str, Optional[Dict[str, Any]]]:
+        cache_key = (device_name, port_name)
+        if cache_key in patch_panel_port_cache:
+            return patch_panel_port_cache[cache_key]
+        device_obj = await nb_client.get_device(device_name, site_obj)
+        if not device_obj or not device_obj.get("id"):
+            patch_panel_port_cache[cache_key] = ("interface", None)
+            return patch_panel_port_cache[cache_key]
+        device_id = device_obj["id"]
+        port_obj = await nb_client.get_interface(device_id, port_name)
+        if port_obj:
+            patch_panel_port_cache[cache_key] = ("interface", port_obj)
+            return patch_panel_port_cache[cache_key]
+        port_obj = await nb_client.get_rear_port(device_id, port_name)
+        if port_obj:
+            patch_panel_port_cache[cache_key] = ("rear", port_obj)
+            return patch_panel_port_cache[cache_key]
+        port_obj = await nb_client.get_front_port(device_id, port_name)
+        if port_obj:
+            patch_panel_port_cache[cache_key] = ("front", port_obj)
+            return patch_panel_port_cache[cache_key]
+        patch_panel_port_cache[cache_key] = ("interface", None)
+        return patch_panel_port_cache[cache_key]
+
     for idx, connection in enumerate(graph_model.connections):
         raw_connection = (
             raw_connections[idx] if idx < len(raw_connections) and isinstance(raw_connections[idx], dict) else {}
@@ -808,6 +869,99 @@ async def build_export_plan(graph: Dict[str, Any], config: Dict[str, Any], nb_cl
             b_port_name = to_port_raw
         if not b_port_name:
             b_port_name = to_port_raw if to_port_raw and not _looks_like_uuid(to_port_raw) else "unknown-port"
+
+        patch_panel = raw_connection.get("patchPanel") if isinstance(raw_connection, dict) else None
+        if isinstance(patch_panel, dict) and patch_panel.get("enabled"):
+            pp_device_name = _normalize_str(
+                patch_panel.get("ppNetboxDeviceName") or patch_panel.get("netboxDeviceName")
+            )
+            mapping = patch_panel.get("mapping") if isinstance(patch_panel.get("mapping"), dict) else None
+            in_pick = _extract_patch_panel_pick(
+                patch_panel.get("in") if isinstance(patch_panel.get("in"), dict) else None,
+                mapping,
+            )
+            out_pick = _extract_patch_panel_pick(
+                patch_panel.get("out") if isinstance(patch_panel.get("out"), dict) else None,
+                mapping,
+            )
+            pp_in_name = _normalize_str((in_pick or {}).get("netboxPortName"))
+            pp_out_name = _normalize_str((out_pick or {}).get("netboxPortName"))
+            if pp_device_name and pp_in_name and pp_out_name:
+                a_family = _infer_termination_family(raw_connection, "from", connection.family)
+                b_family = _infer_termination_family(raw_connection, "to", connection.family)
+                pp_in_family, pp_in_port_obj = await _resolve_patch_panel_port(pp_device_name, pp_in_name)
+                pp_out_family, pp_out_port_obj = await _resolve_patch_panel_port(pp_device_name, pp_out_name)
+
+                _record_port(port_lookup, pp_device_name, pp_in_name, pp_in_family, pp_in_port_obj)
+                _record_port(port_lookup, pp_device_name, pp_out_name, pp_out_family, pp_out_port_obj)
+
+                graph_id = _normalize_str(raw_connection.get("id") or raw_connection.get("graphId"))
+                comments_in = _build_cable_comments(
+                    label=label,
+                    a_device=a_device_name,
+                    a_port=a_port_name,
+                    b_device=pp_device_name,
+                    b_port=pp_in_name,
+                    graph_id=graph_id,
+                )
+                planned_cables.append(
+                    PlannedCable(
+                        key=_cable_key(
+                            label=label,
+                            a_device=a_device_name,
+                            a_port=a_port_name,
+                            a_family=a_family,
+                            b_device=pp_device_name,
+                            b_port=pp_in_name,
+                            b_family=pp_in_family,
+                        ),
+                        label=label,
+                        a_device=a_device_name,
+                        a_port=a_port_name,
+                        b_device=pp_device_name,
+                        b_port=pp_in_name,
+                        family=connection.family,
+                        a_family=a_family,
+                        b_family=pp_in_family,
+                        comments=comments_in,
+                    )
+                )
+                comments_out = _build_cable_comments(
+                    label=label,
+                    a_device=pp_device_name,
+                    a_port=pp_out_name,
+                    b_device=b_device_name,
+                    b_port=b_port_name,
+                    graph_id=graph_id,
+                )
+                planned_cables.append(
+                    PlannedCable(
+                        key=_cable_key(
+                            label=label,
+                            a_device=pp_device_name,
+                            a_port=pp_out_name,
+                            a_family=pp_out_family,
+                            b_device=b_device_name,
+                            b_port=b_port_name,
+                            b_family=b_family,
+                        ),
+                        label=label,
+                        a_device=pp_device_name,
+                        a_port=pp_out_name,
+                        b_device=b_device_name,
+                        b_port=b_port_name,
+                        family=connection.family,
+                        a_family=pp_out_family,
+                        b_family=b_family,
+                        comments=comments_out,
+                    )
+                )
+                continue
+            if patch_panel.get("enabled"):
+                plan_conflicts.append(
+                    "Patch panel insertion missing device or port mapping for connection "
+                    f"{connection.fromDevice} -> {connection.toDevice}"
+                )
 
         a_family = _infer_termination_family(raw_connection, "from", connection.family)
         b_family = _infer_termination_family(raw_connection, "to", connection.family)
