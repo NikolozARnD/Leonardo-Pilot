@@ -158,21 +158,19 @@ export interface ConnectionEnd {
   portKind?: "interface" | "rear" | "front" | null;
 }
 
-export type PatchPanelTermination = {
-  ppDeviceId: string;
-  ppNetboxId?: number;
+export type PatchPanelPortRef = {
   ppType: string;
-  rowLetter: string;
-  portNumber: number;
-  side: "left" | "right";
+  row: string;
+  port: number;
 };
 
-export type PatchPanelInsertion = {
+export type PatchPanelInsert = {
   enabled: true;
-  ppDeviceName: string;
-  ppNetboxDeviceId?: number;
-  terminationIn?: PatchPanelTermination;
-  terminationOut?: PatchPanelTermination;
+  netboxDeviceId?: number;
+  netboxDeviceName?: string;
+  in?: PatchPanelPortRef;
+  out?: PatchPanelPortRef;
+  breakT?: number;
 };
 
 export interface Connection {
@@ -188,7 +186,7 @@ export interface Connection {
   type?: string | null;
   sourceVertexId?: string | null;
   targetVertexId?: string | null;
-  patchPanel?: PatchPanelInsertion;
+  patchPanel?: PatchPanelInsert;
 }
 
 export interface SerializedConnection {
@@ -202,7 +200,7 @@ export interface SerializedConnection {
   type?: string | null;
   sourceVertexId?: string | null;
   targetVertexId?: string | null;
-  patchPanel?: PatchPanelInsertion;
+  patchPanel?: PatchPanelInsert;
 }
 
 export interface GraphState {

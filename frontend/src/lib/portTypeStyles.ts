@@ -114,6 +114,15 @@ const COLOR_RULES: ColorRule[] = [
   },
 ];
 
+export const PORT_TYPE_PRESETS = Array.from(
+  new Set(
+    COLOR_RULES.flatMap((rule) => [
+      ...(rule.exact ?? []),
+      ...(rule.includes ?? []),
+    ])
+  )
+).sort();
+
 function normalizePortTypeKey(type: string): string {
   return type.toUpperCase().replace(/[^A-Z0-9]/g, "");
 }
