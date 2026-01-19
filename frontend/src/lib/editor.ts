@@ -158,14 +158,31 @@ export interface ConnectionEnd {
   portKind?: "interface" | "rear" | "front" | null;
 }
 
+export type PatchPanelPortPick = {
+  row: "A" | "B";
+  index: number;
+  netboxPortId: number;
+  netboxPortName?: string;
+};
+
 export type PatchPanelPortRef = {
-  ppType: string;
-  row: string;
-  port: number;
+  ppType?: string;
+  row: "A" | "B" | string;
+  port?: number;
+  index?: number;
+  netboxPortId?: number;
+  netboxPortName?: string;
 };
 
 export type PatchPanelInsert = {
   enabled: true;
+  ppNetboxDeviceId?: number;
+  ppNetboxDeviceName?: string;
+  ppType?: string;
+  mapping?: {
+    A: PatchPanelPortPick[];
+    B: PatchPanelPortPick[];
+  };
   netboxDeviceId?: number;
   netboxDeviceName?: string;
   in?: PatchPanelPortRef;

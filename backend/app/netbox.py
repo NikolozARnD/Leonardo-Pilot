@@ -5399,6 +5399,179 @@ async def apply_export(body: ApplyExportIn, user: User = Depends(get_current_use
         if not existing_label and candidate_label:
             existing_cables_by_pair[pair_key] = cable
 
+    def _extract_patch_panel_pick(
+        pick: Optional[Dict[str, Any]], mapping: Optional[Dict[str, Any]] = None
+    ) -> Optional[Dict[str, Any]]:
+        if not isinstance(pick, dict):
+            return None
+        row = pick.get("row")
+        if row not in ("A", "B"):
+            row = None
+        index = pick.get("index") or pick.get("port")
+        port_id = pick.get("netboxPortId") or pick.get("netbox_port_id")
+        port_name = pick.get("netboxPortName") or pick.get("netbox_port_name")
+        if mapping and isinstance(mapping, dict):
+            row_map = mapping.get(row) if row else None
+            if isinstance(row_map, list):
+                if port_id is None and isinstance(index, int) and index > 0:
+                    entry = row_map[index - 1] if index - 1 < len(row_map) else None
+                    if isinstance(entry, dict):
+                        port_id = entry.get("netboxPortId") or entry.get("netbox_port_id") or port_id
+                        port_name = entry.get("netboxPortName") or entry.get("netbox_port_name") or port_name
+                if port_id is not None and not port_name:
+                    for entry in row_map:
+                        if isinstance(entry, dict) and entry.get("netboxPortId") == port_id:
+                            port_name = entry.get("netboxPortName") or entry.get("netbox_port_name")
+                            break
+        return {
+            "row": row,
+            "index": index,
+            "netboxPortId": port_id,
+            "netboxPortName": port_name,
+        }
+
+    def _ensure_direction_marker(description: Optional[str], direction: str) -> str:
+        marker = f"[LEONARDO] dir={direction}"
+        if not description:
+            return marker
+        regex = re.compile(r"\[LEONARDO\]\s*dir\s*=\s*(in|out)", re.IGNORECASE)
+        match = regex.search(description)
+        if match:
+            current = match.group(1).lower()
+            if current == direction:
+                return description
+            return regex.sub(marker, description)
+        return f"{description.strip()} {marker}"
+
+    raw_connections: List[Any] = graph_payload.get("connections") or []
+    patch_panel_connections: List[Dict[str, Any]] = []
+    for raw_conn in raw_connections:
+        if not isinstance(raw_conn, dict):
+            continue
+        patch_panel = raw_conn.get("patchPanel") if isinstance(raw_conn.get("patchPanel"), dict) else None
+        if not patch_panel or not patch_panel.get("enabled"):
+            continue
+        pp_device_name = _coerce(
+            patch_panel.get("ppNetboxDeviceName") or patch_panel.get("netboxDeviceName")
+        )
+        mapping = patch_panel.get("mapping") if isinstance(patch_panel.get("mapping"), dict) else None
+        in_pick = _extract_patch_panel_pick(
+            patch_panel.get("in") if isinstance(patch_panel.get("in"), dict) else None,
+            mapping,
+        )
+        out_pick = _extract_patch_panel_pick(
+            patch_panel.get("out") if isinstance(patch_panel.get("out"), dict) else None,
+            mapping,
+        )
+        in_name = _coerce((in_pick or {}).get("netboxPortName"))
+        out_name = _coerce((out_pick or {}).get("netboxPortName"))
+        if not pp_device_name or not in_name or not out_name:
+            port_errors.append("Patch panel export missing device or port mapping")
+            continue
+        a_device_name = device_name_by_graph_id.get(raw_conn.get("fromDevice") or "")
+        b_device_name = device_name_by_graph_id.get(raw_conn.get("toDevice") or "")
+        if not a_device_name or not b_device_name:
+            port_errors.append("Patch panel export missing source/target device mapping")
+            continue
+        patch_panel_connections.append(
+            {
+                "pp_device": pp_device_name,
+                "pp_in": in_pick,
+                "pp_out": out_pick,
+                "pp_in_name": in_name,
+                "pp_out_name": out_name,
+                "a_device": a_device_name,
+                "a_port": _coerce(raw_conn.get("fromPort")) or "unknown-port",
+                "b_device": b_device_name,
+                "b_port": _coerce(raw_conn.get("toPort")) or "unknown-port",
+            }
+        )
+
+    if patch_panel_connections:
+        for conn in patch_panel_connections:
+            planned_pair = _norm_pair(conn["a_device"], conn["a_port"], conn["b_device"], conn["b_port"])
+            existing_cable = existing_cables_by_pair.get(planned_pair)
+            if existing_cable and existing_cable.get("id"):
+                try:
+                    await nb_delete(f"/api/dcim/cables/{existing_cable['id']}/")
+                    existing_cables_by_pair.pop(planned_pair, None)
+                except HTTPException as exc:
+                    NETBOX_FAILURES.labels(operation="delete_cable").inc()
+                    cable_errors.append(
+                        f"Failed to delete existing cable for patch panel insertion: {exc.detail}"
+                    )
+
+        for conn in patch_panel_connections:
+            device_obj = await client.get_device(conn["pp_device"], site_obj)
+            if not device_obj or not device_obj.get("id"):
+                port_errors.append(f"Patch panel device not found in NetBox: {conn['pp_device']}")
+                continue
+            device_id = device_obj["id"]
+            for direction, pick, port_name in (
+                ("in", conn["pp_in"], conn["pp_in_name"]),
+                ("out", conn["pp_out"], conn["pp_out_name"]),
+            ):
+                port_id = pick.get("netboxPortId") if isinstance(pick, dict) else None
+                port_obj = None
+                port_family = "interface"
+                if isinstance(port_id, int):
+                    for kind in ("interface", "rear_port", "front_port"):
+                        port_obj = await client.get_port_by_id(kind, port_id)
+                        if port_obj:
+                            port_family = kind
+                            break
+                if not port_obj:
+                    port_obj = await client.get_interface(device_id, port_name)
+                    if port_obj:
+                        port_family = "interface"
+                    if not port_obj:
+                        port_obj = await client.get_rear_port(device_id, port_name)
+                        if port_obj:
+                            port_family = "rear_port"
+                    if not port_obj:
+                        port_obj = await client.get_front_port(device_id, port_name)
+                        if port_obj:
+                            port_family = "front_port"
+                desired_desc = _ensure_direction_marker(
+                    port_obj.get("description") if isinstance(port_obj, dict) else None,
+                    direction,
+                )
+                if port_obj and port_obj.get("id"):
+                    if desired_desc != (port_obj.get("description") or ""):
+                        path = (
+                            "/dcim/interfaces/"
+                            if port_family == "interface"
+                            else "/dcim/rear-ports/"
+                            if port_family == "rear_port"
+                            else "/dcim/front-ports/"
+                        )
+                        try:
+                            await _mcp_patch(f"{path}{port_obj['id']}/", {"description": desired_desc})
+                        except HTTPException:
+                            if NETBOX_DIRECT_BASE and NETBOX_TOKEN:
+                                await nb_patch(
+                                    f"/api{path}{port_obj['id']}/",
+                                    json={"description": desired_desc},
+                                )
+                            else:
+                                raise
+                    continue
+                payload = {
+                    "device": device_id,
+                    "name": port_name,
+                    "type": "other",
+                    "description": desired_desc,
+                }
+                try:
+                    created = await nb_post("/api/dcim/interfaces/", json=payload)
+                    if created and created.get("id"):
+                        created_ports_count += 1
+                except HTTPException as exc:
+                    NETBOX_FAILURES.labels(operation="create_interfaces").inc()
+                    port_errors.append(
+                        f"Failed to create patch panel port '{port_name}': {exc.detail}"
+                    )
+
     async def _patch_cable_label(cable_id: int, label: str) -> None:
         if not cable_id or not label:
             return
