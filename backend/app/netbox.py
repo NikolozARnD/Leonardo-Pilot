@@ -106,6 +106,35 @@ class ImportNetboxDeviceRequest(BaseModel):
     canvas_key: Optional[str] = None
 
 
+class NetboxPortPlanItem(BaseModel):
+    name_prefix: str = Field(alias="namePrefix")
+    count: int = 1
+    type: Optional[str] = None
+
+    class Config:
+        allow_population_by_field_name = True
+
+
+class NetboxDevicePortsPlan(BaseModel):
+    interfaces: List[NetboxPortPlanItem] = Field(default_factory=list)
+    rear_ports: List[NetboxPortPlanItem] = Field(default_factory=list)
+    front_ports: List[NetboxPortPlanItem] = Field(default_factory=list)
+    power_ports: List[NetboxPortPlanItem] = Field(default_factory=list)
+
+
+class CreateNetboxDeviceRequest(BaseModel):
+    project_id: UUID
+    name: str
+    site_id: Optional[int] = None
+    site: Optional[str] = None
+    device_type_id: int
+    device_role_id: int
+    ports_plan: Optional[NetboxDevicePortsPlan] = Field(default=None, alias="portsPlan")
+
+    class Config:
+        allow_population_by_field_name = True
+
+
 def _log_mcp_used(route: str, tool: str) -> None:
     logger.info(
         "NetBox request served by MCP",
@@ -5975,6 +6004,55 @@ async def resolve_role_safely(role_in: str) -> Dict[str, Any]:
 
     raise HTTPException(404, {"detail": "Device role not found", "input": role_in, "attempts": attempts})
 
+
+def _generate_port_names(base: str, qty: int, existing: set[str]) -> List[str]:
+    trimmed = str(base or "").strip()
+    match = re.match(r"^(.*?)(\d+)\s*$", trimmed)
+    prefix = (match.group(1) or "").strip() if match else trimmed
+    if not prefix:
+        prefix = trimmed or "PORT"
+    start = int(match.group(2)) if match else 1
+    count = max(1, int(qty or 1))
+    next_number = max(1, start)
+    names: List[str] = []
+    tried_plain = False
+
+    while len(names) < count:
+        if count == 1 and not match and not tried_plain:
+            candidate = prefix
+            tried_plain = True
+        else:
+            candidate = f"{prefix} {next_number}".strip()
+            next_number += 1
+        key = candidate.lower()
+        if key in existing:
+            continue
+        existing.add(key)
+        names.append(candidate)
+
+    if not names:
+        fallback = f"{prefix} 1".strip()
+        idx = 2
+        while fallback.lower() in existing:
+            fallback = f"{prefix} {idx}".strip()
+            idx += 1
+        existing.add(fallback.lower())
+        names.append(fallback)
+
+    return names
+
+
+def _expand_port_plan(items: List[NetboxPortPlanItem], existing: set[str]) -> List[Dict[str, Any]]:
+    expanded: List[Dict[str, Any]] = []
+    for entry in items:
+        base = (entry.name_prefix or "").strip()
+        if not base:
+            continue
+        names = _generate_port_names(base, entry.count, existing)
+        for name in names:
+            expanded.append({"name": name, "type": entry.type})
+    return expanded
+
 @router.post("/create-device")
 async def create_device(body: Dict[str, Any]):
     """
@@ -6006,6 +6084,184 @@ async def create_device(body: Dict[str, Any]):
             raise HTTPException(status_code=status, detail={"detail": detail, "last_mcp_error": last_mcp_error})
         except Exception as rest_err:
             raise HTTPException(status_code=502, detail={"detail": str(rest_err), "last_mcp_error": last_mcp_error})
+
+
+async def _fetch_netbox_device_detail(device_id: int) -> Dict[str, Any]:
+    if USE_MCP:
+        try:
+            data = await mcp_call_tool("netbox_get_devices", {"id": device_id, "limit": 1})
+            _log_mcp_used(f"/api/netbox/devices/{device_id}[GET]", "netbox_get_devices")
+            results = (unwrap_result(data) or {}).get("results") or []
+            if results:
+                return results[0]
+        except Exception as exc:
+            _log_rest_fallback(f"/api/netbox/devices/{device_id}[GET]", str(exc))
+    return await nb_get(f"/api/dcim/devices/{device_id}/")
+
+
+@router.post("/devices/create")
+async def create_netbox_device(req: CreateNetboxDeviceRequest):
+    project_id = str(req.project_id)
+    if not project_id:
+        raise HTTPException(400, "project_id is required")
+    if not req.name:
+        raise HTTPException(400, "name is required")
+
+    site_id = req.site_id
+    if not site_id:
+        site_key = (req.site or "").strip()
+        if not site_key:
+            raise HTTPException(400, "site_id or site is required")
+        site_obj = await resolve_one_mcp_or_rest(
+            mcp_tool="netbox_get_sites",
+            rest_path="/api/dcim/sites/",
+            try_filters=[{"slug": site_key}, {"name": site_key}],
+        )
+        site_id = int(site_obj.get("id"))
+
+    payload = {
+        "name": req.name,
+        "site": site_id,
+        "device_type": req.device_type_id,
+        "role": req.device_role_id,
+    }
+
+    # Create device via MCP, then REST fallback.
+    try:
+        created = await mcp_call_tool("netbox_create_device", {"payload": payload})
+        _log_mcp_used("/api/netbox/devices/create[POST]", "netbox_create_device")
+        device_obj = unwrap_result(created)
+    except HTTPException as mcp_err:
+        last_mcp_error = getattr(mcp_err, "detail", str(mcp_err))
+        _log_rest_fallback("/api/netbox/devices/create[POST]", str(last_mcp_error))
+        device_obj = await nb_post("/api/dcim/devices/", json=payload)
+
+    device_id = device_obj.get("id") if isinstance(device_obj, dict) else None
+    if device_id is None:
+        raise HTTPException(502, {"detail": "NetBox device create did not return an id"})
+
+    plan = req.ports_plan or NetboxDevicePortsPlan()
+    interfaces_plan = _expand_port_plan(plan.interfaces, set())
+    rear_plan = _expand_port_plan(plan.rear_ports, set())
+    front_plan = _expand_port_plan(plan.front_ports, set())
+    power_plan = _expand_port_plan(plan.power_ports, set())
+
+    created_counts = {"interfaces": 0, "rear_ports": 0, "front_ports": 0, "power_ports": 0}
+
+    if interfaces_plan:
+        errors: List[Dict[str, Any]] = []
+        for iface in interfaces_plan:
+            payload = {
+                "device": device_id,
+                "name": iface["name"],
+                "type": _normalize_interface_type(iface.get("type"), None) or "other",
+            }
+            try:
+                await nb_post("/api/dcim/interfaces/", json=payload)
+                created_counts["interfaces"] += 1
+            except HTTPException as exc:
+                errors.append({"input": iface, "error": exc.detail})
+        if errors:
+            logger.error(
+                "NetBox interface creation failed",
+                extra={"event": "netbox.device.create_ports_failed", "group": "interfaces", "errors": errors},
+            )
+            raise HTTPException(502, {"detail": "Interface create failed", "errors": errors})
+
+    rear_created: List[Dict[str, Any]] = []
+    if rear_plan:
+        errors = []
+        for rp in rear_plan:
+            payload = {
+                "device": device_id,
+                "name": rp["name"],
+                "type": str(rp.get("type") or "other").lower(),
+                "positions": 1,
+            }
+            try:
+                created = await nb_post("/api/dcim/rear-ports/", json=payload)
+                rear_created.append(created)
+                created_counts["rear_ports"] += 1
+            except HTTPException as exc:
+                errors.append({"input": rp, "error": exc.detail})
+        if errors:
+            logger.error(
+                "NetBox rear port creation failed",
+                extra={"event": "netbox.device.create_ports_failed", "group": "rear_ports", "errors": errors},
+            )
+            raise HTTPException(502, {"detail": "Rear port create failed", "errors": errors})
+
+    if front_plan:
+        errors = []
+        if not rear_created:
+            errors.append({"detail": "Front ports require rear ports; none created"})
+        for idx, fp in enumerate(front_plan):
+            if idx >= len(rear_created):
+                errors.append({"input": fp, "error": "Rear port missing for front port"})
+                continue
+            rear_id = rear_created[idx].get("id")
+            payload = {
+                "device": device_id,
+                "name": fp["name"],
+                "type": str(fp.get("type") or "other").lower(),
+                "rear_port": rear_id,
+                "rear_port_position": 1,
+            }
+            try:
+                await nb_post("/api/dcim/front-ports/", json=payload)
+                created_counts["front_ports"] += 1
+            except HTTPException as exc:
+                errors.append({"input": fp, "error": exc.detail})
+        if errors:
+            logger.error(
+                "NetBox front port creation failed",
+                extra={"event": "netbox.device.create_ports_failed", "group": "front_ports", "errors": errors},
+            )
+            raise HTTPException(502, {"detail": "Front port create failed", "errors": errors})
+
+    if power_plan:
+        errors = []
+        for pp in power_plan:
+            payload = {
+                "device": device_id,
+                "name": pp["name"],
+                "type": str(pp.get("type") or "other").lower(),
+            }
+            try:
+                await nb_post("/api/dcim/power-ports/", json=payload)
+                created_counts["power_ports"] += 1
+            except HTTPException as exc:
+                errors.append({"input": pp, "error": exc.detail})
+        if errors:
+            logger.error(
+                "NetBox power port creation failed",
+                extra={"event": "netbox.device.create_ports_failed", "group": "power_ports", "errors": errors},
+            )
+            raise HTTPException(502, {"detail": "Power port create failed", "errors": errors})
+
+    nb_device_detail = await _fetch_netbox_device_detail(int(device_id))
+    created_project_device = await _import_netbox_device_to_project(
+        project_id, nb_device_detail, canvas_key="master"
+    )
+    if created_project_device is None:
+        raise HTTPException(404, "Project not found or device import failed")
+
+    logger.info(
+        "NetBox device created and imported",
+        extra={
+            "event": "netbox.device.created",
+            "project_id": project_id,
+            "netbox_id": device_id,
+            "name": nb_device_detail.get("name"),
+            "ports_created": created_counts,
+        },
+    )
+
+    return {
+        "netbox_id": device_id,
+        "name": nb_device_detail.get("name"),
+        "device": created_project_device,
+    }
 
 
 class EnsureDeviceBody(BaseModel):
