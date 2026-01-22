@@ -188,6 +188,7 @@ export type PatchPanelInsert = {
   in?: PatchPanelPortRef;
   out?: PatchPanelPortRef;
   breakT?: number;
+  splitLabel?: string | null;
 };
 
 export interface Connection {
@@ -1054,6 +1055,7 @@ function serializeConnection(c: Connection): SerializedConnection {
     type: c.type ?? null,
     sourceVertexId: c.sourceVertexId ?? null,
     targetVertexId: c.targetVertexId ?? null,
+    patchPanel: c.patchPanel ? { ...c.patchPanel } : undefined,
   };
 }
 
@@ -1089,6 +1091,7 @@ function deserializeConnection(raw: SerializedConnection): Connection {
     type: raw.type ?? null,
     sourceVertexId: raw.sourceVertexId ?? null,
     targetVertexId: raw.targetVertexId ?? null,
+    patchPanel: raw.patchPanel ? { ...raw.patchPanel } : undefined,
   };
 }
 

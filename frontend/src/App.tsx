@@ -333,6 +333,43 @@ function LeonardoApp({
   const activeCanvasKey = canvasKind === "master" ? "master" : normalizedActiveLayer;
   // Keep this alias near the top so hooks that depend on `graph` don't hit a TDZ when evaluating deps.
   const graph = currentGraph;
+  const projectDevices = useMemo(() => {
+    const map = new Map<string, Device>();
+    const addDevices = (devices?: Device[]) => {
+      (devices ?? []).forEach((device) => {
+        if (!device?.id) return;
+        if (!map.has(device.id)) map.set(device.id, device);
+      });
+    };
+
+    addDevices(graphs.master.devices ?? []);
+    Object.values(graphs.layers ?? {}).forEach((layer) => addDevices(layer.devices ?? []));
+
+    if (rackLayout?.racks?.length) {
+      const byNetboxId = new Map<number, Device>();
+      map.forEach((device) => {
+        const nbIdRaw = (device as any)?.netboxDeviceId ?? (device as any)?.netbox?.id;
+        const nbId = typeof nbIdRaw === "number" ? nbIdRaw : Number(nbIdRaw);
+        if (Number.isFinite(nbId)) {
+          byNetboxId.set(nbId, device);
+        }
+      });
+
+      rackLayout.racks.forEach((rack) => {
+        rack.devices?.forEach((slot) => {
+          if (map.has(slot.deviceId)) return;
+          const nbIdRaw = slot.netboxDeviceId;
+          const nbId = typeof nbIdRaw === "number" ? nbIdRaw : Number(nbIdRaw);
+          if (Number.isFinite(nbId)) {
+            const fallback = byNetboxId.get(nbId);
+            if (fallback) map.set(fallback.id, fallback);
+          }
+        });
+      });
+    }
+
+    return Array.from(map.values());
+  }, [graphs, rackLayout]);
   const selectedDeviceUiName = useMemo(() => {
     if (!primarySelectedDeviceId) return "";
     const selectedDevice = graph.devices.find((d) => d.id === primarySelectedDeviceId);
@@ -3477,6 +3514,7 @@ function LeonardoApp({
               <>
                 <Canvas
                   graph={graph}
+                  projectDevices={projectDevices}
                   selectedIds={selectedIds}
                   selectedConnIds={selectedCableIds}
                   selectedVertexIds={selectedVertexIds}

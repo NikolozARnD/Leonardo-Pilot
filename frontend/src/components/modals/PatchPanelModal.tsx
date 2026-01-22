@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 import type {
   GraphState,
   PatchPanelInsert,
@@ -11,6 +11,7 @@ import { getPortTypeColorFromType, PORT_TYPE_PRESETS } from "../../lib/portTypeS
 type PatchPanelModalProps = {
   open: boolean;
   graph: GraphState;
+  projectDevices?: GraphState["devices"];
   selectedConnectionIds: Set<string>;
   onClose: () => void;
   onApply: (payload: { patchPanelsByConnection: Record<string, PatchPanelInsert> }) => void;
@@ -22,6 +23,7 @@ type CableDraft = {
   in?: DraftPort;
   out?: DraftPort;
   breakT?: number;
+  splitLabel?: string | null;
 };
 
 const ROWS: Array<"A" | "B"> = ["A", "B"];
@@ -55,6 +57,7 @@ function resolvePatchPanelPick(
 export default function PatchPanelModal({
   open,
   graph,
+  projectDevices,
   selectedConnectionIds,
   onClose,
   onApply,
@@ -69,9 +72,12 @@ export default function PatchPanelModal({
   const [patchPanelType, setPatchPanelType] = useState("");
   const [patchPanelDeviceId, setPatchPanelDeviceId] = useState<number | null>(null);
   const [drafts, setDrafts] = useState<Record<string, CableDraft>>({});
+  const [labelPrefix, setLabelPrefix] = useState("DV");
+  const [startNumber, setStartNumber] = useState(1);
 
   const netboxDevices = useMemo(() => {
-    return (graph.devices ?? [])
+    const sourceDevices = projectDevices ?? graph.devices ?? [];
+    return sourceDevices
       .map((device) => {
         const nbIdRaw = (device as any)?.netboxDeviceId ?? (device as any)?.netbox?.id;
         const nbId = typeof nbIdRaw === "number" ? nbIdRaw : Number(nbIdRaw);
@@ -85,7 +91,7 @@ export default function PatchPanelModal({
         };
       })
       .filter(Boolean) as Array<{ netboxId: number; name: string; device: GraphState["devices"][number] }>;
-  }, [graph.devices]);
+  }, [graph.devices, projectDevices]);
 
   const selectedDevice = useMemo(() => {
     if (!patchPanelDeviceId) return null;
@@ -152,6 +158,29 @@ export default function PatchPanelModal({
     return { mapping, hasMarkers, deviceName: selectedDevice?.name };
   }, [selectedDevice]);
 
+  const orderedConnections = useMemo(() => {
+    return selectedConnections.slice();
+  }, [selectedConnections]);
+
+  const makeAutoLabel = useCallback(
+    (index: number) => {
+      const prefix = labelPrefix.trim();
+      if (!prefix) return "";
+      return `${prefix}${String(startNumber + index).padStart(2, "0")}`;
+    },
+    [labelPrefix, startNumber]
+  );
+
+  const parseLabelSeed = useCallback((label?: string | null) => {
+    const trimmed = (label ?? "").trim();
+    const match = trimmed.match(/^([A-Za-z]+)(\d+)$/);
+    if (!match) return null;
+    return {
+      prefix: match[1].toUpperCase(),
+      start: parseInt(match[2], 10) || 1,
+    };
+  }, []);
+
   useEffect(() => {
     if (!open) return;
     const first = selectedConnections[0]?.id ?? null;
@@ -200,10 +229,24 @@ export default function PatchPanelModal({
               }
             : undefined,
         breakT: patch?.breakT,
+        splitLabel: patch?.splitLabel ?? null,
       };
     });
     setDrafts(nextDrafts);
   }, [open, selectedConnections]);
+
+  useEffect(() => {
+    if (!open) return;
+    const existingLabel =
+      selectedConnections.find((conn) => conn.patchPanel?.splitLabel)?.patchPanel?.splitLabel ??
+      selectedConnections.find((conn) => conn.label)?.label ??
+      null;
+    const parsed = parseLabelSeed(existingLabel);
+    if (parsed) {
+      setLabelPrefix(parsed.prefix);
+      setStartNumber(parsed.start);
+    }
+  }, [open, parseLabelSeed, selectedConnections]);
 
   useEffect(() => {
     if (!open) return;
@@ -227,17 +270,27 @@ export default function PatchPanelModal({
 
   const isReady = useMemo(() => {
     if (!patchPanelType || !patchPanelDeviceId) return false;
-    return selectedConnections.every((conn) => {
+    if (!labelPrefix.trim()) return false;
+    return orderedConnections.every((conn, idx) => {
       const draft = drafts[conn.id];
+      const label = (draft?.splitLabel ?? "").trim() || makeAutoLabel(idx);
       return (
         Boolean(draft?.in && draft?.out) &&
         typeof draft.in?.netboxPortId === "number" &&
         typeof draft.out?.netboxPortId === "number" &&
         draft.in.netboxPortId > 0 &&
-        draft.out.netboxPortId > 0
+        draft.out.netboxPortId > 0 &&
+        Boolean(label)
       );
     });
-  }, [drafts, patchPanelDeviceId, patchPanelType, selectedConnections]);
+  }, [
+    drafts,
+    labelPrefix,
+    makeAutoLabel,
+    orderedConnections,
+    patchPanelDeviceId,
+    patchPanelType,
+  ]);
 
   const handlePortClick = (entry: PatchPanelPortPick) => {
     if (!activeCableId) return;
@@ -294,7 +347,7 @@ export default function PatchPanelModal({
                   Selected cables
                 </div>
                 <div className="space-y-1 max-h-48 overflow-y-auto pr-1">
-                  {selectedConnections.map((conn) => {
+                  {orderedConnections.map((conn, idx) => {
                     const typeLabel = conn.type || conn.connectionType || "";
                     const label = conn.label || "";
                     const draft = drafts[conn.id];
@@ -318,6 +371,58 @@ export default function PatchPanelModal({
                           {complete ? <span className="text-emerald-400">✓</span> : null}
                         </div>
                       </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="rounded border border-slate-700 bg-slate-900/50 p-3 text-xs text-slate-300">
+                <div className="text-[10px] uppercase tracking-wide text-slate-400 mb-2">
+                  Segment B labels (PP → Target)
+                </div>
+                <div className="flex items-center gap-3 text-[11px] text-slate-300">
+                  <label className="flex items-center gap-2">
+                    Prefix
+                    <input
+                      className="w-20 rounded border border-slate-700 bg-slate-800 px-2 py-1 text-[11px]"
+                      value={labelPrefix}
+                      onChange={(e) => setLabelPrefix(e.target.value.toUpperCase())}
+                    />
+                  </label>
+                  <label className="flex items-center gap-2">
+                    Start
+                    <input
+                      type="number"
+                      className="w-16 rounded border border-slate-700 bg-slate-800 px-2 py-1 text-[11px]"
+                      value={startNumber}
+                      onChange={(e) => setStartNumber(parseInt(e.target.value || "1", 10) || 1)}
+                    />
+                  </label>
+                </div>
+                <div className="mt-2 max-h-32 overflow-y-auto space-y-1 pr-1">
+                  {orderedConnections.map((conn, idx) => {
+                    const draft = drafts[conn.id];
+                    const autoLabel = makeAutoLabel(idx);
+                    const value = (draft?.splitLabel ?? "").trim() || autoLabel;
+                    const displayName = conn.label || conn.id;
+                    return (
+                      <div key={conn.id} className="flex items-center gap-2 text-[11px]">
+                        <div className="flex-1 truncate text-slate-200">{displayName}</div>
+                        <input
+                          className="w-24 rounded border border-slate-700 bg-slate-900 px-2 py-0.5 text-[11px]"
+                          value={value}
+                          onChange={(e) => {
+                            const nextVal = e.target.value.toUpperCase();
+                            setDrafts((prev) => ({
+                              ...prev,
+                              [conn.id]: {
+                                ...(prev[conn.id] ?? {}),
+                                splitLabel: nextVal.trim() || null,
+                              },
+                            }));
+                          }}
+                        />
+                      </div>
                     );
                   })}
                 </div>
@@ -495,9 +600,10 @@ export default function PatchPanelModal({
               disabled={!isReady}
               onClick={() => {
                 const patchPanelsByConnection: Record<string, PatchPanelInsert> = {};
-                selectedConnections.forEach((conn) => {
+                orderedConnections.forEach((conn, idx) => {
                   const draft = drafts[conn.id];
                   if (!draft?.in || !draft?.out) return;
+                  const splitLabel = (draft.splitLabel ?? "").trim() || makeAutoLabel(idx);
                   patchPanelsByConnection[conn.id] = {
                     enabled: true,
                     ppNetboxDeviceId: patchPanelDeviceId ?? undefined,
@@ -509,6 +615,7 @@ export default function PatchPanelModal({
                     in: draft.in,
                     out: draft.out,
                     breakT: conn.patchPanel?.breakT ?? draft.breakT ?? 0.5,
+                    splitLabel,
                   };
                 });
                 onApply({ patchPanelsByConnection });
