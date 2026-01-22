@@ -1003,27 +1003,26 @@ export function Canvas({
   function getMainRunPoints(points: { x: number; y: number }[]) {
     if (points.length < 3) return null;
     const AXIS_EPS = 1e-6;
-    const axes: Array<"h" | "v"> = [];
-    for (let i = 1; i < points.length; i++) {
+    for (let i = 1; i < points.length - 1; i++) {
       const prev = points[i - 1];
       const curr = points[i];
-      const axis =
+      const next = points[i + 1];
+      const prevAxis =
         Math.abs(prev.x - curr.x) < AXIS_EPS
           ? "v"
           : Math.abs(prev.y - curr.y) < AXIS_EPS
           ? "h"
           : null;
-      if (!axis) return null;
-      axes.push(axis);
+      const nextAxis =
+        Math.abs(curr.x - next.x) < AXIS_EPS
+          ? "v"
+          : Math.abs(curr.y - next.y) < AXIS_EPS
+          ? "h"
+          : null;
+      if (!prevAxis || !nextAxis || prevAxis === nextAxis) continue;
+      return points.slice(0, i + 1);
     }
-    let lastBend: number | null = null;
-    for (let i = 1; i < axes.length; i++) {
-      if (axes[i] !== axes[i - 1]) {
-        lastBend = i;
-      }
-    }
-    if (lastBend == null) return null;
-    return points.slice(0, lastBend + 1);
+    return null;
   }
 
   function getPatchPanelIndex(pick: PatchPanelInsert["in"] | PatchPanelInsert["out"]) {
@@ -3530,30 +3529,48 @@ export function Canvas({
                 labelSegments,
                 geom.toLabel?.side ?? (A.x >= B.x ? "right" : "left")
               );
-              const inlineLabelFont = PORT_FONT;
-              const inlineLineHeight = inlineLabelFont + 4;
-              const inlinePaddingX = 8;
-              const inlinePaddingY = 6;
-              const inlineTextLines = [
-                inIndex
-                  ? `${inIndex.row}-${inIndex.index}${leftCableLabel ? ` ${leftCableLabel}` : ""}`
-                  : null,
-                outIndex
-                  ? `${outIndex.row}-${outIndex.index}${rightCableLabel ? ` ${rightCableLabel}` : ""}`
-                  : null,
-              ].filter(Boolean) as string[];
-              const inlineTextWidth = inlineTextLines.reduce((max, line) => {
-                const estimate = line.length * inlineLabelFont * 0.6;
-                return Math.max(max, estimate);
-              }, 0);
-              const inlineBoxWidth = Math.max(70, inlineTextWidth + inlinePaddingX * 2);
-              const inlineBoxHeight =
-                Math.max(1, inlineTextLines.length) * inlineLineHeight + inlinePaddingY * 2;
-              const inlineBoxCenter = split?.point ?? { x: 0, y: 0 };
-              const inlineBoxX = inlineBoxCenter.x - inlineBoxWidth / 2;
-              const inlineBoxY = inlineBoxCenter.y - inlineBoxHeight / 2;
-              const inlineTextX = inlineBoxX + inlinePaddingX;
-              const inlineTextY = inlineBoxY + inlinePaddingY + inlineLabelFont;
+              const inlineLabelFont = Math.max(10, PORT_FONT - 2);
+              const inlinePaddingX = 6;
+              const inlinePaddingY = 4;
+              const inlineGap = 6;
+              const leftInlineText = inIndex
+                ? `${inIndex.row}-${inIndex.index}${leftCableLabel ? ` ${leftCableLabel}` : ""}`
+                : null;
+              const rightInlineText = outIndex
+                ? `${outIndex.row}-${outIndex.index}${rightCableLabel ? ` ${rightCableLabel}` : ""}`
+                : null;
+              const leftTextWidth = leftInlineText ? leftInlineText.length * inlineLabelFont * 0.6 : 0;
+              const rightTextWidth = rightInlineText
+                ? rightInlineText.length * inlineLabelFont * 0.6
+                : 0;
+              const inlineBoxHeight = inlineLabelFont + inlinePaddingY * 2;
+              const leftBoxWidth = leftInlineText ? leftTextWidth + inlinePaddingX * 2 : 0;
+              const rightBoxWidth = rightInlineText ? rightTextWidth + inlinePaddingX * 2 : 0;
+              const inlineTotalWidth =
+                leftBoxWidth + rightBoxWidth + (leftInlineText && rightInlineText ? inlineGap : 0);
+              const inlineCenter = split?.point ?? { x: 0, y: 0 };
+              const inlineDir = split?.tangent ?? { x: 1, y: 0 };
+              const leftBoxCenter = leftInlineText
+                ? {
+                    x: inlineCenter.x - inlineDir.x * (inlineTotalWidth / 2 - leftBoxWidth / 2),
+                    y: inlineCenter.y - inlineDir.y * (inlineTotalWidth / 2 - leftBoxWidth / 2),
+                  }
+                : inlineCenter;
+              const rightBoxCenter = rightInlineText
+                ? {
+                    x: inlineCenter.x + inlineDir.x * (inlineTotalWidth / 2 - rightBoxWidth / 2),
+                    y: inlineCenter.y + inlineDir.y * (inlineTotalWidth / 2 - rightBoxWidth / 2),
+                  }
+                : inlineCenter;
+              const leftBoxX = leftBoxCenter.x - leftBoxWidth / 2;
+              const leftBoxY = leftBoxCenter.y - inlineBoxHeight / 2;
+              const rightBoxX = rightBoxCenter.x - rightBoxWidth / 2;
+              const rightBoxY = rightBoxCenter.y - inlineBoxHeight / 2;
+              const inlineBoundsX = Math.min(leftBoxX, rightBoxX);
+              const inlineBoundsY = Math.min(leftBoxY, rightBoxY);
+              const inlineBoundsWidth =
+                Math.max(leftBoxX + leftBoxWidth, rightBoxX + rightBoxWidth) - inlineBoundsX;
+              const inlineBoundsHeight = inlineBoxHeight;
 
               return (
                 <g key={c.id}>
@@ -3682,41 +3699,68 @@ export function Canvas({
                       />
                       {hideVertexLines ? (
                         <>
+                          {leftInlineText ? (
+                            <>
+                              <rect
+                                x={leftBoxX}
+                                y={leftBoxY}
+                                width={leftBoxWidth}
+                                height={inlineBoxHeight}
+                                rx={4}
+                                fill="#22c55e"
+                                stroke="#15803d"
+                                strokeWidth={1}
+                                pointerEvents="none"
+                              />
+                              <text
+                                x={leftBoxCenter.x}
+                                y={leftBoxCenter.y}
+                                fontSize={inlineLabelFont}
+                                fill="#ffffff"
+                                textAnchor="middle"
+                                dominantBaseline="middle"
+                                pointerEvents="none"
+                              >
+                                {leftInlineText}
+                              </text>
+                            </>
+                          ) : null}
+                          {rightInlineText ? (
+                            <>
+                              <rect
+                                x={rightBoxX}
+                                y={rightBoxY}
+                                width={rightBoxWidth}
+                                height={inlineBoxHeight}
+                                rx={4}
+                                fill="#3b82f6"
+                                stroke="#1e3a8a"
+                                strokeWidth={1}
+                                pointerEvents="none"
+                              />
+                              <text
+                                x={rightBoxCenter.x}
+                                y={rightBoxCenter.y}
+                                fontSize={inlineLabelFont}
+                                fill="#ffffff"
+                                textAnchor="middle"
+                                dominantBaseline="middle"
+                                pointerEvents="none"
+                              >
+                                {rightInlineText}
+                              </text>
+                            </>
+                          ) : null}
                           <rect
-                            x={inlineBoxX}
-                            y={inlineBoxY}
-                            width={inlineBoxWidth}
-                            height={inlineBoxHeight}
-                            rx={4}
-                            fill="#22c55e"
-                            stroke="#15803d"
-                            strokeWidth={1}
-                            pointerEvents="none"
-                          />
-                          <rect
-                            x={inlineBoxX}
-                            y={inlineBoxY}
-                            width={inlineBoxWidth}
-                            height={inlineBoxHeight}
+                            x={inlineBoundsX}
+                            y={inlineBoundsY}
+                            width={inlineBoundsWidth}
+                            height={inlineBoundsHeight}
                             fill="transparent"
                             data-connection-id={c.id}
                             pointerEvents="all"
                             onMouseDown={(e) => handleConnectionMouseDown(c, e)}
                           />
-                          {inlineTextLines.map((line, index) => (
-                            <text
-                              key={`${c.id}-pp-line-${index}`}
-                              x={inlineTextX}
-                              y={inlineTextY + index * inlineLineHeight}
-                              fontSize={inlineLabelFont}
-                              fill="#ffffff"
-                              textAnchor="start"
-                              dominantBaseline="alphabetic"
-                              pointerEvents="none"
-                            >
-                              {line}
-                            </text>
-                          ))}
                         </>
                       ) : (
                         <>
