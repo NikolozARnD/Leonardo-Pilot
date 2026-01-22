@@ -663,19 +663,25 @@ export function Canvas({
             isActive = true;
           }
         }
-        const offsetX = vertex.side === "right" ? 6 : -6;
+        const scale = viewport.zoom;
+        const offsetX = (vertex.side === "right" ? 6 : -6) * scale;
         const alignStyle = vertex.side === "right" ? {} : { transform: "translateX(-100%)" };
+        const fontSize = PORT_FONT * scale;
+        const gap = 4 * scale;
+        const buttonSize = 12 * scale;
 
         elements.push(
           <div
             key={conn.id + "-" + vertex.id}
-            className={`absolute flex items-center gap-1 text-[10px] ${
+            className={`absolute flex items-center ${
               isActive ? "text-emerald-300" : "text-emerald-200"
             }`}
             style={{
               left: screen.x + offsetX,
-              top: screen.y - 6,
+              top: screen.y - 6 * scale,
               pointerEvents: "auto",
+              fontSize,
+              gap,
               ...alignStyle,
             }}
             onMouseDown={(e) => {
@@ -685,11 +691,12 @@ export function Canvas({
           >
             <button
               type="button"
-              className={`w-3 h-3 rounded-[2px] border transition-colors ${
+              className={`rounded-[2px] border transition-colors ${
                 isActive
                   ? "bg-lime-400 border-lime-500 shadow-[0_0_4px_rgba(190,242,100,.8)]"
                   : "bg-slate-800 border-emerald-500 hover:bg-emerald-500"
               }`}
+              style={{ width: buttonSize, height: buttonSize }}
               onMouseDown={(e) => {
                 e.stopPropagation();
                 e.preventDefault();
@@ -826,9 +833,9 @@ export function Canvas({
     if (normal.y > 0) {
       normal = { x: -normal.x, y: -normal.y };
     }
-    const stubLen = 10 / zoom;
-    const textGap = 4 / zoom;
-    const normalOffset = 6 / zoom;
+    const stubLen = 10;
+    const textGap = 4;
+    const normalOffset = 6;
     const stubStart = endpoint;
     const stubEnd = {
       x: endpoint.x + dir.x * stubLen,
@@ -996,26 +1003,27 @@ export function Canvas({
   function getMainRunPoints(points: { x: number; y: number }[]) {
     if (points.length < 3) return null;
     const AXIS_EPS = 1e-6;
-    for (let i = 1; i < points.length - 1; i++) {
+    const axes: Array<"h" | "v"> = [];
+    for (let i = 1; i < points.length; i++) {
       const prev = points[i - 1];
       const curr = points[i];
-      const next = points[i + 1];
-      const prevAxis =
+      const axis =
         Math.abs(prev.x - curr.x) < AXIS_EPS
           ? "v"
           : Math.abs(prev.y - curr.y) < AXIS_EPS
           ? "h"
           : null;
-      const nextAxis =
-        Math.abs(curr.x - next.x) < AXIS_EPS
-          ? "v"
-          : Math.abs(curr.y - next.y) < AXIS_EPS
-          ? "h"
-          : null;
-      if (!prevAxis || !nextAxis || prevAxis === nextAxis) continue;
-      return points.slice(0, i + 1);
+      if (!axis) return null;
+      axes.push(axis);
     }
-    return null;
+    let lastBend: number | null = null;
+    for (let i = 1; i < axes.length; i++) {
+      if (axes[i] !== axes[i - 1]) {
+        lastBend = i;
+      }
+    }
+    if (lastBend == null) return null;
+    return points.slice(0, lastBend + 1);
   }
 
   function getPatchPanelIndex(pick: PatchPanelInsert["in"] | PatchPanelInsert["out"]) {
@@ -3467,8 +3475,8 @@ export function Canvas({
                 c.color ??
                 "rgba(148,163,184,0.9)";
               const labelSegments = connectionSegmentsForSelection(c);
-              const labelOffset = 14 / zoom;
-              const markerOffset = 8 / zoom;
+              const labelOffset = 14;
+              const markerOffset = 8;
               const leftMarkerPoint = split
                 ? {
                     x: split.point.x - split.tangent.x * markerOffset,
@@ -3522,35 +3530,30 @@ export function Canvas({
                 labelSegments,
                 geom.toLabel?.side ?? (A.x >= B.x ? "right" : "left")
               );
-              const inlineBoxWidth = 70 / zoom;
-              const inlineBoxHeight = 22 / zoom;
-              const inlineBoxRowOffset = 3 / zoom;
-              const inlinePinRadius = 2.5 / zoom;
-              const inlineLabelFont = 8 / zoom;
-              const inlinePinSpacing = 10 / zoom;
-              const inlinePinPad = 8 / zoom;
+              const inlineLabelFont = PORT_FONT;
+              const inlineLineHeight = inlineLabelFont + 4;
+              const inlinePaddingX = 8;
+              const inlinePaddingY = 6;
+              const inlineTextLines = [
+                inIndex
+                  ? `${inIndex.row}-${inIndex.index}${leftCableLabel ? ` ${leftCableLabel}` : ""}`
+                  : null,
+                outIndex
+                  ? `${outIndex.row}-${outIndex.index}${rightCableLabel ? ` ${rightCableLabel}` : ""}`
+                  : null,
+              ].filter(Boolean) as string[];
+              const inlineTextWidth = inlineTextLines.reduce((max, line) => {
+                const estimate = line.length * inlineLabelFont * 0.6;
+                return Math.max(max, estimate);
+              }, 0);
+              const inlineBoxWidth = Math.max(70, inlineTextWidth + inlinePaddingX * 2);
+              const inlineBoxHeight =
+                Math.max(1, inlineTextLines.length) * inlineLineHeight + inlinePaddingY * 2;
               const inlineBoxCenter = split?.point ?? { x: 0, y: 0 };
               const inlineBoxX = inlineBoxCenter.x - inlineBoxWidth / 2;
               const inlineBoxY = inlineBoxCenter.y - inlineBoxHeight / 2;
-              const maxInlineOffset = inlineBoxWidth / 2 - inlinePinPad;
-              const pinXForIndex = (index: number) => {
-                const offset = -maxInlineOffset + (index - 1) * inlinePinSpacing;
-                return inlineBoxCenter.x + Math.max(-maxInlineOffset, Math.min(maxInlineOffset, offset));
-              };
-              const inlineA = inIndex
-                ? {
-                    x: pinXForIndex(inIndex.index),
-                    y: inlineBoxCenter.y - inlineBoxRowOffset,
-                    text: `${inIndex.row}-${inIndex.index}${leftCableLabel ? ` ${leftCableLabel}` : ""}`,
-                  }
-                : null;
-              const inlineB = outIndex
-                ? {
-                    x: pinXForIndex(outIndex.index),
-                    y: inlineBoxCenter.y + inlineBoxRowOffset,
-                    text: `${outIndex.row}-${outIndex.index}${rightCableLabel ? ` ${rightCableLabel}` : ""}`,
-                  }
-                : null;
+              const inlineTextX = inlineBoxX + inlinePaddingX;
+              const inlineTextY = inlineBoxY + inlinePaddingY + inlineLabelFont;
 
               return (
                 <g key={c.id}>
@@ -3591,12 +3594,12 @@ export function Canvas({
                         x2={fromLabelLayout.stubEnd.x}
                         y2={fromLabelLayout.stubEnd.y}
                         stroke="#bbf7d0"
-                        strokeWidth={1 / zoom}
+                        strokeWidth={1}
                       />
                       <text
                         x={fromLabelLayout.textPoint.x}
                         y={fromLabelLayout.textPoint.y}
-                        fontSize={10 / zoom}
+                        fontSize={PORT_FONT}
                         fill="#bbf7d0"
                         textAnchor={fromLabelLayout.textAnchor}
                         dominantBaseline="middle"
@@ -3613,12 +3616,12 @@ export function Canvas({
                         x2={toLabelLayout.stubEnd.x}
                         y2={toLabelLayout.stubEnd.y}
                         stroke="#bbf7d0"
-                        strokeWidth={1 / zoom}
+                        strokeWidth={1}
                       />
                       <text
                         x={toLabelLayout.textPoint.x}
                         y={toLabelLayout.textPoint.y}
-                        fontSize={10 / zoom}
+                        fontSize={PORT_FONT}
                         fill="#bbf7d0"
                         textAnchor={toLabelLayout.textAnchor}
                         dominantBaseline="middle"
@@ -3633,7 +3636,7 @@ export function Canvas({
                       <circle
                         cx={split.point.x}
                         cy={split.point.y}
-                        r={8 / zoom}
+                        r={8}
                         fill="transparent"
                         pointerEvents={mode === "patchPanel" ? "visible" : "none"}
                         style={{ cursor: mode === "patchPanel" ? "ew-resize" : "default" }}
@@ -3684,10 +3687,10 @@ export function Canvas({
                             y={inlineBoxY}
                             width={inlineBoxWidth}
                             height={inlineBoxHeight}
-                            rx={3 / zoom}
-                            fill="#0f172a"
-                            stroke={patchPanelColor}
-                            strokeWidth={1 / zoom}
+                            rx={4}
+                            fill="#22c55e"
+                            stroke="#15803d"
+                            strokeWidth={1}
                             pointerEvents="none"
                           />
                           <rect
@@ -3700,54 +3703,20 @@ export function Canvas({
                             pointerEvents="all"
                             onMouseDown={(e) => handleConnectionMouseDown(c, e)}
                           />
-                          {inlineA ? (
-                            <>
-                              <circle
-                                cx={inlineA.x}
-                                cy={inlineA.y}
-                                r={inlinePinRadius}
-                                fill={patchPanelColor}
-                                stroke="#0f172a"
-                                strokeWidth={1 / zoom}
-                                pointerEvents="none"
-                              />
-                              <text
-                                x={inlineA.x}
-                                y={inlineA.y - 4 / zoom}
-                                fontSize={inlineLabelFont}
-                                fill={patchPanelColor}
-                                textAnchor="middle"
-                                dominantBaseline="central"
-                                pointerEvents="none"
-                              >
-                                {inlineA.text}
-                              </text>
-                            </>
-                          ) : null}
-                          {inlineB ? (
-                            <>
-                              <circle
-                                cx={inlineB.x}
-                                cy={inlineB.y}
-                                r={inlinePinRadius}
-                                fill={patchPanelColor}
-                                stroke="#0f172a"
-                                strokeWidth={1 / zoom}
-                                pointerEvents="none"
-                              />
-                              <text
-                                x={inlineB.x}
-                                y={inlineB.y + 6 / zoom}
-                                fontSize={inlineLabelFont}
-                                fill={patchPanelColor}
-                                textAnchor="middle"
-                                dominantBaseline="central"
-                                pointerEvents="none"
-                              >
-                                {inlineB.text}
-                              </text>
-                            </>
-                          ) : null}
+                          {inlineTextLines.map((line, index) => (
+                            <text
+                              key={`${c.id}-pp-line-${index}`}
+                              x={inlineTextX}
+                              y={inlineTextY + index * inlineLineHeight}
+                              fontSize={inlineLabelFont}
+                              fill="#ffffff"
+                              textAnchor="start"
+                              dominantBaseline="alphabetic"
+                              pointerEvents="none"
+                            >
+                              {line}
+                            </text>
+                          ))}
                         </>
                       ) : (
                         <>
@@ -3755,10 +3724,10 @@ export function Canvas({
                             <circle
                               cx={leftMarkerPoint.x}
                               cy={leftMarkerPoint.y}
-                              r={6 / zoom}
+                              r={6}
                               fill={patchPanelColor}
                               stroke="#0f172a"
-                              strokeWidth={1 / zoom}
+                              strokeWidth={1}
                               pointerEvents="none"
                             />
                           ) : null}
@@ -3766,18 +3735,18 @@ export function Canvas({
                             <circle
                               cx={rightMarkerPoint.x}
                               cy={rightMarkerPoint.y}
-                              r={6 / zoom}
+                              r={6}
                               fill={patchPanelColor}
                               stroke="#0f172a"
-                              strokeWidth={1 / zoom}
+                              strokeWidth={1}
                               pointerEvents="none"
                             />
                           ) : null}
                           {leftLabelPoint && inIndex ? (
                             <text
                               x={leftLabelPoint.x}
-                              y={leftLabelPoint.y - 6 / zoom}
-                              fontSize={10 / zoom}
+                              y={leftLabelPoint.y - 6}
+                              fontSize={PORT_FONT}
                               fill={patchPanelColor}
                               textAnchor="end"
                               pointerEvents="none"
@@ -3790,8 +3759,8 @@ export function Canvas({
                           {rightLabelPoint && outIndex ? (
                             <text
                               x={rightLabelPoint.x}
-                              y={rightLabelPoint.y - 6 / zoom}
-                              fontSize={10 / zoom}
+                              y={rightLabelPoint.y - 6}
+                              fontSize={PORT_FONT}
                               fill={patchPanelColor}
                               textAnchor="start"
                               pointerEvents="none"
