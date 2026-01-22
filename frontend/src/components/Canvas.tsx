@@ -749,6 +749,13 @@ export function Canvas({
     ]);
 
   type LabelAnchor = { point: { x: number; y: number }; side: DeviceVertex["side"] };
+  type LabelLayout = {
+    text: string;
+    stubStart: Point;
+    stubEnd: Point;
+    textPoint: Point;
+    textAnchor: "start" | "end";
+  };
 
   type ConnectionPath = { d: string; thin?: boolean };
   type ConnectionGeometry = {
@@ -756,6 +763,84 @@ export function Canvas({
     fromLabel: LabelAnchor | null;
     toLabel: LabelAnchor | null;
   };
+
+  function normalizeVector(dx: number, dy: number) {
+    const len = Math.hypot(dx, dy) || 1;
+    return { x: dx / len, y: dy / len };
+  }
+
+  function distance(a: Point, b: Point) {
+    return Math.hypot(a.x - b.x, a.y - b.y);
+  }
+
+  function endpointDirection(
+    segments: Point[][],
+    endpoint: Point,
+    side: "from" | "to",
+    fallbackSide: "left" | "right"
+  ) {
+    const tolerance = 0.5;
+    let chosen: Point[] | null = null;
+    for (const pts of segments) {
+      if (!pts.length) continue;
+      const start = pts[0];
+      const end = pts[pts.length - 1];
+      if (side === "from" && distance(start, endpoint) <= tolerance) {
+        chosen = pts;
+        break;
+      }
+      if (side === "to" && distance(end, endpoint) <= tolerance) {
+        chosen = pts;
+        break;
+      }
+    }
+    if (!chosen && segments.length) {
+      chosen = side === "from" ? segments[0] : segments[segments.length - 1];
+    }
+    if (chosen && chosen.length >= 2) {
+      if (side === "from") {
+        return normalizeVector(chosen[1].x - chosen[0].x, chosen[1].y - chosen[0].y);
+      }
+      const last = chosen.length - 1;
+      return normalizeVector(
+        chosen[last - 1].x - chosen[last].x,
+        chosen[last - 1].y - chosen[last].y
+      );
+    }
+    return fallbackSide === "right" ? { x: 1, y: 0 } : { x: -1, y: 0 };
+  }
+
+  function buildEndpointLabelLayout(
+    conn: GraphState["connections"][number],
+    dev: Device | undefined,
+    end: ConnectionEnd,
+    side: "from" | "to",
+    endpoint: Point,
+    segments: Point[][],
+    fallbackSide: "left" | "right"
+  ): LabelLayout | null {
+    const text = endPortLabel(conn, dev, end, side);
+    if (!text) return null;
+    const dir = endpointDirection(segments, endpoint, side, fallbackSide);
+    let normal = { x: -dir.y, y: dir.x };
+    if (normal.y > 0) {
+      normal = { x: -normal.x, y: -normal.y };
+    }
+    const stubLen = 10 / zoom;
+    const textGap = 4 / zoom;
+    const normalOffset = 6 / zoom;
+    const stubStart = endpoint;
+    const stubEnd = {
+      x: endpoint.x + dir.x * stubLen,
+      y: endpoint.y + dir.y * stubLen,
+    };
+    const textPoint = {
+      x: endpoint.x + dir.x * (stubLen + textGap) + normal.x * normalOffset,
+      y: endpoint.y + dir.y * (stubLen + textGap) + normal.y * normalOffset,
+    };
+    const textAnchor = dir.x >= 0 ? "start" : "end";
+    return { text, stubStart, stubEnd, textPoint, textAnchor };
+  }
 
   function buildConnectionGeometry(
     c: typeof visibleConnections[number]
@@ -3298,6 +3383,7 @@ export function Canvas({
           const geom = buildConnectionGeometry(c);
           if (!geom) return null;
 
+          const hasVertexRouting = Boolean(c.sourceVertexId || c.targetVertexId);
           const patchPanel = c.patchPanel;
           const terminationIn = patchPanel?.in;
           const terminationOut = patchPanel?.out;
@@ -3315,7 +3401,12 @@ export function Canvas({
             ? splitPolylineAtMainRun(patchPanelGeometry.points, breakT, c.id)
             : null;
 
-          const renderPaths = split
+          const hidePatchPanelLine = hideVertexLines && shouldShowPatchPanel;
+          const renderPaths = hidePatchPanelLine
+            ? hasVertexRouting
+              ? geom.paths
+              : []
+            : split
             ? [{ d: pathFromPoints(split.before) }, { d: pathFromPoints(split.after) }]
             : geom.paths;
 
@@ -3346,6 +3437,12 @@ export function Canvas({
               const Adev = deviceMap.get(c.from.deviceId);
               const Bdev = deviceMap.get(c.to.deviceId);
               if (!geom) return null;
+              const Aports = visiblePortsByDevice.get(Adev?.id ?? "") ?? Adev?.ports ?? [];
+              const Bports = visiblePortsByDevice.get(Bdev?.id ?? "") ?? Bdev?.ports ?? [];
+              const Aport = resolvePortForDevice(Adev, c.from, Aports);
+              const Bport = resolvePortForDevice(Bdev, c.to, Bports);
+              const A = Aport ? getPortWorldPosition(Adev!, Aport, Aports) : deviceCenter(Adev);
+              const B = Bport ? getPortWorldPosition(Bdev!, Bport, Bports) : deviceCenter(Bdev);
               const isSelected = selectedConnIds.has(c.id);
               const hasVertexRouting = Boolean(c.sourceVertexId || c.targetVertexId);
               const hideLegacyLabels = hasVertexRouting && hideVertexLines;
@@ -3369,6 +3466,7 @@ export function Canvas({
                 getPortTypeColorFromType(patchPanel?.ppType || terminationIn?.ppType || terminationOut?.ppType) ??
                 c.color ??
                 "rgba(148,163,184,0.9)";
+              const labelSegments = connectionSegmentsForSelection(c);
               const labelOffset = 14 / zoom;
               const markerOffset = 8 / zoom;
               const leftMarkerPoint = split
@@ -3398,9 +3496,61 @@ export function Canvas({
               const patchPanelName = getPatchPanelName(patchPanel);
               const leftCableLabel = cableLabelForSide(c, "from");
               const rightCableLabel = cableLabelForSide(c, "to");
-              const renderPaths = split
+              const hidePatchPanelLine = hideVertexLines && shouldShowPatchPanel;
+              const renderPaths = hidePatchPanelLine
+                ? hasVertexRouting
+                  ? geom.paths
+                  : []
+                : split
                 ? [{ d: pathFromPoints(split.before) }, { d: pathFromPoints(split.after) }]
                 : geom.paths;
+              const fromLabelLayout = buildEndpointLabelLayout(
+                c,
+                Adev,
+                c.from,
+                "from",
+                A,
+                labelSegments,
+                geom.fromLabel?.side ?? (B.x >= A.x ? "right" : "left")
+              );
+              const toLabelLayout = buildEndpointLabelLayout(
+                c,
+                Bdev,
+                c.to,
+                "to",
+                B,
+                labelSegments,
+                geom.toLabel?.side ?? (A.x >= B.x ? "right" : "left")
+              );
+              const inlineBoxWidth = 70 / zoom;
+              const inlineBoxHeight = 22 / zoom;
+              const inlineBoxRowOffset = 3 / zoom;
+              const inlinePinRadius = 2.5 / zoom;
+              const inlineLabelFont = 8 / zoom;
+              const inlinePinSpacing = 10 / zoom;
+              const inlinePinPad = 8 / zoom;
+              const inlineBoxCenter = split?.point ?? { x: 0, y: 0 };
+              const inlineBoxX = inlineBoxCenter.x - inlineBoxWidth / 2;
+              const inlineBoxY = inlineBoxCenter.y - inlineBoxHeight / 2;
+              const maxInlineOffset = inlineBoxWidth / 2 - inlinePinPad;
+              const pinXForIndex = (index: number) => {
+                const offset = -maxInlineOffset + (index - 1) * inlinePinSpacing;
+                return inlineBoxCenter.x + Math.max(-maxInlineOffset, Math.min(maxInlineOffset, offset));
+              };
+              const inlineA = inIndex
+                ? {
+                    x: pinXForIndex(inIndex.index),
+                    y: inlineBoxCenter.y - inlineBoxRowOffset,
+                    text: `${inIndex.row}-${inIndex.index}${leftCableLabel ? ` ${leftCableLabel}` : ""}`,
+                  }
+                : null;
+              const inlineB = outIndex
+                ? {
+                    x: pinXForIndex(outIndex.index),
+                    y: inlineBoxCenter.y + inlineBoxRowOffset,
+                    text: `${outIndex.row}-${outIndex.index}${rightCableLabel ? ` ${rightCableLabel}` : ""}`,
+                  }
+                : null;
 
               return (
                 <g key={c.id}>
@@ -3433,35 +3583,49 @@ export function Canvas({
                     </g>
                   ))}
 
-                  {geom.fromLabel && !hideLegacyLabels ? (
-                    <text
-                      x={
-                        geom.fromLabel.point.x +
-                        (geom.fromLabel.side === "right" ? 6 / zoom : -6 / zoom)
-                      }
-                      y={geom.fromLabel.point.y - 4 / zoom}
-                      fontSize={10 / zoom}
-                      fill="#bbf7d0"
-                      textAnchor={geom.fromLabel.side === "right" ? "start" : "end"}
-                      pointerEvents="none"
-                    >
-                      {endPortLabel(c, Adev, c.from, "from")}
-                    </text>
+                  {fromLabelLayout && !hideLegacyLabels ? (
+                    <g pointerEvents="none">
+                      <line
+                        x1={fromLabelLayout.stubStart.x}
+                        y1={fromLabelLayout.stubStart.y}
+                        x2={fromLabelLayout.stubEnd.x}
+                        y2={fromLabelLayout.stubEnd.y}
+                        stroke="#bbf7d0"
+                        strokeWidth={1 / zoom}
+                      />
+                      <text
+                        x={fromLabelLayout.textPoint.x}
+                        y={fromLabelLayout.textPoint.y}
+                        fontSize={10 / zoom}
+                        fill="#bbf7d0"
+                        textAnchor={fromLabelLayout.textAnchor}
+                        dominantBaseline="middle"
+                      >
+                        {fromLabelLayout.text}
+                      </text>
+                    </g>
                   ) : null}
-                  {geom.toLabel && !hideLegacyLabels ? (
-                    <text
-                      x={
-                        geom.toLabel.point.x +
-                        (geom.toLabel.side === "right" ? 6 / zoom : -6 / zoom)
-                      }
-                      y={geom.toLabel.point.y - 4 / zoom}
-                      fontSize={10 / zoom}
-                      fill="#bbf7d0"
-                      textAnchor={geom.toLabel.side === "right" ? "start" : "end"}
-                      pointerEvents="none"
-                    >
-                      {endPortLabel(c, Bdev, c.to, "to")}
-                    </text>
+                  {toLabelLayout && !hideLegacyLabels ? (
+                    <g pointerEvents="none">
+                      <line
+                        x1={toLabelLayout.stubStart.x}
+                        y1={toLabelLayout.stubStart.y}
+                        x2={toLabelLayout.stubEnd.x}
+                        y2={toLabelLayout.stubEnd.y}
+                        stroke="#bbf7d0"
+                        strokeWidth={1 / zoom}
+                      />
+                      <text
+                        x={toLabelLayout.textPoint.x}
+                        y={toLabelLayout.textPoint.y}
+                        fontSize={10 / zoom}
+                        fill="#bbf7d0"
+                        textAnchor={toLabelLayout.textAnchor}
+                        dominantBaseline="middle"
+                      >
+                        {toLabelLayout.text}
+                      </text>
+                    </g>
                   ) : null}
 
                   {shouldShowPatchPanel && split ? (
@@ -3513,56 +3677,132 @@ export function Canvas({
                           window.addEventListener("mouseup", onUp);
                         }}
                       />
-                      {leftMarkerPoint ? (
-                        <circle
-                          cx={leftMarkerPoint.x}
-                          cy={leftMarkerPoint.y}
-                          r={6 / zoom}
-                          fill={patchPanelColor}
-                          stroke="#0f172a"
-                          strokeWidth={1 / zoom}
-                          pointerEvents="none"
-                        />
-                      ) : null}
-                      {rightMarkerPoint ? (
-                        <circle
-                          cx={rightMarkerPoint.x}
-                          cy={rightMarkerPoint.y}
-                          r={6 / zoom}
-                          fill={patchPanelColor}
-                          stroke="#0f172a"
-                          strokeWidth={1 / zoom}
-                          pointerEvents="none"
-                        />
-                      ) : null}
-                      {leftLabelPoint && inIndex ? (
-                        <text
-                          x={leftLabelPoint.x}
-                          y={leftLabelPoint.y - 6 / zoom}
-                          fontSize={10 / zoom}
-                          fill={patchPanelColor}
-                          textAnchor="end"
-                          pointerEvents="none"
-                        >
-                          {`${patchPanelName} ${inIndex.row}-${inIndex.index}${
-                            leftCableLabel ? ` ${leftCableLabel}` : ""
-                          }`}
-                        </text>
-                      ) : null}
-                      {rightLabelPoint && outIndex ? (
-                        <text
-                          x={rightLabelPoint.x}
-                          y={rightLabelPoint.y - 6 / zoom}
-                          fontSize={10 / zoom}
-                          fill={patchPanelColor}
-                          textAnchor="start"
-                          pointerEvents="none"
-                        >
-                          {`${patchPanelName} ${outIndex.row}-${outIndex.index}${
-                            rightCableLabel ? ` ${rightCableLabel}` : ""
-                          }`}
-                        </text>
-                      ) : null}
+                      {hideVertexLines ? (
+                        <>
+                          <rect
+                            x={inlineBoxX}
+                            y={inlineBoxY}
+                            width={inlineBoxWidth}
+                            height={inlineBoxHeight}
+                            rx={3 / zoom}
+                            fill="#0f172a"
+                            stroke={patchPanelColor}
+                            strokeWidth={1 / zoom}
+                            pointerEvents="none"
+                          />
+                          <rect
+                            x={inlineBoxX}
+                            y={inlineBoxY}
+                            width={inlineBoxWidth}
+                            height={inlineBoxHeight}
+                            fill="transparent"
+                            data-connection-id={c.id}
+                            pointerEvents="all"
+                            onMouseDown={(e) => handleConnectionMouseDown(c, e)}
+                          />
+                          {inlineA ? (
+                            <>
+                              <circle
+                                cx={inlineA.x}
+                                cy={inlineA.y}
+                                r={inlinePinRadius}
+                                fill={patchPanelColor}
+                                stroke="#0f172a"
+                                strokeWidth={1 / zoom}
+                                pointerEvents="none"
+                              />
+                              <text
+                                x={inlineA.x}
+                                y={inlineA.y - 4 / zoom}
+                                fontSize={inlineLabelFont}
+                                fill={patchPanelColor}
+                                textAnchor="middle"
+                                dominantBaseline="central"
+                                pointerEvents="none"
+                              >
+                                {inlineA.text}
+                              </text>
+                            </>
+                          ) : null}
+                          {inlineB ? (
+                            <>
+                              <circle
+                                cx={inlineB.x}
+                                cy={inlineB.y}
+                                r={inlinePinRadius}
+                                fill={patchPanelColor}
+                                stroke="#0f172a"
+                                strokeWidth={1 / zoom}
+                                pointerEvents="none"
+                              />
+                              <text
+                                x={inlineB.x}
+                                y={inlineB.y + 6 / zoom}
+                                fontSize={inlineLabelFont}
+                                fill={patchPanelColor}
+                                textAnchor="middle"
+                                dominantBaseline="central"
+                                pointerEvents="none"
+                              >
+                                {inlineB.text}
+                              </text>
+                            </>
+                          ) : null}
+                        </>
+                      ) : (
+                        <>
+                          {leftMarkerPoint ? (
+                            <circle
+                              cx={leftMarkerPoint.x}
+                              cy={leftMarkerPoint.y}
+                              r={6 / zoom}
+                              fill={patchPanelColor}
+                              stroke="#0f172a"
+                              strokeWidth={1 / zoom}
+                              pointerEvents="none"
+                            />
+                          ) : null}
+                          {rightMarkerPoint ? (
+                            <circle
+                              cx={rightMarkerPoint.x}
+                              cy={rightMarkerPoint.y}
+                              r={6 / zoom}
+                              fill={patchPanelColor}
+                              stroke="#0f172a"
+                              strokeWidth={1 / zoom}
+                              pointerEvents="none"
+                            />
+                          ) : null}
+                          {leftLabelPoint && inIndex ? (
+                            <text
+                              x={leftLabelPoint.x}
+                              y={leftLabelPoint.y - 6 / zoom}
+                              fontSize={10 / zoom}
+                              fill={patchPanelColor}
+                              textAnchor="end"
+                              pointerEvents="none"
+                            >
+                              {`${patchPanelName} ${inIndex.row}-${inIndex.index}${
+                                leftCableLabel ? ` ${leftCableLabel}` : ""
+                              }`}
+                            </text>
+                          ) : null}
+                          {rightLabelPoint && outIndex ? (
+                            <text
+                              x={rightLabelPoint.x}
+                              y={rightLabelPoint.y - 6 / zoom}
+                              fontSize={10 / zoom}
+                              fill={patchPanelColor}
+                              textAnchor="start"
+                              pointerEvents="none"
+                            >
+                              {`${patchPanelName} ${outIndex.row}-${outIndex.index}${
+                                rightCableLabel ? ` ${rightCableLabel}` : ""
+                              }`}
+                            </text>
+                          ) : null}
+                        </>
+                      )}
                     </>
                   ) : null}
                 </g>
