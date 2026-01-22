@@ -107,9 +107,11 @@ class ImportNetboxDeviceRequest(BaseModel):
 
 
 class NetboxPortPlanItem(BaseModel):
-    name_prefix: str = Field(alias="namePrefix")
+    name_prefix: Optional[str] = Field(default=None, alias="namePrefix")
+    name: Optional[str] = None
     count: int = 1
     type: Optional[str] = None
+    direction: Optional[str] = None
 
     class Config:
         allow_population_by_field_name = True
@@ -6045,13 +6047,27 @@ def _generate_port_names(base: str, qty: int, existing: set[str]) -> List[str]:
 def _expand_port_plan(items: List[NetboxPortPlanItem], existing: set[str]) -> List[Dict[str, Any]]:
     expanded: List[Dict[str, Any]] = []
     for entry in items:
+        explicit_name = (entry.name or "").strip()
+        if explicit_name:
+            existing.add(explicit_name.lower())
+            expanded.append({"name": explicit_name, "type": entry.type, "direction": entry.direction})
+            continue
         base = (entry.name_prefix or "").strip()
         if not base:
             continue
         names = _generate_port_names(base, entry.count, existing)
         for name in names:
-            expanded.append({"name": name, "type": entry.type})
+            expanded.append({"name": name, "type": entry.type, "direction": entry.direction})
     return expanded
+
+
+def _port_description_from_direction(direction: Optional[str]) -> Optional[str]:
+    if not direction:
+        return None
+    normalized = str(direction).strip().lower()
+    if normalized not in {"in", "out"}:
+        return None
+    return _mark_description(f"dir={normalized}")
 
 @router.post("/create-device")
 async def create_device(body: Dict[str, Any]):
@@ -6132,9 +6148,20 @@ async def create_netbox_device(req: CreateNetboxDeviceRequest):
         _log_mcp_used("/api/netbox/devices/create[POST]", "netbox_create_device")
         device_obj = unwrap_result(created)
     except HTTPException as mcp_err:
+        status = getattr(mcp_err, "status_code", None)
+        if status == 400:
+            detail = _unwrap_netbox_error_detail(getattr(mcp_err, "detail", None))
+            raise HTTPException(400, {"detail": detail or mcp_err.detail})
         last_mcp_error = getattr(mcp_err, "detail", str(mcp_err))
         _log_rest_fallback("/api/netbox/devices/create[POST]", str(last_mcp_error))
-        device_obj = await nb_post("/api/dcim/devices/", json=payload)
+        try:
+            device_obj = await nb_post("/api/dcim/devices/", json=payload)
+        except HTTPException as rest_err:
+            rest_status = getattr(rest_err, "status_code", None)
+            rest_detail = _unwrap_netbox_error_detail(getattr(rest_err, "detail", None))
+            if rest_status == 400:
+                raise HTTPException(400, {"detail": rest_detail or rest_err.detail})
+            raise
 
     device_id = device_obj.get("id") if isinstance(device_obj, dict) else None
     if device_id is None:
@@ -6156,6 +6183,9 @@ async def create_netbox_device(req: CreateNetboxDeviceRequest):
                 "name": iface["name"],
                 "type": _normalize_interface_type(iface.get("type"), None) or "other",
             }
+            description = _port_description_from_direction(iface.get("direction"))
+            if description:
+                payload["description"] = description
             try:
                 await nb_post("/api/dcim/interfaces/", json=payload)
                 created_counts["interfaces"] += 1
@@ -6166,7 +6196,14 @@ async def create_netbox_device(req: CreateNetboxDeviceRequest):
                 "NetBox interface creation failed",
                 extra={"event": "netbox.device.create_ports_failed", "group": "interfaces", "errors": errors},
             )
-            raise HTTPException(502, {"detail": "Interface create failed", "errors": errors})
+            raise HTTPException(
+                502,
+                {
+                    "detail": "Device created but interface create failed",
+                    "device_id": device_id,
+                    "errors": errors,
+                },
+            )
 
     rear_created: List[Dict[str, Any]] = []
     if rear_plan:
@@ -6178,6 +6215,9 @@ async def create_netbox_device(req: CreateNetboxDeviceRequest):
                 "type": str(rp.get("type") or "other").lower(),
                 "positions": 1,
             }
+            description = _port_description_from_direction(rp.get("direction"))
+            if description:
+                payload["description"] = description
             try:
                 created = await nb_post("/api/dcim/rear-ports/", json=payload)
                 rear_created.append(created)
@@ -6189,7 +6229,14 @@ async def create_netbox_device(req: CreateNetboxDeviceRequest):
                 "NetBox rear port creation failed",
                 extra={"event": "netbox.device.create_ports_failed", "group": "rear_ports", "errors": errors},
             )
-            raise HTTPException(502, {"detail": "Rear port create failed", "errors": errors})
+            raise HTTPException(
+                502,
+                {
+                    "detail": "Device created but rear port create failed",
+                    "device_id": device_id,
+                    "errors": errors,
+                },
+            )
 
     if front_plan:
         errors = []
@@ -6207,6 +6254,9 @@ async def create_netbox_device(req: CreateNetboxDeviceRequest):
                 "rear_port": rear_id,
                 "rear_port_position": 1,
             }
+            description = _port_description_from_direction(fp.get("direction"))
+            if description:
+                payload["description"] = description
             try:
                 await nb_post("/api/dcim/front-ports/", json=payload)
                 created_counts["front_ports"] += 1
@@ -6217,7 +6267,14 @@ async def create_netbox_device(req: CreateNetboxDeviceRequest):
                 "NetBox front port creation failed",
                 extra={"event": "netbox.device.create_ports_failed", "group": "front_ports", "errors": errors},
             )
-            raise HTTPException(502, {"detail": "Front port create failed", "errors": errors})
+            raise HTTPException(
+                502,
+                {
+                    "detail": "Device created but front port create failed",
+                    "device_id": device_id,
+                    "errors": errors,
+                },
+            )
 
     if power_plan:
         errors = []
@@ -6227,6 +6284,9 @@ async def create_netbox_device(req: CreateNetboxDeviceRequest):
                 "name": pp["name"],
                 "type": str(pp.get("type") or "other").lower(),
             }
+            description = _port_description_from_direction(pp.get("direction"))
+            if description:
+                payload["description"] = description
             try:
                 await nb_post("/api/dcim/power-ports/", json=payload)
                 created_counts["power_ports"] += 1
@@ -6237,7 +6297,14 @@ async def create_netbox_device(req: CreateNetboxDeviceRequest):
                 "NetBox power port creation failed",
                 extra={"event": "netbox.device.create_ports_failed", "group": "power_ports", "errors": errors},
             )
-            raise HTTPException(502, {"detail": "Power port create failed", "errors": errors})
+            raise HTTPException(
+                502,
+                {
+                    "detail": "Device created but power port create failed",
+                    "device_id": device_id,
+                    "errors": errors,
+                },
+            )
 
     nb_device_detail = await _fetch_netbox_device_detail(int(device_id))
     created_project_device = await _import_netbox_device_to_project(
@@ -6252,7 +6319,7 @@ async def create_netbox_device(req: CreateNetboxDeviceRequest):
             "event": "netbox.device.created",
             "project_id": project_id,
             "netbox_id": device_id,
-            "name": nb_device_detail.get("name"),
+            "device_name": nb_device_detail.get("name"),
             "ports_created": created_counts,
         },
     )
