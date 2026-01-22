@@ -47,6 +47,7 @@ type Mode =
 
 type Props = {
   graph: GraphState;
+  projectDevices?: Device[];
   selectedIds: Set<string>;
   selectedConnIds: Set<string>;
   selectedVertexIds?: Set<string>;
@@ -336,6 +337,7 @@ function pathFromPoints(points: { x: number; y: number }[]) {
 
 export function Canvas({
   graph,
+  projectDevices,
   selectedIds,
   selectedConnIds,
   selectedVertexIds,
@@ -1071,11 +1073,30 @@ export function Canvas({
       "";
   }
 
-  function endPortLabel(dev: Device | undefined, end: ConnectionEnd): string {
+  function cableLabelForSide(conn: GraphState["connections"][number], side: "from" | "to") {
+    const baseLabel = typeof conn.label === "string" ? conn.label.trim() : "";
+    const splitLabel =
+      typeof conn.patchPanel?.splitLabel === "string" ? conn.patchPanel.splitLabel.trim() : "";
+    if (conn.patchPanel?.enabled && splitLabel) {
+      return side === "from" ? baseLabel : splitLabel;
+    }
+    return baseLabel;
+  }
+
+  function endPortLabel(
+    conn: GraphState["connections"][number],
+    dev: Device | undefined,
+    end: ConnectionEnd,
+    side: "from" | "to"
+  ): string {
     const p = findPort(dev, end);
-    const typeLabel = formatPortTypeLabel(p);
+    const typeLabel = (conn.type || conn.connectionType || formatPortTypeLabel(p) || "").trim();
+    const cableLabel = cableLabelForSide(conn, side);
     const fallback = end.portName ? String(end.portName) : "";
-    const out = typeLabel || fallback;
+    const out =
+      typeLabel && cableLabel
+        ? `${typeLabel} / ${cableLabel}`
+        : typeLabel || cableLabel || fallback;
     return looksLikeUuid(out) ? "" : out;
   }
 
@@ -3363,7 +3384,7 @@ export function Canvas({
                       textAnchor={geom.fromLabel.side === "right" ? "start" : "end"}
                       pointerEvents="none"
                     >
-                      {endPortLabel(Adev, c.from)}
+                      {endPortLabel(c, Adev, c.from, "from")}
                     </text>
                   ) : null}
                   {geom.toLabel && !hideLegacyLabels ? (
@@ -3378,7 +3399,7 @@ export function Canvas({
                       textAnchor={geom.toLabel.side === "right" ? "start" : "end"}
                       pointerEvents="none"
                     >
-                      {endPortLabel(Bdev, c.to)}
+                      {endPortLabel(c, Bdev, c.to, "to")}
                     </text>
                   ) : null}
 
@@ -4331,6 +4352,7 @@ export function Canvas({
         <PatchPanelModal
           open={patchPanelOpen}
           graph={graph}
+          projectDevices={projectDevices}
           selectedConnectionIds={selectedConnIds}
           onClose={() => onPatchPanelClose?.()}
           onApply={handlePatchPanelApply}
