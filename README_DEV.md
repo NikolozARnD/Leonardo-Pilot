@@ -78,14 +78,11 @@ uvicorn backend.app.main:app --reload
 To avoid browser warnings (`net::ERR_CERT_AUTHORITY_INVALID`) when using the HTTPS dev endpoint, generate a locally trusted certificate with mkcert:
 
 1. Install mkcert on your machine (for example, `brew install mkcert nss` on macOS).
-2. Run the helper script:
-   ```bash
-   ./frontend/scripts/mkcert-dev.sh
-   ```
-3. Restart containers (e.g. `docker compose up -d --build frontend`).
+2. **One-time host step:** run `mkcert -install` so your OS/browser trusts the mkcert CA.
+3. After that, `docker compose up -d` is enough. The `cert-init` container generates or refreshes `frontend/certs/leonardo.crt` and `frontend/certs/leonardo.key` as needed.
 4. Visit https://10.49.10.200:10201
 
-Browser trust depends on running `mkcert -install` (the script does this) so the local mkcert CA is trusted by your OS/browser. The repository includes `frontend/certs/leonardo.crt` and `frontend/certs/leonardo.key`; developers can overwrite them locally as needed.
+The mkcert CA is stored in a named Docker volume for reuse by the container, but trust still must be installed on the host via `mkcert -install`.
 
 ## 5. Folder Structure
 ```
