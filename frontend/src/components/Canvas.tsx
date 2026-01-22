@@ -909,9 +909,8 @@ export function Canvas({
   }
 
   function getMainRunPoints(points: { x: number; y: number }[]) {
-    if (points.length < 4) return null;
+    if (points.length < 3) return null;
     const AXIS_EPS = 1e-6;
-    const bends: number[] = [];
     for (let i = 1; i < points.length - 1; i++) {
       const prev = points[i - 1];
       const curr = points[i];
@@ -929,13 +928,9 @@ export function Canvas({
           ? "h"
           : null;
       if (!prevAxis || !nextAxis || prevAxis === nextAxis) continue;
-      bends.push(i);
+      return points.slice(0, i + 1);
     }
-    if (bends.length < 2) return null;
-    const first = bends[0];
-    const last = bends[bends.length - 1];
-    if (first >= last) return null;
-    return points.slice(first, last + 1);
+    return null;
   }
 
   function getPatchPanelIndex(pick: PatchPanelInsert["in"] | PatchPanelInsert["out"]) {
