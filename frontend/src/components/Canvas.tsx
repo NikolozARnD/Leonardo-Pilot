@@ -117,6 +117,7 @@ const PIN_INSET = 7;
 const PORT_FONT = 10;
 const BODY_PAD_TOP = 72;
 const BODY_PAD_BOTTOM = 18;
+const DEBUG_PATCH_PANEL_MAINRUN = false;
 
 const newId = () => {
   if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
@@ -899,6 +900,44 @@ export function Canvas({
     return { before: points, after: [last], point: last, tangent };
   }
 
+  function polylineLength(points: { x: number; y: number }[]) {
+    let total = 0;
+    for (let i = 1; i < points.length; i++) {
+      total += Math.hypot(points[i].x - points[i - 1].x, points[i].y - points[i - 1].y);
+    }
+    return total;
+  }
+
+  function getMainRunPoints(points: { x: number; y: number }[]) {
+    if (points.length < 4) return null;
+    const AXIS_EPS = 1e-6;
+    const bends: number[] = [];
+    for (let i = 1; i < points.length - 1; i++) {
+      const prev = points[i - 1];
+      const curr = points[i];
+      const next = points[i + 1];
+      const prevAxis =
+        Math.abs(prev.x - curr.x) < AXIS_EPS
+          ? "v"
+          : Math.abs(prev.y - curr.y) < AXIS_EPS
+          ? "h"
+          : null;
+      const nextAxis =
+        Math.abs(curr.x - next.x) < AXIS_EPS
+          ? "v"
+          : Math.abs(curr.y - next.y) < AXIS_EPS
+          ? "h"
+          : null;
+      if (!prevAxis || !nextAxis || prevAxis === nextAxis) continue;
+      bends.push(i);
+    }
+    if (bends.length < 2) return null;
+    const first = bends[0];
+    const last = bends[bends.length - 1];
+    if (first >= last) return null;
+    return points.slice(first, last + 1);
+  }
+
   function getPatchPanelIndex(pick: PatchPanelInsert["in"] | PatchPanelInsert["out"]) {
     const index = pick?.index ?? (pick as any)?.port;
     if (!pick?.row || index == null) return null;
@@ -937,6 +976,31 @@ export function Canvas({
       accumulated += segmentLengths[i - 1];
     }
     return Math.max(0, Math.min(1, closest.length / total));
+  }
+
+  const debugMainRunLoggedRef = useRef(false);
+
+  function splitPolylineAtMainRun(
+    points: { x: number; y: number }[],
+    t: number,
+    connectionId?: string
+  ) {
+    const mainRunPoints = getMainRunPoints(points);
+    const runPoints = mainRunPoints ?? points;
+    const splitOnRun = splitPolylineAtT(runPoints, t);
+    if (!splitOnRun) return null;
+    const split = mainRunPoints
+      ? splitPolylineAtT(points, tForPointOnPolyline(points, splitOnRun.point)) ?? splitOnRun
+      : splitOnRun;
+    if (DEBUG_PATCH_PANEL_MAINRUN && !debugMainRunLoggedRef.current) {
+      debugMainRunLoggedRef.current = true;
+      console.debug("[patch-panel] mainRunLength vs fullLength", {
+        connectionId,
+        mainRunLength: polylineLength(runPoints),
+        fullLength: polylineLength(points),
+      });
+    }
+    return split;
   }
 
   // --- Route drawing (draft) ---
@@ -3253,7 +3317,7 @@ export function Canvas({
           const breakT = Math.max(0.02, Math.min(0.98, patchPanel?.breakT ?? 0.5));
           const patchPanelGeometry = shouldShowPatchPanel ? getConnectionPoints(c) : null;
           const split = patchPanelGeometry
-            ? splitPolylineAtT(patchPanelGeometry.points, breakT)
+            ? splitPolylineAtMainRun(patchPanelGeometry.points, breakT, c.id)
             : null;
 
           const renderPaths = split
@@ -3304,7 +3368,7 @@ export function Canvas({
               const patchPanelGeometry = shouldShowPatchPanel ? getConnectionPoints(c) : null;
               const breakT = Math.max(0.02, Math.min(0.98, patchPanel?.breakT ?? 0.5));
               const split = patchPanelGeometry
-                ? splitPolylineAtT(patchPanelGeometry.points, breakT)
+                ? splitPolylineAtMainRun(patchPanelGeometry.points, breakT, c.id)
                 : null;
               const patchPanelColor =
                 getPortTypeColorFromType(patchPanel?.ppType || terminationIn?.ppType || terminationOut?.ppType) ??
@@ -3337,6 +3401,8 @@ export function Canvas({
                   }
                 : null;
               const patchPanelName = getPatchPanelName(patchPanel);
+              const leftCableLabel = cableLabelForSide(c, "from");
+              const rightCableLabel = cableLabelForSide(c, "to");
               const renderPaths = split
                 ? [{ d: pathFromPoints(split.before) }, { d: pathFromPoints(split.after) }]
                 : geom.paths;
@@ -3420,7 +3486,10 @@ export function Canvas({
                           function onMove(ev: MouseEvent) {
                             if (!patchPanelGeometry) return;
                             const world = clientToWorld(ev, viewport);
-                            const nextT = tForPointOnPolyline(patchPanelGeometry.points, world);
+                            const mainRunPoints =
+                              getMainRunPoints(patchPanelGeometry.points) ??
+                              patchPanelGeometry.points;
+                            const nextT = tForPointOnPolyline(mainRunPoints, world);
                             const clamped = Math.max(0.02, Math.min(0.98, nextT));
                             onChange(
                               {
@@ -3480,7 +3549,9 @@ export function Canvas({
                           textAnchor="end"
                           pointerEvents="none"
                         >
-                          {`${patchPanelName} ${inIndex.row}-${inIndex.index}`}
+                          {`${patchPanelName} ${inIndex.row}-${inIndex.index}${
+                            leftCableLabel ? ` ${leftCableLabel}` : ""
+                          }`}
                         </text>
                       ) : null}
                       {rightLabelPoint && outIndex ? (
@@ -3492,7 +3563,9 @@ export function Canvas({
                           textAnchor="start"
                           pointerEvents="none"
                         >
-                          {`${patchPanelName} ${outIndex.row}-${outIndex.index}`}
+                          {`${patchPanelName} ${outIndex.row}-${outIndex.index}${
+                            rightCableLabel ? ` ${rightCableLabel}` : ""
+                          }`}
                         </text>
                       ) : null}
                     </>
