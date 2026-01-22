@@ -2888,6 +2888,30 @@ const MasterCanvasInner: React.FC<Props> = ({
               >
                 Add Rack
               </button>
+              {rackLayout.racks.length > 0 && (
+                <div className="mt-3 max-h-40 overflow-y-auto">
+                  <div className="grid grid-cols-2 gap-2">
+                    {rackLayout.racks.map((rack) => {
+                      const isActive = activeRackId === rack.id;
+                      return (
+                        <button
+                          key={rack.id}
+                          type="button"
+                          onClick={() => selectRack(rack.id)}
+                          className={`rounded-lg px-3 py-2 text-xs font-medium text-slate-100 ${
+                            isActive
+                              ? "border border-indigo-400/60 bg-slate-600"
+                              : "bg-slate-700 hover:bg-slate-600"
+                          }`}
+                          aria-pressed={isActive}
+                        >
+                          {rack.name}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
             </div>
           </div>
 
