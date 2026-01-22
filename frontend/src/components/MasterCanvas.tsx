@@ -1150,6 +1150,89 @@ const MasterCanvasInner: React.FC<Props> = ({
     netboxDeviceTypes,
   ]);
 
+  const resolveNetboxDeviceHeightSync = (nbDevice: NetboxDevice): number | null => {
+    const deviceHeight = parseDeviceHeight(nbDevice);
+    if (deviceHeight != null) return deviceHeight;
+    const deviceTypeRaw = (nbDevice as any)?.device_type ?? null;
+    const typeHeight = parseDeviceHeight(deviceTypeRaw);
+    if (typeHeight != null) return typeHeight;
+    const deviceTypeId =
+      deviceTypeRaw?.id ?? deviceTypeRaw?.device_type_id ?? (nbDevice as any)?.device_type_id ?? (nbDevice as any)?.device_type;
+    if (deviceTypeId == null) return null;
+    const lookup = deviceTypeHeightLookup.get(String(deviceTypeId));
+    return lookup != null ? lookup : null;
+  };
+
+  const ensureUniqueDeviceId = (base: string) => {
+    const cleanBase = base?.trim() || "netbox-device";
+    let candidate = cleanBase;
+    let i = 1;
+    const occupied = new Set(devices.map((d) => d.id));
+    while (occupied.has(candidate)) {
+      candidate = `${cleanBase}-${i++}`;
+    }
+    return candidate;
+  };
+
+  const buildDeviceFromNetbox = (nbDevice: NetboxDevice): Device => {
+    const deviceTypeRaw = (nbDevice as any)?.device_type ?? null;
+    const resolvedHeight = resolveNetboxDeviceHeightSync(nbDevice);
+    const deviceTypeWithHeight =
+      deviceTypeRaw && resolvedHeight != null
+        ? { ...deviceTypeRaw, u_height: resolvedHeight, unit_height: resolvedHeight }
+        : deviceTypeRaw;
+    const normalizedDeviceType = normalizeNetboxDeviceType(deviceTypeWithHeight);
+    const normalizedRole = normalizeNetboxRole((nbDevice as any)?.role ?? (nbDevice as any)?.device_role ?? null);
+    const normalizedManufacturer = normalizeNetboxManufacturer(
+      (nbDevice as any)?.manufacturer ?? deviceTypeRaw?.manufacturer ?? null,
+    );
+    const roleColorRaw =
+      (normalizedRole as any)?.color ??
+      (normalizedRole as any)?.colour ??
+      (nbDevice as any)?.role?.color ??
+      (nbDevice as any)?.role?.colour ??
+      (nbDevice as any)?.device_role?.color ??
+      (nbDevice as any)?.device_role?.colour;
+    const normalizedRoleColor = normalizeHexColor(roleColorRaw) ?? resolveRoleColorFromRegistry(normalizedRole);
+    const resolvedColor = normalizedRoleColor ?? "#1f2937";
+    const deviceName = nbDevice.name || (nbDevice as any)?.display || `Device ${nbDevice.id}`;
+    const deviceId = ensureUniqueDeviceId(deviceName);
+
+    return {
+      id: deviceId,
+      type: "device",
+      x: 100,
+      y: 100,
+      w: 160,
+      h: 80,
+      color: resolvedColor,
+      customName: deviceName,
+      netboxDeviceId: nbDevice.id,
+      netbox: {
+        id: nbDevice.id,
+        site: nbDevice.site,
+        role: normalizedRole,
+        manufacturer: normalizedManufacturer,
+        deviceType: normalizedDeviceType,
+        deviceTypeId: normalizedDeviceType?.id ?? (nbDevice as any)?.device_type_id ?? null,
+        deviceRoleId: normalizedRole?.id ?? null,
+        status: (nbDevice as any)?.status ?? "active",
+        tags: (nbDevice as any)?.tags,
+        custom_fields: (nbDevice as any)?.custom_fields,
+      } as any,
+      role: normalizedRole?.slug || normalizedRole?.name || null,
+      manufacturer: normalizedManufacturer?.name || normalizedManufacturer?.slug || null,
+      model: normalizedDeviceType?.model || normalizedDeviceType?.name || normalizedDeviceType?.slug || null,
+      deviceTypeId: normalizedDeviceType?.id ?? null,
+      uHeight: resolvedHeight ?? 1,
+      netboxRoleColor: normalizedRoleColor ?? null,
+      __nb_device_type: deviceTypeWithHeight ?? normalizedDeviceType ?? deviceTypeRaw,
+      __nb_manufacturer: normalizedManufacturer?.name ?? normalizedManufacturer?.slug ?? null,
+      __nb_role: normalizedRole?.slug ?? normalizedRole?.name ?? null,
+      ports: [],
+    } as Device;
+  };
+
   const resolveNetboxDeviceHeight = async (nbDevice: any, heightHints?: Map<string, number>) => {
     const deviceHeight = parseDeviceHeight(nbDevice);
     if (deviceHeight != null) return deviceHeight;
@@ -2237,17 +2320,49 @@ const MasterCanvasInner: React.FC<Props> = ({
     clearDeviceRackPlacement(deviceId);
   };
 
-  function handleDropDeviceOnRack(rackId: RackId, face: RackFace, dropU: number, deviceId: string) {
-    const unitHeight = getDeviceRackHeight(deviceId) || 1;
-    const netboxDeviceId = resolveNetboxDeviceId(deviceId);
-    const slotColor = resolveSlotColor(deviceId, "#1f2937");
+  function handleDropDeviceOnRack(
+    rackId: RackId,
+    face: RackFace,
+    dropU: number,
+    deviceId: string,
+    netboxDeviceIdRaw?: string,
+  ) {
+    let resolvedDeviceId = deviceId;
+    let resolvedNetboxDeviceId: number | string | null = resolveNetboxDeviceId(deviceId);
+    let createdDevice: Device | null = null;
+    const parsedNetboxId = netboxDeviceIdRaw ? Number(netboxDeviceIdRaw) : NaN;
+
+    if ((!resolvedDeviceId || !devices.find((d) => d.id === resolvedDeviceId)) && Number.isFinite(parsedNetboxId)) {
+      const projectDevice = projectDevicesByNetboxId.get(parsedNetboxId);
+      if (projectDevice) {
+        resolvedDeviceId = projectDevice.id;
+        resolvedNetboxDeviceId = parsedNetboxId;
+      } else {
+        const netboxDevice = netboxDevices.find((d) => d.id === parsedNetboxId);
+        if (netboxDevice) {
+          createdDevice = buildDeviceFromNetbox(netboxDevice);
+          resolvedDeviceId = createdDevice.id;
+          resolvedNetboxDeviceId = netboxDevice.id;
+          setGraphs((prev) => ({
+            ...prev,
+            master: { ...prev.master, devices: [...(prev.master.devices || []), createdDevice as Device] },
+          }));
+        }
+      }
+    }
+
+    if (!resolvedDeviceId) return;
+
+    const unitHeight = createdDevice?.uHeight || getDeviceRackHeight(resolvedDeviceId) || 1;
+    const netboxDeviceId = resolvedNetboxDeviceId ?? resolveNetboxDeviceId(resolvedDeviceId);
+    const slotColor = resolveSlotColor(resolvedDeviceId, "#1f2937");
 
     let blocked = false;
     setRackLayout((prev) => {
       const racks = (prev.racks || []).map((r) => {
         if (r.id !== rackId) return r;
         const realSlots = getRealSlotsForRack(r);
-        if (realSlots.some((d) => d.deviceId === deviceId)) {
+        if (realSlots.some((d) => d.deviceId === resolvedDeviceId)) {
           blocked = true;
           return r;
         }
@@ -2265,7 +2380,7 @@ const MasterCanvasInner: React.FC<Props> = ({
         if (overlaps) return r;
 
         const assignment: RackSlotDevice = {
-          deviceId,
+          deviceId: resolvedDeviceId,
           uStart,
           height: unitHeight,
           face,
@@ -2275,7 +2390,7 @@ const MasterCanvasInner: React.FC<Props> = ({
         return {
           ...r,
           devices: [
-            ...r.devices.filter((slot) => !(slot as any).isGhost || slot.deviceId !== deviceId),
+            ...r.devices.filter((slot) => !(slot as any).isGhost || slot.deviceId !== resolvedDeviceId),
             assignment,
           ],
         };
@@ -2392,8 +2507,9 @@ const MasterCanvasInner: React.FC<Props> = ({
       }
 
       const deviceId = e.dataTransfer.getData("application/x-device-id");
-      if (!deviceId) return;
-      handleDropDeviceOnRack(rack.id, face, targetU, deviceId);
+      const netboxDeviceId = e.dataTransfer.getData("application/x-netbox-device-id");
+      if (!deviceId && !netboxDeviceId) return;
+      handleDropDeviceOnRack(rack.id, face, targetU, deviceId, netboxDeviceId);
     };
 
     return (
@@ -2721,7 +2837,7 @@ const MasterCanvasInner: React.FC<Props> = ({
           <div className="w-1/3 min-w-[300px] space-y-4">
             <div className="rounded-lg bg-slate-800 p-4 shadow">
               <h2 className="text-lg font-semibold mb-2">Devices</h2>
-              <div className="max-h-[360px] overflow-y-auto">
+              <div className="max-h-[468px] overflow-y-auto">
                 <table className="w-full text-sm">
                   <thead className="text-left text-slate-400">
                     <tr>
@@ -2748,17 +2864,17 @@ const MasterCanvasInner: React.FC<Props> = ({
                       return (
                         <tr
                           key={device.id}
-                          draggable={!!projectDevice}
+                          draggable
                           onDragStart={(e) => {
-                            if (!projectDevice) return;
-                            e.dataTransfer.setData("application/x-device-id", projectDevice.id);
+                            e.dataTransfer.setData("application/x-device-id", projectDevice?.id ?? "");
+                            e.dataTransfer.setData("application/x-netbox-device-id", String(device.id));
                           }}
                           onClick={() => {
                             if (!projectDevice) return;
                             setFocusedDeviceId(projectDevice.id);
                             setSelectedBayChildDeviceId(null);
                           }}
-                          className={`border-t border-slate-700 ${projectDevice ? "cursor-move" : "cursor-default"} hover:bg-slate-800/60 ${
+                          className={`border-t border-slate-700 cursor-move hover:bg-slate-800/60 ${
                             projectDevice && focusedDeviceId === projectDevice.id ? "bg-slate-800/80" : ""
                           }`}
                         >
