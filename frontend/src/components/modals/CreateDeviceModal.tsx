@@ -2,20 +2,21 @@ import React, { useEffect, useMemo, useState } from "react";
 import { fetchNetboxChoices, type NetboxDeviceType, type NetboxRole, type NetboxSite, createNetboxDevice } from "../../lib/api";
 import { useNetboxRegistry } from "../../hooks/useNetboxRegistry";
 
-const kindLabel = {
-  interfaces: "Interfaces",
-  rear_ports: "Rear Ports",
-  front_ports: "Front Ports",
-  power_ports: "Power Ports",
-};
+type PortKind = "interface" | "rear_port" | "front_port" | "power_port";
 
-type PortKind = keyof typeof kindLabel;
+const kindLabel: Record<PortKind, string> = {
+  interface: "Interfaces",
+  rear_port: "Rear Ports",
+  front_port: "Front Ports",
+  power_port: "Power Ports",
+};
 
 type PortPlanRow = {
   id: string;
-  namePrefix: string;
-  count: number;
+  name: string;
   type?: string;
+  direction: "IN" | "OUT" | null;
+  kind: PortKind;
 };
 
 type Choice = { value: string; label: string };
@@ -56,21 +57,23 @@ const PortPlanRowEditor: React.FC<PortPlanRowEditorProps> = ({ row, onChange, on
   );
 
   return (
-    <div className="grid grid-cols-[1.4fr,0.6fr,0.8fr,auto] items-center gap-3 text-xs bg-slate-800/50 border border-slate-700 rounded p-2">
+    <div className="grid grid-cols-[1.5fr,1.2fr,1fr,auto] items-center gap-3 text-xs bg-slate-800/50 border border-slate-700 rounded p-2">
       <input
-        value={row.namePrefix}
-        onChange={(e) => onChange({ namePrefix: e.target.value })}
-        placeholder="Prefix"
-        className="bg-slate-900 border border-slate-700 rounded px-2 py-1 flex-1 min-w-[180px]"
-      />
-      <input
-        type="number"
-        min={1}
-        value={row.count}
-        onChange={(e) => onChange({ count: Math.max(1, Number(e.target.value) || 1) })}
-        className="bg-slate-800 border border-slate-700 rounded px-2 py-1 w-20"
+        value={row.name}
+        onChange={(e) => onChange({ name: e.target.value })}
+        placeholder="Name"
+        className="bg-slate-900 border border-slate-700 rounded px-2 py-1 flex-1 min-w-[220px]"
       />
       {typeControl}
+      <select
+        value={row.direction || ""}
+        onChange={(e) => onChange({ direction: (e.target.value || null) as any })}
+        className="bg-slate-800 border border-slate-700 rounded px-2 py-1 min-w-[110px]"
+      >
+        <option value="">Unassigned</option>
+        <option value="IN">IN</option>
+        <option value="OUT">OUT</option>
+      </select>
       <button
         type="button"
         onClick={onRemove}
@@ -85,6 +88,7 @@ const PortPlanRowEditor: React.FC<PortPlanRowEditorProps> = ({ row, onChange, on
 
 type PortSectionProps = {
   kind: PortKind;
+  direction: "IN" | "OUT";
   rows: PortPlanRow[];
   onAdd: () => void;
   seed: { base: string; qty: number; type?: string };
@@ -95,6 +99,7 @@ type PortSectionProps = {
 
 const PortSection: React.FC<PortSectionProps> = ({
   kind,
+  direction,
   rows,
   onAdd,
   seed,
@@ -109,7 +114,7 @@ const PortSection: React.FC<PortSectionProps> = ({
         <input
           value={seed.base}
           onChange={(e) => onSeedChange({ base: e.target.value })}
-          placeholder="Prefix"
+          placeholder="Base"
           className="bg-slate-800 border border-slate-700 rounded px-2 py-1 w-32"
         />
         <input
@@ -142,11 +147,15 @@ const PortSection: React.FC<PortSectionProps> = ({
       </div>
     </div>
     {rows.length === 0 ? (
-      <div className="text-[12px] text-slate-500">No {kindLabel[kind].toLowerCase()}.</div>
+      <div className="text-[12px] text-slate-500">No {direction.toLowerCase()} {kindLabel[kind].toLowerCase()}.</div>
     ) : (
       <div className="space-y-2">{rows.map(renderRow)}</div>
     )}
   </div>
+);
+
+const ColumnHeader = ({ title }: { title: string }) => (
+  <div className="text-sm font-semibold text-slate-200">{title}</div>
 );
 
 export default function CreateDeviceModal({ open, onClose, projectId, onProjectRefresh }: Props) {
@@ -160,12 +169,7 @@ export default function CreateDeviceModal({ open, onClose, projectId, onProjectR
 
   const [choices, setChoices] = useState<any | null>(null);
 
-  const [portRows, setPortRows] = useState<Record<PortKind, PortPlanRow[]>>({
-    interfaces: [],
-    rear_ports: [],
-    front_ports: [],
-    power_ports: [],
-  });
+  const [portRows, setPortRows] = useState<PortPlanRow[]>([]);
   const [portSeeds, setPortSeeds] = useState<Record<string, { base: string; qty: number; type?: string }>>({});
 
   useEffect(() => {
@@ -175,7 +179,7 @@ export default function CreateDeviceModal({ open, onClose, projectId, onProjectR
     setSiteId("");
     setDeviceTypeId("");
     setRoleId("");
-    setPortRows({ interfaces: [], rear_ports: [], front_ports: [], power_ports: [] });
+    setPortRows([]);
     setPortSeeds({});
     fetchNetboxChoices().then(setChoices).catch(() => setChoices(null));
   }, [open]);
@@ -199,48 +203,96 @@ export default function CreateDeviceModal({ open, onClose, projectId, onProjectR
       ? (crypto as any).randomUUID()
       : Math.random().toString(36).slice(2);
 
-  const seedKey = (kind: PortKind) => `${kind}-seed`;
+  const seedKey = (kind: PortKind, direction: "IN" | "OUT") => `${kind}-${direction}`;
   const defaultBaseFor = (kind: PortKind) => {
-    if (kind === "interfaces") return "IFACE";
-    if (kind === "rear_ports") return "REAR";
-    if (kind === "front_ports") return "FRONT";
+    if (kind === "interface") return "IFACE";
+    if (kind === "rear_port") return "REAR";
+    if (kind === "front_port") return "FRONT";
     return "PWR";
   };
-  const getSeed = (kind: PortKind) =>
-    portSeeds[seedKey(kind)] || { base: defaultBaseFor(kind), qty: 1, type: "" };
-  const updateSeed = (kind: PortKind, patch: Partial<{ base: string; qty: number; type?: string }>) => {
-    const key = seedKey(kind);
-    const existing = getSeed(kind);
+  const getSeed = (kind: PortKind, direction: "IN" | "OUT") =>
+    portSeeds[seedKey(kind, direction)] || { base: defaultBaseFor(kind), qty: 1, type: "" };
+  const updateSeed = (kind: PortKind, direction: "IN" | "OUT", patch: Partial<{ base: string; qty: number; type?: string }>) => {
+    const key = seedKey(kind, direction);
+    const existing = getSeed(kind, direction);
     setPortSeeds((prev) => ({ ...prev, [key]: { ...existing, ...patch } }));
   };
 
-  const updatePortRow = (kind: PortKind, id: string, patch: Partial<PortPlanRow>) => {
-    setPortRows((prev) => ({
-      ...prev,
-      [kind]: prev[kind].map((row) => (row.id === id ? { ...row, ...patch } : row)),
-    }));
+  const existingNameSet = useMemo(() => {
+    const set = new Set<string>();
+    (portRows || []).forEach((p) => set.add((p.name || "").trim().toLowerCase()));
+    return set;
+  }, [portRows]);
+
+  const generateNames = (base: string, qty: number) => {
+    const trimmed = base.trim();
+    const match = trimmed.match(/^(.*?)(\d+)\s*$/);
+    const prefix = (match ? (match[1] || "").trim() : trimmed) || trimmed || "PORT";
+    const start = match ? parseInt(match[2], 10) : 1;
+    const names: string[] = [];
+    const count = Math.max(1, qty || 1);
+    let nextNumber = Math.max(1, start);
+    const normalizedExisting = new Set(existingNameSet);
+    let triedPlain = false;
+
+    while (names.length < count) {
+      let candidate: string;
+      if (count === 1 && !match && !triedPlain) {
+        candidate = prefix;
+        triedPlain = true;
+      } else {
+        candidate = `${prefix} ${nextNumber}`.trim();
+        nextNumber += 1;
+      }
+      const key = candidate.trim().toLowerCase();
+      if (normalizedExisting.has(key)) continue;
+      names.push(candidate);
+      normalizedExisting.add(key);
+    }
+
+    if (names.length === 0) {
+      let fallback = `${prefix} 1`.trim();
+      let k = 2;
+      while (normalizedExisting.has(fallback.toLowerCase())) {
+        fallback = `${prefix} ${k++}`.trim();
+      }
+      names.push(fallback);
+    }
+    return names;
   };
 
-  const removePortRow = (kind: PortKind, id: string) => {
-    setPortRows((prev) => ({ ...prev, [kind]: prev[kind].filter((row) => row.id !== id) }));
+  const updatePortRow = (id: string, patch: Partial<PortPlanRow>) => {
+    setPortRows((prev) => {
+      const idx = prev.findIndex((row) => row.id === id);
+      if (idx < 0) return prev;
+      const next = prev.slice();
+      next[idx] = { ...next[idx], ...patch };
+      return next;
+    });
   };
 
-  const addPortRow = (kind: PortKind) => {
-    const seed = getSeed(kind);
+  const removePortRow = (id: string) => setPortRows((prev) => prev.filter((row) => row.id !== id));
+
+  const addPortRow = (kind: PortKind, direction: "IN" | "OUT") => {
+    const seed = getSeed(kind, direction);
     if (!seed.base.trim()) return;
-    setPortRows((prev) => ({
+    const names = generateNames(seed.base, seed.qty);
+    setPortRows((prev) => [
       ...prev,
-      [kind]: [
-        ...prev[kind],
-        { id: mkRowId(), namePrefix: seed.base.trim(), count: seed.qty, type: seed.type },
-      ],
-    }));
+      ...names.map((name) => ({
+        id: mkRowId(),
+        name,
+        type: seed.type || "",
+        direction,
+        kind,
+      })),
+    ]);
   };
 
   const typeOptionsForKind = (kind: PortKind) => {
-    if (kind === "interfaces") return choices?.interface_types || [];
-    if (kind === "rear_ports") return choices?.rear_port_types || [];
-    if (kind === "front_ports") return choices?.front_port_types || [];
+    if (kind === "interface") return choices?.interface_types || [];
+    if (kind === "rear_port") return choices?.rear_port_types || [];
+    if (kind === "front_port") return choices?.front_port_types || [];
     return choices?.power_port_types || [];
   };
 
@@ -269,6 +321,14 @@ export default function CreateDeviceModal({ open, onClose, projectId, onProjectR
     setSaving(true);
     setError(null);
     try {
+      const planForKind = (kind: PortKind) =>
+        portRows
+          .filter((row) => row.kind === kind && row.name.trim())
+          .map((row) => ({
+            name: row.name.trim(),
+            type: row.type,
+            direction: row.direction || undefined,
+          }));
       await createNetboxDevice({
         project_id: projectId,
         name: name.trim(),
@@ -276,10 +336,10 @@ export default function CreateDeviceModal({ open, onClose, projectId, onProjectR
         device_type_id: Number(deviceTypeId),
         device_role_id: Number(roleId),
         ports_plan: {
-          interfaces: portRows.interfaces.map(({ namePrefix, count, type }) => ({ namePrefix, count, type })),
-          rear_ports: portRows.rear_ports.map(({ namePrefix, count, type }) => ({ namePrefix, count, type })),
-          front_ports: portRows.front_ports.map(({ namePrefix, count, type }) => ({ namePrefix, count, type })),
-          power_ports: portRows.power_ports.map(({ namePrefix, count, type }) => ({ namePrefix, count, type })),
+          interfaces: planForKind("interface"),
+          rear_ports: planForKind("rear_port"),
+          front_ports: planForKind("front_port"),
+          power_ports: planForKind("power_port"),
         },
       });
       onProjectRefresh();
@@ -386,27 +446,76 @@ export default function CreateDeviceModal({ open, onClose, projectId, onProjectR
           <div className="flex items-center justify-between mb-2">
             <div className="text-xs text-slate-300 font-semibold">Port plan (NetBox)</div>
           </div>
-          <div className="grid grid-cols-1 gap-3">
-            {(["interfaces", "rear_ports", "front_ports", "power_ports"] as PortKind[]).map((kind) => (
-              <PortSection
-                key={`section-${kind}`}
-                kind={kind}
-                rows={portRows[kind]}
-                onAdd={() => addPortRow(kind)}
-                seed={getSeed(kind)}
-                onSeedChange={(patch) => updateSeed(kind, patch)}
-                typeOptions={typeOptionsForKind(kind)}
-                renderRow={(row) => (
+          <div className="space-y-3">
+            {portRows.filter((p) => !p.direction).length > 0 && (
+              <div className="rounded border border-slate-700 p-2 bg-slate-900/40">
+                <div className="flex items-center justify-between mb-2">
+                  <div className="text-xs font-semibold text-slate-300">Unassigned</div>
+                  <div className="text-[11px] text-slate-400">Set direction to place port into Inputs or Outputs.</div>
+                </div>
+                {portRows.filter((p) => !p.direction).map((p) => (
                   <PortPlanRowEditor
-                    key={row.id}
-                    row={row}
-                    onChange={(patch) => updatePortRow(kind, row.id, patch)}
-                    onRemove={() => removePortRow(kind, row.id)}
-                    typeOptions={typeOptionsForKind(kind)}
+                    key={p.id}
+                    row={p}
+                    onChange={(patch) => updatePortRow(p.id, patch)}
+                    onRemove={() => removePortRow(p.id)}
+                    typeOptions={typeOptionsForKind(p.kind)}
                   />
-                )}
-              />
-            ))}
+                ))}
+              </div>
+            )}
+
+            <div className="grid grid-cols-2 gap-4">
+              <div className="space-y-3">
+                <ColumnHeader title="Inputs" />
+                {(["interface", "rear_port", "front_port", "power_port"] as PortKind[]).map((kind) => (
+                  <PortSection
+                    key={`in-${kind}`}
+                    kind={kind}
+                    direction="IN"
+                    rows={portRows.filter((r) => r.direction === "IN" && r.kind === kind)}
+                    onAdd={() => addPortRow(kind, "IN")}
+                    seed={getSeed(kind, "IN")}
+                    onSeedChange={(patch) => updateSeed(kind, "IN", patch)}
+                    typeOptions={typeOptionsForKind(kind)}
+                    renderRow={(row) => (
+                      <PortPlanRowEditor
+                        key={row.id}
+                        row={row}
+                        onChange={(patch) => updatePortRow(row.id, patch)}
+                        onRemove={() => removePortRow(row.id)}
+                        typeOptions={typeOptionsForKind(kind)}
+                      />
+                    )}
+                  />
+                ))}
+              </div>
+
+              <div className="space-y-3">
+                <ColumnHeader title="Outputs" />
+                {(["interface", "rear_port", "front_port", "power_port"] as PortKind[]).map((kind) => (
+                  <PortSection
+                    key={`out-${kind}`}
+                    kind={kind}
+                    direction="OUT"
+                    rows={portRows.filter((r) => r.direction === "OUT" && r.kind === kind)}
+                    onAdd={() => addPortRow(kind, "OUT")}
+                    seed={getSeed(kind, "OUT")}
+                    onSeedChange={(patch) => updateSeed(kind, "OUT", patch)}
+                    typeOptions={typeOptionsForKind(kind)}
+                    renderRow={(row) => (
+                      <PortPlanRowEditor
+                        key={row.id}
+                        row={row}
+                        onChange={(patch) => updatePortRow(row.id, patch)}
+                        onRemove={() => removePortRow(row.id)}
+                        typeOptions={typeOptionsForKind(kind)}
+                      />
+                    )}
+                  />
+                ))}
+              </div>
+            </div>
           </div>
         </div>
 
