@@ -1,6 +1,12 @@
 FROM alpine:3.20
 
-RUN apk add --no-cache ca-certificates mkcert
+ARG MKCERT_VERSION=v1.4.4
+
+RUN apk add --no-cache ca-certificates curl libc6-compat \
+  && curl -fsSL "https://github.com/FiloSottile/mkcert/releases/download/${MKCERT_VERSION}/mkcert-${MKCERT_VERSION}-linux-amd64" \
+    -o /usr/local/bin/mkcert \
+  && chmod +x /usr/local/bin/mkcert \
+  && mkcert -help >/dev/null
 
 COPY scripts/cert-init.sh /usr/local/bin/cert-init
 
