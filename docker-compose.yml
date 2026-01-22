@@ -41,7 +41,10 @@ services:
     environment:
       NEXT_PUBLIC_BACKEND_URL: ${NEXT_PUBLIC_BACKEND_URL:-http://localhost:10001}
     depends_on:
-      - leonardo-backend
+      leonardo-backend:
+        condition: service_started
+      cert-init:
+        condition: service_completed_successfully
     ports:
       - "10201:443"
     volumes:
@@ -78,6 +81,19 @@ services:
         aliases:
           - leonardo-postgres
 
+  cert-init:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile.mkcert
+    container_name: leonardo-cert-init
+    environment:
+      CAROOT: /mkcert
+      REGEN_CERTS: ${REGEN_CERTS:-false}
+    volumes:
+      - ./frontend/certs:/out
+      - mkcert-ca:/mkcert
+    restart: "no"
+
 networks:
   genai_local-genai-network:
     external: true
@@ -88,3 +104,4 @@ networks:
 
 volumes:
   leonardo-db:
+  mkcert-ca:

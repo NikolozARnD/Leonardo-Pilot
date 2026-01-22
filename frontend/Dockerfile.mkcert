@@ -1,0 +1,7 @@
+FROM alpine:3.20
+
+RUN apk add --no-cache ca-certificates mkcert
+
+COPY scripts/cert-init.sh /usr/local/bin/cert-init
+
+ENTRYPOINT ["/usr/local/bin/cert-init"]
