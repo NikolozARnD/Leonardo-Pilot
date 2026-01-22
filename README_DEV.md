@@ -74,6 +74,19 @@ uvicorn backend.app.main:app --reload
   - `curl -X POST http://localhost:8000/api/netbox/sync`
   - `curl http://localhost:8000/api/netbox/roles | jq '.results | length'` should report the synced role count
 
+### Local HTTPS (mkcert)
+To avoid browser warnings (`net::ERR_CERT_AUTHORITY_INVALID`) when using the HTTPS dev endpoint, generate a locally trusted certificate with mkcert:
+
+1. Install mkcert on your machine (for example, `brew install mkcert nss` on macOS).
+2. Run the helper script:
+   ```bash
+   ./frontend/scripts/mkcert-dev.sh
+   ```
+3. Restart containers (e.g. `docker compose up -d --build frontend`).
+4. Visit https://10.49.10.200:10201
+
+Browser trust depends on running `mkcert -install` (the script does this) so the local mkcert CA is trusted by your OS/browser. The repository includes `frontend/certs/leonardo.crt` and `frontend/certs/leonardo.key`; developers can overwrite them locally as needed.
+
 ## 5. Folder Structure
 ```
 backend/
@@ -97,4 +110,3 @@ Replace `Test.py` and `backend/Leonardo/` with a fine‑tuned model. Ensure runn
 - Backend: Pydantic v1, async httpx, strict error bubbling
 - Frontend: Functional React, Zustand, TypeScript strict
 - Naming: snake_case backend, camelCase frontend
-

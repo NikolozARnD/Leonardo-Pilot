@@ -6,3 +6,5 @@ __pycache__/
 .vscode/
 .idea/
 *.swp
+/frontend/certs/leonardo.crt
+/frontend/certs/leonardo.key
