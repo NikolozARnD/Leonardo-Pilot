@@ -8,10 +8,12 @@ import {
   ensureNetboxRack,
   patchNetboxRack,
   applyNetboxRack,
+  fetchNetboxDevicesBySite,
   fetchNetboxRackDevices,
   importSingleNetboxDeviceToProject,
   unrackNetboxDevice,
   type NetboxLocation,
+  type NetboxDevice,
   type NetboxRackDevice,
   type NetboxRackDevicesResponse,
   type NetboxRack,
@@ -425,6 +427,8 @@ const MasterCanvasInner: React.FC<Props> = ({
   const [selectedBayParentDeviceId, setSelectedBayParentDeviceId] = useState<string | null>(null);
   const [importingBayChildId, setImportingBayChildId] = useState<number | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [netboxDevices, setNetboxDevices] = useState<NetboxDevice[]>([]);
+  const [loadingNetboxDevices, setLoadingNetboxDevices] = useState(false);
   const [selectedSiteId, setSelectedSiteId] = useState<string | null>(() => {
     const initial = initialSelection?.siteId ?? rackLayout.ui?.netboxSiteId ?? rackLayout.defaultSite ?? null;
     return initial != null ? String(initial) : null;
@@ -489,6 +493,29 @@ const MasterCanvasInner: React.FC<Props> = ({
     () => selectedLocation?.name ?? null,
     [selectedLocation],
   );
+
+  useEffect(() => {
+    if (!selectedSiteSlug) {
+      setNetboxDevices([]);
+      return;
+    }
+    let cancelled = false;
+    setLoadingNetboxDevices(true);
+    fetchNetboxDevicesBySite(selectedSiteSlug, 500)
+      .then((rows) => {
+        if (!cancelled) setNetboxDevices(rows);
+      })
+      .catch((err) => {
+        console.warn("[NetBox] device refresh failed", err);
+        if (!cancelled) setNetboxDevices([]);
+      })
+      .finally(() => {
+        if (!cancelled) setLoadingNetboxDevices(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedSiteSlug, netboxSites]);
 
   const selectRack = (rackId: string | null) => {
     setActiveRackId(rackId);
@@ -921,6 +948,39 @@ const MasterCanvasInner: React.FC<Props> = ({
     }
     return map;
   }, [rackLayout.racks, devices]);
+
+  const projectDevicesByNetboxId = useMemo(() => {
+    const map = new Map<number, Device>();
+    devices.forEach((device) => {
+      const nbMeta = (device as any).netbox || (device as any).netbox_meta || (device as any).netboxMeta || {};
+      const candidate =
+        (device as any).netbox_id ??
+        (device as any).netboxId ??
+        (device as any).netbox_device_id ??
+        (device as any).netboxDeviceId ??
+        nbMeta.id ??
+        nbMeta.device_id ??
+        nbMeta.netboxDeviceId ??
+        null;
+      if (candidate == null) return;
+      const numeric = Number(candidate);
+      if (Number.isFinite(numeric)) map.set(numeric, device);
+    });
+    return map;
+  }, [devices]);
+
+  const siteDevices = useMemo(() => {
+    if (!selectedSiteId && !selectedSiteSlug) return [];
+    return (netboxDevices ?? []).filter((device) => {
+      const site = device.site as NetboxSite | null | undefined;
+      const siteId = site?.id != null ? String(site.id) : "";
+      const siteSlug = (site?.slug || site?.name || "").toString();
+      return (
+        (selectedSiteId && siteId === String(selectedSiteId)) ||
+        (selectedSiteSlug && siteSlug && siteSlug === selectedSiteSlug)
+      );
+    });
+  }, [netboxDevices, selectedSiteId, selectedSiteSlug]);
 
   const rackedDeviceIds = useMemo(() => {
     const ids = new Set<string>();
@@ -2661,71 +2721,107 @@ const MasterCanvasInner: React.FC<Props> = ({
           <div className="w-1/3 min-w-[300px] space-y-4">
             <div className="rounded-lg bg-slate-800 p-4 shadow">
               <h2 className="text-lg font-semibold mb-2">Devices</h2>
-              <table className="w-full text-sm">
-                <thead className="text-left text-slate-400">
-                  <tr>
-                    <th className="py-1">ID</th>
-                    <th className="py-1">Type</th>
-                    <th className="px-2 py-1 text-xs text-right text-slate-400">U</th>
-                    <th className="py-1">Assignments</th>
-                    <th className="py-1 text-right">Actions</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {devices.map((device) => {
-                    const isRacked = rackedDeviceIds.has(device.id);
-                    return (
-                      <tr
-                        key={device.id}
-                        draggable
-                        onDragStart={(e) => {
-                          e.dataTransfer.setData("application/x-device-id", device.id);
-                        }}
-                        onClick={() => {
-                          setFocusedDeviceId(device.id);
-                          setSelectedBayChildDeviceId(null);
-                        }}
-                        className={`border-t border-slate-700 cursor-move hover:bg-slate-800/60 ${
-                          focusedDeviceId === device.id ? "bg-slate-800/80" : ""
-                        }`}
-                      >
-                        <td className="py-1 pr-2">
-                          <span
-                            className={`mr-2 inline-block h-2 w-2 rounded-full ${
-                              isRacked ? "bg-emerald-400" : "bg-slate-600"
-                            }`}
-                            title={isRacked ? "Assigned to a rack" : "Not in a rack"}
-                          />
-                          {getDeviceUiName(device)}
-                        </td>
-                        <td className="py-1 pr-2">{device.model || device.type || "Device"}</td>
-                        <td className="px-2 py-1 text-xs text-right align-middle">
-                          {getDeviceRuHeight(device.id) ?? 1}
-                        </td>
-                        <td className="py-1 text-slate-300">
-                          {deviceAssignments[device.id]?.join(", ") || "—"}
-                        </td>
-                        <td className="py-1 text-right">
-                          <button
-                            type="button"
-                            className="rounded bg-rose-600 px-2 py-1 text-xs font-semibold text-white hover:bg-rose-500"
-                            onClick={() => setConfirmDeleteId(device.id)}
-                          >
-                            Delete from project
-                          </button>
+              <div className="max-h-[360px] overflow-y-auto">
+                <table className="w-full text-sm">
+                  <thead className="text-left text-slate-400">
+                    <tr>
+                      <th className="py-1">ID</th>
+                      <th className="py-1">Type</th>
+                      <th className="px-2 py-1 text-xs text-right text-slate-400">U</th>
+                      <th className="py-1">Assignments</th>
+                      <th className="py-1 text-right">Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {siteDevices.map((device) => {
+                      const projectDevice = projectDevicesByNetboxId.get(device.id) ?? null;
+                      const isRacked = projectDevice ? rackedDeviceIds.has(projectDevice.id) : false;
+                      const displayName = projectDevice
+                        ? getDeviceUiName(projectDevice)
+                        : device.name || `Device ${device.id}`;
+                      const displayType = projectDevice
+                        ? projectDevice.model || projectDevice.type || "Device"
+                        : device.device_type?.model || device.device_type?.slug || "Device";
+                      const displayAssignments = projectDevice
+                        ? deviceAssignments[projectDevice.id]?.join(", ")
+                        : null;
+                      return (
+                        <tr
+                          key={device.id}
+                          draggable={!!projectDevice}
+                          onDragStart={(e) => {
+                            if (!projectDevice) return;
+                            e.dataTransfer.setData("application/x-device-id", projectDevice.id);
+                          }}
+                          onClick={() => {
+                            if (!projectDevice) return;
+                            setFocusedDeviceId(projectDevice.id);
+                            setSelectedBayChildDeviceId(null);
+                          }}
+                          className={`border-t border-slate-700 ${projectDevice ? "cursor-move" : "cursor-default"} hover:bg-slate-800/60 ${
+                            projectDevice && focusedDeviceId === projectDevice.id ? "bg-slate-800/80" : ""
+                          }`}
+                        >
+                          <td className="py-1 pr-2">
+                            <span
+                              className={`mr-2 inline-block h-2 w-2 rounded-full ${
+                                isRacked ? "bg-emerald-400" : "bg-slate-600"
+                              }`}
+                              title={
+                                projectDevice
+                                  ? isRacked
+                                    ? "Assigned to a rack"
+                                    : "Not in a rack"
+                                  : "Not in project"
+                              }
+                            />
+                            {displayName}
+                          </td>
+                          <td className="py-1 pr-2">{displayType}</td>
+                          <td className="px-2 py-1 text-xs text-right align-middle">
+                            {projectDevice ? getDeviceRuHeight(projectDevice.id) ?? 1 : "—"}
+                          </td>
+                          <td className="py-1 text-slate-300">{displayAssignments || "—"}</td>
+                          <td className="py-1 text-right">
+                            {projectDevice ? (
+                              <button
+                                type="button"
+                                className="rounded bg-rose-600 px-2 py-1 text-xs font-semibold text-white hover:bg-rose-500"
+                                onClick={() => setConfirmDeleteId(projectDevice.id)}
+                              >
+                                Delete from project
+                              </button>
+                            ) : (
+                              <span className="text-xs text-slate-500">—</span>
+                            )}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                    {!selectedSiteId && (
+                      <tr>
+                        <td colSpan={5} className="py-4 text-center text-slate-400">
+                          Select a site to see devices.
                         </td>
                       </tr>
-                    );
-                  })}
-                  {devices.length === 0 && (
-                    <tr>
-                      <td colSpan={5} className="py-4 text-center text-slate-400">
-                        No devices available.
-                      </td>
-                    </tr>
-                  )}
-                </tbody>
-              </table>
+                    )}
+                    {selectedSiteId && loadingNetboxDevices && (
+                      <tr>
+                        <td colSpan={5} className="py-4 text-center text-slate-400">
+                          Loading devices…
+                        </td>
+                      </tr>
+                    )}
+                    {selectedSiteId && !loadingNetboxDevices && siteDevices.length === 0 && (
+                      <tr>
+                        <td colSpan={5} className="py-4 text-center text-slate-400">
+                          No devices available.
+                        </td>
+                      </tr>
+                    )}
+                  </tbody>
+                </table>
+              </div>
             </div>
 
             <div className="rounded-lg bg-slate-800 p-4 shadow space-y-3">
