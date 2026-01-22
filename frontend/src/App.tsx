@@ -34,6 +34,7 @@ import RegistryRackModal from "./components/modals/RegistryRackModal";
 import RegistryManufacturerModal from "./components/modals/RegistryManufacturerModal";
 import RegistryDeviceTypeModal from "./components/modals/RegistryDeviceTypeModal";
 import RegistryRoleModal from "./components/modals/RegistryRoleModal";
+import CreateDeviceModal from "./components/modals/CreateDeviceModal";
 import BayManagerModal from "./components/modals/BayManagerModal";
 import DeviceTypeManagerModal from "./components/modals/DeviceTypeManagerModal";
 import NetboxExportCanvasModal from "./components/modals/NetboxExportCanvasModal";
@@ -796,6 +797,7 @@ function LeonardoApp({
   const [registryTypeOpen, setRegistryTypeOpen] = useState(false);
   const [registryTypeManagerOpen, setRegistryTypeManagerOpen] = useState(false);
   const [registryRoleOpen, setRegistryRoleOpen] = useState(false);
+  const [registryDeviceOpen, setRegistryDeviceOpen] = useState(false);
   const [bayManagerOpen, setBayManagerOpen] = useState(false);
 
   // NB port modal
@@ -3442,6 +3444,14 @@ function LeonardoApp({
               </button>
               <button
                 type="button"
+                onClick={() => setRegistryDeviceOpen(true)}
+                className="w-full px-3 py-2 rounded-lg font-medium bg-slate-700 hover:bg-slate-600"
+                title="Create a Device in NetBox and import into this project"
+              >
+                Device
+              </button>
+              <button
+                type="button"
                 onClick={() => setBayManagerOpen(true)}
                 className="w-full px-3 py-2 rounded-lg font-medium bg-blue-600 hover:bg-blue-700"
                 title="Manage device/module bays for frames"
@@ -5192,6 +5202,13 @@ function LeonardoApp({
         onCreated={() => {
           refreshNbRoles(true);
         }}
+      />
+
+      <CreateDeviceModal
+        open={registryDeviceOpen}
+        onClose={() => setRegistryDeviceOpen(false)}
+        projectId={currentProjectId}
+        onProjectRefresh={refreshProjectFromServer}
       />
 
       <BayManagerModal

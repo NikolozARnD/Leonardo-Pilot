@@ -578,7 +578,10 @@ export async function ensureNetboxDevice(input: {
 }
 
 export async function createNetboxDevice(body: Json) {
-  return ensureNetboxDevice(body as any);
+  return http("/netbox/devices/create", {
+    method: "POST",
+    body: JSON.stringify(body),
+  });
 }
 
 export async function createNetboxDeviceFromPayload(payload: Record<string, any>) {
