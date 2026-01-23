@@ -309,6 +309,23 @@ def _try_cached_registry(loader, project_id: Optional[str] = None):
         return None
 
 
+def _lookup_role_color_from_registry(role_id: Optional[int], project_id: Optional[str] = None) -> Optional[str]:
+    """Look up a role's color from the cached registry by role ID."""
+    if role_id is None:
+        return None
+    cached_roles = _try_cached_registry(
+        lambda session, pid=None: _registry_repo.list_device_roles(session, pid), project_id
+    )
+    if not cached_roles:
+        return None
+    for role in cached_roles:
+        if role.get("id") == role_id:
+            color = role.get("color") or role.get("colour")
+            if color:
+                return color
+    return None
+
+
 def _infer_direction(description: Any) -> Optional[str]:
     """Best-effort direction inference from description text."""
 
@@ -2720,6 +2737,11 @@ async def _import_netbox_device_to_project(
     role_color = (role or {}).get("color") or (role or {}).get("colour")
     if not role_color and isinstance(nb_device.get("role"), dict):
         role_color = (nb_device.get("role") or {}).get("color") or (nb_device.get("role") or {}).get("colour")
+    # Fallback: look up role color from registry if not in device detail
+    if not role_color:
+        role_id = (role or {}).get("id")
+        if role_id is not None:
+            role_color = _lookup_role_color_from_registry(int(role_id), project_id)
     parent_device = nb_device.get("parent_device") if isinstance(nb_device.get("parent_device"), dict) else None
     site = nb_device.get("site") if isinstance(nb_device.get("site"), dict) else None
     location = nb_device.get("location") if isinstance(nb_device.get("location"), dict) else None
