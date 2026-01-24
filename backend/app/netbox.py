@@ -3309,7 +3309,22 @@ async def list_rack_devices(rack_id: int):
         return combined
 
     rack_obj = await _fetch_rack_metadata(rack_id)
-    devices = await _mcp_or_rest_devices(rack_id)
+    devices_raw = await _mcp_or_rest_devices(rack_id)
+
+    # Filter devices to ensure they actually belong to this rack
+    # This guards against API inconsistencies where devices from other racks might slip in
+    devices = []
+    for dev in devices_raw:
+        if not isinstance(dev, dict):
+            continue
+        dev_rack = dev.get("rack")
+        if dev_rack:
+            dev_rack_id = dev_rack.get("id") if isinstance(dev_rack, dict) else dev_rack
+            if dev_rack_id is not None and dev_rack_id != rack_id:
+                # Device belongs to a different rack, skip it
+                continue
+        devices.append(dev)
+
     parent_ids = [dev.get("id") for dev in devices if isinstance(dev, dict) and isinstance(dev.get("id"), int)]
     child_devices = await _fetch_child_devices(parent_ids)
     if child_devices:
@@ -3320,6 +3335,14 @@ async def list_rack_devices(rack_id: int):
             child_id = child.get("id")
             if child_id is None or child_id in seen_ids:
                 continue
+            # Filter out child devices that belong to a different rack
+            # Only include children that are in this rack or have no rack assignment
+            child_rack = child.get("rack")
+            if child_rack:
+                child_rack_id = child_rack.get("id") if isinstance(child_rack, dict) else child_rack
+                if child_rack_id is not None and child_rack_id != rack_id:
+                    # This child device is mounted in a different rack, skip it
+                    continue
             devices.append(child)
             seen_ids.add(child_id)
 
