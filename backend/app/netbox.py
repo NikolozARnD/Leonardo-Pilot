@@ -2253,28 +2253,83 @@ async def preview_sync(
     except Exception:
         cables = []
 
-    site_map: Dict[int, Dict[str, Any]] = {}
+    # Build site_map with both integer and string keys for robust lookup
+    site_map: Dict[Any, Dict[str, Any]] = {}
+    site_by_slug: Dict[str, Dict[str, Any]] = {}
+    site_by_name: Dict[str, Dict[str, Any]] = {}
     for s in sites:
         if not isinstance(s, dict):
             continue
         sid = s.get("id")
+        slug = s.get("slug")
+        name = s.get("name")
+        site_info = {"id": sid, "slug": slug, "name": name}
         if sid is not None:
-            site_map[sid] = {"id": sid, "slug": s.get("slug"), "name": s.get("name")}
+            site_map[sid] = site_info
+            # Also store with string key for robustness
+            site_map[str(sid)] = site_info
+        if slug:
+            site_by_slug[str(slug).lower()] = site_info
+        if name:
+            site_by_name[str(name).lower()] = site_info
 
-    def _canonical_site(obj: Dict[str, Any] | None) -> Optional[Dict[str, Any]]:
+    def _canonical_site(obj: Any) -> Optional[Dict[str, Any]]:
+        # Handle case where site is just an integer ID
+        if isinstance(obj, (int, float)):
+            cached = site_map.get(int(obj)) or site_map.get(str(int(obj)))
+            if cached:
+                return {"id": cached.get("id"), "slug": cached.get("slug"), "name": cached.get("name")}
+            return {"id": int(obj), "slug": None, "name": None}
+        # Handle case where site is a string (could be slug, name, or stringified ID)
+        if isinstance(obj, str):
+            obj_lower = obj.strip().lower()
+            # Try slug lookup first
+            if obj_lower in site_by_slug:
+                cached = site_by_slug[obj_lower]
+                return {"id": cached.get("id"), "slug": cached.get("slug"), "name": cached.get("name")}
+            # Try name lookup
+            if obj_lower in site_by_name:
+                cached = site_by_name[obj_lower]
+                return {"id": cached.get("id"), "slug": cached.get("slug"), "name": cached.get("name")}
+            # Try as ID
+            try:
+                sid = int(obj)
+                cached = site_map.get(sid)
+                if cached:
+                    return {"id": cached.get("id"), "slug": cached.get("slug"), "name": cached.get("name")}
+            except ValueError:
+                pass
+            return {"id": None, "slug": obj, "name": None}
         if not isinstance(obj, dict):
             return None
         sid = obj.get("id")
-        cached = site_map.get(sid) if sid is not None else None
+        # Try ID lookup with both int and string keys
+        cached = None
+        if sid is not None:
+            cached = site_map.get(sid) or site_map.get(str(sid))
+            if sid != int(sid) if isinstance(sid, float) else False:
+                pass
+            elif isinstance(sid, str):
+                try:
+                    cached = cached or site_map.get(int(sid))
+                except ValueError:
+                    pass
         slug = obj.get("slug") or (cached or {}).get("slug")
         name = obj.get("name") or (cached or {}).get("name")
+        # If no slug/name from object, try lookup by slug/name in our maps
+        if not slug and not name and sid is None:
+            return None
         if sid is None and cached:
             sid = cached.get("id")
-        if sid is None and not (slug or name):
-            return None
         return {"id": sid, "slug": slug, "name": name}
 
-    def _site_key(site_obj: Dict[str, Any]) -> Optional[str]:
+    def _site_key(site_obj: Any) -> Optional[str]:
+        # If already a canonical dict with slug/name/id, extract key directly
+        if isinstance(site_obj, dict):
+            key = site_obj.get("slug") or site_obj.get("name") or site_obj.get("id")
+            if key is not None:
+                return str(key).strip().lower() or None
+        # Otherwise canonicalize first
         canonical = _canonical_site(site_obj)
         if not canonical:
             return None
