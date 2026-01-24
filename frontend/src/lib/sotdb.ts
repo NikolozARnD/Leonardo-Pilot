@@ -88,6 +88,7 @@ export type SotDevice = {
     id: number;
     model: string;
     slug: string;
+    u_height?: number;
     manufacturer?: { id: number; name: string; slug: string } | null;
   } | null;
   role_id: number;

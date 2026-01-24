@@ -532,6 +532,7 @@ class SotDbRepository:
                 "id": device.device_type.id,
                 "model": device.device_type.model,
                 "slug": device.device_type.slug,
+                "u_height": device.device_type.u_height,
                 "manufacturer": {"id": mfr.id, "name": mfr.name, "slug": mfr.slug} if mfr else None,
             }
 

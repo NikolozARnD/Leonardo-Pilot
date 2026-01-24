@@ -4094,6 +4094,62 @@ function LeonardoApp({
                         </div>
                       </div>
 
+                      {/* Leonardo SoT-DB Information */}
+                      {(dev as any).source === "sotdb" && (dev as any).sotDbMeta && (
+                        <div className="rounded border border-slate-700 p-2 mt-3">
+                          <div className="text-xs font-semibold text-slate-300 mb-2">Leonardo SoT-DB</div>
+                          <div className="rounded border border-slate-800 bg-slate-900/60 divide-y divide-slate-800 text-[11px]">
+                            <div className="px-3 py-2 flex justify-between">
+                              <span className="text-slate-400">Site</span>
+                              <span className="text-slate-100">
+                                {(dev as any).sotDbMeta.site?.name || "—"}
+                              </span>
+                            </div>
+                            <div className="px-3 py-2 flex justify-between">
+                              <span className="text-slate-400">Location</span>
+                              <span className="text-slate-100">
+                                {(dev as any).sotDbMeta.location?.name || "—"}
+                              </span>
+                            </div>
+                            <div className="px-3 py-2 flex justify-between">
+                              <span className="text-slate-400">Role</span>
+                              <span className="text-slate-100">
+                                {(dev as any).sotDbMeta.role?.name || "—"}
+                              </span>
+                            </div>
+                            <div className="px-3 py-2 flex justify-between">
+                              <span className="text-slate-400">Manufacturer</span>
+                              <span className="text-slate-100">
+                                {(dev as any).sotDbMeta.deviceType?.manufacturer?.name || "—"}
+                              </span>
+                            </div>
+                            <div className="px-3 py-2 flex justify-between">
+                              <span className="text-slate-400">Device Type</span>
+                              <span className="text-slate-100">
+                                {(dev as any).sotDbMeta.deviceType?.model || "—"}
+                              </span>
+                            </div>
+                            <div className="px-3 py-2 flex justify-between">
+                              <span className="text-slate-400">Rack</span>
+                              <span className="text-slate-100">
+                                {(dev as any).sotDbMeta.rack?.name || "—"}
+                              </span>
+                            </div>
+                            <div className="px-3 py-2 flex justify-between">
+                              <span className="text-slate-400">Position</span>
+                              <span className="text-slate-100">
+                                {(() => {
+                                  const pos = (dev as any).sotDbMeta.position;
+                                  const face = (dev as any).sotDbMeta.face;
+                                  if (pos == null && !face) return "—";
+                                  return `${face || ""} U${pos ?? "?"}`.trim();
+                                })()}
+                              </span>
+                            </div>
+                          </div>
+                        </div>
+                      )}
+
                       <div className="mt-2">
                         <label className="block">
                           <div className="text-xs text-slate-400">Height (U)</div>
