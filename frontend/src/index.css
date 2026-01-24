@@ -18,6 +18,11 @@ body {
   to { transform: rotate(405deg); }
 }
 
+@keyframes logo-rotate-reverse-circle {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(-360deg); }
+}
+
 @keyframes logo-glow {
   from {
     text-shadow:
@@ -47,5 +52,20 @@ body {
       0 0 35px rgba(34, 197, 94, 0.4),
       0 0 45px rgba(239, 68, 68, 0.3),
       2px 2px 4px rgba(0, 0, 0, 0.5);
+  }
+}
+
+@keyframes logo-pulse {
+  from {
+    filter:
+      drop-shadow(0 0 20px rgba(239, 68, 68, 0.4))
+      drop-shadow(0 0 20px rgba(34, 197, 94, 0.4))
+      drop-shadow(0 0 20px rgba(59, 130, 246, 0.4));
+  }
+  to {
+    filter:
+      drop-shadow(0 0 35px rgba(239, 68, 68, 0.6))
+      drop-shadow(0 0 35px rgba(34, 197, 94, 0.6))
+      drop-shadow(0 0 35px rgba(59, 130, 246, 0.6));
   }
 }
