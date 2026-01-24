@@ -3499,52 +3499,52 @@ function LeonardoApp({
           {/* Leonardo Logo */}
           <div className="mt-6 flex flex-col items-center justify-center py-4">
             <div className="relative w-32 h-32 flex items-center justify-center">
-              {/* Geometric background - circle */}
+              {/* Geometric background - circle (Red) */}
               <div
                 className="absolute w-28 h-28 rounded-full border-2"
                 style={{
-                  borderColor: "rgba(218, 165, 32, 0.4)",
+                  borderColor: "rgba(239, 68, 68, 0.6)",
                   animation: "logo-rotate 20s linear infinite"
                 }}
               />
-              {/* Geometric background - square */}
+              {/* Geometric background - square (Green) */}
               <div
                 className="absolute w-20 h-20 border-2"
                 style={{
-                  borderColor: "rgba(218, 165, 32, 0.3)",
+                  borderColor: "rgba(34, 197, 94, 0.5)",
                   animation: "logo-rotate-reverse 25s linear infinite"
                 }}
               />
-              {/* Golden ratio spiral */}
-              <svg className="absolute w-full h-full" viewBox="0 0 400 400" style={{ filter: "drop-shadow(0 0 10px rgba(218, 165, 32, 0.3))" }}>
+              {/* Golden ratio spiral (Blue) */}
+              <svg className="absolute w-full h-full" viewBox="0 0 400 400" style={{ filter: "drop-shadow(0 0 10px rgba(59, 130, 246, 0.4))" }}>
                 <path
                   d="M 200 200 Q 200 150 250 150 Q 300 150 300 200 Q 300 280 220 280 Q 120 280 120 180 Q 120 80 220 80 Q 340 80 340 200"
                   fill="none"
-                  stroke="rgba(218, 165, 32, 0.4)"
+                  stroke="rgba(59, 130, 246, 0.5)"
                   strokeWidth="2"
                 />
               </svg>
-              {/* Technical sketch lines */}
-              <svg className="absolute w-full h-full opacity-20" viewBox="0 0 400 400">
-                <line x1="0" y1="200" x2="400" y2="200" stroke="#DAA520" strokeWidth="1"/>
-                <line x1="200" y1="0" x2="200" y2="400" stroke="#DAA520" strokeWidth="1"/>
-                <line x1="50" y1="50" x2="350" y2="350" stroke="#DAA520" strokeWidth="0.5"/>
-                <line x1="350" y1="50" x2="50" y2="350" stroke="#DAA520" strokeWidth="0.5"/>
+              {/* Technical sketch lines (RGB) */}
+              <svg className="absolute w-full h-full opacity-25" viewBox="0 0 400 400">
+                <line x1="0" y1="200" x2="400" y2="200" stroke="#EF4444" strokeWidth="1"/>
+                <line x1="200" y1="0" x2="200" y2="400" stroke="#22C55E" strokeWidth="1"/>
+                <line x1="50" y1="50" x2="350" y2="350" stroke="#3B82F6" strokeWidth="0.5"/>
+                <line x1="350" y1="50" x2="50" y2="350" stroke="#3B82F6" strokeWidth="0.5"/>
               </svg>
-              {/* Ornamental corners */}
-              <svg className="absolute w-full h-full opacity-15" viewBox="0 0 400 400">
-                <path d="M 20 20 L 80 20 L 80 30 L 30 30 L 30 80 L 20 80 Z" fill="#DAA520"/>
-                <path d="M 380 20 L 320 20 L 320 30 L 370 30 L 370 80 L 380 80 Z" fill="#DAA520"/>
-                <path d="M 20 380 L 80 380 L 80 370 L 30 370 L 30 320 L 20 320 Z" fill="#DAA520"/>
-                <path d="M 380 380 L 320 380 L 320 370 L 370 370 L 370 320 L 380 320 Z" fill="#DAA520"/>
+              {/* Ornamental corners (RGB) */}
+              <svg className="absolute w-full h-full opacity-20" viewBox="0 0 400 400">
+                <path d="M 20 20 L 80 20 L 80 30 L 30 30 L 30 80 L 20 80 Z" fill="#EF4444"/>
+                <path d="M 380 20 L 320 20 L 320 30 L 370 30 L 370 80 L 380 80 Z" fill="#22C55E"/>
+                <path d="M 20 380 L 80 380 L 80 370 L 30 370 L 30 320 L 20 320 Z" fill="#3B82F6"/>
+                <path d="M 380 380 L 320 380 L 320 370 L 370 370 L 370 320 L 380 320 Z" fill="#EF4444"/>
               </svg>
               {/* Central Letter */}
               <span
                 className="relative z-10 text-6xl font-light italic"
                 style={{
-                  color: "#DAA520",
+                  color: "#E2E8F0",
                   fontFamily: "Garamond, Georgia, serif",
-                  animation: "logo-glow 3s ease-in-out infinite alternate"
+                  animation: "logo-glow-rgb 3s ease-in-out infinite alternate"
                 }}
               >
                 L
@@ -3554,16 +3554,16 @@ function LeonardoApp({
             <div
               className="mt-3 text-lg font-light tracking-widest uppercase"
               style={{
-                color: "#DAA520",
+                color: "#E2E8F0",
                 fontFamily: "Garamond, Georgia, serif",
-                textShadow: "0 2px 10px rgba(218, 165, 32, 0.3)"
+                textShadow: "0 2px 10px rgba(59, 130, 246, 0.4)"
               }}
             >
               LEONARDO
             </div>
             <div
               className="mt-1 text-xs tracking-wider uppercase font-light"
-              style={{ color: "rgba(218, 165, 32, 0.7)" }}
+              style={{ color: "rgba(148, 163, 184, 0.8)" }}
             >
               Engineering Excellence
             </div>
@@ -3768,7 +3768,7 @@ function LeonardoApp({
           {/* Properties */}
           <CollapsiblePanel
             side="right"
-            title="Properties / NetBox"
+            title="Properties"
             isCollapsed={isRightPanelCollapsed}
             onToggle={() => setRightPanelCollapsed(!isRightPanelCollapsed)}
             width="28rem"
@@ -4733,14 +4733,17 @@ function LeonardoApp({
                   })()}
 
                   <div className="mt-4 flex items-center gap-2">
-                    <label className="flex items-center gap-1 text-xs">
-                      <input
-                        type="checkbox"
-                        checked={hideVertexLines}
-                        onChange={(e) => setHideVertexLines(e.target.checked)}
-                      />
-                      Hide vertex lines
-                    </label>
+                    <button
+                      type="button"
+                      className={`px-3 py-1 text-xs rounded font-medium transition-colors ${
+                        hideVertexLines
+                          ? "bg-emerald-600 hover:bg-emerald-500 text-white"
+                          : "bg-red-600 hover:bg-red-500 text-white"
+                      }`}
+                      onClick={() => setHideVertexLines(!hideVertexLines)}
+                    >
+                      {hideVertexLines ? "Vertex lines hidden" : "Vertex lines visible"}
+                    </button>
                   </div>
 
                   {(() => {
