@@ -2404,14 +2404,33 @@ async def preview_sync(
     for cable in cables or []:
         if not isinstance(cable, dict):
             continue
-        terminations = cable.get("terminations") or cable.get("a_terminations") or []
+        # NetBox cable terminations have nested structure:
+        # termination.object.device.site or termination.object.site
+        terminations = cable.get("a_terminations") or cable.get("terminations") or cable.get("b_terminations") or []
         site_obj = None
         if terminations and isinstance(terminations, list):
-            first = terminations[0] if terminations else None
-            site_obj = (first or {}).get("site") if isinstance(first, dict) else None
-        bucket = _ensure_bucket({"site": site_obj or {}})
-        if bucket:
-            bucket["counts"]["cables"] += 1
+            for term in terminations:
+                if not isinstance(term, dict):
+                    continue
+                # Try to get site from termination.object.device.site (for interfaces)
+                obj = term.get("object") or {}
+                if isinstance(obj, dict):
+                    device = obj.get("device") or {}
+                    if isinstance(device, dict) and device.get("site"):
+                        site_obj = device.get("site")
+                        break
+                    # Or directly from object.site (for some termination types)
+                    if obj.get("site"):
+                        site_obj = obj.get("site")
+                        break
+                # Fallback: try termination.site directly
+                if term.get("site"):
+                    site_obj = term.get("site")
+                    break
+        if site_obj:
+            bucket = _ensure_bucket({"site": site_obj})
+            if bucket:
+                bucket["counts"]["cables"] += 1
 
     # Get SoT DB (local database) counts
     sot_db_totals = {
