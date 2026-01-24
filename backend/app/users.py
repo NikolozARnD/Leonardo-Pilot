@@ -122,7 +122,14 @@ def get_user(user_id: str) -> Optional[User]:
     _ensure_cache()
     with _LOCK:
         user = _USERS.get(user_id)
-        return user.copy() if user else None
+        if user:
+            return user.copy()
+        # User not in cache - try reloading from disk (handles multi-worker scenarios)
+        fresh_users = _load_users_from_disk()
+        if user_id in fresh_users:
+            _USERS[user_id] = fresh_users[user_id]
+            return fresh_users[user_id].copy()
+        return None
 
 
 def upsert_user(user: User) -> User:
