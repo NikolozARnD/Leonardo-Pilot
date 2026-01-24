@@ -2253,6 +2253,17 @@ async def preview_sync(
     except Exception:
         cables = []
 
+    # Build device_id -> site mapping for cable site lookups
+    # (NetBox cable terminations only include device ID, not full site info)
+    device_id_to_site: Dict[int, Dict[str, Any]] = {}
+    for dev in devices:
+        if not isinstance(dev, dict):
+            continue
+        dev_id = dev.get("id")
+        dev_site = dev.get("site")
+        if dev_id is not None and dev_site:
+            device_id_to_site[dev_id] = dev_site
+
     # Build site_map with both integer and string keys for robust lookup
     site_map: Dict[Any, Dict[str, Any]] = {}
     site_by_slug: Dict[str, Dict[str, Any]] = {}
@@ -2406,19 +2417,27 @@ async def preview_sync(
             continue
         # NetBox cable terminations have nested structure:
         # termination.object.device.site or termination.object.site
+        # Note: Nested device objects often don't include full site info,
+        # so we use device_id_to_site map built from the full device list
         terminations = cable.get("a_terminations") or cable.get("terminations") or cable.get("b_terminations") or []
         site_obj = None
         if terminations and isinstance(terminations, list):
             for term in terminations:
                 if not isinstance(term, dict):
                     continue
-                # Try to get site from termination.object.device.site (for interfaces)
                 obj = term.get("object") or {}
                 if isinstance(obj, dict):
                     device = obj.get("device") or {}
-                    if isinstance(device, dict) and device.get("site"):
-                        site_obj = device.get("site")
-                        break
+                    if isinstance(device, dict):
+                        # First try to get site directly from nested device
+                        if device.get("site"):
+                            site_obj = device.get("site")
+                            break
+                        # If not present, look up device by ID in our pre-fetched devices
+                        device_id = device.get("id")
+                        if device_id is not None and device_id in device_id_to_site:
+                            site_obj = device_id_to_site[device_id]
+                            break
                     # Or directly from object.site (for some termination types)
                     if obj.get("site"):
                         site_obj = obj.get("site")
