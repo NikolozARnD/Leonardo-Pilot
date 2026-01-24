@@ -8,7 +8,7 @@
  * - Devices
  */
 
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   fetchSotSites,
   fetchSotLocations,
@@ -44,6 +44,7 @@ import {
   type SotDevice,
   type SotStats,
 } from "../lib/sotdb";
+import { fetchNetboxRoleColors } from "../lib/api";
 
 type PortKind = "interface" | "rear_port" | "front_port";
 
@@ -98,6 +99,11 @@ export default function SotDbPanel({ open, onClose }: Props) {
   // Create form state
   const [showCreateForm, setShowCreateForm] = useState(false);
   const [createFormData, setCreateFormData] = useState<Record<string, any>>({});
+
+  // Role color dropdown state (NetBox color palette)
+  const [roleColorChoices, setRoleColorChoices] = useState<string[]>([]);
+  const [roleColorDropdownOpen, setRoleColorDropdownOpen] = useState(false);
+  const roleColorDropdownRef = useRef<HTMLDivElement | null>(null);
 
   // Locations filtered by site for rack creation form
   const [formLocations, setFormLocations] = useState<SotLocation[]>([]);
@@ -332,6 +338,33 @@ export default function SotDbPanel({ open, onClose }: Props) {
       setFormLocations([]);
     }
   }, [activeTab, showCreateForm, createFormData.site_id]);
+
+  // Fetch NetBox color choices for role creation
+  useEffect(() => {
+    if (activeTab === "roles" && showCreateForm && roleColorChoices.length === 0) {
+      fetchNetboxRoleColors()
+        .then((colors) => {
+          setRoleColorChoices(colors || []);
+          if (!createFormData.color && colors?.length) {
+            setCreateFormData((prev) => ({ ...prev, color: colors[0] }));
+          }
+        })
+        .catch((err) => console.warn("Failed to load role colors", err));
+    }
+  }, [activeTab, showCreateForm, roleColorChoices.length, createFormData.color]);
+
+  // Close role color dropdown when clicking outside
+  useEffect(() => {
+    if (!roleColorDropdownOpen) return;
+    const handler = (e: MouseEvent) => {
+      if (!roleColorDropdownRef.current) return;
+      if (!roleColorDropdownRef.current.contains(e.target as Node)) {
+        setRoleColorDropdownOpen(false);
+      }
+    };
+    window.addEventListener("mousedown", handler);
+    return () => window.removeEventListener("mousedown", handler);
+  }, [roleColorDropdownOpen]);
 
   const handleCreate = async () => {
     setLoading(true);
@@ -923,18 +956,98 @@ export default function SotDbPanel({ open, onClose }: Props) {
                         color: "#e2e8f0",
                       }}
                     />
-                    <input
-                      type="color"
-                      value={`#${createFormData.color || "9e9e9e"}`}
-                      onChange={(e) => setCreateFormData({ ...createFormData, color: e.target.value.slice(1) })}
-                      style={{
-                        padding: "4px",
-                        background: "#0f172a",
-                        border: "1px solid #334155",
-                        borderRadius: 6,
-                        cursor: "pointer",
-                      }}
-                    />
+                    <div ref={roleColorDropdownRef} style={{ position: "relative" }}>
+                      <button
+                        type="button"
+                        onClick={() => setRoleColorDropdownOpen((v) => !v)}
+                        style={{
+                          width: "100%",
+                          padding: "8px 12px",
+                          background: "#0f172a",
+                          border: "1px solid #334155",
+                          borderRadius: 6,
+                          cursor: "pointer",
+                          display: "flex",
+                          alignItems: "center",
+                          justifyContent: "space-between",
+                          gap: 8,
+                        }}
+                      >
+                        <span style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                          <span
+                            style={{
+                              display: "inline-block",
+                              width: 16,
+                              height: 16,
+                              borderRadius: 2,
+                              border: "1px solid #475569",
+                              backgroundColor: createFormData.color ? `#${createFormData.color}` : "#9e9e9e",
+                            }}
+                          />
+                          <span style={{ color: "#e2e8f0", fontSize: 13 }}>
+                            {createFormData.color || "9e9e9e"}
+                          </span>
+                        </span>
+                        <span style={{ color: "#64748b", fontSize: 10 }}>▼</span>
+                      </button>
+                      {roleColorDropdownOpen && (
+                        <div
+                          style={{
+                            position: "absolute",
+                            zIndex: 50,
+                            marginTop: 4,
+                            maxHeight: 200,
+                            width: "100%",
+                            overflowY: "auto",
+                            borderRadius: 6,
+                            border: "1px solid #334155",
+                            background: "#0f172a",
+                            boxShadow: "0 4px 12px rgba(0,0,0,0.3)",
+                          }}
+                        >
+                          {roleColorChoices.map((c) => {
+                            const hex = `#${c.replace(/^#/, "")}`;
+                            return (
+                              <button
+                                key={c}
+                                type="button"
+                                onClick={() => {
+                                  setCreateFormData({ ...createFormData, color: c });
+                                  setRoleColorDropdownOpen(false);
+                                }}
+                                style={{
+                                  width: "100%",
+                                  padding: "8px 12px",
+                                  display: "flex",
+                                  alignItems: "center",
+                                  gap: 8,
+                                  textAlign: "left",
+                                  fontSize: 13,
+                                  background: "transparent",
+                                  border: "none",
+                                  cursor: "pointer",
+                                  color: "#e2e8f0",
+                                }}
+                                onMouseEnter={(e) => (e.currentTarget.style.background = "#1e293b")}
+                                onMouseLeave={(e) => (e.currentTarget.style.background = "transparent")}
+                              >
+                                <span
+                                  style={{
+                                    display: "inline-block",
+                                    width: 16,
+                                    height: 16,
+                                    borderRadius: 2,
+                                    border: "1px solid #475569",
+                                    backgroundColor: hex,
+                                  }}
+                                />
+                                <span>{c}</span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
                   </div>
                   <div style={{ display: "flex", gap: 8 }}>
                     <button
@@ -955,6 +1068,7 @@ export default function SotDbPanel({ open, onClose }: Props) {
                       onClick={() => {
                         setShowCreateForm(false);
                         setCreateFormData({});
+                        setRoleColorDropdownOpen(false);
                       }}
                       style={{
                         padding: "6px 12px",
