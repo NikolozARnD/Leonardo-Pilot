@@ -3207,267 +3207,14 @@ function LeonardoApp({
             </button>
           </div>
 
-          {/* Add Equipment */}
+          {/* Master Canvas */}
           <button
-            type="button"
             className="w-full mb-3 bg-blue-600 hover:bg-blue-700 px-4 py-2 rounded-lg font-medium"
-            onClick={() => setAddOpen(true)}
-            title="Add a new device to the canvas"
-          >
-            + Add Equipment
-          </button>
-
-          {/* Copy / Paste / Delete */}
-          <div className="grid grid-cols-3 gap-2">
-            <button
-              type="button"
-              className="bg-slate-700 hover:bg-slate-600 disabled:opacity-50 disabled:cursor-not-allowed px-3 py-2 rounded-lg text-sm"
-              onClick={() => setClipboard(copySelectedDevices(graph, selectedIds))}
-              disabled={!selectedIds.size}
-              title="Copy selected devices"
-            >
-              Copy
-            </button>
-            <button
-              type="button"
-              className="bg-slate-700 hover:bg-slate-600 disabled:opacity-50 disabled:cursor-not-allowed px-3 py-2 rounded-lg text-sm"
-              onClick={() => clipboard.length && updateGraph(pasteDevices(graph, clipboard))}
-              disabled={!clipboard.length}
-              title="Paste previously copied devices"
-            >
-              Paste
-            </button>
-            <button
-              type="button"
-              className="bg-red-600 hover:bg-red-700 disabled:opacity-50 disabled:cursor-not-allowed px-3 py-2 rounded-lg text-sm"
-              onClick={() => {
-                if (selectedVertexIds.size) {
-                  handleDeleteVertices(selectedVertexIds);
-                  return;
-                }
-                if (!selectedIds.size) return;
-                updateGraph(deleteSelectedDevices(graph, selectedIds));
-                setSelectedIds(new Set());
-              }}
-              disabled={!selectedIds.size && !selectedVertexIds.size}
-              title="Delete selected devices"
-            >
-              Delete
-            </button>
-          </div>
-
-          {/* NetBox actions */}
-          <div className="space-y-2 mt-4">
-            <button
-              type="button"
-              onClick={() => setImportOpen(true)}
-              className="w-full px-4 py-2 rounded-lg font-medium bg-green-600 hover:bg-green-700"
-              title="Import devices from NetBox"
-            >
-              NetBox Import
-            </button>
-
-            <button
-              type="button"
-              onClick={() => {
-                const first = Array.from(selectedIds)[0];
-                if (!first) return alert("Select one device on the canvas to export.");
-                setExportDeviceOpen(true);
-              }}
-              className="w-full px-4 py-2 rounded-lg font-medium bg-slate-700 hover:bg-slate-600"
-              title="Export the selected canvas device to NetBox"
-            >
-              Export Device
-            </button>
-
-            <button
-              type="button"
-              onClick={() => {
-                setExportSessionKey((prev) => getNextExportSessionKey(prev)); // remount modal for a clean export session
-                setIsExportOpen(true);
-              }}
-              className="w-full px-4 py-2 rounded-lg font-medium bg-purple-600 hover:bg-purple-700"
-              title="Export entire canvas (site/device/ports)"
-            >
-              Export Canvas
-            </button>
-
-            <button
-              type="button"
-              onClick={() => {
-                const first = Array.from(selectedIds)[0];
-                if (!first) return alert("Select one device on the canvas to export its ports.");
-                setExportPortsOpen(true);
-              }}
-              className="w-full px-4 py-2 rounded-lg font-medium bg-blue-600 hover:bg-blue-700 disabled:opacity-50 disabled:cursor-not-allowed"
-              disabled={!selectedIds.size}
-              title="Export ports of the selected canvas device to NetBox"
-            >
-              Export Ports
-            </button>
-
-            {/* Add NB ports */}
-            <div className="grid grid-cols-2 gap-2">
-              <button
-                type="button"
-                className="px-3 py-2 rounded bg-slate-700 hover:bg-slate-600 text-sm disabled:opacity-50 disabled:cursor-not-allowed"
-                onClick={() => openAddNBPort("interface")}
-                disabled={!selectedIds.size}
-                title="Add a NetBox Interface to the selected device"
-              >
-                + NB Interface
-              </button>
-              <button
-                type="button"
-                className="px-3 py-2 rounded bg-slate-700 hover:bg-slate-600 text-sm disabled:opacity-50 disabled:cursor-not-allowed"
-                onClick={() => cloneLastNBPort("interface")}
-                disabled={!selectedIds.size}
-                title="Clone last added NetBox Interface"
-              >
-                Clone Interface
-              </button>
-
-              <button
-                type="button"
-                className="px-3 py-2 rounded bg-slate-700 hover:bg-slate-600 text-sm disabled:opacity-50 disabled:cursor-not-allowed"
-                onClick={() => openAddNBPort("rear")}
-                disabled={!selectedIds.size}
-                title="Add a NetBox Rear Port to the selected device"
-              >
-                + NB Rear
-              </button>
-              <button
-                type="button"
-                className="px-3 py-2 rounded bg-slate-700 hover:bg-slate-600 text-sm disabled:opacity-50 disabled:cursor-not-allowed"
-                onClick={() => cloneLastNBPort("rear")}
-                disabled={!selectedIds.size}
-                title="Clone last added NetBox Rear Port"
-              >
-                Clone Rear
-              </button>
-
-              <button
-                type="button"
-                className="px-3 py-2 rounded bg-slate-700 hover:bg-slate-600 text-sm disabled:opacity-50 disabled:cursor-not-allowed"
-                onClick={() => openAddNBPort("front")}
-                disabled={!selectedIds.size}
-                title="Add a NetBox Front Port to the selected device"
-              >
-                + NB Front
-              </button>
-              <button
-                type="button"
-                className="px-3 py-2 rounded bg-slate-700 hover:bg-slate-600 text-sm disabled:opacity-50 disabled:cursor-not-allowed"
-                onClick={() => cloneLastNBPort("front")}
-                disabled={!selectedIds.size}
-                title="Clone last added NetBox Front Port"
-              >
-                Clone Front
-              </button>
-            </div>
-          </div>
-
-          {/* Bulk actions */}
-          <div className="mt-4 rounded-xl border border-slate-700/60 p-2">
-            <div className="text-xs font-semibold text-slate-300 mb-2">Bulk Actions</div>
-            <button
-              type="button"
-              onClick={() => setBulkAssignOpen(true)}
-              disabled={!selectedIds.size}
-              className="w-full px-3 py-2 rounded-lg font-medium bg-slate-700 hover:bg-slate-600 disabled:opacity-50 disabled:cursor-not-allowed"
-              title="Assign Site/Location for all selected devices"
-            >
-              Assign Site / Location (selected)
-            </button>
-          </div>
-
-          {/* NetBox Registry */}
-          <div className="mt-4 rounded-xl border border-slate-700/60 p-2">
-            <div className="text-xs font-semibold text-slate-300 mb-2">NetBox Registry</div>
-            <div className="grid grid-cols-1 gap-2">
-              <button
-                type="button"
-                onClick={() => setRegistrySiteOpen(true)}
-                className="w-full px-3 py-2 rounded-lg font-medium bg-slate-700 hover:bg-slate-600"
-                title="Create or ensure a Site in NetBox"
-              >
-                Site
-              </button>
-              <button
-                type="button"
-                onClick={() => setRegistryRackOpen(true)}
-                className="w-full px-3 py-2 rounded-lg font-medium bg-slate-700 hover:bg-slate-600"
-                title="Create or ensure a Rack in NetBox"
-              >
-                Rack
-              </button>
-              <button
-                type="button"
-                onClick={() => setRegistryLocationOpen(true)}
-                className="w-full px-3 py-2 rounded-lg font-medium bg-slate-700 hover:bg-slate-600"
-                title="Create or ensure a Location in NetBox"
-              >
-                Location
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setRegistryMfgOpen(true)}
-                className="w-full px-3 py-2 rounded-lg font-medium bg-slate-700 hover:bg-slate-600"
-                title="Create or ensure a Manufacturer in NetBox"
-              >
-                Manufacturer
-              </button>
-              <button
-                type="button"
-                onClick={() => setRegistryTypeManagerOpen(true)}
-                className="w-full px-3 py-2 rounded-lg font-medium bg-slate-700 hover:bg-slate-600"
-                title="Create or ensure a Device Type in NetBox"
-              >
-                Device Type
-              </button>
-              <button
-                type="button"
-                onClick={() => setRegistryTypeOpen(true)}
-                className="w-full px-3 py-1 rounded-lg font-medium bg-slate-800 hover:bg-slate-700 text-xs"
-                title="Open the simple Device Type modal"
-              >
-                Device Type (legacy)
-              </button>
-              <button
-                type="button"
-                onClick={() => setRegistryRoleOpen(true)}
-                className="w-full px-3 py-2 rounded-lg font-medium bg-slate-700 hover:bg-slate-600"
-                title="Create or ensure a Device Role in NetBox"
-              >
-                Device Role
-              </button>
-              <button
-                type="button"
-                onClick={() => setRegistryDeviceOpen(true)}
-                className="w-full px-3 py-2 rounded-lg font-medium bg-slate-700 hover:bg-slate-600"
-                title="Create a Device in NetBox and import into this project"
-              >
-                Device
-              </button>
-              <button
-                type="button"
-                onClick={() => setBayManagerOpen(true)}
-                className="w-full px-3 py-2 rounded-lg font-medium bg-blue-600 hover:bg-blue-700"
-                title="Manage device/module bays for frames"
-              >
-                Bay Manager
-              </button>
-            </div>
-          </div>
-
-          <button
-            className="mt-4 w-full rounded bg-slate-800 hover:bg-slate-700 px-3 py-2 text-sm font-semibold"
             onClick={handleOpenMasterCanvas}
           >
             Master Canvas
           </button>
-          <div className="mt-4 space-y-1">
+          <div className="space-y-1">
             {LAYER_META.map(({ id, label }) => {
               const color =
                 id === "video"
@@ -3497,6 +3244,256 @@ function LeonardoApp({
                 </button>
               );
             })}
+          </div>
+
+          {/* NetBox Registry */}
+          <div className="mt-4 rounded-xl border border-slate-700/60 p-2">
+            <div className="text-xs font-semibold text-slate-300 mb-2">NetBox Registry</div>
+            <div className="grid grid-cols-1 gap-2">
+              <button
+                type="button"
+                onClick={() => setRegistrySiteOpen(true)}
+                className="w-full px-3 py-2 rounded-lg font-medium bg-green-600 hover:bg-green-700"
+                title="Create or ensure a Site in NetBox"
+              >
+                Site
+              </button>
+              <button
+                type="button"
+                onClick={() => setRegistryLocationOpen(true)}
+                className="w-full px-3 py-2 rounded-lg font-medium bg-blue-600 hover:bg-blue-700"
+                title="Create or ensure a Location in NetBox"
+              >
+                Location
+              </button>
+              <button
+                type="button"
+                onClick={() => setRegistryRackOpen(true)}
+                className="w-full px-3 py-2 rounded-lg font-medium bg-blue-600 hover:bg-blue-700"
+                title="Create or ensure a Rack in NetBox"
+              >
+                Rack
+              </button>
+              <button
+                type="button"
+                onClick={() => setRegistryTypeManagerOpen(true)}
+                className="w-full px-3 py-2 rounded-lg font-medium bg-blue-600 hover:bg-blue-700"
+                title="Create or ensure a Device Type in NetBox"
+              >
+                Device Type
+              </button>
+              <button
+                type="button"
+                onClick={() => setRegistryDeviceOpen(true)}
+                className="w-full px-3 py-2 rounded-lg font-medium bg-blue-600 hover:bg-blue-700"
+                title="Create a Device in NetBox and import into this project"
+              >
+                Device
+              </button>
+              <button
+                type="button"
+                onClick={() => setRegistryRoleOpen(true)}
+                className="w-full px-3 py-2 rounded-lg font-medium bg-blue-600 hover:bg-blue-700"
+                title="Create or ensure a Device Role in NetBox"
+              >
+                Device Role
+              </button>
+              <button
+                type="button"
+                onClick={() => setRegistryMfgOpen(true)}
+                className="w-full px-3 py-2 rounded-lg font-medium bg-blue-600 hover:bg-blue-700"
+                title="Create or ensure a Manufacturer in NetBox"
+              >
+                Manufacturer
+              </button>
+              <button
+                type="button"
+                onClick={() => setBayManagerOpen(true)}
+                className="w-full px-3 py-2 rounded-lg font-medium bg-blue-600 hover:bg-blue-700"
+                title="Manage device/module bays for frames"
+              >
+                Bay Manager
+              </button>
+            </div>
+          </div>
+
+          {/* Equipment */}
+          <div className="mt-4 rounded-xl border border-slate-700/60 p-2">
+            <div className="text-xs font-semibold text-slate-300 mb-2">Equipment</div>
+
+            {/* Add Equipment */}
+            <button
+              type="button"
+              className="w-full mb-3 bg-blue-600 hover:bg-blue-700 px-4 py-2 rounded-lg font-medium"
+              onClick={() => setAddOpen(true)}
+              title="Add a new device to the canvas"
+            >
+              + Add Equipment
+            </button>
+
+            {/* Copy / Paste / Delete */}
+            <div className="grid grid-cols-3 gap-2 mb-3">
+              <button
+                type="button"
+                className="bg-slate-700 hover:bg-slate-600 disabled:opacity-50 disabled:cursor-not-allowed px-3 py-2 rounded-lg text-sm"
+                onClick={() => setClipboard(copySelectedDevices(graph, selectedIds))}
+                disabled={!selectedIds.size}
+                title="Copy selected devices"
+              >
+                Copy
+              </button>
+              <button
+                type="button"
+                className="bg-slate-700 hover:bg-slate-600 disabled:opacity-50 disabled:cursor-not-allowed px-3 py-2 rounded-lg text-sm"
+                onClick={() => clipboard.length && updateGraph(pasteDevices(graph, clipboard))}
+                disabled={!clipboard.length}
+                title="Paste previously copied devices"
+              >
+                Paste
+              </button>
+              <button
+                type="button"
+                className="bg-red-600 hover:bg-red-700 disabled:opacity-50 disabled:cursor-not-allowed px-3 py-2 rounded-lg text-sm"
+                onClick={() => {
+                  if (selectedVertexIds.size) {
+                    handleDeleteVertices(selectedVertexIds);
+                    return;
+                  }
+                  if (!selectedIds.size) return;
+                  updateGraph(deleteSelectedDevices(graph, selectedIds));
+                  setSelectedIds(new Set());
+                }}
+                disabled={!selectedIds.size && !selectedVertexIds.size}
+                title="Delete selected devices"
+              >
+                Delete
+              </button>
+            </div>
+
+            {/* NetBox actions */}
+            <div className="space-y-2">
+              <button
+                type="button"
+                onClick={() => setImportOpen(true)}
+                className="w-full px-4 py-2 rounded-lg font-medium bg-green-600 hover:bg-green-700"
+                title="Import devices from NetBox"
+              >
+                NetBox Import
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  const first = Array.from(selectedIds)[0];
+                  if (!first) return alert("Select one device on the canvas to export.");
+                  setExportDeviceOpen(true);
+                }}
+                className="w-full px-4 py-2 rounded-lg font-medium bg-orange-600 hover:bg-orange-700"
+                title="Export the selected canvas device to NetBox"
+              >
+                Export Device
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setExportSessionKey((prev) => getNextExportSessionKey(prev)); // remount modal for a clean export session
+                  setIsExportOpen(true);
+                }}
+                className="w-full px-4 py-2 rounded-lg font-medium bg-purple-600 hover:bg-purple-700"
+                title="Export entire canvas (site/device/ports)"
+              >
+                Export Canvas
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  const first = Array.from(selectedIds)[0];
+                  if (!first) return alert("Select one device on the canvas to export its ports.");
+                  setExportPortsOpen(true);
+                }}
+                className="w-full px-4 py-2 rounded-lg font-medium bg-blue-600 hover:bg-blue-700 disabled:opacity-50 disabled:cursor-not-allowed"
+                disabled={!selectedIds.size}
+                title="Export ports of the selected canvas device to NetBox"
+              >
+                Export Ports
+              </button>
+
+              {/* Add ports */}
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  className="px-3 py-2 rounded bg-blue-600 hover:bg-blue-700 text-sm disabled:opacity-50 disabled:cursor-not-allowed"
+                  onClick={() => openAddNBPort("interface")}
+                  disabled={!selectedIds.size}
+                  title="Add an Interface to the selected device"
+                >
+                  + Interface
+                </button>
+                <button
+                  type="button"
+                  className="px-3 py-2 rounded bg-blue-600 hover:bg-blue-700 text-sm disabled:opacity-50 disabled:cursor-not-allowed"
+                  onClick={() => cloneLastNBPort("interface")}
+                  disabled={!selectedIds.size}
+                  title="Clone last added Interface"
+                >
+                  Clone Interface
+                </button>
+
+                <button
+                  type="button"
+                  className="px-3 py-2 rounded bg-orange-600 hover:bg-orange-700 text-sm disabled:opacity-50 disabled:cursor-not-allowed"
+                  onClick={() => openAddNBPort("rear")}
+                  disabled={!selectedIds.size}
+                  title="Add a Rear Port to the selected device"
+                >
+                  + Rear
+                </button>
+                <button
+                  type="button"
+                  className="px-3 py-2 rounded bg-orange-600 hover:bg-orange-700 text-sm disabled:opacity-50 disabled:cursor-not-allowed"
+                  onClick={() => cloneLastNBPort("rear")}
+                  disabled={!selectedIds.size}
+                  title="Clone last added Rear Port"
+                >
+                  Clone Rear
+                </button>
+
+                <button
+                  type="button"
+                  className="px-3 py-2 rounded bg-purple-600 hover:bg-purple-700 text-sm disabled:opacity-50 disabled:cursor-not-allowed"
+                  onClick={() => openAddNBPort("front")}
+                  disabled={!selectedIds.size}
+                  title="Add a Front Port to the selected device"
+                >
+                  + Front
+                </button>
+                <button
+                  type="button"
+                  className="px-3 py-2 rounded bg-purple-600 hover:bg-purple-700 text-sm disabled:opacity-50 disabled:cursor-not-allowed"
+                  onClick={() => cloneLastNBPort("front")}
+                  disabled={!selectedIds.size}
+                  title="Clone last added Front Port"
+                >
+                  Clone Front
+                </button>
+              </div>
+            </div>
+          </div>
+
+          {/* Bulk actions */}
+          <div className="mt-4 rounded-xl border border-slate-700/60 p-2">
+            <div className="text-xs font-semibold text-slate-300 mb-2">Bulk Actions</div>
+            <button
+              type="button"
+              onClick={() => setBulkAssignOpen(true)}
+              disabled={!selectedIds.size}
+              className="w-full px-3 py-2 rounded-lg font-medium bg-slate-700 hover:bg-slate-600 disabled:opacity-50 disabled:cursor-not-allowed"
+              title="Assign Site/Location for all selected devices"
+            >
+              Assign Site / Location (selected)
+            </button>
           </div>
             </aside>
           </CollapsiblePanel>
