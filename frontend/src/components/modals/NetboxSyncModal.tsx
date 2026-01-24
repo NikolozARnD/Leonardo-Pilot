@@ -182,7 +182,7 @@ export default function NetboxSyncModal({ open, onClose, onSynced }: NetboxSyncM
 
         {!loading && preview ? (
           <>
-            <div className="mb-3 flex items-center justify-between text-sm text-slate-200">
+            <div className="mb-3 flex items-center text-sm text-slate-200">
               <div className="flex gap-3">
                 <button
                   className="rounded border border-slate-600 px-2 py-1 hover:bg-slate-800"
@@ -200,19 +200,6 @@ export default function NetboxSyncModal({ open, onClose, onSynced }: NetboxSyncM
                 >
                   Deselect all
                 </button>
-              </div>
-              <div className="flex flex-col items-end gap-1">
-                <div className="text-xs text-slate-400">
-                  NetBox: sites {preview.totals.sites}, locations {preview.totals.locations}, racks{" "}
-                  {preview.totals.racks}, devices {preview.totals.devices}, cables {preview.totals.cables}
-                </div>
-                {preview.sot_db_totals && (
-                  <div className="text-xs text-emerald-400">
-                    SoT-DB: sites {preview.sot_db_totals.sites}, locations {preview.sot_db_totals.locations}, racks{" "}
-                    {preview.sot_db_totals.racks}, devices {preview.sot_db_totals.devices}, cables{" "}
-                    {preview.sot_db_totals.cables}
-                  </div>
-                )}
               </div>
             </div>
 
