@@ -1145,6 +1145,16 @@ export type NetboxPreviewSyncSummary = {
     devices: number;
     cables: number;
   };
+  sot_db_totals?: {
+    sites: number;
+    locations: number;
+    racks: number;
+    manufacturers: number;
+    roles: number;
+    device_types: number;
+    devices: number;
+    cables: number;
+  };
 };
 
 export async function netboxPreviewSync(): Promise<NetboxPreviewSyncSummary> {

@@ -2357,6 +2357,36 @@ async def preview_sync(
         if bucket:
             bucket["counts"]["cables"] += 1
 
+    # Get SoT DB (local database) counts
+    sot_db_totals = {
+        "sites": 0,
+        "locations": 0,
+        "racks": 0,
+        "manufacturers": 0,
+        "roles": 0,
+        "device_types": 0,
+        "devices": 0,
+        "cables": 0,
+    }
+    if is_db_enabled():
+        SessionLocal = get_sessionmaker()
+        if SessionLocal:
+            with SessionLocal() as session:
+                sot_db_totals["sites"] = _registry_repo.count_sites(session, project_id)
+                sot_db_totals["locations"] = _registry_repo.count_locations(session, project_id)
+                sot_db_totals["racks"] = _registry_repo.count_racks(session, project_id)
+                sot_db_totals["manufacturers"] = _registry_repo.count_manufacturers(session, project_id)
+                sot_db_totals["roles"] = _registry_repo.count_device_roles(session, project_id)
+                sot_db_totals["device_types"] = _registry_repo.count_device_types(session, project_id)
+
+    # Count devices and cables from project state
+    if project_id:
+        project = load_project(project_id)
+        if project and project.get("state"):
+            state = project["state"]
+            sot_db_totals["devices"] = len(state.get("devices") or [])
+            sot_db_totals["cables"] = len(state.get("cables") or [])
+
     return {
         "project_id": project_id,
         "sites": list(by_site.values()),
@@ -2370,6 +2400,7 @@ async def preview_sync(
             "devices": len(devices),
             "cables": len(cables),
         },
+        "sot_db_totals": sot_db_totals,
     }
 
 
