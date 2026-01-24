@@ -121,6 +121,21 @@ export type SotStats = {
   devices: number;
 };
 
+export type SotCable = {
+  id: number;
+  label?: string | null;
+  type?: string | null;
+  status: string;
+  color?: string | null;
+  length?: number | null;
+  length_unit?: string | null;
+  termination_a_type: string;
+  termination_a_id: number;
+  termination_b_type: string;
+  termination_b_id: number;
+  description?: string | null;
+};
+
 // ==================
 // HTTP Helper
 // ==================
@@ -600,4 +615,102 @@ export async function createSotInterface(data: {
 
 export async function deleteSotInterface(interfaceId: number): Promise<{ ok: boolean }> {
   return http(`/sotdb/interfaces/${interfaceId}`, { method: "DELETE" });
+}
+
+// ==================
+// Device Rear Ports
+// ==================
+
+export async function createSotRearPort(data: {
+  device_id: number;
+  name: string;
+  type: string;
+  positions?: number;
+  label?: string;
+  description?: string;
+}): Promise<{ id: number; name: string; label?: string | null; type: string; positions: number }> {
+  return http("/sotdb/rear-ports", {
+    method: "POST",
+    body: JSON.stringify(data),
+  });
+}
+
+export async function deleteSotRearPort(rearPortId: number): Promise<{ ok: boolean }> {
+  return http(`/sotdb/rear-ports/${rearPortId}`, { method: "DELETE" });
+}
+
+// ==================
+// Device Front Ports
+// ==================
+
+export async function createSotFrontPort(data: {
+  device_id: number;
+  name: string;
+  type: string;
+  rear_port_id?: number;
+  rear_port_position?: number;
+  label?: string;
+  description?: string;
+}): Promise<{ id: number; name: string; label?: string | null; type: string; rear_port_id?: number | null }> {
+  return http("/sotdb/front-ports", {
+    method: "POST",
+    body: JSON.stringify(data),
+  });
+}
+
+export async function deleteSotFrontPort(frontPortId: number): Promise<{ ok: boolean }> {
+  return http(`/sotdb/front-ports/${frontPortId}`, { method: "DELETE" });
+}
+
+// ==================
+// Cables
+// ==================
+
+export async function fetchSotCables(): Promise<SotCable[]> {
+  return http("/sotdb/cables");
+}
+
+export async function fetchSotCable(cableId: number): Promise<SotCable> {
+  return http(`/sotdb/cables/${cableId}`);
+}
+
+export async function createSotCable(data: {
+  termination_a_type: string;
+  termination_a_id: number;
+  termination_b_type: string;
+  termination_b_id: number;
+  label?: string;
+  type?: string;
+  status?: string;
+  color?: string;
+  length?: number;
+  length_unit?: string;
+  description?: string;
+}): Promise<SotCable> {
+  return http("/sotdb/cables", {
+    method: "POST",
+    body: JSON.stringify(data),
+  });
+}
+
+export async function updateSotCable(
+  cableId: number,
+  data: Partial<{
+    label: string;
+    type: string;
+    status: string;
+    color: string;
+    length: number;
+    length_unit: string;
+    description: string;
+  }>
+): Promise<SotCable> {
+  return http(`/sotdb/cables/${cableId}`, {
+    method: "PATCH",
+    body: JSON.stringify(data),
+  });
+}
+
+export async function deleteSotCable(cableId: number): Promise<{ ok: boolean }> {
+  return http(`/sotdb/cables/${cableId}`, { method: "DELETE" });
 }
