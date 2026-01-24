@@ -2281,7 +2281,8 @@ async def preview_sync(
         key = canonical.get("slug") or canonical.get("name") or canonical.get("id")
         if key is None:
             return None
-        return str(key).strip() or None
+        # Normalize to lowercase for consistent matching
+        return str(key).strip().lower() or None
 
     by_site: Dict[str, Dict[str, Any]] = {}
     for s in sites:
