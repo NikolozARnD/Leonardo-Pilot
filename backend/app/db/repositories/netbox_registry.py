@@ -626,3 +626,45 @@ class NetboxRegistryRepository:
             "u_height": row.u_height,
             "subdevice_role": row.subdevice_role,
         }
+
+    def count_sites(self, session: Session, project_id: Optional[object] = None) -> int:
+        project = self._project(project_id)
+        stmt = select(func.count()).select_from(NetboxSite)
+        if project is not None:
+            stmt = stmt.where((NetboxSite.project_id == project) | (NetboxSite.project_id.is_(None)))
+        return session.scalar(stmt) or 0
+
+    def count_locations(self, session: Session, project_id: Optional[object] = None) -> int:
+        project = self._project(project_id)
+        stmt = select(func.count()).select_from(NetboxLocation)
+        if project is not None:
+            stmt = stmt.where((NetboxLocation.project_id == project) | (NetboxLocation.project_id.is_(None)))
+        return session.scalar(stmt) or 0
+
+    def count_racks(self, session: Session, project_id: Optional[object] = None) -> int:
+        project = self._project(project_id)
+        stmt = select(func.count()).select_from(NetboxRack)
+        if project is not None:
+            stmt = stmt.where((NetboxRack.project_id == project) | (NetboxRack.project_id.is_(None)))
+        return session.scalar(stmt) or 0
+
+    def count_manufacturers(self, session: Session, project_id: Optional[object] = None) -> int:
+        project = self._project(project_id)
+        stmt = select(func.count()).select_from(NetboxManufacturer)
+        if project is not None:
+            stmt = stmt.where((NetboxManufacturer.project_id == project) | (NetboxManufacturer.project_id.is_(None)))
+        return session.scalar(stmt) or 0
+
+    def count_device_roles(self, session: Session, project_id: Optional[object] = None) -> int:
+        project = self._project(project_id)
+        stmt = select(func.count()).select_from(NetboxDeviceRole)
+        if project is not None:
+            stmt = stmt.where((NetboxDeviceRole.project_id == project) | (NetboxDeviceRole.project_id.is_(None)))
+        return session.scalar(stmt) or 0
+
+    def count_device_types(self, session: Session, project_id: Optional[object] = None) -> int:
+        project = self._project(project_id)
+        stmt = select(func.count()).select_from(NetboxDeviceType)
+        if project is not None:
+            stmt = stmt.where((NetboxDeviceType.project_id == project) | (NetboxDeviceType.project_id.is_(None)))
+        return session.scalar(stmt) or 0
