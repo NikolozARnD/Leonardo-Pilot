@@ -53,17 +53,11 @@ def register_user(body: UserRegister):
             raise HTTPException(status_code=403, detail="Admin user already exists")
         raise HTTPException(status_code=409, detail="User already exists")
 
-    existing_users = list_users()
-
     normalized_role = _normalize(body.role).lower()
-    role = normalized_role if normalized_role in ("engineer", "guest") else "engineer"
+    role = normalized_role if normalized_role in ("admin", "engineer", "guest") else "engineer"
 
-    is_admin = False
-    if user_id == "admin":
-        if existing_users:
-            raise HTTPException(status_code=403, detail="Admin already provisioned")
-        is_admin = True
-        role = "admin"
+    # Set is_admin flag based on role
+    is_admin = (role == "admin")
 
     user = User(
         id=user_id,

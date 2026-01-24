@@ -86,7 +86,7 @@ export async function registerUser(data: {
   email: string;
   password: string;
   name?: string;
-  role?: "engineer" | "guest";
+  role?: "admin" | "engineer" | "guest";
 }): Promise<CurrentUser> {
   const res = await fetch(`${API_ROOT}/users/register`, {
     method: "POST",

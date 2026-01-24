@@ -140,7 +140,7 @@ export default function LoginScreen({ onLoggedIn }: Props) {
   const [email, setEmail] = useState("");
   const [username, setUsername] = useState("");
   const [name, setName] = useState("");
-  const [role, setRole] = useState<"engineer" | "guest">("engineer");
+  const [role, setRole] = useState<"admin" | "engineer" | "guest">("engineer");
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -399,8 +399,9 @@ export default function LoginScreen({ onLoggedIn }: Props) {
                 <select
                   className="mt-1 w-full rounded bg-slate-800 border border-slate-700 px-3 py-2 focus:outline-none focus:border-sky-500 transition-colors"
                   value={role}
-                  onChange={(e) => setRole(e.target.value as "engineer" | "guest")}
+                  onChange={(e) => setRole(e.target.value as "admin" | "engineer" | "guest")}
                 >
+                  <option value="admin">Admin</option>
                   <option value="engineer">Engineer</option>
                   <option value="guest">Guest</option>
                 </select>
