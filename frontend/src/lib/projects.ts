@@ -23,6 +23,8 @@ export type ProjectStateV1 = {
   [key: string]: any;
 };
 
+export type SourceOfTruth = "netbox" | "sotdb";
+
 export type ProjectDTO = {
   id: string;
   name?: string | null;
@@ -34,6 +36,7 @@ export type ProjectDTO = {
   version?: number;
   storage?: "remote" | "local";
   filename?: string;
+  sourceOfTruth?: SourceOfTruth;
 };
 
 export type ProjectSummary = {
@@ -44,6 +47,7 @@ export type ProjectSummary = {
   createdAt: string;
   updatedAt: string;
   stateSummary?: { deviceCount?: number; connectionCount?: number } | null;
+  sourceOfTruth?: SourceOfTruth;
 };
 
 export type PresenceEntry = { userId: string; lastSeen: string };
@@ -164,11 +168,16 @@ async function sendPendingProjectUpdate(id: string, pending: PendingProjectUpdat
 }
 
 // ---- API ----
-export async function createProject(name?: string, state?: any): Promise<ProjectDTO> {
+export async function createProject(
+  name?: string,
+  state?: any,
+  sourceOfTruth: SourceOfTruth = "netbox"
+): Promise<ProjectDTO> {
   const normalizedName = name?.trim();
-  const payload: { name?: string; state?: any } = {};
+  const payload: { name?: string; state?: any; sourceOfTruth?: SourceOfTruth } = {};
   if (normalizedName) payload.name = normalizedName;
   if (state !== undefined) payload.state = sanitizeProjectStateForApi(state);
+  payload.sourceOfTruth = sourceOfTruth;
 
   const res = await fetch(BASE, {
     method: "POST",

@@ -30,6 +30,7 @@ from .logging_utils import setup_logging
 from .middleware import RequestIDMiddleware
 from .model_runner import get_graph_model_runner, warmup_model
 from .netbox import NetBoxError, collect_netbox_diagnostics, router as netbox_router
+from .sotdb import router as sotdb_router
 from .layout_engine import compute_layout
 from .analytics import analyze_graph
 from backend.app.graph_engine import validate_graph
@@ -257,6 +258,7 @@ app.include_router(projects.router)
 app.include_router(local_projects_router)
 app.include_router(users_api.router)
 app.include_router(netbox_router)  # exposes /api/netbox/*
+app.include_router(sotdb_router)   # exposes /api/sotdb/*
 
 
 @app.get("/api/audit")

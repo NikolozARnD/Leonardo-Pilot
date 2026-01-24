@@ -2,13 +2,15 @@
 import React, { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { api } from "../lib/api";
-import { createProject, updateProject, type ProjectDTO } from "../lib/projects";
+import { createProject, updateProject, type ProjectDTO, type SourceOfTruth } from "../lib/projects";
 import { getSessionProjectId, setSessionProjectId } from "../lib/projectSession";
 import { useNetboxRegistry } from "../hooks/useNetboxRegistry";
 import LocalProjectsModal from "./modals/LocalProjectsModal";
 import ProjectNameModal from "./modals/ProjectNameModal";
+import CreateProjectModal from "./modals/CreateProjectModal";
 import type { LayerId } from "../state/editorSlice";
 import NetboxSyncModal from "./modals/NetboxSyncModal";
+import SotDbPanel from "./SotDbPanel";
 
 type Props = {
   onProjectLoaded?: (p: ProjectDTO) => void; // hydrate your editor with proj.state
@@ -38,10 +40,12 @@ export default function ProjectToolbar({
   const { refreshAll, locationsLoadedForSiteSlug } = useNetboxRegistry();
   const [projectId, setProjectId] = useState<string | null>(getSessionProjectId());
   const [libraryOpen, setLibraryOpen] = useState(false);
-  const [nameModal, setNameModal] = useState<null | { mode: "new" | "saveAs" | "rename" }>(null);
+  const [nameModal, setNameModal] = useState<null | { mode: "saveAs" | "rename" }>(null);
+  const [createProjectModalOpen, setCreateProjectModalOpen] = useState(false);
   const [toast, setToast] = useState<Toast | null>(null);
   const [syncingNetbox, setSyncingNetbox] = useState(false);
   const [syncModalOpen, setSyncModalOpen] = useState(false);
+  const [sotDbPanelOpen, setSotDbPanelOpen] = useState(false);
   const toastTimeout = useRef<number | null>(null);
   const currentProjectRef = useRef<ProjectDTO | null>(null);
 
@@ -72,19 +76,20 @@ export default function ProjectToolbar({
     currentProjectRef.current = proj;
   }
 
-  async function handleNewConfirmed(name: string) {
+  async function handleNewConfirmed(name: string, source: SourceOfTruth) {
     if (isDirty && !confirm("Start a new project? Unsaved changes in this tab will be lost.")) {
       return;
     }
     onProjectCleared?.();
-    const proj = await createProject(name || "Untitled Project");
+    const proj = await createProject(name || "Untitled Project", undefined, source);
     applyLoadedProject(proj, name || "Untitled Project");
     setLibraryOpen(false);
-    showToast("New project created", "success");
+    setCreateProjectModalOpen(false);
+    showToast(`New project created (${source === "sotdb" ? "SoT-DB" : "NetBox"})`, "success");
   }
 
   function handleNew() {
-    setNameModal({ mode: "new" });
+    setCreateProjectModalOpen(true);
   }
 
   function handleOpen() {
@@ -179,6 +184,14 @@ export default function ProjectToolbar({
         {syncingNetbox ? "Syncing…" : "Sync NetBox"}
       </button>
 
+      <button
+        onClick={() => setSotDbPanelOpen(true)}
+        className="px-2 py-1 rounded bg-emerald-700 hover:bg-emerald-600 text-xs"
+        type="button"
+      >
+        SoT-DB
+      </button>
+
       <LocalProjectsModal
         open={libraryOpen}
         onClose={() => setLibraryOpen(false)}
@@ -187,26 +200,27 @@ export default function ProjectToolbar({
           setLibraryOpen(false);
         }}
       />
+      <CreateProjectModal
+        open={createProjectModalOpen}
+        onClose={() => setCreateProjectModalOpen(false)}
+        onConfirm={async (name, source) => {
+          try {
+            await handleNewConfirmed(name, source);
+          } catch (e: any) {
+            console.warn("Create project failed", e);
+            showToast(e?.message || "Create project failed", "error");
+          }
+        }}
+      />
       <ProjectNameModal
         open={!!nameModal}
-        title={
-          nameModal?.mode === "new"
-            ? "Create new project"
-            : nameModal?.mode === "rename"
-              ? "Rename project"
-              : "Save project as"
-        }
+        title={nameModal?.mode === "rename" ? "Rename project" : "Save project as"}
         defaultName={currentProjectName || "Untitled Project"}
         confirmLabel={nameModal?.mode === "rename" ? "Rename" : "Save"}
         onClose={() => setNameModal(null)}
         onConfirm={async (name) => {
           const id = projectId || getSessionProjectId();
           try {
-            if (nameModal?.mode === "new") {
-              await handleNewConfirmed(name);
-              setNameModal(null);
-              return;
-            }
             if (nameModal?.mode === "saveAs") {
               const state = getCurrentState ? getCurrentState() : undefined;
               const created = await createProject(name, state);
@@ -269,6 +283,7 @@ export default function ProjectToolbar({
           }
         }}
       />
+      <SotDbPanel open={sotDbPanelOpen} onClose={() => setSotDbPanelOpen(false)} />
     </div>
   );
 }
