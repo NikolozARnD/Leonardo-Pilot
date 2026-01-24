@@ -38,6 +38,7 @@ import {
 } from "../hooks/useNetboxRegistry";
 import { SearchableSelect } from "./common/SearchableSelect";
 import { portDirectionFromText } from "../lib/portDirection";
+import RegistryRackModal from "./modals/RegistryRackModal";
 
 type DataSource = "netbox" | "sotdb";
 
@@ -567,6 +568,7 @@ const MasterCanvasInner: React.FC<Props> = ({
   const [syncingRackId, setSyncingRackId] = useState<string | null>(null);
   const [refreshingRackId, setRefreshingRackId] = useState<string | null>(null);
   const [rackConflict, setRackConflict] = useState<{ rackId: string; currentVersion?: string | null; lastSeen?: string | null } | null>(null);
+  const [showRegisterRackModal, setShowRegisterRackModal] = useState(false);
 
   const selectedSite = useMemo(
     () => netboxSites.find((s) => String(s.id) === selectedSiteId) ?? null,
@@ -2271,60 +2273,46 @@ const MasterCanvasInner: React.FC<Props> = ({
     }
   };
 
-  const handleRegisterActiveRack = async () => {
+  const handleRegisterActiveRack = () => {
     if (!activeRack) return;
     if (activeRack.source === "netbox" || activeRack.netboxRackId) {
       showRackNotice("This rack already exists in NetBox", "error");
       return;
     }
+    // Show the registration modal to let user select site and location
+    setShowRegisterRackModal(true);
+  };
 
-    const preferredSiteId = activeRack.siteId ?? rackLayout.ui?.netboxSiteId;
-    const matchedSite = netboxSites.find((s) => String(s.id) === String(preferredSiteId));
-    const siteSlug =
-      activeRack.netboxSiteSlug ||
-      matchedSite?.slug ||
-      activeRack.site ||
-      rackLayout.ui?.netboxSiteName ||
-      rackForm.site;
+  const completeRackRegistration = async (
+    nbRack: { id?: number; name: string; slug?: string },
+    selection?: { siteSlug?: string; locationId?: number | null },
+  ) => {
+    if (!activeRack) return;
+    const siteSlug = selection?.siteSlug;
+    const locationId = selection?.locationId;
 
-    if (!siteSlug) {
-      showRackNotice("Set a site before registering in NetBox", "error");
-      return;
+    setRackLayout((prev) => ({
+      ...prev,
+      racks: prev.racks.map((r) =>
+        r.id === activeRack.id
+          ? {
+              ...r,
+              source: "netbox",
+              netboxRackId: nbRack.id,
+              netboxRackName: nbRack.name,
+              netboxSiteId: r.netboxSiteId,
+              netboxSiteSlug: siteSlug ?? r.netboxSiteSlug,
+              netboxLocationId: locationId ?? r.netboxLocationId,
+              siteId: r.siteId,
+              locationId: locationId ?? r.locationId,
+            }
+          : r,
+      ),
+    }));
+    if (siteSlug) {
+      await refreshRacks(siteSlug, locationId ?? undefined, { force: true });
     }
-
-    const locationId =
-      activeRack.netboxLocationId ?? activeRack.locationId ?? rackLayout.ui?.netboxLocationId ?? null;
-
-    try {
-      const nbRack = await ensureNetboxRack({
-        site: siteSlug,
-        name: activeRack.name || activeRack.id,
-        location_id: locationId ? Number(locationId) : undefined,
-        slug: activeRack.id,
-      });
-      setRackLayout((prev) => ({
-        ...prev,
-        racks: prev.racks.map((r) =>
-          r.id === activeRack.id
-            ? {
-                ...r,
-                source: "netbox",
-                netboxRackId: nbRack.id,
-                netboxRackName: nbRack.name,
-                netboxSiteId: nbRack.site?.id ?? r.netboxSiteId,
-                netboxSiteSlug: nbRack.site?.slug ?? siteSlug,
-                netboxLocationId: nbRack.location?.id ?? r.netboxLocationId,
-                siteId: nbRack.site?.id ?? r.siteId,
-                locationId: nbRack.location?.id ?? r.locationId,
-              }
-            : r,
-        ),
-      }));
-      await refreshRacks(siteSlug, locationId ? Number(locationId) : undefined, { force: true });
-      showRackNotice("Registered in NetBox", "success");
-    } catch (e: any) {
-      showRackNotice(e?.message || "Failed to register in NetBox", "error");
-    }
+    showRackNotice("Registered in NetBox", "success");
   };
 
   const removeRack = () => {
@@ -2433,77 +2421,92 @@ const MasterCanvasInner: React.FC<Props> = ({
 
     // Handle SoT-DB device
     if (sotDbDeviceData) {
-      const sotDevice = sotDevices.find((d) => d.id === sotDbDeviceData.id);
-      if (sotDevice) {
-        const newDeviceId = `sotdb-device-${sotDevice.id}-${Date.now()}`;
-        const ports: Port[] = [];
+      // Check if a device with the same sotDbDeviceId already exists in the project
+      const existingSotDbDevice = devices.find((d) => (d as any).sotDbDeviceId === sotDbDeviceData.id);
+      if (existingSotDbDevice) {
+        // Reuse the existing project device
+        resolvedDeviceId = existingSotDbDevice.id;
+      } else {
+        const sotDevice = sotDevices.find((d) => d.id === sotDbDeviceData.id);
+        if (sotDevice) {
+          const newDeviceId = `sotdb-device-${sotDevice.id}-${Date.now()}`;
+          const ports: Port[] = [];
 
-        // Add interfaces as ports
-        if (sotDevice.interfaces) {
-          sotDevice.interfaces.forEach((iface: any) => {
-            ports.push({
-              id: `${newDeviceId}-iface-${iface.id}`,
-              name: iface.name,
-              type: (iface.type || "other").toUpperCase(),
-              direction: "OUT",
-              kind: "interface",
-              source: "leonardo",
+          // Add interfaces as ports
+          if (sotDevice.interfaces) {
+            sotDevice.interfaces.forEach((iface: any) => {
+              ports.push({
+                id: `${newDeviceId}-iface-${iface.id}`,
+                name: iface.name,
+                type: (iface.type || "other").toUpperCase(),
+                direction: "OUT",
+                kind: "interface",
+                source: "leonardo",
+              });
             });
-          });
-        }
+          }
 
-        // Add rear ports
-        if (sotDevice.rear_ports) {
-          sotDevice.rear_ports.forEach((rp: any) => {
-            ports.push({
-              id: `${newDeviceId}-rp-${rp.id}`,
-              name: rp.name,
-              type: (rp.type || "other").toUpperCase(),
-              direction: "IN",
-              kind: "rear_port",
-              source: "leonardo",
-              positions: rp.positions,
+          // Add rear ports
+          if (sotDevice.rear_ports) {
+            sotDevice.rear_ports.forEach((rp: any) => {
+              ports.push({
+                id: `${newDeviceId}-rp-${rp.id}`,
+                name: rp.name,
+                type: (rp.type || "other").toUpperCase(),
+                direction: "IN",
+                kind: "rear_port",
+                source: "leonardo",
+                positions: rp.positions,
+              });
             });
-          });
-        }
+          }
 
-        // Add front ports
-        if (sotDevice.front_ports) {
-          sotDevice.front_ports.forEach((fp: any) => {
-            ports.push({
-              id: `${newDeviceId}-fp-${fp.id}`,
-              name: fp.name,
-              type: (fp.type || "other").toUpperCase(),
-              direction: "OUT",
-              kind: "front_port",
-              source: "leonardo",
+          // Add front ports
+          if (sotDevice.front_ports) {
+            sotDevice.front_ports.forEach((fp: any) => {
+              ports.push({
+                id: `${newDeviceId}-fp-${fp.id}`,
+                name: fp.name,
+                type: (fp.type || "other").toUpperCase(),
+                direction: "OUT",
+                kind: "front_port",
+                source: "leonardo",
+              });
             });
-          });
+          }
+
+          // Resolve role color
+          const roleColorRaw = sotDbDeviceData.roleColor || sotDevice.role?.color;
+          const normalizedRoleColor = roleColorRaw
+            ? normalizeHexColor(`#${roleColorRaw.replace(/^#/, "")}`)
+            : null;
+
+          createdDevice = {
+            id: newDeviceId,
+            type: sotDevice.device_type?.model || "Device",
+            x: 100,
+            y: 100,
+            w: 200,
+            h: 100,
+            ports,
+            name: sotDevice.name,
+            model: sotDevice.device_type?.model,
+            manufacturer: sotDevice.device_type?.manufacturer?.name,
+            role: sotDevice.role?.slug,
+            uHeight: sotDevice.device_type?.u_height || sotDbDeviceData.uHeight || 1,
+            sotDbDeviceId: sotDevice.id,
+            source: "sotdb",
+            sotDbRoleColor: normalizedRoleColor,
+            color: normalizedRoleColor || "#1f2937",
+          } as Device;
+
+          resolvedDeviceId = newDeviceId;
+          setGraphs((prev) => ({
+            ...prev,
+            master: { ...prev.master, devices: [...(prev.master.devices || []), createdDevice as Device] },
+          }));
+          showRackNotice(`Added SoT-DB device "${sotDevice.name}" to project`, "success");
         }
-
-        createdDevice = {
-          id: newDeviceId,
-          type: sotDevice.device_type?.model || "Device",
-          x: 100,
-          y: 100,
-          w: 200,
-          h: 100,
-          ports,
-          name: sotDevice.name,
-          model: sotDevice.device_type?.model,
-          manufacturer: sotDevice.device_type?.manufacturer?.name,
-          role: sotDevice.role?.slug,
-          uHeight: sotDevice.device_type?.u_height || sotDbDeviceData.uHeight || 1,
-          sotDbDeviceId: sotDevice.id,
-          source: "sotdb",
-        } as Device;
-
-        resolvedDeviceId = newDeviceId;
-        setGraphs((prev) => ({
-          ...prev,
-          master: { ...prev.master, devices: [...(prev.master.devices || []), createdDevice as Device] },
-        }));
-        showRackNotice(`Added SoT-DB device "${sotDevice.name}" to project`, "success");
       }
     }
 
@@ -3725,16 +3728,14 @@ const MasterCanvasInner: React.FC<Props> = ({
 
                     <div className="rounded border border-slate-700 p-3 space-y-2 text-sm">
                       <div className="font-semibold">Assign device</div>
-                      <div className="grid grid-cols-6 gap-2">
+                      <div className="grid grid-cols-5 gap-2">
                         <select
                           className="col-span-2 rounded bg-slate-900 px-2 py-1"
                           value={form.deviceId}
                           onChange={(e) => {
-                            const roleDefault =
-                              (devices.find((d) => d.id === e.target.value)?.role as string) || form.role;
                             setAssignmentForms({
                               ...assignmentForms,
-                              [rack.id]: { ...form, deviceId: e.target.value, role: roleDefault },
+                              [rack.id]: { ...form, deviceId: e.target.value },
                             });
                           }}
                         >
@@ -3749,24 +3750,6 @@ const MasterCanvasInner: React.FC<Props> = ({
                             </option>
                           ))}
                         </select>
-                        <SearchableSelect
-                          label="Role"
-                          value={form.role}
-                          onChange={(val) => {
-                            setAssignmentForms({
-                              ...assignmentForms,
-                              [rack.id]: { ...form, role: val || "" },
-                            });
-                            if (form.deviceId && val) {
-                              applyDeviceRole(form.deviceId, val);
-                            }
-                          }}
-                          options={nbRoleOptions}
-                          placeholder="Role"
-                          onOpen={() => {
-                            void refreshRoles();
-                          }}
-                        />
                         <select
                           className="rounded bg-slate-900 px-2 py-1"
                           value={form.face}
@@ -4025,6 +4008,30 @@ const MasterCanvasInner: React.FC<Props> = ({
           </div>
         </div>
       )}
+
+      <RegistryRackModal
+        open={showRegisterRackModal}
+        onClose={() => setShowRegisterRackModal(false)}
+        onCreated={(rack, selection) => {
+          setShowRegisterRackModal(false);
+          void completeRackRegistration(rack, selection);
+        }}
+        defaultSiteSlug={
+          activeRack?.netboxSiteSlug ||
+          netboxSites.find((s) => String(s.id) === String(activeRack?.siteId))?.slug ||
+          activeRack?.site ||
+          selectedSiteSlug ||
+          null
+        }
+        defaultLocationId={
+          activeRack?.netboxLocationId?.toString() ||
+          activeRack?.locationId?.toString() ||
+          selectedLocationId ||
+          null
+        }
+        defaultRackName={activeRack?.name || activeRack?.id || null}
+        defaultRackSlug={activeRack?.id || null}
+      />
     </div>
   );
 };

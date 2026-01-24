@@ -12,6 +12,8 @@ type Props = {
   ) => void;
   defaultSiteSlug?: string | null;
   defaultLocationId?: string | null;
+  defaultRackName?: string | null;
+  defaultRackSlug?: string | null;
 };
 
 const normalizeSiteKey = (site?: string | null) => {
@@ -45,6 +47,8 @@ export default function RegistryRackModal({
   onCreated,
   defaultSiteSlug,
   defaultLocationId,
+  defaultRackName,
+  defaultRackSlug,
 }: Props) {
   const isAlive = useSafeAsync();
   const {
@@ -59,9 +63,22 @@ export default function RegistryRackModal({
   const [siteSlug, setSiteSlug] = useState<string>("");
   const [locationId, setLocationId] = useState<string>("");
 
-  const [rackName, setRackName] = useState<string>("");
-  const [rackSlug, setRackSlug] = useState<string>("");
+  const [rackName, setRackName] = useState<string>(defaultRackName || "");
+  const [rackSlug, setRackSlug] = useState<string>(defaultRackSlug || "");
   const [status, setStatus] = useState<string>("active");
+
+  // Update rack name and slug when defaults change
+  useEffect(() => {
+    if (open && defaultRackName) {
+      setRackName(defaultRackName);
+    }
+  }, [open, defaultRackName]);
+
+  useEffect(() => {
+    if (open && defaultRackSlug) {
+      setRackSlug(defaultRackSlug);
+    }
+  }, [open, defaultRackSlug]);
 
   useEffect(() => {
     if (!open) return;
