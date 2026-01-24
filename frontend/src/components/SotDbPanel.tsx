@@ -99,6 +99,9 @@ export default function SotDbPanel({ open, onClose }: Props) {
   const [showCreateForm, setShowCreateForm] = useState(false);
   const [createFormData, setCreateFormData] = useState<Record<string, any>>({});
 
+  // Locations filtered by site for rack creation form
+  const [formLocations, setFormLocations] = useState<SotLocation[]>([]);
+
   // Port planning state for device creation
   const [portRows, setPortRows] = useState<PortPlanRow[]>([]);
   const [portSeeds, setPortSeeds] = useState<Record<string, { base: string; qty: number; type: string }>>({});
@@ -319,6 +322,17 @@ export default function SotDbPanel({ open, onClose }: Props) {
     if (activeTab === "devices") loadDevices();
   }, [selectedSite, selectedLocation]);
 
+  // Load locations for rack creation form when site_id changes
+  useEffect(() => {
+    if (activeTab === "racks" && showCreateForm && createFormData.site_id) {
+      fetchSotLocations({ site_id: createFormData.site_id })
+        .then(setFormLocations)
+        .catch(() => setFormLocations([]));
+    } else {
+      setFormLocations([]);
+    }
+  }, [activeTab, showCreateForm, createFormData.site_id]);
+
   const handleCreate = async () => {
     setLoading(true);
     try {
@@ -332,7 +346,7 @@ export default function SotDbPanel({ open, onClose }: Props) {
           await loadLocations();
           break;
         case "racks":
-          await createSotRack(createFormData as { name: string; site_id: number });
+          await createSotRack(createFormData as { name: string; site_id: number; location_id?: number });
           await loadRacks();
           break;
         case "manufacturers":
@@ -1368,7 +1382,7 @@ export default function SotDbPanel({ open, onClose }: Props) {
 
               {showCreateForm && (
                 <div style={{ marginBottom: 16, padding: 12, background: "#1e293b", borderRadius: 8 }}>
-                  <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 100px", gap: 12, marginBottom: 12 }}>
+                  <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr 100px", gap: 12, marginBottom: 12 }}>
                     <input
                       placeholder="Rack name"
                       value={createFormData.name || ""}
@@ -1383,7 +1397,7 @@ export default function SotDbPanel({ open, onClose }: Props) {
                     />
                     <select
                       value={createFormData.site_id || ""}
-                      onChange={(e) => setCreateFormData({ ...createFormData, site_id: Number(e.target.value) })}
+                      onChange={(e) => setCreateFormData({ ...createFormData, site_id: Number(e.target.value), location_id: undefined })}
                       style={{
                         padding: "8px 12px",
                         background: "#0f172a",
@@ -1396,6 +1410,26 @@ export default function SotDbPanel({ open, onClose }: Props) {
                       {sites.map((site) => (
                         <option key={site.id} value={site.id}>
                           {site.name}
+                        </option>
+                      ))}
+                    </select>
+                    <select
+                      value={createFormData.location_id || ""}
+                      onChange={(e) => setCreateFormData({ ...createFormData, location_id: e.target.value ? Number(e.target.value) : undefined })}
+                      disabled={!createFormData.site_id}
+                      style={{
+                        padding: "8px 12px",
+                        background: "#0f172a",
+                        border: "1px solid #334155",
+                        borderRadius: 6,
+                        color: createFormData.site_id ? "#e2e8f0" : "#64748b",
+                        cursor: createFormData.site_id ? "pointer" : "not-allowed",
+                      }}
+                    >
+                      <option value="">{createFormData.site_id ? "Select Location (optional)" : "Select Site first"}</option>
+                      {formLocations.map((loc) => (
+                        <option key={loc.id} value={loc.id}>
+                          {loc.name}
                         </option>
                       ))}
                     </select>
