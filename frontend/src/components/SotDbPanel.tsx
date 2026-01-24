@@ -8,7 +8,7 @@
  * - Devices
  */
 
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
   fetchSotSites,
   fetchSotLocations,
@@ -25,6 +25,9 @@ import {
   createSotRole,
   createSotDeviceType,
   createSotDevice,
+  createSotInterface,
+  createSotRearPort,
+  createSotFrontPort,
   deleteSotSite,
   deleteSotLocation,
   deleteSotRack,
@@ -41,6 +44,30 @@ import {
   type SotDevice,
   type SotStats,
 } from "../lib/sotdb";
+
+type PortKind = "interface" | "rear_port" | "front_port";
+
+type PortPlanRow = {
+  id: string;
+  name: string;
+  type: string;
+  direction: "IN" | "OUT" | null;
+  kind: PortKind;
+  positions?: number;
+};
+
+const PORT_TYPES = [
+  { value: "1000base-t", label: "1000Base-T (1GE)" },
+  { value: "10gbase-t", label: "10GBase-T (10GE)" },
+  { value: "25gbase-x-sfp28", label: "SFP28 (25GE)" },
+  { value: "100gbase-x-qsfp28", label: "QSFP28 (100GE)" },
+  { value: "sdi", label: "SDI" },
+  { value: "sdi-hd", label: "HD-SDI" },
+  { value: "sdi-12g", label: "12G-SDI" },
+  { value: "fiber-lc", label: "LC Fiber" },
+  { value: "fiber-sc", label: "SC Fiber" },
+  { value: "other", label: "Other" },
+];
 
 type Tab = "overview" | "sites" | "locations" | "racks" | "manufacturers" | "roles" | "device-types" | "devices";
 
@@ -71,6 +98,79 @@ export default function SotDbPanel({ open, onClose }: Props) {
   // Create form state
   const [showCreateForm, setShowCreateForm] = useState(false);
   const [createFormData, setCreateFormData] = useState<Record<string, any>>({});
+
+  // Port planning state for device creation
+  const [portRows, setPortRows] = useState<PortPlanRow[]>([]);
+  const [portSeeds, setPortSeeds] = useState<Record<string, { base: string; qty: number; type: string }>>({});
+
+  const mkRowId = () =>
+    typeof crypto !== "undefined" && (crypto as any).randomUUID
+      ? (crypto as any).randomUUID()
+      : Math.random().toString(36).slice(2);
+
+  const seedKey = (kind: PortKind, direction: "IN" | "OUT") => `${kind}-${direction}`;
+  const defaultBaseFor = (kind: PortKind) => {
+    if (kind === "interface") return "ETH";
+    if (kind === "rear_port") return "REAR";
+    return "FRONT";
+  };
+  const getSeed = (kind: PortKind, direction: "IN" | "OUT") =>
+    portSeeds[seedKey(kind, direction)] || { base: defaultBaseFor(kind), qty: 1, type: "" };
+  const updateSeed = (kind: PortKind, direction: "IN" | "OUT", patch: Partial<{ base: string; qty: number; type: string }>) => {
+    const key = seedKey(kind, direction);
+    const existing = getSeed(kind, direction);
+    setPortSeeds((prev) => ({ ...prev, [key]: { ...existing, ...patch } }));
+  };
+
+  const existingNameSet = useMemo(() => {
+    const set = new Set<string>();
+    (portRows || []).forEach((p) => set.add((p.name || "").trim().toLowerCase()));
+    return set;
+  }, [portRows]);
+
+  const generateNames = (base: string, qty: number) => {
+    const trimmed = base.trim();
+    const match = trimmed.match(/^(.*?)(\d+)\s*$/);
+    const prefix = (match ? (match[1] || "").trim() : trimmed) || trimmed || "PORT";
+    const start = match ? parseInt(match[2], 10) : 1;
+    const names: string[] = [];
+    const count = Math.max(1, qty || 1);
+    let nextNumber = Math.max(1, start);
+    const normalizedExisting = new Set(existingNameSet);
+
+    while (names.length < count) {
+      const candidate = `${prefix} ${nextNumber}`.trim();
+      nextNumber += 1;
+      const key = candidate.trim().toLowerCase();
+      if (normalizedExisting.has(key)) continue;
+      names.push(candidate);
+      normalizedExisting.add(key);
+    }
+    return names;
+  };
+
+  const addPortRow = (kind: PortKind, direction: "IN" | "OUT") => {
+    const seed = getSeed(kind, direction);
+    if (!seed.base.trim()) return;
+    const names = generateNames(seed.base, seed.qty);
+    setPortRows((prev) => [
+      ...prev,
+      ...names.map((name) => ({
+        id: mkRowId(),
+        name,
+        type: seed.type || "other",
+        direction,
+        kind,
+        positions: kind === "rear_port" ? 1 : undefined,
+      })),
+    ]);
+  };
+
+  const updatePortRow = (id: string, patch: Partial<PortPlanRow>) => {
+    setPortRows((prev) => prev.map((row) => (row.id === id ? { ...row, ...patch } : row)));
+  };
+
+  const removePortRow = (id: string) => setPortRows((prev) => prev.filter((row) => row.id !== id));
 
   const loadStats = useCallback(async () => {
     try {
@@ -247,10 +347,37 @@ export default function SotDbPanel({ open, onClose }: Props) {
           await createSotDeviceType(createFormData as { model: string; manufacturer_id: number });
           await loadDeviceTypes();
           break;
-        case "devices":
-          await createSotDevice(createFormData as { name: string; device_type_id: number; role_id: number; site_id: number });
+        case "devices": {
+          const device = await createSotDevice(createFormData as { name: string; device_type_id: number; role_id: number; site_id: number });
+          // Create ports for the device
+          for (const port of portRows) {
+            if (!port.name.trim()) continue;
+            if (port.kind === "interface") {
+              await createSotInterface({
+                device_id: device.id,
+                name: port.name,
+                type: port.type || "other",
+              });
+            } else if (port.kind === "rear_port") {
+              await createSotRearPort({
+                device_id: device.id,
+                name: port.name,
+                type: port.type || "other",
+                positions: port.positions || 1,
+              });
+            } else if (port.kind === "front_port") {
+              await createSotFrontPort({
+                device_id: device.id,
+                name: port.name,
+                type: port.type || "other",
+              });
+            }
+          }
+          setPortRows([]);
+          setPortSeeds({});
           await loadDevices();
           break;
+        }
       }
       setShowCreateForm(false);
       setCreateFormData({});
@@ -1478,7 +1605,218 @@ export default function SotDbPanel({ open, onClose }: Props) {
                       ))}
                     </select>
                   </div>
-                  <div style={{ display: "flex", gap: 8 }}>
+
+                  {/* Port Planning Section */}
+                  <div style={{ marginTop: 16, borderTop: "1px solid #334155", paddingTop: 12 }}>
+                    <h4 style={{ color: "#94a3b8", margin: "0 0 12px 0", fontSize: 13 }}>Port Planning (Optional)</h4>
+
+                    {/* Port Generation Controls */}
+                    <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: 16, marginBottom: 16 }}>
+                      {/* Interfaces */}
+                      <div style={{ padding: 8, background: "#0f172a", borderRadius: 6, border: "1px solid #334155" }}>
+                        <div style={{ color: "#94a3b8", fontSize: 11, marginBottom: 8, fontWeight: 500 }}>Interfaces</div>
+                        {(["IN", "OUT"] as const).map((dir) => {
+                          const seed = getSeed("interface", dir);
+                          return (
+                            <div key={dir} style={{ display: "flex", gap: 4, marginBottom: 4 }}>
+                              <input
+                                placeholder="Base"
+                                value={seed.base}
+                                onChange={(e) => updateSeed("interface", dir, { base: e.target.value })}
+                                style={{ width: 60, padding: 4, background: "#1e293b", border: "1px solid #334155", borderRadius: 4, color: "#e2e8f0", fontSize: 11 }}
+                              />
+                              <input
+                                type="number"
+                                min={1}
+                                placeholder="Qty"
+                                value={seed.qty}
+                                onChange={(e) => updateSeed("interface", dir, { qty: parseInt(e.target.value, 10) || 1 })}
+                                style={{ width: 40, padding: 4, background: "#1e293b", border: "1px solid #334155", borderRadius: 4, color: "#e2e8f0", fontSize: 11 }}
+                              />
+                              <select
+                                value={seed.type}
+                                onChange={(e) => updateSeed("interface", dir, { type: e.target.value })}
+                                style={{ flex: 1, padding: 4, background: "#1e293b", border: "1px solid #334155", borderRadius: 4, color: "#e2e8f0", fontSize: 10 }}
+                              >
+                                <option value="">Type</option>
+                                {PORT_TYPES.map((t) => (
+                                  <option key={t.value} value={t.value}>{t.label}</option>
+                                ))}
+                              </select>
+                              <button
+                                onClick={() => addPortRow("interface", dir)}
+                                style={{ padding: "4px 6px", background: dir === "IN" ? "#3b82f6" : "#22c55e", border: "none", borderRadius: 4, color: "#fff", cursor: "pointer", fontSize: 10 }}
+                              >
+                                +{dir}
+                              </button>
+                            </div>
+                          );
+                        })}
+                      </div>
+
+                      {/* Rear Ports */}
+                      <div style={{ padding: 8, background: "#0f172a", borderRadius: 6, border: "1px solid #334155" }}>
+                        <div style={{ color: "#94a3b8", fontSize: 11, marginBottom: 8, fontWeight: 500 }}>Rear Ports</div>
+                        {(["IN", "OUT"] as const).map((dir) => {
+                          const seed = getSeed("rear_port", dir);
+                          return (
+                            <div key={dir} style={{ display: "flex", gap: 4, marginBottom: 4 }}>
+                              <input
+                                placeholder="Base"
+                                value={seed.base}
+                                onChange={(e) => updateSeed("rear_port", dir, { base: e.target.value })}
+                                style={{ width: 60, padding: 4, background: "#1e293b", border: "1px solid #334155", borderRadius: 4, color: "#e2e8f0", fontSize: 11 }}
+                              />
+                              <input
+                                type="number"
+                                min={1}
+                                placeholder="Qty"
+                                value={seed.qty}
+                                onChange={(e) => updateSeed("rear_port", dir, { qty: parseInt(e.target.value, 10) || 1 })}
+                                style={{ width: 40, padding: 4, background: "#1e293b", border: "1px solid #334155", borderRadius: 4, color: "#e2e8f0", fontSize: 11 }}
+                              />
+                              <select
+                                value={seed.type}
+                                onChange={(e) => updateSeed("rear_port", dir, { type: e.target.value })}
+                                style={{ flex: 1, padding: 4, background: "#1e293b", border: "1px solid #334155", borderRadius: 4, color: "#e2e8f0", fontSize: 10 }}
+                              >
+                                <option value="">Type</option>
+                                {PORT_TYPES.map((t) => (
+                                  <option key={t.value} value={t.value}>{t.label}</option>
+                                ))}
+                              </select>
+                              <button
+                                onClick={() => addPortRow("rear_port", dir)}
+                                style={{ padding: "4px 6px", background: dir === "IN" ? "#3b82f6" : "#22c55e", border: "none", borderRadius: 4, color: "#fff", cursor: "pointer", fontSize: 10 }}
+                              >
+                                +{dir}
+                              </button>
+                            </div>
+                          );
+                        })}
+                      </div>
+
+                      {/* Front Ports */}
+                      <div style={{ padding: 8, background: "#0f172a", borderRadius: 6, border: "1px solid #334155" }}>
+                        <div style={{ color: "#94a3b8", fontSize: 11, marginBottom: 8, fontWeight: 500 }}>Front Ports</div>
+                        {(["IN", "OUT"] as const).map((dir) => {
+                          const seed = getSeed("front_port", dir);
+                          return (
+                            <div key={dir} style={{ display: "flex", gap: 4, marginBottom: 4 }}>
+                              <input
+                                placeholder="Base"
+                                value={seed.base}
+                                onChange={(e) => updateSeed("front_port", dir, { base: e.target.value })}
+                                style={{ width: 60, padding: 4, background: "#1e293b", border: "1px solid #334155", borderRadius: 4, color: "#e2e8f0", fontSize: 11 }}
+                              />
+                              <input
+                                type="number"
+                                min={1}
+                                placeholder="Qty"
+                                value={seed.qty}
+                                onChange={(e) => updateSeed("front_port", dir, { qty: parseInt(e.target.value, 10) || 1 })}
+                                style={{ width: 40, padding: 4, background: "#1e293b", border: "1px solid #334155", borderRadius: 4, color: "#e2e8f0", fontSize: 11 }}
+                              />
+                              <select
+                                value={seed.type}
+                                onChange={(e) => updateSeed("front_port", dir, { type: e.target.value })}
+                                style={{ flex: 1, padding: 4, background: "#1e293b", border: "1px solid #334155", borderRadius: 4, color: "#e2e8f0", fontSize: 10 }}
+                              >
+                                <option value="">Type</option>
+                                {PORT_TYPES.map((t) => (
+                                  <option key={t.value} value={t.value}>{t.label}</option>
+                                ))}
+                              </select>
+                              <button
+                                onClick={() => addPortRow("front_port", dir)}
+                                style={{ padding: "4px 6px", background: dir === "IN" ? "#3b82f6" : "#22c55e", border: "none", borderRadius: 4, color: "#fff", cursor: "pointer", fontSize: 10 }}
+                              >
+                                +{dir}
+                              </button>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    {/* Port List */}
+                    {portRows.length > 0 && (
+                      <div style={{ marginTop: 8 }}>
+                        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 8 }}>
+                          <span style={{ color: "#94a3b8", fontSize: 11 }}>Planned Ports ({portRows.length})</span>
+                          <button
+                            onClick={() => setPortRows([])}
+                            style={{ padding: "2px 6px", background: "#991b1b", border: "none", borderRadius: 3, color: "#fff", cursor: "pointer", fontSize: 10 }}
+                          >
+                            Clear All
+                          </button>
+                        </div>
+                        <div style={{ maxHeight: 200, overflowY: "auto", background: "#0f172a", borderRadius: 6, border: "1px solid #334155" }}>
+                          <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 11 }}>
+                            <thead>
+                              <tr style={{ borderBottom: "1px solid #334155" }}>
+                                <th style={{ padding: 6, textAlign: "left", color: "#64748b" }}>Name</th>
+                                <th style={{ padding: 6, textAlign: "left", color: "#64748b" }}>Kind</th>
+                                <th style={{ padding: 6, textAlign: "left", color: "#64748b" }}>Type</th>
+                                <th style={{ padding: 6, textAlign: "left", color: "#64748b" }}>Dir</th>
+                                <th style={{ padding: 6, textAlign: "right", color: "#64748b" }}></th>
+                              </tr>
+                            </thead>
+                            <tbody>
+                              {portRows.map((row) => (
+                                <tr key={row.id} style={{ borderBottom: "1px solid #1e293b" }}>
+                                  <td style={{ padding: 6 }}>
+                                    <input
+                                      value={row.name}
+                                      onChange={(e) => updatePortRow(row.id, { name: e.target.value })}
+                                      style={{ width: "100%", padding: 3, background: "#1e293b", border: "1px solid #334155", borderRadius: 3, color: "#e2e8f0", fontSize: 11 }}
+                                    />
+                                  </td>
+                                  <td style={{ padding: 6, color: "#94a3b8" }}>
+                                    {row.kind === "interface" ? "Interface" : row.kind === "rear_port" ? "Rear" : "Front"}
+                                  </td>
+                                  <td style={{ padding: 6 }}>
+                                    <select
+                                      value={row.type}
+                                      onChange={(e) => updatePortRow(row.id, { type: e.target.value })}
+                                      style={{ width: "100%", padding: 3, background: "#1e293b", border: "1px solid #334155", borderRadius: 3, color: "#e2e8f0", fontSize: 10 }}
+                                    >
+                                      {PORT_TYPES.map((t) => (
+                                        <option key={t.value} value={t.value}>{t.label}</option>
+                                      ))}
+                                    </select>
+                                  </td>
+                                  <td style={{ padding: 6 }}>
+                                    <span
+                                      style={{
+                                        padding: "2px 6px",
+                                        borderRadius: 3,
+                                        fontSize: 10,
+                                        background: row.direction === "IN" ? "#3b82f6" : row.direction === "OUT" ? "#22c55e" : "#64748b",
+                                        color: "#fff",
+                                      }}
+                                    >
+                                      {row.direction || "—"}
+                                    </span>
+                                  </td>
+                                  <td style={{ padding: 6, textAlign: "right" }}>
+                                    <button
+                                      onClick={() => removePortRow(row.id)}
+                                      style={{ padding: "2px 6px", background: "#991b1b", border: "none", borderRadius: 3, color: "#fff", cursor: "pointer", fontSize: 10 }}
+                                    >
+                                      ×
+                                    </button>
+                                  </td>
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+
+                  <div style={{ display: "flex", gap: 8, marginTop: 12 }}>
                     <button
                       onClick={handleCreate}
                       disabled={!createFormData.name || !createFormData.device_type_id || !createFormData.role_id || !createFormData.site_id}
@@ -1497,12 +1835,14 @@ export default function SotDbPanel({ open, onClose }: Props) {
                             : "not-allowed",
                       }}
                     >
-                      Create
+                      Create Device {portRows.length > 0 ? `with ${portRows.length} Ports` : ""}
                     </button>
                     <button
                       onClick={() => {
                         setShowCreateForm(false);
                         setCreateFormData({});
+                        setPortRows([]);
+                        setPortSeeds({});
                       }}
                       style={{
                         padding: "6px 12px",

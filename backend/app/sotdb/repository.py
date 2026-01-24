@@ -670,6 +670,107 @@ class SotDbRepository:
         return True
 
     # =====================
+    # Device Rear Ports (instances)
+    # =====================
+
+    def create_rear_port(self, session: Session, device_id: int, name: str, type: str, positions: int = 1, **kwargs) -> dict:
+        rp = SotRearPort(device_id=device_id, name=name, type=type, positions=positions, **kwargs)
+        session.add(rp)
+        session.flush()
+        return {"id": rp.id, "name": rp.name, "label": rp.label, "type": rp.type, "positions": rp.positions}
+
+    def delete_rear_port(self, session: Session, rear_port_id: int) -> bool:
+        rp = session.get(SotRearPort, rear_port_id)
+        if not rp:
+            return False
+        session.delete(rp)
+        return True
+
+    # =====================
+    # Device Front Ports (instances)
+    # =====================
+
+    def create_front_port(self, session: Session, device_id: int, name: str, type: str, **kwargs) -> dict:
+        fp = SotFrontPort(device_id=device_id, name=name, type=type, **kwargs)
+        session.add(fp)
+        session.flush()
+        return {"id": fp.id, "name": fp.name, "label": fp.label, "type": fp.type, "rear_port_id": fp.rear_port_id}
+
+    def delete_front_port(self, session: Session, front_port_id: int) -> bool:
+        fp = session.get(SotFrontPort, front_port_id)
+        if not fp:
+            return False
+        session.delete(fp)
+        return True
+
+    # =====================
+    # Cables
+    # =====================
+
+    def list_cables(self, session: Session) -> List[dict]:
+        stmt = select(SotCable).order_by(SotCable.id)
+        rows = session.scalars(stmt).all()
+        return [self._cable_to_dict(r) for r in rows]
+
+    def get_cable(self, session: Session, cable_id: int) -> Optional[dict]:
+        row = session.get(SotCable, cable_id)
+        return self._cable_to_dict(row) if row else None
+
+    def create_cable(
+        self,
+        session: Session,
+        termination_a_type: str,
+        termination_a_id: int,
+        termination_b_type: str,
+        termination_b_id: int,
+        **kwargs
+    ) -> dict:
+        cable = SotCable(
+            termination_a_type=termination_a_type,
+            termination_a_id=termination_a_id,
+            termination_b_type=termination_b_type,
+            termination_b_id=termination_b_id,
+            **kwargs
+        )
+        session.add(cable)
+        session.flush()
+        return self._cable_to_dict(cable)
+
+    def update_cable(self, session: Session, cable_id: int, **kwargs) -> Optional[dict]:
+        cable = session.get(SotCable, cable_id)
+        if not cable:
+            return None
+        for key, value in kwargs.items():
+            if hasattr(cable, key) and value is not None:
+                setattr(cable, key, value)
+        cable.updated_at = datetime.utcnow()
+        session.flush()
+        return self._cable_to_dict(cable)
+
+    def delete_cable(self, session: Session, cable_id: int) -> bool:
+        cable = session.get(SotCable, cable_id)
+        if not cable:
+            return False
+        session.delete(cable)
+        return True
+
+    def _cable_to_dict(self, cable: SotCable) -> dict:
+        return {
+            "id": cable.id,
+            "label": cable.label,
+            "type": cable.type,
+            "status": cable.status,
+            "color": cable.color,
+            "length": cable.length,
+            "length_unit": cable.length_unit,
+            "termination_a_type": cable.termination_a_type,
+            "termination_a_id": cable.termination_a_id,
+            "termination_b_type": cable.termination_b_type,
+            "termination_b_id": cable.termination_b_id,
+            "description": cable.description,
+        }
+
+    # =====================
     # Statistics
     # =====================
 

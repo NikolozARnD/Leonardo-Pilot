@@ -233,6 +233,49 @@ class InterfaceCreate(BaseModel):
     description: Optional[str] = None
 
 
+class RearPortCreate(BaseModel):
+    device_id: int
+    name: str
+    type: str
+    positions: int = 1
+    label: Optional[str] = None
+    description: Optional[str] = None
+
+
+class FrontPortCreate(BaseModel):
+    device_id: int
+    name: str
+    type: str
+    rear_port_id: Optional[int] = None
+    rear_port_position: int = 1
+    label: Optional[str] = None
+    description: Optional[str] = None
+
+
+class CableCreate(BaseModel):
+    termination_a_type: str
+    termination_a_id: int
+    termination_b_type: str
+    termination_b_id: int
+    label: Optional[str] = None
+    type: Optional[str] = None
+    status: str = "connected"
+    color: Optional[str] = None
+    length: Optional[float] = None
+    length_unit: Optional[str] = None
+    description: Optional[str] = None
+
+
+class CableUpdate(BaseModel):
+    label: Optional[str] = None
+    type: Optional[str] = None
+    status: Optional[str] = None
+    color: Optional[str] = None
+    length: Optional[float] = None
+    length_unit: Optional[str] = None
+    description: Optional[str] = None
+
+
 # ==================
 # Health & Stats
 # ==================
@@ -849,4 +892,128 @@ def delete_interface(
     """Delete an interface."""
     if not repo.delete_interface(session, interface_id):
         raise HTTPException(status_code=404, detail="Interface not found")
+    return {"ok": True}
+
+
+# ==================
+# Device Rear Ports
+# ==================
+
+@router.post("/rear-ports")
+def create_rear_port(
+    body: RearPortCreate,
+    session: Session = Depends(get_session),
+    repo: SotDbRepository = Depends(get_repo),
+    user: User = Depends(get_current_user),
+):
+    """Create a rear port on a device."""
+    return repo.create_rear_port(session, **body.model_dump())
+
+
+@router.delete("/rear-ports/{rear_port_id}")
+def delete_rear_port(
+    rear_port_id: int,
+    session: Session = Depends(get_session),
+    repo: SotDbRepository = Depends(get_repo),
+    user: User = Depends(get_current_user),
+):
+    """Delete a rear port."""
+    if not repo.delete_rear_port(session, rear_port_id):
+        raise HTTPException(status_code=404, detail="Rear port not found")
+    return {"ok": True}
+
+
+# ==================
+# Device Front Ports
+# ==================
+
+@router.post("/front-ports")
+def create_front_port(
+    body: FrontPortCreate,
+    session: Session = Depends(get_session),
+    repo: SotDbRepository = Depends(get_repo),
+    user: User = Depends(get_current_user),
+):
+    """Create a front port on a device."""
+    return repo.create_front_port(session, **body.model_dump())
+
+
+@router.delete("/front-ports/{front_port_id}")
+def delete_front_port(
+    front_port_id: int,
+    session: Session = Depends(get_session),
+    repo: SotDbRepository = Depends(get_repo),
+    user: User = Depends(get_current_user),
+):
+    """Delete a front port."""
+    if not repo.delete_front_port(session, front_port_id):
+        raise HTTPException(status_code=404, detail="Front port not found")
+    return {"ok": True}
+
+
+# ==================
+# Cables
+# ==================
+
+@router.get("/cables")
+def list_cables(
+    session: Session = Depends(get_session),
+    repo: SotDbRepository = Depends(get_repo),
+    user: User = Depends(get_current_user),
+):
+    """List all cables."""
+    return repo.list_cables(session)
+
+
+@router.get("/cables/{cable_id}")
+def get_cable(
+    cable_id: int,
+    session: Session = Depends(get_session),
+    repo: SotDbRepository = Depends(get_repo),
+    user: User = Depends(get_current_user),
+):
+    """Get a specific cable."""
+    cable = repo.get_cable(session, cable_id)
+    if not cable:
+        raise HTTPException(status_code=404, detail="Cable not found")
+    return cable
+
+
+@router.post("/cables")
+def create_cable(
+    body: CableCreate,
+    session: Session = Depends(get_session),
+    repo: SotDbRepository = Depends(get_repo),
+    user: User = Depends(get_current_user),
+):
+    """Create a new cable."""
+    return repo.create_cable(session, **body.model_dump())
+
+
+@router.patch("/cables/{cable_id}")
+def update_cable(
+    cable_id: int,
+    body: CableUpdate,
+    session: Session = Depends(get_session),
+    repo: SotDbRepository = Depends(get_repo),
+    user: User = Depends(get_current_user),
+):
+    """Update an existing cable."""
+    update_data = {k: v for k, v in body.model_dump().items() if v is not None}
+    cable = repo.update_cable(session, cable_id, **update_data)
+    if not cable:
+        raise HTTPException(status_code=404, detail="Cable not found")
+    return cable
+
+
+@router.delete("/cables/{cable_id}")
+def delete_cable(
+    cable_id: int,
+    session: Session = Depends(get_session),
+    repo: SotDbRepository = Depends(get_repo),
+    user: User = Depends(get_current_user),
+):
+    """Delete a cable."""
+    if not repo.delete_cable(session, cable_id):
+        raise HTTPException(status_code=404, detail="Cable not found")
     return {"ok": True}

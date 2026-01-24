@@ -1,5 +1,5 @@
-import React, { useEffect, useMemo, useRef, useState } from "react";
-import type { Device, GraphState, MultiCanvasState } from "../lib/editor";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { Device, GraphState, MultiCanvasState, Port } from "../lib/editor";
 import { removeDeviceEverywhere } from "../lib/editor";
 import type { Rack, RackId, RackLayoutState, RackFace, RackSlotDevice } from "../lib/racks";
 import { getDeviceUiName } from "../lib/deviceDisplay";
@@ -19,6 +19,18 @@ import {
   type NetboxRack,
   type NetboxSite,
 } from "../lib/api";
+import {
+  fetchSotSites,
+  fetchSotLocations,
+  fetchSotRacks,
+  fetchSotDevices,
+  fetchSotRoles,
+  type SotSite,
+  type SotLocation,
+  type SotRack,
+  type SotDevice,
+  type SotDeviceRole,
+} from "../lib/sotdb";
 import { LAYER_META, type LayerId } from "../state/editorSlice";
 import {
   useNetboxRegistry,
@@ -26,6 +38,8 @@ import {
 } from "../hooks/useNetboxRegistry";
 import { SearchableSelect } from "./common/SearchableSelect";
 import { portDirectionFromText } from "../lib/portDirection";
+
+type DataSource = "netbox" | "sotdb";
 
 type Props = {
   graphs: MultiCanvasState;
@@ -442,6 +456,84 @@ const MasterCanvasInner: React.FC<Props> = ({
     const initial = initialSelection?.rackId ?? null;
     return initial != null ? String(initial) : null;
   });
+
+  // Data source selection (NetBox vs SoT-DB)
+  const [devicesSource, setDevicesSource] = useState<DataSource>("netbox");
+  const [rackSource, setRackSource] = useState<DataSource>("netbox");
+
+  // SoT-DB data
+  const [sotSites, setSotSites] = useState<SotSite[]>([]);
+  const [sotLocations, setSotLocations] = useState<SotLocation[]>([]);
+  const [sotRacks, setSotRacks] = useState<SotRack[]>([]);
+  const [sotDevices, setSotDevices] = useState<SotDevice[]>([]);
+  const [sotRoles, setSotRoles] = useState<SotDeviceRole[]>([]);
+  const [loadingSotData, setLoadingSotData] = useState(false);
+  const [sotSelectedSiteId, setSotSelectedSiteId] = useState<number | null>(null);
+  const [sotSelectedLocationId, setSotSelectedLocationId] = useState<number | null>(null);
+  const [sotSelectedRackId, setSotSelectedRackId] = useState<number | null>(null);
+
+  // Load SoT-DB data
+  const loadSotData = useCallback(async () => {
+    setLoadingSotData(true);
+    try {
+      const [sites, roles] = await Promise.all([
+        fetchSotSites(),
+        fetchSotRoles(),
+      ]);
+      setSotSites(sites);
+      setSotRoles(roles);
+    } catch (err) {
+      console.warn("[SoT-DB] Failed to load initial data", err);
+    } finally {
+      setLoadingSotData(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadSotData();
+  }, [loadSotData]);
+
+  // Load SoT-DB locations when site is selected
+  useEffect(() => {
+    if (!sotSelectedSiteId) {
+      setSotLocations([]);
+      return;
+    }
+    fetchSotLocations({ site_id: sotSelectedSiteId })
+      .then(setSotLocations)
+      .catch((err) => {
+        console.warn("[SoT-DB] Failed to load locations", err);
+        setSotLocations([]);
+      });
+  }, [sotSelectedSiteId]);
+
+  // Load SoT-DB racks when site/location is selected
+  useEffect(() => {
+    if (!sotSelectedSiteId) {
+      setSotRacks([]);
+      return;
+    }
+    fetchSotRacks({ site_id: sotSelectedSiteId, location_id: sotSelectedLocationId ?? undefined })
+      .then(setSotRacks)
+      .catch((err) => {
+        console.warn("[SoT-DB] Failed to load racks", err);
+        setSotRacks([]);
+      });
+  }, [sotSelectedSiteId, sotSelectedLocationId]);
+
+  // Load SoT-DB devices when site is selected
+  useEffect(() => {
+    if (devicesSource !== "sotdb" || !sotSelectedSiteId) {
+      setSotDevices([]);
+      return;
+    }
+    fetchSotDevices({ site_id: sotSelectedSiteId })
+      .then(setSotDevices)
+      .catch((err) => {
+        console.warn("[SoT-DB] Failed to load devices", err);
+        setSotDevices([]);
+      });
+  }, [devicesSource, sotSelectedSiteId]);
 
   // When switching projects, reset NetBox selection + hydration flags so
   // site/location/rack state does not leak from the previous project.
@@ -911,6 +1003,11 @@ const MasterCanvasInner: React.FC<Props> = ({
       normalizeHexColor((device as any)?.netboxRoleColor) ||
       normalizeHexColor((device as any)?.netbox?.role?.color) ||
       normalizeHexColor((device as any)?.netbox?.role?.colour);
+    // SoT-DB role color
+    const sotDbRoleColor =
+      normalizeHexColor((device as any)?.sotDbRoleColor) ||
+      (typeof (device as any)?.role === "string" ? sotRoles.find((r) => r.slug === (device as any)?.role)?.color : null);
+    const normalizedSotDbRoleColor = sotDbRoleColor ? normalizeHexColor(`#${sotDbRoleColor.replace(/^#/, "")}`) : null;
     const registryRoleColor =
       resolveRoleColorFromRegistry((device as any)?.netbox?.role) ||
       resolveRoleColorFromRegistry((device as any)?.netbox?.deviceRoleId) ||
@@ -919,6 +1016,7 @@ const MasterCanvasInner: React.FC<Props> = ({
     return (
       normalizedDeviceColor ??
       normalizedRoleColor ??
+      normalizedSotDbRoleColor ??
       registryRoleColor ??
       normalizedFallback ??
       (device as any)?.color ??
@@ -2326,11 +2424,88 @@ const MasterCanvasInner: React.FC<Props> = ({
     dropU: number,
     deviceId: string,
     netboxDeviceIdRaw?: string,
+    sotDbDeviceData?: { id: number; name: string; uHeight: number; roleColor?: string },
   ) {
     let resolvedDeviceId = deviceId;
     let resolvedNetboxDeviceId: number | string | null = resolveNetboxDeviceId(deviceId);
     let createdDevice: Device | null = null;
     const parsedNetboxId = netboxDeviceIdRaw ? Number(netboxDeviceIdRaw) : NaN;
+
+    // Handle SoT-DB device
+    if (sotDbDeviceData) {
+      const sotDevice = sotDevices.find((d) => d.id === sotDbDeviceData.id);
+      if (sotDevice) {
+        const newDeviceId = `sotdb-device-${sotDevice.id}-${Date.now()}`;
+        const ports: Port[] = [];
+
+        // Add interfaces as ports
+        if (sotDevice.interfaces) {
+          sotDevice.interfaces.forEach((iface: any) => {
+            ports.push({
+              id: `${newDeviceId}-iface-${iface.id}`,
+              name: iface.name,
+              type: (iface.type || "other").toUpperCase(),
+              direction: "OUT",
+              kind: "interface",
+              source: "leonardo",
+            });
+          });
+        }
+
+        // Add rear ports
+        if (sotDevice.rear_ports) {
+          sotDevice.rear_ports.forEach((rp: any) => {
+            ports.push({
+              id: `${newDeviceId}-rp-${rp.id}`,
+              name: rp.name,
+              type: (rp.type || "other").toUpperCase(),
+              direction: "IN",
+              kind: "rear_port",
+              source: "leonardo",
+              positions: rp.positions,
+            });
+          });
+        }
+
+        // Add front ports
+        if (sotDevice.front_ports) {
+          sotDevice.front_ports.forEach((fp: any) => {
+            ports.push({
+              id: `${newDeviceId}-fp-${fp.id}`,
+              name: fp.name,
+              type: (fp.type || "other").toUpperCase(),
+              direction: "OUT",
+              kind: "front_port",
+              source: "leonardo",
+            });
+          });
+        }
+
+        createdDevice = {
+          id: newDeviceId,
+          type: sotDevice.device_type?.model || "Device",
+          x: 100,
+          y: 100,
+          w: 200,
+          h: 100,
+          ports,
+          name: sotDevice.name,
+          model: sotDevice.device_type?.model,
+          manufacturer: sotDevice.device_type?.manufacturer?.name,
+          role: sotDevice.role?.slug,
+          uHeight: sotDevice.device_type?.u_height || sotDbDeviceData.uHeight || 1,
+          sotDbDeviceId: sotDevice.id,
+          source: "sotdb",
+        } as Device;
+
+        resolvedDeviceId = newDeviceId;
+        setGraphs((prev) => ({
+          ...prev,
+          master: { ...prev.master, devices: [...(prev.master.devices || []), createdDevice as Device] },
+        }));
+        showRackNotice(`Added SoT-DB device "${sotDevice.name}" to project`, "success");
+      }
+    }
 
     if ((!resolvedDeviceId || !devices.find((d) => d.id === resolvedDeviceId)) && Number.isFinite(parsedNetboxId)) {
       const projectDevice = projectDevicesByNetboxId.get(parsedNetboxId);
@@ -2482,10 +2657,12 @@ const MasterCanvasInner: React.FC<Props> = ({
       .sort((a, b) => a.uStart - b.uStart);
 
     const handleFaceDrop = (e: React.DragEvent<HTMLDivElement>) => {
-      if (
-        !e.dataTransfer.types.includes("application/x-device-id") &&
-        !e.dataTransfer.types.includes("application/x-rack-assignment")
-      ) {
+      const hasDraggable =
+        e.dataTransfer.types.includes("application/x-device-id") ||
+        e.dataTransfer.types.includes("application/x-rack-assignment") ||
+        e.dataTransfer.types.includes("application/x-sotdb-device-id");
+
+      if (!hasDraggable) {
         return;
       }
       e.preventDefault();
@@ -2506,6 +2683,23 @@ const MasterCanvasInner: React.FC<Props> = ({
         return;
       }
 
+      // Handle SoT-DB device drop
+      const sotDbDeviceIdRaw = e.dataTransfer.getData("application/x-sotdb-device-id");
+      if (sotDbDeviceIdRaw) {
+        const sotDbDeviceId = Number(sotDbDeviceIdRaw);
+        const sotDbDeviceName = e.dataTransfer.getData("application/x-sotdb-device-name") || "";
+        const sotDbDeviceUHeight = Number(e.dataTransfer.getData("application/x-sotdb-device-u-height")) || 1;
+        const sotDbDeviceRoleColor = e.dataTransfer.getData("application/x-sotdb-device-role-color") || undefined;
+
+        handleDropDeviceOnRack(rack.id, face, targetU, "", undefined, {
+          id: sotDbDeviceId,
+          name: sotDbDeviceName,
+          uHeight: sotDbDeviceUHeight,
+          roleColor: sotDbDeviceRoleColor,
+        });
+        return;
+      }
+
       const deviceId = e.dataTransfer.getData("application/x-device-id");
       const netboxDeviceId = e.dataTransfer.getData("application/x-netbox-device-id");
       if (!deviceId && !netboxDeviceId) return;
@@ -2519,7 +2713,8 @@ const MasterCanvasInner: React.FC<Props> = ({
         onDragOver={(e) => {
           if (
             e.dataTransfer.types.includes("application/x-device-id") ||
-            e.dataTransfer.types.includes("application/x-rack-assignment")
+            e.dataTransfer.types.includes("application/x-rack-assignment") ||
+            e.dataTransfer.types.includes("application/x-sotdb-device-id")
           ) {
             e.preventDefault();
           }
@@ -2836,8 +3031,65 @@ const MasterCanvasInner: React.FC<Props> = ({
         <div className="flex flex-1 gap-6">
           <div className="w-1/3 min-w-[300px] space-y-4">
             <div className="rounded-lg bg-slate-800 p-4 shadow">
-              <h2 className="text-lg font-semibold mb-2">Devices</h2>
-              <div className="max-h-[468px] overflow-y-auto">
+              {/* Devices Section Header with Source Tabs */}
+              <div className="flex items-center justify-between mb-2">
+                <h2 className="text-lg font-semibold">Devices</h2>
+                <div className="flex gap-1">
+                  <button
+                    type="button"
+                    onClick={() => setDevicesSource("netbox")}
+                    className={`px-2 py-1 text-xs font-medium rounded transition-colors ${
+                      devicesSource === "netbox"
+                        ? "bg-blue-600 text-white"
+                        : "bg-slate-700 text-slate-300 hover:bg-slate-600"
+                    }`}
+                    title="NetBox Devices"
+                  >
+                    <span className="inline-flex items-center gap-1">
+                      <span className="w-2 h-2 rounded-full bg-blue-400" />
+                      NetBox
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setDevicesSource("sotdb")}
+                    className={`px-2 py-1 text-xs font-medium rounded transition-colors ${
+                      devicesSource === "sotdb"
+                        ? "bg-emerald-600 text-white"
+                        : "bg-slate-700 text-slate-300 hover:bg-slate-600"
+                    }`}
+                    title="Leonardo SoT-DB Devices"
+                  >
+                    <span className="inline-flex items-center gap-1">
+                      <span className="w-2 h-2 rounded-full bg-emerald-400" />
+                      SoT-DB
+                    </span>
+                  </button>
+                </div>
+              </div>
+
+              {/* Site selection for current source */}
+              {devicesSource === "sotdb" && (
+                <div className="mb-2">
+                  <select
+                    className="w-full rounded border border-slate-700 bg-slate-900 px-2 py-1 text-sm"
+                    value={sotSelectedSiteId ?? ""}
+                    onChange={(e) => {
+                      const val = e.target.value ? Number(e.target.value) : null;
+                      setSotSelectedSiteId(val);
+                    }}
+                  >
+                    <option value="">Select SoT-DB site…</option>
+                    {sotSites.map((s) => (
+                      <option key={s.id} value={s.id}>
+                        {s.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+
+              <div className="max-h-[420px] overflow-y-auto">
                 <table className="w-full text-sm">
                   <thead className="text-left text-slate-400">
                     <tr>
@@ -2849,7 +3101,8 @@ const MasterCanvasInner: React.FC<Props> = ({
                     </tr>
                   </thead>
                   <tbody>
-                    {siteDevices.map((device) => {
+                    {/* NetBox Devices */}
+                    {devicesSource === "netbox" && siteDevices.map((device) => {
                       const projectDevice = projectDevicesByNetboxId.get(device.id) ?? null;
                       const isRacked = projectDevice ? rackedDeviceIds.has(projectDevice.id) : false;
                       const displayName = projectDevice
@@ -2868,6 +3121,7 @@ const MasterCanvasInner: React.FC<Props> = ({
                           onDragStart={(e) => {
                             e.dataTransfer.setData("application/x-device-id", projectDevice?.id ?? "");
                             e.dataTransfer.setData("application/x-netbox-device-id", String(device.id));
+                            e.dataTransfer.setData("application/x-device-source", "netbox");
                           }}
                           onClick={() => {
                             if (!projectDevice) return;
@@ -2914,24 +3168,90 @@ const MasterCanvasInner: React.FC<Props> = ({
                         </tr>
                       );
                     })}
-                    {!selectedSiteId && (
+                    {/* SoT-DB Devices */}
+                    {devicesSource === "sotdb" && sotDevices.map((device) => {
+                      const uHeight = device.device_type?.u_height ?? 1;
+                      const roleColor = device.role?.color ? `#${device.role.color}` : null;
+                      // Check if device is already in project
+                      const inProject = devices.some((d) => (d as any).sotDbDeviceId === device.id);
+                      return (
+                        <tr
+                          key={`sotdb-${device.id}`}
+                          draggable
+                          onDragStart={(e) => {
+                            e.dataTransfer.setData("application/x-sotdb-device-id", String(device.id));
+                            e.dataTransfer.setData("application/x-device-source", "sotdb");
+                            e.dataTransfer.setData("application/x-sotdb-device-name", device.name);
+                            e.dataTransfer.setData("application/x-sotdb-device-u-height", String(uHeight));
+                            if (roleColor) {
+                              e.dataTransfer.setData("application/x-sotdb-device-role-color", roleColor);
+                            }
+                          }}
+                          className="border-t border-slate-700 cursor-move hover:bg-slate-800/60"
+                        >
+                          <td className="py-1 pr-2">
+                            <span
+                              className="mr-2 inline-block h-2 w-2 rounded-full"
+                              style={{ backgroundColor: roleColor || "#64748b" }}
+                            />
+                            {device.name}
+                          </td>
+                          <td className="py-1 pr-2">
+                            {device.device_type?.manufacturer?.name} {device.device_type?.model}
+                          </td>
+                          <td className="px-2 py-1 text-xs text-right align-middle">{uHeight}</td>
+                          <td className="py-1 text-slate-300">{device.rack?.name || "—"}</td>
+                          <td className="py-1 text-right">
+                            <div className="flex items-center justify-end gap-1">
+                              {inProject && (
+                                <span className="text-xs text-blue-400 bg-blue-400/20 px-1.5 py-0.5 rounded">In Project</span>
+                              )}
+                              <span className="text-xs text-emerald-400 bg-emerald-400/20 px-1.5 py-0.5 rounded">SoT</span>
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                    {/* Empty states */}
+                    {devicesSource === "netbox" && !selectedSiteId && (
                       <tr>
                         <td colSpan={5} className="py-4 text-center text-slate-400">
                           Select a site to see devices.
                         </td>
                       </tr>
                     )}
-                    {selectedSiteId && loadingNetboxDevices && (
+                    {devicesSource === "netbox" && selectedSiteId && loadingNetboxDevices && (
                       <tr>
                         <td colSpan={5} className="py-4 text-center text-slate-400">
                           Loading devices…
                         </td>
                       </tr>
                     )}
-                    {selectedSiteId && !loadingNetboxDevices && siteDevices.length === 0 && (
+                    {devicesSource === "netbox" && selectedSiteId && !loadingNetboxDevices && siteDevices.length === 0 && (
                       <tr>
                         <td colSpan={5} className="py-4 text-center text-slate-400">
                           No devices available.
+                        </td>
+                      </tr>
+                    )}
+                    {devicesSource === "sotdb" && !sotSelectedSiteId && (
+                      <tr>
+                        <td colSpan={5} className="py-4 text-center text-slate-400">
+                          Select a SoT-DB site to see devices.
+                        </td>
+                      </tr>
+                    )}
+                    {devicesSource === "sotdb" && sotSelectedSiteId && loadingSotData && (
+                      <tr>
+                        <td colSpan={5} className="py-4 text-center text-slate-400">
+                          Loading devices…
+                        </td>
+                      </tr>
+                    )}
+                    {devicesSource === "sotdb" && sotSelectedSiteId && !loadingSotData && sotDevices.length === 0 && (
+                      <tr>
+                        <td colSpan={5} className="py-4 text-center text-slate-400">
+                          No SoT-DB devices available.
                         </td>
                       </tr>
                     )}
@@ -2941,7 +3261,46 @@ const MasterCanvasInner: React.FC<Props> = ({
             </div>
 
             <div className="rounded-lg bg-slate-800 p-4 shadow space-y-3">
-              <h2 className="text-lg font-semibold">Add Rack</h2>
+              {/* Add Rack Header with Source Tabs */}
+              <div className="flex items-center justify-between">
+                <h2 className="text-lg font-semibold">Add Rack</h2>
+                <div className="flex gap-1">
+                  <button
+                    type="button"
+                    onClick={() => setRackSource("netbox")}
+                    className={`px-2 py-1 text-xs font-medium rounded transition-colors ${
+                      rackSource === "netbox"
+                        ? "bg-blue-600 text-white"
+                        : "bg-slate-700 text-slate-300 hover:bg-slate-600"
+                    }`}
+                    title="Add Rack from NetBox"
+                  >
+                    <span className="inline-flex items-center gap-1">
+                      <span className="w-2 h-2 rounded-full bg-blue-400" />
+                      NetBox
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setRackSource("sotdb")}
+                    className={`px-2 py-1 text-xs font-medium rounded transition-colors ${
+                      rackSource === "sotdb"
+                        ? "bg-emerald-600 text-white"
+                        : "bg-slate-700 text-slate-300 hover:bg-slate-600"
+                    }`}
+                    title="Add Rack from SoT-DB"
+                  >
+                    <span className="inline-flex items-center gap-1">
+                      <span className="w-2 h-2 rounded-full bg-emerald-400" />
+                      SoT-DB
+                    </span>
+                  </button>
+                </div>
+              </div>
+
+              {/* NetBox Rack Form */}
+              {rackSource === "netbox" && (
+              <>
               <div className="grid grid-cols-2 gap-2 text-sm">
                 <label className="col-span-2">
                   <div className="text-slate-400 text-xs mb-1">Site (NetBox)</div>
@@ -3096,10 +3455,115 @@ const MasterCanvasInner: React.FC<Props> = ({
                 onClick={() => {
                   void addRack();
                 }}
-                className="w-full rounded bg-indigo-600 hover:bg-indigo-500 px-3 py-2 text-sm font-semibold"
+                className="w-full rounded bg-blue-600 hover:bg-blue-500 px-3 py-2 text-sm font-semibold"
               >
-                Add Rack
+                Add Rack (NetBox)
               </button>
+              </>
+              )}
+
+              {/* SoT-DB Rack Form */}
+              {rackSource === "sotdb" && (
+              <div className="space-y-3">
+                <div className="grid grid-cols-2 gap-2 text-sm">
+                  <label className="col-span-2">
+                    <div className="text-slate-400 text-xs mb-1">Site (SoT-DB)</div>
+                    <select
+                      className="w-full rounded border border-emerald-700/50 bg-slate-900 px-2 py-1 text-sm"
+                      value={sotSelectedSiteId ?? ""}
+                      onChange={(e) => {
+                        const val = e.target.value ? Number(e.target.value) : null;
+                        setSotSelectedSiteId(val);
+                        setSotSelectedLocationId(null);
+                        setSotSelectedRackId(null);
+                      }}
+                    >
+                      <option value="">Select site…</option>
+                      {sotSites.map((s) => (
+                        <option key={s.id} value={s.id}>
+                          {s.name}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <label className="col-span-2">
+                    <div className="text-slate-400 text-xs mb-1">Location (SoT-DB)</div>
+                    <select
+                      className="w-full rounded border border-emerald-700/50 bg-slate-900 px-2 py-1 text-sm"
+                      value={sotSelectedLocationId ?? ""}
+                      onChange={(e) => {
+                        const val = e.target.value ? Number(e.target.value) : null;
+                        setSotSelectedLocationId(val);
+                        setSotSelectedRackId(null);
+                      }}
+                      disabled={!sotSelectedSiteId}
+                    >
+                      <option value="">Select location…</option>
+                      {sotLocations.map((l) => (
+                        <option key={l.id} value={l.id}>
+                          {l.name}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <label className="col-span-2">
+                    <div className="text-slate-400 text-xs mb-1">Rack (SoT-DB)</div>
+                    <select
+                      className="w-full rounded border border-emerald-700/50 bg-slate-900 px-2 py-1 text-sm"
+                      value={sotSelectedRackId ?? ""}
+                      onChange={(e) => {
+                        const val = e.target.value ? Number(e.target.value) : null;
+                        setSotSelectedRackId(val);
+                      }}
+                      disabled={!sotSelectedSiteId}
+                    >
+                      <option value="">Select rack…</option>
+                      {sotRacks.map((r) => (
+                        <option key={r.id} value={r.id}>
+                          {r.name} ({r.u_height}U)
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <div className="col-span-2 text-xs text-slate-400 mt-1">
+                    Select a rack from SoT-DB to add it to the layout.
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const selectedSotRack = sotRacks.find((r) => r.id === sotSelectedRackId);
+                    if (!selectedSotRack) return;
+                    const newRackId = `sotdb-${selectedSotRack.id}-${Date.now()}`;
+                    const newRack: Rack = {
+                      id: newRackId,
+                      name: selectedSotRack.name,
+                      source: "manual",
+                      siteId: String(selectedSotRack.site_id),
+                      locationId: selectedSotRack.location_id ? String(selectedSotRack.location_id) : undefined,
+                      uHeight: selectedSotRack.u_height || 42,
+                      devices: [],
+                    };
+                    setRackLayout((prev) => ({
+                      ...prev,
+                      racks: [...prev.racks, newRack],
+                      selectedRackId: newRackId,
+                      ui: { ...prev.ui, activeRackId: newRackId },
+                    }));
+                    setActiveRackId(newRackId);
+                    showRackNotice(`Added SoT-DB rack "${selectedSotRack.name}"`, "success");
+                  }}
+                  disabled={!sotSelectedRackId}
+                  className={`w-full rounded px-3 py-2 text-sm font-semibold ${
+                    sotSelectedRackId
+                      ? "bg-emerald-600 hover:bg-emerald-500 text-white"
+                      : "bg-slate-700 text-slate-400 cursor-not-allowed"
+                  }`}
+                >
+                  Add Rack (SoT-DB)
+                </button>
+              </div>
+              )}
               {rackLayout.racks.length > 0 && (
                 <div className="mt-3 max-h-40 overflow-y-auto">
                   <div className="grid grid-cols-2 gap-2">
