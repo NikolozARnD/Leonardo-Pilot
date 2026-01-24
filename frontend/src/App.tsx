@@ -3117,7 +3117,7 @@ function LeonardoApp({
           {/* Left tools */}
           <CollapsiblePanel
             side="left"
-            title="Equipment / NetBox"
+            title="Leonardo"
             isCollapsed={isLeftPanelCollapsed}
             onToggle={() => setLeftPanelCollapsed(!isLeftPanelCollapsed)}
             width="18rem"
@@ -3494,6 +3494,80 @@ function LeonardoApp({
             >
               Assign Site / Location (selected)
             </button>
+          </div>
+
+          {/* Leonardo Logo */}
+          <div className="mt-6 flex flex-col items-center justify-center py-4">
+            <div className="relative w-32 h-32 flex items-center justify-center">
+              {/* Geometric background - circle */}
+              <div
+                className="absolute w-28 h-28 rounded-full border-2 animate-spin"
+                style={{
+                  borderColor: "rgba(218, 165, 32, 0.4)",
+                  animationDuration: "20s",
+                  animationTimingFunction: "linear"
+                }}
+              />
+              {/* Geometric background - square */}
+              <div
+                className="absolute w-20 h-20 border-2 rotate-45"
+                style={{
+                  borderColor: "rgba(218, 165, 32, 0.3)",
+                  animation: "spin 25s linear infinite reverse"
+                }}
+              />
+              {/* Golden ratio spiral */}
+              <svg className="absolute w-full h-full" viewBox="0 0 400 400" style={{ filter: "drop-shadow(0 0 10px rgba(218, 165, 32, 0.3))" }}>
+                <path
+                  d="M 200 200 Q 200 150 250 150 Q 300 150 300 200 Q 300 280 220 280 Q 120 280 120 180 Q 120 80 220 80 Q 340 80 340 200"
+                  fill="none"
+                  stroke="rgba(218, 165, 32, 0.4)"
+                  strokeWidth="2"
+                />
+              </svg>
+              {/* Technical sketch lines */}
+              <svg className="absolute w-full h-full opacity-20" viewBox="0 0 400 400">
+                <line x1="0" y1="200" x2="400" y2="200" stroke="#DAA520" strokeWidth="1"/>
+                <line x1="200" y1="0" x2="200" y2="400" stroke="#DAA520" strokeWidth="1"/>
+                <line x1="50" y1="50" x2="350" y2="350" stroke="#DAA520" strokeWidth="0.5"/>
+                <line x1="350" y1="50" x2="50" y2="350" stroke="#DAA520" strokeWidth="0.5"/>
+              </svg>
+              {/* Ornamental corners */}
+              <svg className="absolute w-full h-full opacity-15" viewBox="0 0 400 400">
+                <path d="M 20 20 L 80 20 L 80 30 L 30 30 L 30 80 L 20 80 Z" fill="#DAA520"/>
+                <path d="M 380 20 L 320 20 L 320 30 L 370 30 L 370 80 L 380 80 Z" fill="#DAA520"/>
+                <path d="M 20 380 L 80 380 L 80 370 L 30 370 L 30 320 L 20 320 Z" fill="#DAA520"/>
+                <path d="M 380 380 L 320 380 L 320 370 L 370 370 L 370 320 L 380 320 Z" fill="#DAA520"/>
+              </svg>
+              {/* Central Letter */}
+              <span
+                className="relative z-10 text-6xl font-light italic"
+                style={{
+                  color: "#DAA520",
+                  fontFamily: "Garamond, Georgia, serif",
+                  textShadow: "0 0 20px rgba(218, 165, 32, 0.5), 0 0 40px rgba(218, 165, 32, 0.3), 2px 2px 4px rgba(0, 0, 0, 0.5)"
+                }}
+              >
+                L
+              </span>
+            </div>
+            {/* Text below logo */}
+            <div
+              className="mt-3 text-lg font-light tracking-widest uppercase"
+              style={{
+                color: "#DAA520",
+                fontFamily: "Garamond, Georgia, serif",
+                textShadow: "0 2px 10px rgba(218, 165, 32, 0.3)"
+              }}
+            >
+              LEONARDO
+            </div>
+            <div
+              className="mt-1 text-xs tracking-wider uppercase font-light"
+              style={{ color: "rgba(218, 165, 32, 0.7)" }}
+            >
+              Engineering Excellence
+            </div>
           </div>
             </aside>
           </CollapsiblePanel>
