@@ -3721,13 +3721,14 @@ function LeonardoApp({
               >
                 Control
               </button>
+              <button
+                type="button"
+                onClick={() => setRightTab("sotdb")}
+                className={`px-3 py-1.5 text-xs rounded ${rightTab === "sotdb" ? "bg-slate-700 text-white" : "bg-slate-800 text-slate-300 hover:bg-slate-700"}`}
+              >
+                SoT-DB
+              </button>
             </div>
-            <button
-              onClick={() => setShowRightPanel((v) => !v)}
-              className="text-slate-300 hover:text-white text-sm"
-            >
-              {showRightPanel ? "Hide" : "Show"}
-            </button>
             <button
               type="button"
               onClick={() => setRightTab("river")}
@@ -4547,6 +4548,71 @@ function LeonardoApp({
                             </div>
                           </div>
                         )}
+                      </div>
+                    </div>
+                  );
+                })()}
+              </div>
+              {/* SoT-DB tab body */}
+              <div className={rightTab === "sotdb" ? "space-y-3" : "hidden"}>
+                <div className="text-sm text-slate-300 mb-2">Leonardo SoT-DB information for the selected device.</div>
+                {(() => {
+                  const id = Array.from(selectedIds)[0];
+                  const devIdx = graph.devices.findIndex((d) => d.id === id);
+                  if (devIdx < 0) return <div className="text-slate-500 text-sm">No device selected.</div>;
+                  const dev = graph.devices[devIdx];
+                  const sotDbMeta = (dev as any).sotDbMeta;
+                  const isSotDbDevice = (dev as any).source === "sotdb";
+
+                  if (!isSotDbDevice || !sotDbMeta) {
+                    return (
+                      <div className="text-slate-500 text-sm">
+                        {!isSotDbDevice
+                          ? "This device is not from Leonardo SoT-DB."
+                          : "No SoT-DB metadata available for this device."}
+                      </div>
+                    );
+                  }
+
+                  return (
+                    <div className="rounded border border-slate-700 p-2">
+                      <div className="text-xs font-semibold text-slate-300 mb-2">Leonardo SoT-DB</div>
+                      <div className="rounded border border-slate-800 bg-slate-900/60 divide-y divide-slate-800 text-[11px]">
+                        <div className="px-3 py-2 flex justify-between">
+                          <span className="text-slate-400">Site</span>
+                          <span className="text-slate-100">{sotDbMeta.site?.name || "—"}</span>
+                        </div>
+                        <div className="px-3 py-2 flex justify-between">
+                          <span className="text-slate-400">Location</span>
+                          <span className="text-slate-100">{sotDbMeta.location?.name || "—"}</span>
+                        </div>
+                        <div className="px-3 py-2 flex justify-between">
+                          <span className="text-slate-400">Role</span>
+                          <span className="text-slate-100">{sotDbMeta.role?.name || "—"}</span>
+                        </div>
+                        <div className="px-3 py-2 flex justify-between">
+                          <span className="text-slate-400">Manufacturer</span>
+                          <span className="text-slate-100">{sotDbMeta.deviceType?.manufacturer?.name || "—"}</span>
+                        </div>
+                        <div className="px-3 py-2 flex justify-between">
+                          <span className="text-slate-400">Device Type</span>
+                          <span className="text-slate-100">{sotDbMeta.deviceType?.model || "—"}</span>
+                        </div>
+                        <div className="px-3 py-2 flex justify-between">
+                          <span className="text-slate-400">Rack</span>
+                          <span className="text-slate-100">{sotDbMeta.rack?.name || "—"}</span>
+                        </div>
+                        <div className="px-3 py-2 flex justify-between">
+                          <span className="text-slate-400">Position</span>
+                          <span className="text-slate-100">
+                            {(() => {
+                              const pos = sotDbMeta.position;
+                              const face = sotDbMeta.face;
+                              if (pos == null && !face) return "—";
+                              return `${face || ""} U${pos ?? "?"}`.trim();
+                            })()}
+                          </span>
+                        </div>
                       </div>
                     </div>
                   );

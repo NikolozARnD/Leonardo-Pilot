@@ -11,7 +11,7 @@ export type LayerId =
 
 export interface UiState {
   activeLayer: LayerId;
-  rightSidebarTab: "properties" | "control" | "hide" | "river";
+  rightSidebarTab: "properties" | "control" | "sotdb" | "river";
   aiExpanded: boolean;
   showModelOutput: boolean;
   hideVertexLines: boolean;
