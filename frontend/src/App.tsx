@@ -3501,19 +3501,18 @@ function LeonardoApp({
             <div className="relative w-32 h-32 flex items-center justify-center">
               {/* Geometric background - circle */}
               <div
-                className="absolute w-28 h-28 rounded-full border-2 animate-spin"
+                className="absolute w-28 h-28 rounded-full border-2"
                 style={{
                   borderColor: "rgba(218, 165, 32, 0.4)",
-                  animationDuration: "20s",
-                  animationTimingFunction: "linear"
+                  animation: "logo-rotate 20s linear infinite"
                 }}
               />
               {/* Geometric background - square */}
               <div
-                className="absolute w-20 h-20 border-2 rotate-45"
+                className="absolute w-20 h-20 border-2"
                 style={{
                   borderColor: "rgba(218, 165, 32, 0.3)",
-                  animation: "spin 25s linear infinite reverse"
+                  animation: "logo-rotate-reverse 25s linear infinite"
                 }}
               />
               {/* Golden ratio spiral */}
@@ -3545,7 +3544,7 @@ function LeonardoApp({
                 style={{
                   color: "#DAA520",
                   fontFamily: "Garamond, Georgia, serif",
-                  textShadow: "0 0 20px rgba(218, 165, 32, 0.5), 0 0 40px rgba(218, 165, 32, 0.3), 2px 2px 4px rgba(0, 0, 0, 0.5)"
+                  animation: "logo-glow 3s ease-in-out infinite alternate"
                 }}
               >
                 L
