@@ -2455,6 +2455,26 @@ const MasterCanvasInner: React.FC<Props> = ({
             source: "sotdb",
             sotDbRoleColor: normalizedRoleColor,
             color: normalizedRoleColor || "#1f2937",
+            // Store SoT-DB metadata for display in Control tab
+            sotDbMeta: {
+              site: sotDevice.site ? { id: sotDevice.site.id, name: sotDevice.site.name, slug: sotDevice.site.slug } : null,
+              location: sotDevice.location ? { id: sotDevice.location.id, name: sotDevice.location.name, slug: sotDevice.location.slug } : null,
+              role: sotDevice.role ? { id: sotDevice.role.id, name: sotDevice.role.name, slug: sotDevice.role.slug, color: sotDevice.role.color } : null,
+              deviceType: sotDevice.device_type ? {
+                id: sotDevice.device_type.id,
+                model: sotDevice.device_type.model,
+                slug: sotDevice.device_type.slug,
+                u_height: sotDevice.device_type.u_height,
+                manufacturer: sotDevice.device_type.manufacturer ? {
+                  id: sotDevice.device_type.manufacturer.id,
+                  name: sotDevice.device_type.manufacturer.name,
+                  slug: sotDevice.device_type.manufacturer.slug,
+                } : null,
+              } : null,
+              rack: sotDevice.rack ? { id: sotDevice.rack.id, name: sotDevice.rack.name } : null,
+              position: sotDevice.position,
+              face: sotDevice.face,
+            },
           } as Device;
 
           resolvedDeviceId = newDeviceId;
@@ -3902,6 +3922,25 @@ const MasterCanvasInner: React.FC<Props> = ({
         }
         defaultRackName={activeRack?.name || activeRack?.id || null}
         defaultRackSlug={activeRack?.id || null}
+        rackDevices={activeRack?.devices?.filter((d) => !(d as any).isGhost).map((d) => ({
+          deviceId: d.deviceId,
+          uStart: d.uStart,
+          height: d.height,
+          face: d.face,
+          netboxDeviceId: d.netboxDeviceId,
+        }))}
+        projectDevices={devices.map((d) => ({
+          id: d.id,
+          name: d.name,
+          manufacturer: (d as any).manufacturer,
+          model: (d as any).model,
+          role: (d as any).role,
+          uHeight: (d as any).uHeight,
+          color: (d as any).color,
+          source: (d as any).source,
+          sotDbMeta: (d as any).sotDbMeta,
+          netbox: (d as any).netbox,
+        }))}
       />
     </div>
   );
