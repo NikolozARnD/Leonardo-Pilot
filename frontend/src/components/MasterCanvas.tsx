@@ -2510,7 +2510,8 @@ const MasterCanvasInner: React.FC<Props> = ({
 
     const unitHeight = createdDevice?.uHeight || getDeviceRackHeight(resolvedDeviceId) || 1;
     const netboxDeviceId = resolvedNetboxDeviceId ?? resolveNetboxDeviceId(resolvedDeviceId);
-    const slotColor = resolveSlotColor(resolvedDeviceId, "#1f2937");
+    // Use createdDevice.color directly if we just created it, since state hasn't updated yet
+    const slotColor = (createdDevice as any)?.color || resolveSlotColor(resolvedDeviceId, "#1f2937");
 
     let blocked = false;
     setRackLayout((prev) => {
