@@ -114,6 +114,7 @@ class ProjectState(BaseModel):
 class ProjectCreate(BaseModel):
     name: Optional[str] = None
     state: Optional[ProjectState] = None
+    sourceOfTruth: Optional[str] = "netbox"  # "netbox" or "sotdb"
 
 class ProjectDTO(BaseModel):
     id: str
@@ -124,6 +125,7 @@ class ProjectDTO(BaseModel):
     updatedAt: str
     state: ProjectState
     version: int
+    sourceOfTruth: Optional[str] = "netbox"  # "netbox" or "sotdb"
 
 
 class ProjectSummary(BaseModel):
@@ -134,6 +136,7 @@ class ProjectSummary(BaseModel):
     createdAt: str
     updatedAt: str
     stateSummary: dict | None = None
+    sourceOfTruth: str | None = "netbox"  # "netbox" or "sotdb"
 
 class ProjectUpdate(BaseModel):
     name: Optional[str] = None
@@ -586,6 +589,7 @@ def list_projects(
                 createdAt=project.get("createdAt"),
                 updatedAt=project.get("updatedAt"),
                 stateSummary=summary,
+                sourceOfTruth=project.get("sourceOfTruth", "netbox"),
             )
         )
 
@@ -605,6 +609,7 @@ def create_project(body: ProjectCreate, user: User = Depends(get_current_user)):
         "updatedAt": ts,
         "state": (body.state or ProjectState()).model_dump(),
         "version": 1,
+        "sourceOfTruth": body.sourceOfTruth or "netbox",
     }
     # Persist the new project immediately and capture an initial history snapshot.
     save_project(project)

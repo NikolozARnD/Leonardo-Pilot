@@ -1,0 +1,603 @@
+// frontend/src/lib/sotdb.ts
+/**
+ * SoT-DB (Source of Truth Database) API client.
+ *
+ * This module provides API functions for Leonardo's internal NetBox-like registry,
+ * allowing the application to manage infrastructure data without an external NetBox instance.
+ */
+
+import { API_ROOT, authHeaders } from "../components/lib/auth";
+
+type Json = Record<string, any>;
+
+// ==================
+// Types
+// ==================
+
+export type SotSite = {
+  id: number;
+  name: string;
+  slug: string;
+  description?: string | null;
+  physical_address?: string | null;
+  status?: string;
+};
+
+export type SotLocation = {
+  id: number;
+  name: string;
+  slug: string;
+  site_id: number;
+  site?: { id: number; name: string; slug: string } | null;
+  parent_id?: number | null;
+  description?: string | null;
+  status?: string;
+};
+
+export type SotRack = {
+  id: number;
+  name: string;
+  slug: string;
+  site_id: number;
+  site?: { id: number; name: string; slug: string } | null;
+  location_id?: number | null;
+  location?: { id: number; name: string; slug: string } | null;
+  u_height: number;
+  status?: string;
+  description?: string | null;
+};
+
+export type SotManufacturer = {
+  id: number;
+  name: string;
+  slug: string;
+  description?: string | null;
+};
+
+export type SotDeviceRole = {
+  id: number;
+  name: string;
+  slug: string;
+  color: string;
+  description?: string | null;
+};
+
+export type SotDeviceType = {
+  id: number;
+  model: string;
+  slug: string;
+  manufacturer_id: number;
+  manufacturer?: { id: number; name: string; slug: string } | null;
+  part_number?: string | null;
+  u_height: number;
+  is_full_depth?: boolean;
+  subdevice_role?: string | null;
+  description?: string | null;
+  interface_templates?: Array<{ id: number; name: string; label?: string | null; type: string }>;
+  rear_port_templates?: Array<{ id: number; name: string; label?: string | null; type: string; positions: number }>;
+  front_port_templates?: Array<{ id: number; name: string; label?: string | null; type: string }>;
+  device_bays?: Array<{ id: number; name: string; position?: number | null }>;
+  module_bays?: Array<{ id: number; name: string; position?: number | null }>;
+};
+
+export type SotDevice = {
+  id: number;
+  name: string;
+  device_type_id: number;
+  device_type?: {
+    id: number;
+    model: string;
+    slug: string;
+    manufacturer?: { id: number; name: string; slug: string } | null;
+  } | null;
+  role_id: number;
+  device_role?: { id: number; name: string; slug: string; color: string } | null;
+  role?: { id: number; name: string; slug: string; color: string } | null;
+  site_id: number;
+  site?: { id: number; name: string; slug: string } | null;
+  location_id?: number | null;
+  location?: { id: number; name: string; slug: string } | null;
+  rack_id?: number | null;
+  rack?: { id: number; name: string } | null;
+  position?: number | null;
+  face?: string | null;
+  status?: string;
+  serial?: string | null;
+  asset_tag?: string | null;
+  description?: string | null;
+  parent_device_id?: number | null;
+  interfaces?: Array<{ id: number; name: string; label?: string | null; type: string; enabled: boolean }>;
+  rear_ports?: Array<{ id: number; name: string; label?: string | null; type: string; positions: number }>;
+  front_ports?: Array<{ id: number; name: string; label?: string | null; type: string; rear_port_id?: number | null }>;
+};
+
+export type SotStats = {
+  sites: number;
+  locations: number;
+  racks: number;
+  manufacturers: number;
+  device_roles: number;
+  device_types: number;
+  devices: number;
+};
+
+// ==================
+// HTTP Helper
+// ==================
+
+async function http<T = Json>(path: string, init?: RequestInit): Promise<T> {
+  const baseHeaders = new Headers(init?.headers || undefined);
+  if (typeof init?.body === "string" && !baseHeaders.has("Content-Type")) {
+    baseHeaders.set("Content-Type", "application/json");
+  }
+
+  const res = await fetch(`${API_ROOT}${path}`, {
+    ...init,
+    headers: authHeaders(baseHeaders),
+  });
+
+  if (!res.ok) {
+    const text = await res.text().catch(() => "");
+    throw new Error(`HTTP ${res.status} ${res.statusText}: ${text}`);
+  }
+
+  if (res.status === 204) return {} as T;
+  return (await res.json()) as T;
+}
+
+function qs(params?: Record<string, any>): string {
+  if (!params) return "";
+  const sp = new URLSearchParams();
+  for (const [k, v] of Object.entries(params)) {
+    if (v === undefined || v === null || v === "") continue;
+    sp.append(k, String(v));
+  }
+  const s = sp.toString();
+  return s ? `?${s}` : "";
+}
+
+// ==================
+// Health & Stats
+// ==================
+
+export async function fetchSotDbHealth(): Promise<{ ok: boolean; service: string }> {
+  return http("/sotdb/health");
+}
+
+export async function fetchSotDbStats(): Promise<SotStats> {
+  return http("/sotdb/stats");
+}
+
+// ==================
+// Sites
+// ==================
+
+export async function fetchSotSites(): Promise<SotSite[]> {
+  return http("/sotdb/sites");
+}
+
+export async function fetchSotSite(siteId: number): Promise<SotSite> {
+  return http(`/sotdb/sites/${siteId}`);
+}
+
+export async function createSotSite(data: {
+  name: string;
+  slug?: string;
+  description?: string;
+  physical_address?: string;
+  status?: string;
+}): Promise<SotSite> {
+  return http("/sotdb/sites", {
+    method: "POST",
+    body: JSON.stringify(data),
+  });
+}
+
+export async function updateSotSite(
+  siteId: number,
+  data: Partial<{
+    name: string;
+    slug: string;
+    description: string;
+    physical_address: string;
+    status: string;
+  }>
+): Promise<SotSite> {
+  return http(`/sotdb/sites/${siteId}`, {
+    method: "PATCH",
+    body: JSON.stringify(data),
+  });
+}
+
+export async function deleteSotSite(siteId: number): Promise<{ ok: boolean }> {
+  return http(`/sotdb/sites/${siteId}`, { method: "DELETE" });
+}
+
+// ==================
+// Locations
+// ==================
+
+export async function fetchSotLocations(params?: {
+  site_id?: number;
+  site?: string;
+}): Promise<SotLocation[]> {
+  return http(`/sotdb/locations${qs(params)}`);
+}
+
+export async function fetchSotLocation(locationId: number): Promise<SotLocation> {
+  return http(`/sotdb/locations/${locationId}`);
+}
+
+export async function createSotLocation(data: {
+  name: string;
+  site_id: number;
+  slug?: string;
+  parent_id?: number;
+  description?: string;
+  status?: string;
+}): Promise<SotLocation> {
+  return http("/sotdb/locations", {
+    method: "POST",
+    body: JSON.stringify(data),
+  });
+}
+
+export async function updateSotLocation(
+  locationId: number,
+  data: Partial<{
+    name: string;
+    slug: string;
+    parent_id: number;
+    description: string;
+    status: string;
+  }>
+): Promise<SotLocation> {
+  return http(`/sotdb/locations/${locationId}`, {
+    method: "PATCH",
+    body: JSON.stringify(data),
+  });
+}
+
+export async function deleteSotLocation(locationId: number): Promise<{ ok: boolean }> {
+  return http(`/sotdb/locations/${locationId}`, { method: "DELETE" });
+}
+
+// ==================
+// Racks
+// ==================
+
+export async function fetchSotRacks(params?: {
+  site_id?: number;
+  site?: string;
+  location_id?: number;
+}): Promise<SotRack[]> {
+  return http(`/sotdb/racks${qs(params)}`);
+}
+
+export async function fetchSotRack(rackId: number): Promise<SotRack> {
+  return http(`/sotdb/racks/${rackId}`);
+}
+
+export async function createSotRack(data: {
+  name: string;
+  site_id: number;
+  slug?: string;
+  location_id?: number;
+  u_height?: number;
+  status?: string;
+  description?: string;
+}): Promise<SotRack> {
+  return http("/sotdb/racks", {
+    method: "POST",
+    body: JSON.stringify(data),
+  });
+}
+
+export async function updateSotRack(
+  rackId: number,
+  data: Partial<{
+    name: string;
+    slug: string;
+    location_id: number;
+    u_height: number;
+    status: string;
+    description: string;
+  }>
+): Promise<SotRack> {
+  return http(`/sotdb/racks/${rackId}`, {
+    method: "PATCH",
+    body: JSON.stringify(data),
+  });
+}
+
+export async function deleteSotRack(rackId: number): Promise<{ ok: boolean }> {
+  return http(`/sotdb/racks/${rackId}`, { method: "DELETE" });
+}
+
+// ==================
+// Manufacturers
+// ==================
+
+export async function fetchSotManufacturers(): Promise<SotManufacturer[]> {
+  return http("/sotdb/manufacturers");
+}
+
+export async function fetchSotManufacturer(manufacturerId: number): Promise<SotManufacturer> {
+  return http(`/sotdb/manufacturers/${manufacturerId}`);
+}
+
+export async function createSotManufacturer(data: {
+  name: string;
+  slug?: string;
+  description?: string;
+}): Promise<SotManufacturer> {
+  return http("/sotdb/manufacturers", {
+    method: "POST",
+    body: JSON.stringify(data),
+  });
+}
+
+export async function updateSotManufacturer(
+  manufacturerId: number,
+  data: Partial<{
+    name: string;
+    slug: string;
+    description: string;
+  }>
+): Promise<SotManufacturer> {
+  return http(`/sotdb/manufacturers/${manufacturerId}`, {
+    method: "PATCH",
+    body: JSON.stringify(data),
+  });
+}
+
+export async function deleteSotManufacturer(manufacturerId: number): Promise<{ ok: boolean }> {
+  return http(`/sotdb/manufacturers/${manufacturerId}`, { method: "DELETE" });
+}
+
+// ==================
+// Device Roles
+// ==================
+
+export async function fetchSotRoles(): Promise<SotDeviceRole[]> {
+  return http("/sotdb/roles");
+}
+
+export async function fetchSotRole(roleId: number): Promise<SotDeviceRole> {
+  return http(`/sotdb/roles/${roleId}`);
+}
+
+export async function createSotRole(data: {
+  name: string;
+  slug?: string;
+  color?: string;
+  description?: string;
+}): Promise<SotDeviceRole> {
+  return http("/sotdb/roles", {
+    method: "POST",
+    body: JSON.stringify(data),
+  });
+}
+
+export async function updateSotRole(
+  roleId: number,
+  data: Partial<{
+    name: string;
+    slug: string;
+    color: string;
+    description: string;
+  }>
+): Promise<SotDeviceRole> {
+  return http(`/sotdb/roles/${roleId}`, {
+    method: "PATCH",
+    body: JSON.stringify(data),
+  });
+}
+
+export async function deleteSotRole(roleId: number): Promise<{ ok: boolean }> {
+  return http(`/sotdb/roles/${roleId}`, { method: "DELETE" });
+}
+
+// ==================
+// Device Types
+// ==================
+
+export async function fetchSotDeviceTypes(params?: {
+  manufacturer_id?: number;
+  manufacturer?: string;
+}): Promise<SotDeviceType[]> {
+  return http(`/sotdb/device-types${qs(params)}`);
+}
+
+export async function fetchSotDeviceType(deviceTypeId: number): Promise<SotDeviceType> {
+  return http(`/sotdb/device-types/${deviceTypeId}`);
+}
+
+export async function createSotDeviceType(data: {
+  model: string;
+  manufacturer_id: number;
+  slug?: string;
+  part_number?: string;
+  u_height?: number;
+  is_full_depth?: boolean;
+  subdevice_role?: string;
+  description?: string;
+}): Promise<SotDeviceType> {
+  return http("/sotdb/device-types", {
+    method: "POST",
+    body: JSON.stringify(data),
+  });
+}
+
+export async function updateSotDeviceType(
+  deviceTypeId: number,
+  data: Partial<{
+    model: string;
+    slug: string;
+    part_number: string;
+    u_height: number;
+    is_full_depth: boolean;
+    subdevice_role: string;
+    description: string;
+  }>
+): Promise<SotDeviceType> {
+  return http(`/sotdb/device-types/${deviceTypeId}`, {
+    method: "PATCH",
+    body: JSON.stringify(data),
+  });
+}
+
+export async function deleteSotDeviceType(deviceTypeId: number): Promise<{ ok: boolean }> {
+  return http(`/sotdb/device-types/${deviceTypeId}`, { method: "DELETE" });
+}
+
+// ==================
+// Devices
+// ==================
+
+export async function fetchSotDevices(params?: {
+  site_id?: number;
+  site?: string;
+  rack_id?: number;
+  role_id?: number;
+}): Promise<SotDevice[]> {
+  return http(`/sotdb/devices${qs(params)}`);
+}
+
+export async function fetchSotDevice(deviceId: number): Promise<SotDevice> {
+  return http(`/sotdb/devices/${deviceId}`);
+}
+
+export async function createSotDevice(data: {
+  name: string;
+  device_type_id: number;
+  role_id: number;
+  site_id: number;
+  location_id?: number;
+  rack_id?: number;
+  position?: number;
+  face?: string;
+  status?: string;
+  serial?: string;
+  asset_tag?: string;
+  description?: string;
+}): Promise<SotDevice> {
+  return http("/sotdb/devices", {
+    method: "POST",
+    body: JSON.stringify(data),
+  });
+}
+
+export async function updateSotDevice(
+  deviceId: number,
+  data: Partial<{
+    name: string;
+    role_id: number;
+    site_id: number;
+    location_id: number;
+    rack_id: number;
+    position: number;
+    face: string;
+    status: string;
+    serial: string;
+    asset_tag: string;
+    description: string;
+  }>
+): Promise<SotDevice> {
+  return http(`/sotdb/devices/${deviceId}`, {
+    method: "PATCH",
+    body: JSON.stringify(data),
+  });
+}
+
+export async function deleteSotDevice(deviceId: number): Promise<{ ok: boolean }> {
+  return http(`/sotdb/devices/${deviceId}`, { method: "DELETE" });
+}
+
+// ==================
+// Interface Templates
+// ==================
+
+export async function createSotInterfaceTemplate(data: {
+  device_type_id: number;
+  name: string;
+  type: string;
+  label?: string;
+  description?: string;
+}): Promise<{ id: number; name: string; label?: string | null; type: string }> {
+  return http("/sotdb/interface-templates", {
+    method: "POST",
+    body: JSON.stringify(data),
+  });
+}
+
+export async function deleteSotInterfaceTemplate(templateId: number): Promise<{ ok: boolean }> {
+  return http(`/sotdb/interface-templates/${templateId}`, { method: "DELETE" });
+}
+
+// ==================
+// Rear Port Templates
+// ==================
+
+export async function createSotRearPortTemplate(data: {
+  device_type_id: number;
+  name: string;
+  type: string;
+  positions?: number;
+  label?: string;
+  description?: string;
+}): Promise<{ id: number; name: string; label?: string | null; type: string; positions: number }> {
+  return http("/sotdb/rear-port-templates", {
+    method: "POST",
+    body: JSON.stringify(data),
+  });
+}
+
+export async function deleteSotRearPortTemplate(templateId: number): Promise<{ ok: boolean }> {
+  return http(`/sotdb/rear-port-templates/${templateId}`, { method: "DELETE" });
+}
+
+// ==================
+// Front Port Templates
+// ==================
+
+export async function createSotFrontPortTemplate(data: {
+  device_type_id: number;
+  name: string;
+  type: string;
+  rear_port_template_id?: number;
+  rear_port_position?: number;
+  label?: string;
+  description?: string;
+}): Promise<{ id: number; name: string; label?: string | null; type: string }> {
+  return http("/sotdb/front-port-templates", {
+    method: "POST",
+    body: JSON.stringify(data),
+  });
+}
+
+export async function deleteSotFrontPortTemplate(templateId: number): Promise<{ ok: boolean }> {
+  return http(`/sotdb/front-port-templates/${templateId}`, { method: "DELETE" });
+}
+
+// ==================
+// Device Interfaces
+// ==================
+
+export async function createSotInterface(data: {
+  device_id: number;
+  name: string;
+  type: string;
+  label?: string;
+  enabled?: boolean;
+  description?: string;
+}): Promise<{ id: number; name: string; label?: string | null; type: string; enabled: boolean }> {
+  return http("/sotdb/interfaces", {
+    method: "POST",
+    body: JSON.stringify(data),
+  });
+}
+
+export async function deleteSotInterface(interfaceId: number): Promise<{ ok: boolean }> {
+  return http(`/sotdb/interfaces/${interfaceId}`, { method: "DELETE" });
+}

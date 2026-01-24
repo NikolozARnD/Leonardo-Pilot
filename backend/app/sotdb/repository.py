@@ -1,0 +1,685 @@
+# backend/app/sotdb/repository.py
+"""
+Repository pattern for SoT-DB CRUD operations.
+"""
+
+from __future__ import annotations
+
+import logging
+import re
+from datetime import datetime
+from typing import List, Optional
+
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session, joinedload
+
+from .models import (
+    SotCable,
+    SotDevice,
+    SotDeviceBayTemplate,
+    SotDeviceRole,
+    SotDeviceType,
+    SotFrontPort,
+    SotFrontPortTemplate,
+    SotInterface,
+    SotInterfaceTemplate,
+    SotLocation,
+    SotManufacturer,
+    SotModuleBayTemplate,
+    SotRack,
+    SotRearPort,
+    SotRearPortTemplate,
+    SotSite,
+)
+
+logger = logging.getLogger("leonardo.sotdb.repository")
+
+_SLUG_PATTERN = re.compile(r"[^a-z0-9]+")
+
+
+def _slugify(value: Optional[str]) -> str:
+    if not value:
+        return ""
+    slug = _SLUG_PATTERN.sub("-", value.strip().lower()).strip("-")
+    return slug or ""
+
+
+class SotDbRepository:
+    """Repository for all SoT-DB operations."""
+
+    # =====================
+    # Sites
+    # =====================
+
+    def list_sites(self, session: Session) -> List[dict]:
+        stmt = select(SotSite).order_by(SotSite.name)
+        rows = session.scalars(stmt).all()
+        return [self._site_to_dict(r) for r in rows]
+
+    def get_site(self, session: Session, site_id: int) -> Optional[dict]:
+        row = session.get(SotSite, site_id)
+        return self._site_to_dict(row) if row else None
+
+    def get_site_by_slug(self, session: Session, slug: str) -> Optional[dict]:
+        stmt = select(SotSite).where(SotSite.slug == slug)
+        row = session.scalar(stmt)
+        return self._site_to_dict(row) if row else None
+
+    def create_site(self, session: Session, name: str, slug: Optional[str] = None, **kwargs) -> dict:
+        slug = slug or _slugify(name)
+        site = SotSite(name=name, slug=slug, **kwargs)
+        session.add(site)
+        session.flush()
+        return self._site_to_dict(site)
+
+    def update_site(self, session: Session, site_id: int, **kwargs) -> Optional[dict]:
+        site = session.get(SotSite, site_id)
+        if not site:
+            return None
+        for key, value in kwargs.items():
+            if hasattr(site, key) and value is not None:
+                setattr(site, key, value)
+        site.updated_at = datetime.utcnow()
+        session.flush()
+        return self._site_to_dict(site)
+
+    def delete_site(self, session: Session, site_id: int) -> bool:
+        site = session.get(SotSite, site_id)
+        if not site:
+            return False
+        session.delete(site)
+        return True
+
+    def _site_to_dict(self, site: SotSite) -> dict:
+        return {
+            "id": site.id,
+            "name": site.name,
+            "slug": site.slug,
+            "description": site.description,
+            "physical_address": site.physical_address,
+            "status": site.status,
+        }
+
+    # =====================
+    # Locations
+    # =====================
+
+    def list_locations(self, session: Session, site_id: Optional[int] = None, site_slug: Optional[str] = None) -> List[dict]:
+        stmt = select(SotLocation).options(joinedload(SotLocation.site))
+        if site_id:
+            stmt = stmt.where(SotLocation.site_id == site_id)
+        elif site_slug:
+            stmt = stmt.join(SotSite).where(SotSite.slug == site_slug)
+        stmt = stmt.order_by(SotLocation.name)
+        rows = session.scalars(stmt).unique().all()
+        return [self._location_to_dict(r) for r in rows]
+
+    def get_location(self, session: Session, location_id: int) -> Optional[dict]:
+        stmt = select(SotLocation).options(joinedload(SotLocation.site)).where(SotLocation.id == location_id)
+        row = session.scalar(stmt)
+        return self._location_to_dict(row) if row else None
+
+    def create_location(self, session: Session, name: str, site_id: int, slug: Optional[str] = None, **kwargs) -> dict:
+        slug = slug or _slugify(name)
+        location = SotLocation(name=name, site_id=site_id, slug=slug, **kwargs)
+        session.add(location)
+        session.flush()
+        # Reload with relationships
+        session.refresh(location)
+        return self._location_to_dict(location)
+
+    def update_location(self, session: Session, location_id: int, **kwargs) -> Optional[dict]:
+        location = session.get(SotLocation, location_id)
+        if not location:
+            return None
+        for key, value in kwargs.items():
+            if hasattr(location, key) and value is not None:
+                setattr(location, key, value)
+        location.updated_at = datetime.utcnow()
+        session.flush()
+        return self._location_to_dict(location)
+
+    def delete_location(self, session: Session, location_id: int) -> bool:
+        location = session.get(SotLocation, location_id)
+        if not location:
+            return False
+        session.delete(location)
+        return True
+
+    def _location_to_dict(self, loc: SotLocation) -> dict:
+        site_dict = None
+        if loc.site:
+            site_dict = {"id": loc.site.id, "name": loc.site.name, "slug": loc.site.slug}
+        return {
+            "id": loc.id,
+            "name": loc.name,
+            "slug": loc.slug,
+            "site_id": loc.site_id,
+            "site": site_dict,
+            "parent_id": loc.parent_id,
+            "description": loc.description,
+            "status": loc.status,
+        }
+
+    # =====================
+    # Racks
+    # =====================
+
+    def list_racks(self, session: Session, site_id: Optional[int] = None, site_slug: Optional[str] = None, location_id: Optional[int] = None) -> List[dict]:
+        stmt = select(SotRack).options(joinedload(SotRack.site), joinedload(SotRack.location))
+        if site_id:
+            stmt = stmt.where(SotRack.site_id == site_id)
+        elif site_slug:
+            stmt = stmt.join(SotSite).where(SotSite.slug == site_slug)
+        if location_id is not None:
+            stmt = stmt.where(SotRack.location_id == location_id)
+        stmt = stmt.order_by(SotRack.name)
+        rows = session.scalars(stmt).unique().all()
+        return [self._rack_to_dict(r) for r in rows]
+
+    def get_rack(self, session: Session, rack_id: int) -> Optional[dict]:
+        stmt = select(SotRack).options(joinedload(SotRack.site), joinedload(SotRack.location)).where(SotRack.id == rack_id)
+        row = session.scalar(stmt)
+        return self._rack_to_dict(row) if row else None
+
+    def create_rack(self, session: Session, name: str, site_id: int, slug: Optional[str] = None, **kwargs) -> dict:
+        slug = slug or _slugify(name)
+        rack = SotRack(name=name, site_id=site_id, slug=slug, **kwargs)
+        session.add(rack)
+        session.flush()
+        session.refresh(rack)
+        return self._rack_to_dict(rack)
+
+    def update_rack(self, session: Session, rack_id: int, **kwargs) -> Optional[dict]:
+        rack = session.get(SotRack, rack_id)
+        if not rack:
+            return None
+        for key, value in kwargs.items():
+            if hasattr(rack, key) and value is not None:
+                setattr(rack, key, value)
+        rack.updated_at = datetime.utcnow()
+        session.flush()
+        return self._rack_to_dict(rack)
+
+    def delete_rack(self, session: Session, rack_id: int) -> bool:
+        rack = session.get(SotRack, rack_id)
+        if not rack:
+            return False
+        session.delete(rack)
+        return True
+
+    def _rack_to_dict(self, rack: SotRack) -> dict:
+        site_dict = None
+        if rack.site:
+            site_dict = {"id": rack.site.id, "name": rack.site.name, "slug": rack.site.slug}
+        location_dict = None
+        if rack.location:
+            location_dict = {"id": rack.location.id, "name": rack.location.name, "slug": rack.location.slug}
+        return {
+            "id": rack.id,
+            "name": rack.name,
+            "slug": rack.slug,
+            "site_id": rack.site_id,
+            "site": site_dict,
+            "location_id": rack.location_id,
+            "location": location_dict,
+            "u_height": rack.u_height,
+            "status": rack.status,
+            "description": rack.description,
+        }
+
+    # =====================
+    # Manufacturers
+    # =====================
+
+    def list_manufacturers(self, session: Session) -> List[dict]:
+        stmt = select(SotManufacturer).order_by(SotManufacturer.name)
+        rows = session.scalars(stmt).all()
+        return [self._manufacturer_to_dict(r) for r in rows]
+
+    def get_manufacturer(self, session: Session, manufacturer_id: int) -> Optional[dict]:
+        row = session.get(SotManufacturer, manufacturer_id)
+        return self._manufacturer_to_dict(row) if row else None
+
+    def get_manufacturer_by_slug(self, session: Session, slug: str) -> Optional[dict]:
+        stmt = select(SotManufacturer).where(SotManufacturer.slug == slug)
+        row = session.scalar(stmt)
+        return self._manufacturer_to_dict(row) if row else None
+
+    def create_manufacturer(self, session: Session, name: str, slug: Optional[str] = None, **kwargs) -> dict:
+        slug = slug or _slugify(name)
+        mfr = SotManufacturer(name=name, slug=slug, **kwargs)
+        session.add(mfr)
+        session.flush()
+        return self._manufacturer_to_dict(mfr)
+
+    def update_manufacturer(self, session: Session, manufacturer_id: int, **kwargs) -> Optional[dict]:
+        mfr = session.get(SotManufacturer, manufacturer_id)
+        if not mfr:
+            return None
+        for key, value in kwargs.items():
+            if hasattr(mfr, key) and value is not None:
+                setattr(mfr, key, value)
+        mfr.updated_at = datetime.utcnow()
+        session.flush()
+        return self._manufacturer_to_dict(mfr)
+
+    def delete_manufacturer(self, session: Session, manufacturer_id: int) -> bool:
+        mfr = session.get(SotManufacturer, manufacturer_id)
+        if not mfr:
+            return False
+        session.delete(mfr)
+        return True
+
+    def _manufacturer_to_dict(self, mfr: SotManufacturer) -> dict:
+        return {
+            "id": mfr.id,
+            "name": mfr.name,
+            "slug": mfr.slug,
+            "description": mfr.description,
+        }
+
+    # =====================
+    # Device Roles
+    # =====================
+
+    def list_device_roles(self, session: Session) -> List[dict]:
+        stmt = select(SotDeviceRole).order_by(SotDeviceRole.name)
+        rows = session.scalars(stmt).all()
+        return [self._role_to_dict(r) for r in rows]
+
+    def get_device_role(self, session: Session, role_id: int) -> Optional[dict]:
+        row = session.get(SotDeviceRole, role_id)
+        return self._role_to_dict(row) if row else None
+
+    def get_device_role_by_slug(self, session: Session, slug: str) -> Optional[dict]:
+        stmt = select(SotDeviceRole).where(SotDeviceRole.slug == slug)
+        row = session.scalar(stmt)
+        return self._role_to_dict(row) if row else None
+
+    def create_device_role(self, session: Session, name: str, slug: Optional[str] = None, color: str = "9e9e9e", **kwargs) -> dict:
+        slug = slug or _slugify(name)
+        role = SotDeviceRole(name=name, slug=slug, color=color, **kwargs)
+        session.add(role)
+        session.flush()
+        return self._role_to_dict(role)
+
+    def update_device_role(self, session: Session, role_id: int, **kwargs) -> Optional[dict]:
+        role = session.get(SotDeviceRole, role_id)
+        if not role:
+            return None
+        for key, value in kwargs.items():
+            if hasattr(role, key) and value is not None:
+                setattr(role, key, value)
+        role.updated_at = datetime.utcnow()
+        session.flush()
+        return self._role_to_dict(role)
+
+    def delete_device_role(self, session: Session, role_id: int) -> bool:
+        role = session.get(SotDeviceRole, role_id)
+        if not role:
+            return False
+        session.delete(role)
+        return True
+
+    def _role_to_dict(self, role: SotDeviceRole) -> dict:
+        return {
+            "id": role.id,
+            "name": role.name,
+            "slug": role.slug,
+            "color": role.color,
+            "description": role.description,
+        }
+
+    # =====================
+    # Device Types
+    # =====================
+
+    def list_device_types(self, session: Session, manufacturer_id: Optional[int] = None, manufacturer_slug: Optional[str] = None) -> List[dict]:
+        stmt = select(SotDeviceType).options(
+            joinedload(SotDeviceType.manufacturer),
+            joinedload(SotDeviceType.interface_templates),
+            joinedload(SotDeviceType.rear_port_templates),
+            joinedload(SotDeviceType.front_port_templates),
+            joinedload(SotDeviceType.device_bay_templates),
+            joinedload(SotDeviceType.module_bay_templates),
+        )
+        if manufacturer_id:
+            stmt = stmt.where(SotDeviceType.manufacturer_id == manufacturer_id)
+        elif manufacturer_slug:
+            stmt = stmt.join(SotManufacturer).where(SotManufacturer.slug == manufacturer_slug)
+        stmt = stmt.order_by(SotDeviceType.model)
+        rows = session.scalars(stmt).unique().all()
+        return [self._device_type_to_dict(r) for r in rows]
+
+    def get_device_type(self, session: Session, device_type_id: int) -> Optional[dict]:
+        stmt = select(SotDeviceType).options(
+            joinedload(SotDeviceType.manufacturer),
+            joinedload(SotDeviceType.interface_templates),
+            joinedload(SotDeviceType.rear_port_templates),
+            joinedload(SotDeviceType.front_port_templates),
+            joinedload(SotDeviceType.device_bay_templates),
+            joinedload(SotDeviceType.module_bay_templates),
+        ).where(SotDeviceType.id == device_type_id)
+        row = session.scalar(stmt)
+        return self._device_type_to_dict(row) if row else None
+
+    def create_device_type(self, session: Session, model: str, manufacturer_id: int, slug: Optional[str] = None, **kwargs) -> dict:
+        slug = slug or _slugify(model)
+        dt = SotDeviceType(model=model, manufacturer_id=manufacturer_id, slug=slug, **kwargs)
+        session.add(dt)
+        session.flush()
+        session.refresh(dt)
+        return self._device_type_to_dict(dt)
+
+    def update_device_type(self, session: Session, device_type_id: int, **kwargs) -> Optional[dict]:
+        dt = session.get(SotDeviceType, device_type_id)
+        if not dt:
+            return None
+        for key, value in kwargs.items():
+            if hasattr(dt, key) and value is not None:
+                setattr(dt, key, value)
+        dt.updated_at = datetime.utcnow()
+        session.flush()
+        return self._device_type_to_dict(dt)
+
+    def delete_device_type(self, session: Session, device_type_id: int) -> bool:
+        dt = session.get(SotDeviceType, device_type_id)
+        if not dt:
+            return False
+        session.delete(dt)
+        return True
+
+    def _device_type_to_dict(self, dt: SotDeviceType) -> dict:
+        mfr_dict = None
+        if dt.manufacturer:
+            mfr_dict = {"id": dt.manufacturer.id, "name": dt.manufacturer.name, "slug": dt.manufacturer.slug}
+
+        interface_templates = []
+        for it in (dt.interface_templates or []):
+            interface_templates.append({
+                "id": it.id, "name": it.name, "label": it.label, "type": it.type
+            })
+
+        rear_port_templates = []
+        for rpt in (dt.rear_port_templates or []):
+            rear_port_templates.append({
+                "id": rpt.id, "name": rpt.name, "label": rpt.label, "type": rpt.type, "positions": rpt.positions
+            })
+
+        front_port_templates = []
+        for fpt in (dt.front_port_templates or []):
+            front_port_templates.append({
+                "id": fpt.id, "name": fpt.name, "label": fpt.label, "type": fpt.type,
+                "rear_port_template_id": fpt.rear_port_template_id, "rear_port_position": fpt.rear_port_position
+            })
+
+        device_bays = []
+        for db in (dt.device_bay_templates or []):
+            device_bays.append({"id": db.id, "name": db.name, "position": db.position})
+
+        module_bays = []
+        for mb in (dt.module_bay_templates or []):
+            module_bays.append({"id": mb.id, "name": mb.name, "position": mb.position})
+
+        return {
+            "id": dt.id,
+            "model": dt.model,
+            "slug": dt.slug,
+            "manufacturer_id": dt.manufacturer_id,
+            "manufacturer": mfr_dict,
+            "part_number": dt.part_number,
+            "u_height": dt.u_height,
+            "is_full_depth": dt.is_full_depth,
+            "subdevice_role": dt.subdevice_role,
+            "description": dt.description,
+            "interface_templates": interface_templates,
+            "rear_port_templates": rear_port_templates,
+            "front_port_templates": front_port_templates,
+            "device_bays": device_bays,
+            "module_bays": module_bays,
+        }
+
+    # =====================
+    # Devices
+    # =====================
+
+    def list_devices(
+        self,
+        session: Session,
+        site_id: Optional[int] = None,
+        site_slug: Optional[str] = None,
+        rack_id: Optional[int] = None,
+        role_id: Optional[int] = None,
+    ) -> List[dict]:
+        stmt = select(SotDevice).options(
+            joinedload(SotDevice.device_type).joinedload(SotDeviceType.manufacturer),
+            joinedload(SotDevice.role),
+            joinedload(SotDevice.site),
+            joinedload(SotDevice.rack),
+            joinedload(SotDevice.location),
+        )
+        if site_id:
+            stmt = stmt.where(SotDevice.site_id == site_id)
+        elif site_slug:
+            stmt = stmt.join(SotSite).where(SotSite.slug == site_slug)
+        if rack_id:
+            stmt = stmt.where(SotDevice.rack_id == rack_id)
+        if role_id:
+            stmt = stmt.where(SotDevice.role_id == role_id)
+        stmt = stmt.order_by(SotDevice.name)
+        rows = session.scalars(stmt).unique().all()
+        return [self._device_to_dict(r) for r in rows]
+
+    def get_device(self, session: Session, device_id: int) -> Optional[dict]:
+        stmt = select(SotDevice).options(
+            joinedload(SotDevice.device_type).joinedload(SotDeviceType.manufacturer),
+            joinedload(SotDevice.role),
+            joinedload(SotDevice.site),
+            joinedload(SotDevice.rack),
+            joinedload(SotDevice.location),
+            joinedload(SotDevice.interfaces),
+            joinedload(SotDevice.rear_ports),
+            joinedload(SotDevice.front_ports),
+        ).where(SotDevice.id == device_id)
+        row = session.scalar(stmt)
+        return self._device_to_dict(row, include_ports=True) if row else None
+
+    def create_device(
+        self,
+        session: Session,
+        name: str,
+        device_type_id: int,
+        role_id: int,
+        site_id: int,
+        **kwargs
+    ) -> dict:
+        device = SotDevice(
+            name=name,
+            device_type_id=device_type_id,
+            role_id=role_id,
+            site_id=site_id,
+            **kwargs
+        )
+        session.add(device)
+        session.flush()
+        session.refresh(device)
+        return self._device_to_dict(device)
+
+    def update_device(self, session: Session, device_id: int, **kwargs) -> Optional[dict]:
+        device = session.get(SotDevice, device_id)
+        if not device:
+            return None
+        for key, value in kwargs.items():
+            if hasattr(device, key) and value is not None:
+                setattr(device, key, value)
+        device.updated_at = datetime.utcnow()
+        session.flush()
+        return self._device_to_dict(device)
+
+    def delete_device(self, session: Session, device_id: int) -> bool:
+        device = session.get(SotDevice, device_id)
+        if not device:
+            return False
+        session.delete(device)
+        return True
+
+    def _device_to_dict(self, device: SotDevice, include_ports: bool = False) -> dict:
+        dt_dict = None
+        if device.device_type:
+            mfr = device.device_type.manufacturer
+            dt_dict = {
+                "id": device.device_type.id,
+                "model": device.device_type.model,
+                "slug": device.device_type.slug,
+                "manufacturer": {"id": mfr.id, "name": mfr.name, "slug": mfr.slug} if mfr else None,
+            }
+
+        role_dict = None
+        if device.role:
+            role_dict = {"id": device.role.id, "name": device.role.name, "slug": device.role.slug, "color": device.role.color}
+
+        site_dict = None
+        if device.site:
+            site_dict = {"id": device.site.id, "name": device.site.name, "slug": device.site.slug}
+
+        rack_dict = None
+        if device.rack:
+            rack_dict = {"id": device.rack.id, "name": device.rack.name}
+
+        location_dict = None
+        if device.location:
+            location_dict = {"id": device.location.id, "name": device.location.name, "slug": device.location.slug}
+
+        result = {
+            "id": device.id,
+            "name": device.name,
+            "device_type_id": device.device_type_id,
+            "device_type": dt_dict,
+            "role_id": device.role_id,
+            "device_role": role_dict,
+            "role": role_dict,  # alias for compatibility
+            "site_id": device.site_id,
+            "site": site_dict,
+            "location_id": device.location_id,
+            "location": location_dict,
+            "rack_id": device.rack_id,
+            "rack": rack_dict,
+            "position": device.position,
+            "face": device.face,
+            "status": device.status,
+            "serial": device.serial,
+            "asset_tag": device.asset_tag,
+            "description": device.description,
+            "parent_device_id": device.parent_device_id,
+            "leonardo_device_id": device.leonardo_device_id,
+            "leonardo_project_id": str(device.leonardo_project_id) if device.leonardo_project_id else None,
+        }
+
+        if include_ports:
+            result["interfaces"] = [
+                {"id": i.id, "name": i.name, "label": i.label, "type": i.type, "enabled": i.enabled}
+                for i in (device.interfaces or [])
+            ]
+            result["rear_ports"] = [
+                {"id": rp.id, "name": rp.name, "label": rp.label, "type": rp.type, "positions": rp.positions}
+                for rp in (device.rear_ports or [])
+            ]
+            result["front_ports"] = [
+                {"id": fp.id, "name": fp.name, "label": fp.label, "type": fp.type, "rear_port_id": fp.rear_port_id}
+                for fp in (device.front_ports or [])
+            ]
+
+        return result
+
+    # =====================
+    # Interface Templates
+    # =====================
+
+    def create_interface_template(
+        self, session: Session, device_type_id: int, name: str, type: str, **kwargs
+    ) -> dict:
+        it = SotInterfaceTemplate(device_type_id=device_type_id, name=name, type=type, **kwargs)
+        session.add(it)
+        session.flush()
+        return {"id": it.id, "name": it.name, "label": it.label, "type": it.type}
+
+    def delete_interface_template(self, session: Session, template_id: int) -> bool:
+        it = session.get(SotInterfaceTemplate, template_id)
+        if not it:
+            return False
+        session.delete(it)
+        return True
+
+    # =====================
+    # Rear Port Templates
+    # =====================
+
+    def create_rear_port_template(
+        self, session: Session, device_type_id: int, name: str, type: str, positions: int = 1, **kwargs
+    ) -> dict:
+        rpt = SotRearPortTemplate(device_type_id=device_type_id, name=name, type=type, positions=positions, **kwargs)
+        session.add(rpt)
+        session.flush()
+        return {"id": rpt.id, "name": rpt.name, "label": rpt.label, "type": rpt.type, "positions": rpt.positions}
+
+    def delete_rear_port_template(self, session: Session, template_id: int) -> bool:
+        rpt = session.get(SotRearPortTemplate, template_id)
+        if not rpt:
+            return False
+        session.delete(rpt)
+        return True
+
+    # =====================
+    # Front Port Templates
+    # =====================
+
+    def create_front_port_template(
+        self, session: Session, device_type_id: int, name: str, type: str, **kwargs
+    ) -> dict:
+        fpt = SotFrontPortTemplate(device_type_id=device_type_id, name=name, type=type, **kwargs)
+        session.add(fpt)
+        session.flush()
+        return {
+            "id": fpt.id, "name": fpt.name, "label": fpt.label, "type": fpt.type,
+            "rear_port_template_id": fpt.rear_port_template_id, "rear_port_position": fpt.rear_port_position
+        }
+
+    def delete_front_port_template(self, session: Session, template_id: int) -> bool:
+        fpt = session.get(SotFrontPortTemplate, template_id)
+        if not fpt:
+            return False
+        session.delete(fpt)
+        return True
+
+    # =====================
+    # Device Interfaces (instances)
+    # =====================
+
+    def create_interface(self, session: Session, device_id: int, name: str, type: str, **kwargs) -> dict:
+        iface = SotInterface(device_id=device_id, name=name, type=type, **kwargs)
+        session.add(iface)
+        session.flush()
+        return {"id": iface.id, "name": iface.name, "label": iface.label, "type": iface.type, "enabled": iface.enabled}
+
+    def delete_interface(self, session: Session, interface_id: int) -> bool:
+        iface = session.get(SotInterface, interface_id)
+        if not iface:
+            return False
+        session.delete(iface)
+        return True
+
+    # =====================
+    # Statistics
+    # =====================
+
+    def get_stats(self, session: Session) -> dict:
+        return {
+            "sites": session.scalar(select(func.count()).select_from(SotSite)) or 0,
+            "locations": session.scalar(select(func.count()).select_from(SotLocation)) or 0,
+            "racks": session.scalar(select(func.count()).select_from(SotRack)) or 0,
+            "manufacturers": session.scalar(select(func.count()).select_from(SotManufacturer)) or 0,
+            "device_roles": session.scalar(select(func.count()).select_from(SotDeviceRole)) or 0,
+            "device_types": session.scalar(select(func.count()).select_from(SotDeviceType)) or 0,
+            "devices": session.scalar(select(func.count()).select_from(SotDevice)) or 0,
+        }
