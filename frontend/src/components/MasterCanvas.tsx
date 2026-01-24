@@ -896,14 +896,6 @@ const MasterCanvasInner: React.FC<Props> = ({
     });
   }, [selectedLocationId, selectedLocationName, selectedSiteId, selectedSiteName, setRackLayout]);
 
-  const [assignmentForms, setAssignmentForms] = useState<Record<string, {
-    deviceId: string;
-    face: RackFace;
-    uStart: string;
-    height: string;
-    role: string;
-  }>>({});
-
   const selectedNetboxRack = selectedRackId
     ? rackOptions.find((r) => String(r.id) === selectedRackId)
     : undefined;
@@ -2343,41 +2335,6 @@ const MasterCanvasInner: React.FC<Props> = ({
     }
   };
 
-  const assignDeviceToRack = (
-    rackId: string,
-    deviceId: string,
-    face: RackFace,
-    uStart: number,
-    height?: number,
-  ) => {
-    if (!deviceId || !rackId || !uStart) return;
-    const unitHeight = height || getDeviceRackHeight(deviceId) || 1;
-    const slotColor = resolveSlotColor(deviceId, "#1f2937");
-    let blocked = false;
-    const netboxDeviceId = resolveNetboxDeviceId(deviceId);
-    setRackLayout((prev) => {
-      const racks = prev.racks.map((rack) => {
-        if (rack.id !== rackId) return rack;
-        if (getRealSlotsForRack(rack).some((d) => d.deviceId === deviceId)) {
-          blocked = true;
-          return rack;
-        }
-        return {
-          ...rack,
-          devices: [
-            ...rack.devices.filter((slot) => !(slot as any).isGhost || slot.deviceId !== deviceId),
-            { deviceId, face, uStart, height: unitHeight, color: slotColor, netboxDeviceId },
-          ],
-        };
-      });
-      if (blocked) return prev;
-      return { ...prev, racks };
-    });
-    if (blocked) {
-      showRackNotice("Device already in rack", "error");
-    }
-  };
-
   const removeDeviceFromRack = async (rackId: string, deviceId: string) => {
     if (selectedAssignment?.rackId === rackId && selectedAssignment.deviceId === deviceId) {
       setSelectedAssignment(null);
@@ -3661,9 +3618,6 @@ const MasterCanvasInner: React.FC<Props> = ({
             )}
             <div className="space-y-4">
               {racksToRender.map((rack) => {
-                const form =
-                  assignmentForms[rack.id] ||
-                  { deviceId: "", face: "front" as RackFace, uStart: "", height: "", role: "" };
                 const siteLabel =
                   (rack.netboxSiteId != null
                     ? netboxSites.find((s) => String(s.id) === String(rack.netboxSiteId))?.name
@@ -3684,7 +3638,6 @@ const MasterCanvasInner: React.FC<Props> = ({
                 const isManualRack = (rack.source ?? "manual") === "manual" && !rack.netboxRackId;
                 const isActiveRack = activeRackId === rack.id;
                 const realSlots = getRealSlotsForRack(rack);
-                const deviceAlreadyInRack = form.deviceId ? realSlots.some((d) => d.deviceId === form.deviceId) : false;
                 return (
                   <div
                     key={rack.id}
@@ -3725,88 +3678,6 @@ const MasterCanvasInner: React.FC<Props> = ({
                         </span>
                       </div>
                     )}
-
-                    <div className="rounded border border-slate-700 p-3 space-y-2 text-sm">
-                      <div className="font-semibold">Assign device</div>
-                      <div className="grid grid-cols-5 gap-2">
-                        <select
-                          className="col-span-2 rounded bg-slate-900 px-2 py-1"
-                          value={form.deviceId}
-                          onChange={(e) => {
-                            setAssignmentForms({
-                              ...assignmentForms,
-                              [rack.id]: { ...form, deviceId: e.target.value },
-                            });
-                          }}
-                        >
-                          <option value="">Select device</option>
-                          {devices.map((d) => (
-                            <option
-                              key={d.id}
-                              value={d.id}
-                              disabled={realSlots.some((slot) => slot.deviceId === d.id)}
-                            >
-                              {getDeviceUiName(d)}
-                            </option>
-                          ))}
-                        </select>
-                        <select
-                          className="rounded bg-slate-900 px-2 py-1"
-                          value={form.face}
-                          onChange={(e) =>
-                            setAssignmentForms({
-                              ...assignmentForms,
-                              [rack.id]: { ...form, face: e.target.value as RackFace },
-                            })
-                          }
-                        >
-                          <option value="front">Front</option>
-                          <option value="rear">Rear</option>
-                        </select>
-                        <input
-                          type="number"
-                          className="rounded bg-slate-900 px-2 py-1"
-                          placeholder="U start"
-                          value={form.uStart}
-                          onChange={(e) =>
-                            setAssignmentForms({
-                              ...assignmentForms,
-                              [rack.id]: { ...form, uStart: e.target.value },
-                            })
-                          }
-                        />
-                        <input
-                          type="number"
-                          className="rounded bg-slate-900 px-2 py-1"
-                          placeholder="Height"
-                          value={form.height}
-                          onChange={(e) =>
-                            setAssignmentForms({
-                              ...assignmentForms,
-                              [rack.id]: { ...form, height: e.target.value },
-                            })
-                          }
-                        />
-                      </div>
-                      <div className="flex justify-end">
-                        <button
-                          type="button"
-                          className="rounded bg-indigo-600 hover:bg-indigo-500 px-3 py-1 text-sm font-semibold disabled:opacity-50"
-                          onClick={() =>
-                            assignDeviceToRack(
-                              rack.id,
-                              form.deviceId,
-                              form.face,
-                              parseInt(form.uStart, 10),
-                              parseInt(form.height, 10),
-                            )
-                          }
-                          disabled={!form.deviceId || !form.uStart || !form.height || deviceAlreadyInRack}
-                        >
-                          Add
-                        </button>
-                      </div>
-                    </div>
 
                     <div className="rounded border border-slate-700 bg-slate-900/80 p-4 overflow-x-auto">
                       <div className="flex gap-4">
