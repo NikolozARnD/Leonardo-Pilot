@@ -6,3 +6,29 @@ body {
   margin: 0;
   font-family: sans-serif;
 }
+
+/* Leonardo Logo Animations */
+@keyframes logo-rotate {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+
+@keyframes logo-rotate-reverse {
+  from { transform: rotate(45deg); }
+  to { transform: rotate(405deg); }
+}
+
+@keyframes logo-glow {
+  from {
+    text-shadow:
+      0 0 20px rgba(218, 165, 32, 0.5),
+      0 0 40px rgba(218, 165, 32, 0.3),
+      2px 2px 4px rgba(0, 0, 0, 0.5);
+  }
+  to {
+    text-shadow:
+      0 0 30px rgba(218, 165, 32, 0.8),
+      0 0 60px rgba(218, 165, 32, 0.5),
+      2px 2px 4px rgba(0, 0, 0, 0.5);
+  }
+}
