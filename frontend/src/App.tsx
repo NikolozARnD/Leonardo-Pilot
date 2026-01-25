@@ -3256,73 +3256,82 @@ function LeonardoApp({
           {/* Leonardo Logo */}
           <div className="mb-4 flex flex-col items-center justify-center py-2">
             <div className="relative w-24 h-24 flex items-center justify-center">
-              {/* Geometric background - circle (Red) */}
+              {/* Red circle - outermost, rotates clockwise with dissolving */}
               <div
-                className="absolute w-20 h-20 rounded-full border-2"
+                className="absolute w-20 h-20 rounded-full"
                 style={{
-                  borderColor: "rgba(239, 68, 68, 0.5)",
-                  boxShadow: "0 0 20px rgba(239, 68, 68, 0.3), inset 0 0 20px rgba(34, 197, 94, 0.2)",
-                  animation: "logo-rotate 20s linear infinite"
+                  border: "2px solid rgba(239, 68, 68, 0.8)",
+                  animation: "logo-rotate-red 20s linear infinite"
                 }}
               />
-              {/* Geometric background - circle (Blue) */}
+              {/* Green circle - middle, rotates counter-clockwise with dissolving */}
               <div
-                className="absolute w-16 h-16 rounded-full border-2"
+                className="absolute w-[4.5rem] h-[4.5rem] rounded-full"
                 style={{
-                  borderColor: "rgba(59, 130, 246, 0.4)",
-                  animation: "logo-rotate-reverse-circle 30s linear infinite"
+                  border: "2px solid rgba(34, 197, 94, 0.6)",
+                  animation: "logo-rotate-green 25s linear infinite"
                 }}
               />
-              {/* Geometric background - square (Green) */}
+              {/* Blue circle - inner, rotates clockwise with dissolving */}
               <div
-                className="absolute w-14 h-14 border-2"
+                className="absolute w-16 h-16 rounded-full"
                 style={{
-                  borderColor: "rgba(34, 197, 94, 0.5)",
-                  boxShadow: "0 0 20px rgba(34, 197, 94, 0.3), inset 0 0 20px rgba(59, 130, 246, 0.2)",
-                  animation: "logo-rotate-reverse 25s linear infinite"
+                  border: "2px solid rgba(59, 130, 246, 0.4)",
+                  animation: "logo-rotate-blue 30s linear infinite"
                 }}
               />
-              {/* Golden ratio spiral with gradient */}
-              <svg className="absolute w-full h-full" viewBox="0 0 400 400" style={{ filter: "drop-shadow(0 0 10px rgba(239, 68, 68, 0.3))" }}>
+              {/* White square - rotates smoothly */}
+              <div
+                className="absolute w-14 h-14"
+                style={{
+                  border: "2px solid rgba(255, 255, 255, 0.7)",
+                  boxShadow: "0 0 15px rgba(255, 255, 255, 0.2)",
+                  animation: "logo-rotate-square 25s linear infinite"
+                }}
+              />
+              {/* Golden ratio spiral with animated gradient */}
+              <svg className="absolute w-full h-full" viewBox="0 0 400 400" style={{ animation: "logo-spiral-glow 6s ease-in-out infinite" }}>
                 <defs>
-                  <linearGradient id="spiralGradientTop" x1="0%" y1="0%" x2="100%" y2="100%">
-                    <stop offset="0%" style={{ stopColor: "#EF4444", stopOpacity: 0.5 }} />
-                    <stop offset="50%" style={{ stopColor: "#22C55E", stopOpacity: 0.5 }} />
-                    <stop offset="100%" style={{ stopColor: "#3B82F6", stopOpacity: 0.5 }} />
+                  <linearGradient id="spiralGradientSidebar" x1="0%" y1="0%" x2="100%" y2="100%">
+                    <stop offset="0%" stopColor="#EF4444" stopOpacity="0.6">
+                      <animate attributeName="stop-color" values="#EF4444;#22C55E;#3B82F6;#EF4444" dur="6s" repeatCount="indefinite"/>
+                    </stop>
+                    <stop offset="50%" stopColor="#22C55E" stopOpacity="0.6">
+                      <animate attributeName="stop-color" values="#22C55E;#3B82F6;#EF4444;#22C55E" dur="6s" repeatCount="indefinite"/>
+                    </stop>
+                    <stop offset="100%" stopColor="#3B82F6" stopOpacity="0.6">
+                      <animate attributeName="stop-color" values="#3B82F6;#EF4444;#22C55E;#3B82F6" dur="6s" repeatCount="indefinite"/>
+                    </stop>
                   </linearGradient>
                 </defs>
                 <path
                   d="M 200 200 Q 200 150 250 150 Q 300 150 300 200 Q 300 280 220 280 Q 120 280 120 180 Q 120 80 220 80 Q 340 80 340 200"
                   fill="none"
-                  stroke="url(#spiralGradientTop)"
+                  stroke="url(#spiralGradientSidebar)"
                   strokeWidth="2"
                 />
               </svg>
-              {/* Technical sketch lines (RGB) */}
-              <svg className="absolute w-full h-full opacity-30" viewBox="0 0 400 400">
-                <line x1="0" y1="200" x2="400" y2="200" stroke="#EF4444" strokeWidth="1"/>
-                <line x1="200" y1="0" x2="200" y2="400" stroke="#22C55E" strokeWidth="1"/>
-                <line x1="50" y1="50" x2="350" y2="350" stroke="#3B82F6" strokeWidth="0.5"/>
-                <line x1="350" y1="50" x2="50" y2="350" stroke="#3B82F6" strokeWidth="0.5"/>
+              {/* Technical sketch lines (RGB pulsing) */}
+              <svg className="absolute w-full h-full" viewBox="0 0 400 400">
+                <line x1="0" y1="200" x2="400" y2="200" stroke="#EF4444" strokeWidth="1" style={{ animation: "logo-pulse-red 3s ease-in-out infinite" }}/>
+                <line x1="200" y1="0" x2="200" y2="400" stroke="#22C55E" strokeWidth="1" style={{ animation: "logo-pulse-green 3s ease-in-out infinite 1s" }}/>
+                <line x1="50" y1="50" x2="350" y2="350" stroke="#3B82F6" strokeWidth="0.5" style={{ animation: "logo-pulse-blue 3s ease-in-out infinite 2s" }}/>
+                <line x1="350" y1="50" x2="50" y2="350" stroke="#EF4444" strokeWidth="0.5" style={{ animation: "logo-pulse-red 3s ease-in-out infinite 0.5s" }}/>
               </svg>
-              {/* Ornamental corners (RGB) */}
-              <svg className="absolute w-full h-full opacity-20" viewBox="0 0 400 400">
-                <path d="M 20 20 L 80 20 L 80 30 L 30 30 L 30 80 L 20 80 Z" fill="#EF4444"/>
-                <path d="M 380 20 L 320 20 L 320 30 L 370 30 L 370 80 L 380 80 Z" fill="#22C55E"/>
-                <path d="M 20 380 L 80 380 L 80 370 L 30 370 L 30 320 L 20 320 Z" fill="#3B82F6"/>
-                <path d="M 380 380 L 320 380 L 320 370 L 370 370 L 370 320 L 380 320 Z" fill="#EF4444"/>
+              {/* Ornamental corners (RGB pulsing) */}
+              <svg className="absolute w-full h-full" viewBox="0 0 400 400">
+                <path d="M 20 20 L 80 20 L 80 30 L 30 30 L 30 80 L 20 80 Z" fill="#EF4444" style={{ animation: "logo-pulse-red 4s ease-in-out infinite" }}/>
+                <path d="M 380 20 L 320 20 L 320 30 L 370 30 L 370 80 L 380 80 Z" fill="#22C55E" style={{ animation: "logo-pulse-green 4s ease-in-out infinite 1.3s" }}/>
+                <path d="M 20 380 L 80 380 L 80 370 L 30 370 L 30 320 L 20 320 Z" fill="#3B82F6" style={{ animation: "logo-pulse-blue 4s ease-in-out infinite 2.6s" }}/>
+                <path d="M 380 380 L 320 380 L 320 370 L 370 370 L 370 320 L 380 320 Z" fill="#EF4444" style={{ animation: "logo-pulse-red 4s ease-in-out infinite 0.7s" }}/>
               </svg>
-              {/* Central Letter with RGB gradient */}
+              {/* Central Letter - WHITE with glow */}
               <span
                 className="relative z-10 text-4xl font-light italic"
                 style={{
-                  background: "linear-gradient(135deg, #EF4444 0%, #22C55E 50%, #3B82F6 100%)",
-                  WebkitBackgroundClip: "text",
-                  WebkitTextFillColor: "transparent",
-                  backgroundClip: "text",
+                  color: "#FFFFFF",
                   fontFamily: "Garamond, Georgia, serif",
-                  filter: "drop-shadow(0 0 20px rgba(239, 68, 68, 0.4)) drop-shadow(0 0 20px rgba(34, 197, 94, 0.4)) drop-shadow(0 0 20px rgba(59, 130, 246, 0.4))",
-                  animation: "logo-pulse 3s ease-in-out infinite alternate"
+                  animation: "logo-glow-white 3s ease-in-out infinite"
                 }}
               >
                 L
@@ -3337,7 +3346,7 @@ function LeonardoApp({
                 WebkitTextFillColor: "transparent",
                 backgroundClip: "text",
                 fontFamily: "Garamond, Georgia, serif",
-                filter: "drop-shadow(0 2px 10px rgba(239, 68, 68, 0.3))"
+                textShadow: "0 2px 10px rgba(255, 255, 255, 0.2)"
               }}
             >
               LEONARDO
@@ -3462,8 +3471,6 @@ function LeonardoApp({
 
           {/* Equipment */}
           <div className="mt-4 rounded-xl border border-slate-700/60 p-2">
-            <div className="text-xs font-semibold text-slate-300 mb-2">Equipment</div>
-
             {/* Add Equipment */}
             <button
               type="button"
