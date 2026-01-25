@@ -277,6 +277,21 @@ def _normalize_rack_payload(row: Any) -> Dict[str, Any]:
     }
 
 
+def _dedupe_racks(rows: Iterable[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """Deduplicate racks by their unique NetBox ID."""
+    seen: set[Any] = set()
+    unique: List[Dict[str, Any]] = []
+    for row in rows or []:
+        if not isinstance(row, dict):
+            continue
+        rack_id = row.get("id")
+        if rack_id in seen:
+            continue
+        seen.add(rack_id)
+        unique.append(row)
+    return unique
+
+
 def _normalize_payload_list(payload: Any, normalizer) -> Dict[str, Any]:
     if payload is None:
         return {"count": 0, "results": []}
@@ -3202,7 +3217,8 @@ async def list_racks(
             project_id,
         )
         if cached_db:
-            payload = {"count": len(cached_db), "results": cached_db}
+            deduped_cached = _dedupe_racks(cached_db)
+            payload = {"count": len(deduped_cached), "results": deduped_cached}
             _metadata_cache_set(cache_key, payload)
             return payload
 
@@ -3214,10 +3230,12 @@ async def list_racks(
         raise
 
     normalized = await _fetch_racks_from_netbox(site, site_id, location_id, limit)
-    _upsert_registry("racks", normalized.get("results") or [], project_id)
+    deduped = _dedupe_racks(normalized.get("results") or [])
+    payload = {"count": len(deduped), "results": deduped}
+    _upsert_registry("racks", payload.get("results") or [], project_id)
     if source != "netbox":
-        _metadata_cache_set(cache_key, normalized)
-    return normalized
+        _metadata_cache_set(cache_key, payload)
+    return payload
 
 @router.post("/locations")
 async def create_location(body: Dict[str, Any]):
