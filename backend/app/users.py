@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 from threading import Lock
 from typing import Dict, Iterable, List, Optional
@@ -10,7 +11,10 @@ import bcrypt
 import json
 from pydantic import BaseModel
 
-DATA_DIR = Path(__file__).resolve().parent / "data"
+# Use persistent storage directory (PROJECTS_DIR or configurable DATA_DIR)
+# This ensures users persist across container restarts
+_DATA_DIR_ENV = os.getenv("LEONARDO_DATA_DIR") or os.getenv("PROJECTS_DIR") or "/projects"
+DATA_DIR = Path(_DATA_DIR_ENV).resolve()
 USERS_FILE = DATA_DIR / "users.json"
 
 
