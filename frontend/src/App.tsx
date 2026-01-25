@@ -3337,16 +3337,13 @@ function LeonardoApp({
                 L
               </span>
             </div>
-            {/* Text below logo with gradient */}
+            {/* Text below logo - WHITE */}
             <div
               className="mt-2 text-base font-light tracking-widest uppercase"
               style={{
-                background: "linear-gradient(90deg, #EF4444 0%, #22C55E 50%, #3B82F6 100%)",
-                WebkitBackgroundClip: "text",
-                WebkitTextFillColor: "transparent",
-                backgroundClip: "text",
+                color: "#FFFFFF",
                 fontFamily: "Garamond, Georgia, serif",
-                textShadow: "0 2px 10px rgba(255, 255, 255, 0.2)"
+                textShadow: "0 2px 10px rgba(255, 255, 255, 0.3)"
               }}
             >
               LEONARDO
