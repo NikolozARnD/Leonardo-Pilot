@@ -18,6 +18,16 @@ export interface DeviceVertex {
   yBottom: number;
 }
 
+export interface DeviceCrossPoint {
+  id: string;
+  fromPortId: string;
+  fromPortName: string;
+  toPortId: string;
+  toPortName: string;
+  label?: string;
+  color?: string;
+}
+
 export interface DeviceBayInstance {
   id: string;
   templateId?: string;
@@ -142,6 +152,8 @@ export interface Device {
   parentDeviceId?: string;
   parentBayId?: string;
   ports: Port[];
+  // Cross-points for internal routing (input to output mappings)
+  crossPoints?: DeviceCrossPoint[];
   // Optional NetBox metadata snapshot preserved across canvases
   netbox?: DeviceNetboxMeta;
   netboxDeviceId?: number | string | null;
