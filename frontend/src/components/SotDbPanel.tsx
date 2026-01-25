@@ -44,7 +44,7 @@ import {
   type SotDevice,
   type SotStats,
 } from "../lib/sotdb";
-import { fetchNetboxRoleColors } from "../lib/api";
+import { fetchNetboxRoleColors, fetchNetboxChoices } from "../lib/api";
 
 type PortKind = "interface" | "rear_port" | "front_port";
 
@@ -57,18 +57,65 @@ type PortPlanRow = {
   positions?: number;
 };
 
-const PORT_TYPES = [
-  { value: "1000base-t", label: "1000Base-T (1GE)" },
-  { value: "10gbase-t", label: "10GBase-T (10GE)" },
+// Fallback types - these match actual NetBox port types
+const FALLBACK_INTERFACE_TYPES = [
+  { value: "virtual", label: "Virtual" },
+  { value: "1000base-t", label: "1000BASE-T (1GE)" },
+  { value: "10gbase-t", label: "10GBASE-T (10GE)" },
+  { value: "10gbase-x-sfpp", label: "SFP+ (10GE)" },
   { value: "25gbase-x-sfp28", label: "SFP28 (25GE)" },
   { value: "100gbase-x-qsfp28", label: "QSFP28 (100GE)" },
-  { value: "sdi", label: "SDI" },
-  { value: "sdi-hd", label: "HD-SDI" },
-  { value: "sdi-12g", label: "12G-SDI" },
-  { value: "fiber-lc", label: "LC Fiber" },
-  { value: "fiber-sc", label: "SC Fiber" },
   { value: "other", label: "Other" },
 ];
+
+const FALLBACK_REAR_PORT_TYPES = [
+  { value: "8p8c", label: "8P8C (RJ45)" },
+  { value: "8p6c", label: "8P6C" },
+  { value: "8p4c", label: "8P4C" },
+  { value: "8p2c", label: "8P2C" },
+  { value: "6p6c", label: "6P6C" },
+  { value: "6p4c", label: "6P4C" },
+  { value: "6p2c", label: "6P2C" },
+  { value: "4p4c", label: "4P4C" },
+  { value: "4p2c", label: "4P2C" },
+  { value: "gg45", label: "GG45" },
+  { value: "tera-4p", label: "TERA 4P" },
+  { value: "tera-2p", label: "TERA 2P" },
+  { value: "tera-1p", label: "TERA 1P" },
+  { value: "110-punch", label: "110 Punch" },
+  { value: "bnc", label: "BNC" },
+  { value: "f", label: "F Connector" },
+  { value: "n", label: "N Connector" },
+  { value: "mrj21", label: "MRJ21" },
+  { value: "fc", label: "FC" },
+  { value: "lc", label: "LC" },
+  { value: "lc-pc", label: "LC/PC" },
+  { value: "lc-upc", label: "LC/UPC" },
+  { value: "lc-apc", label: "LC/APC" },
+  { value: "lsh", label: "LSH" },
+  { value: "lsh-pc", label: "LSH/PC" },
+  { value: "lsh-upc", label: "LSH/UPC" },
+  { value: "lsh-apc", label: "LSH/APC" },
+  { value: "mpo", label: "MPO" },
+  { value: "mtrj", label: "MTRJ" },
+  { value: "sc", label: "SC" },
+  { value: "sc-pc", label: "SC/PC" },
+  { value: "sc-upc", label: "SC/UPC" },
+  { value: "sc-apc", label: "SC/APC" },
+  { value: "st", label: "ST" },
+  { value: "cs", label: "CS" },
+  { value: "sn", label: "SN" },
+  { value: "sma-905", label: "SMA 905" },
+  { value: "sma-906", label: "SMA 906" },
+  { value: "urm-p2", label: "URM-P2" },
+  { value: "urm-p4", label: "URM-P4" },
+  { value: "urm-p8", label: "URM-P8" },
+  { value: "splice", label: "Splice" },
+  { value: "other", label: "Other" },
+];
+
+// Front port types are the same as rear port types in NetBox
+const FALLBACK_FRONT_PORT_TYPES = FALLBACK_REAR_PORT_TYPES;
 
 type Tab = "overview" | "sites" | "locations" | "racks" | "manufacturers" | "roles" | "device-types" | "devices";
 
@@ -111,6 +158,27 @@ export default function SotDbPanel({ open, onClose }: Props) {
   // Port planning state for device creation
   const [portRows, setPortRows] = useState<PortPlanRow[]>([]);
   const [portSeeds, setPortSeeds] = useState<Record<string, { base: string; qty: number; type: string }>>({});
+
+  // NetBox port type choices
+  const [portTypeChoices, setPortTypeChoices] = useState<{
+    interface_types: { value: string; label: string }[];
+    rear_port_types: { value: string; label: string }[];
+    front_port_types: { value: string; label: string }[];
+  } | null>(null);
+
+  // Get port type options for a given kind, falling back to defaults if not loaded
+  const getPortTypeOptions = (kind: PortKind) => {
+    if (kind === "interface") {
+      return portTypeChoices?.interface_types?.length ? portTypeChoices.interface_types : FALLBACK_INTERFACE_TYPES;
+    }
+    if (kind === "rear_port") {
+      return portTypeChoices?.rear_port_types?.length ? portTypeChoices.rear_port_types : FALLBACK_REAR_PORT_TYPES;
+    }
+    if (kind === "front_port") {
+      return portTypeChoices?.front_port_types?.length ? portTypeChoices.front_port_types : FALLBACK_FRONT_PORT_TYPES;
+    }
+    return FALLBACK_INTERFACE_TYPES;
+  };
 
   const mkRowId = () =>
     typeof crypto !== "undefined" && (crypto as any).randomUUID
@@ -352,6 +420,25 @@ export default function SotDbPanel({ open, onClose }: Props) {
         .catch((err) => console.warn("Failed to load role colors", err));
     }
   }, [activeTab, showCreateForm, roleColorChoices.length, createFormData.color]);
+
+  // Fetch NetBox port type choices for device creation
+  useEffect(() => {
+    if (activeTab === "devices" && showCreateForm && !portTypeChoices) {
+      fetchNetboxChoices()
+        .then((choices) => {
+          setPortTypeChoices(choices);
+        })
+        .catch((err) => {
+          console.warn("Failed to load port type choices, using fallbacks", err);
+          // Use fallbacks if fetch fails
+          setPortTypeChoices({
+            interface_types: FALLBACK_INTERFACE_TYPES,
+            rear_port_types: FALLBACK_REAR_PORT_TYPES,
+            front_port_types: FALLBACK_FRONT_PORT_TYPES,
+          });
+        });
+    }
+  }, [activeTab, showCreateForm, portTypeChoices]);
 
   // Close role color dropdown when clicking outside
   useEffect(() => {
@@ -1787,7 +1874,7 @@ export default function SotDbPanel({ open, onClose }: Props) {
                                 style={{ flex: 1, padding: 4, background: "#1e293b", border: "1px solid #334155", borderRadius: 4, color: "#e2e8f0", fontSize: 10 }}
                               >
                                 <option value="">Type</option>
-                                {PORT_TYPES.map((t) => (
+                                {getPortTypeOptions("interface").map((t) => (
                                   <option key={t.value} value={t.value}>{t.label}</option>
                                 ))}
                               </select>
@@ -1829,7 +1916,7 @@ export default function SotDbPanel({ open, onClose }: Props) {
                                 style={{ flex: 1, padding: 4, background: "#1e293b", border: "1px solid #334155", borderRadius: 4, color: "#e2e8f0", fontSize: 10 }}
                               >
                                 <option value="">Type</option>
-                                {PORT_TYPES.map((t) => (
+                                {getPortTypeOptions("rear_port").map((t) => (
                                   <option key={t.value} value={t.value}>{t.label}</option>
                                 ))}
                               </select>
@@ -1871,7 +1958,7 @@ export default function SotDbPanel({ open, onClose }: Props) {
                                 style={{ flex: 1, padding: 4, background: "#1e293b", border: "1px solid #334155", borderRadius: 4, color: "#e2e8f0", fontSize: 10 }}
                               >
                                 <option value="">Type</option>
-                                {PORT_TYPES.map((t) => (
+                                {getPortTypeOptions("front_port").map((t) => (
                                   <option key={t.value} value={t.value}>{t.label}</option>
                                 ))}
                               </select>
@@ -1929,7 +2016,7 @@ export default function SotDbPanel({ open, onClose }: Props) {
                                       onChange={(e) => updatePortRow(row.id, { type: e.target.value })}
                                       style={{ width: "100%", padding: 3, background: "#1e293b", border: "1px solid #334155", borderRadius: 3, color: "#e2e8f0", fontSize: 10 }}
                                     >
-                                      {PORT_TYPES.map((t) => (
+                                      {getPortTypeOptions(row.kind).map((t) => (
                                         <option key={t.value} value={t.value}>{t.label}</option>
                                       ))}
                                     </select>
