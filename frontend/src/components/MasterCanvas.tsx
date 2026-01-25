@@ -623,7 +623,7 @@ const MasterCanvasInner: React.FC<Props> = ({
     }
     let cancelled = false;
     setLoadingNetboxDevices(true);
-    fetchNetboxDevicesBySite(selectedSiteSlug, 500)
+    fetchNetboxDevicesBySite(selectedSiteSlug, 500, { includePorts: true })
       .then((rows) => {
         if (!cancelled) setNetboxDevices(rows);
       })
@@ -1328,6 +1328,89 @@ const MasterCanvasInner: React.FC<Props> = ({
     const deviceName = nbDevice.name || (nbDevice as any)?.display || `Device ${nbDevice.id}`;
     const deviceId = ensureUniqueDeviceId(deviceName);
 
+    // Build ports array from any interfaces/rear_ports/front_ports data in the device
+    const ports: Port[] = [];
+    const nbAny = nbDevice as any;
+
+    // Map interfaces if present
+    ((nbAny.interfaces as any[]) || []).forEach((iface: any, idx: number) => {
+      const name = iface?.name || `Interface ${idx + 1}`;
+      const type = normalizePortType(iface?.type);
+      const dir = portDirectionFromText(name, iface?.description);
+      ports.push({
+        id: `if-${iface?.id ?? name ?? idx + 1}`,
+        name,
+        type,
+        direction: dir,
+        kind: "interface",
+        source: "netbox",
+        netboxObjectType: "interface",
+        netboxObjectId: iface?.id ?? null,
+        description: iface?.description ?? null,
+        label: iface?.label ?? null,
+      });
+    });
+
+    // Map rear ports if present
+    ((nbAny.rear_ports as any[]) || []).forEach((rear: any, idx: number) => {
+      const name = rear?.name || `Rear ${idx + 1}`;
+      const type = normalizePortType(rear?.type);
+      const dir = portDirectionFromText(name, rear?.description);
+      const positions = rear?.positions ?? rear?.number_of_positions ?? rear?.position ?? null;
+      ports.push({
+        id: `rp-${rear?.id ?? name ?? idx + 1}`,
+        name,
+        type,
+        direction: dir,
+        kind: "rear_port",
+        source: "netbox",
+        netboxObjectType: "rear_port",
+        netboxObjectId: rear?.id ?? null,
+        description: rear?.description ?? null,
+        positions: positions ?? null,
+      });
+    });
+
+    // Map front ports if present
+    ((nbAny.front_ports as any[]) || []).forEach((front: any, idx: number) => {
+      const name = front?.name || `Front ${idx + 1}`;
+      const type = normalizePortType(front?.type);
+      const dir = portDirectionFromText(name, front?.description);
+      const rearName = rearPortName(front?.rear_port);
+      const rearPos = front?.rear_port_position ?? front?.rear_port_pos ?? front?.position ?? null;
+      ports.push({
+        id: `fp-${front?.id ?? name ?? idx + 1}`,
+        name,
+        type,
+        direction: dir,
+        kind: "front_port",
+        source: "netbox",
+        netboxObjectType: "front_port",
+        netboxObjectId: front?.id ?? null,
+        description: front?.description ?? null,
+        rearPortName: rearName ?? null,
+        rearPortPosition: rearPos ?? null,
+      });
+    });
+
+    // Map power ports if present
+    ((nbAny.power_ports as any[]) || []).forEach((power: any, idx: number) => {
+      const name = power?.name || `Power ${idx + 1}`;
+      const type = normalizePortType(power?.type);
+      const dir = portDirectionFromText(name, power?.description);
+      ports.push({
+        id: `pp-${power?.id ?? name ?? idx + 1}`,
+        name,
+        type,
+        direction: dir,
+        kind: "power_port",
+        source: "netbox",
+        netboxObjectType: "power_port",
+        netboxObjectId: power?.id ?? null,
+        description: power?.description ?? null,
+      });
+    });
+
     return {
       id: deviceId,
       type: "device",
@@ -1359,7 +1442,7 @@ const MasterCanvasInner: React.FC<Props> = ({
       __nb_device_type: deviceTypeWithHeight ?? normalizedDeviceType ?? deviceTypeRaw,
       __nb_manufacturer: normalizedManufacturer?.name ?? normalizedManufacturer?.slug ?? null,
       __nb_role: normalizedRole?.slug ?? normalizedRole?.name ?? null,
-      ports: [],
+      ports,
     } as Device;
   };
 
@@ -2438,15 +2521,18 @@ const MasterCanvasInner: React.FC<Props> = ({
           const ports: Port[] = [];
 
           // Add interfaces as ports
+          // Use portDirectionFromText to infer direction from name/description
           if (sotDevice.interfaces) {
             sotDevice.interfaces.forEach((iface: any) => {
+              const dir = portDirectionFromText(iface.name, iface.description);
               ports.push({
                 id: `${newDeviceId}-iface-${iface.id}`,
                 name: iface.name,
                 type: (iface.type || "other").toUpperCase(),
-                direction: "OUT",
+                direction: dir,
                 kind: "interface",
                 source: "leonardo",
+                description: iface.description,
               });
             });
           }
@@ -2454,14 +2540,16 @@ const MasterCanvasInner: React.FC<Props> = ({
           // Add rear ports
           if (sotDevice.rear_ports) {
             sotDevice.rear_ports.forEach((rp: any) => {
+              const dir = portDirectionFromText(rp.name, rp.description);
               ports.push({
                 id: `${newDeviceId}-rp-${rp.id}`,
                 name: rp.name,
                 type: (rp.type || "other").toUpperCase(),
-                direction: "IN",
+                direction: dir,
                 kind: "rear_port",
                 source: "leonardo",
                 positions: rp.positions,
+                description: rp.description,
               });
             });
           }
@@ -2469,13 +2557,15 @@ const MasterCanvasInner: React.FC<Props> = ({
           // Add front ports
           if (sotDevice.front_ports) {
             sotDevice.front_ports.forEach((fp: any) => {
+              const dir = portDirectionFromText(fp.name, fp.description);
               ports.push({
                 id: `${newDeviceId}-fp-${fp.id}`,
                 name: fp.name,
                 type: (fp.type || "other").toUpperCase(),
-                direction: "OUT",
+                direction: dir,
                 kind: "front_port",
                 source: "leonardo",
+                description: fp.description,
               });
             });
           }
