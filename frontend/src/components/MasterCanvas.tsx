@@ -407,6 +407,10 @@ const MasterCanvasInner: React.FC<Props> = ({
     () => (projectId ? `master.netbox.selection.${projectId}` : null),
     [projectId],
   );
+  const dataSourceStorageKey = useMemo(
+    () => (projectId ? `master.dataSource.${projectId}` : null),
+    [projectId],
+  );
   const persistedSelectionRef = useRef<{
     siteId?: string | null;
     siteSlug?: string | null;
@@ -426,6 +430,26 @@ const MasterCanvasInner: React.FC<Props> = ({
     }
     persistedSelectionKeyRef.current = selectionStorageKey;
   }
+
+  const persistedDataSourceRef = useRef<{
+    devicesSource?: DataSource;
+    rackSource?: DataSource;
+  } | null>(null);
+  const persistedDataSourceKeyRef = useRef<string | null>(null);
+
+  if (typeof window !== "undefined" && dataSourceStorageKey && persistedDataSourceKeyRef.current !== dataSourceStorageKey) {
+    try {
+      persistedDataSourceRef.current = JSON.parse(
+        window.localStorage.getItem(dataSourceStorageKey) || "null",
+      );
+    } catch (e) {
+      console.warn("Failed to parse data source preferences", e);
+      persistedDataSourceRef.current = null;
+    }
+    persistedDataSourceKeyRef.current = dataSourceStorageKey;
+  }
+
+  const initialDataSource = persistedDataSourceRef.current;
 
   const initialSelection = persistedSelectionRef.current;
   const didHydrateSelection = useRef(false);
@@ -459,8 +483,12 @@ const MasterCanvasInner: React.FC<Props> = ({
   });
 
   // Data source selection (NetBox vs SoT-DB)
-  const [devicesSource, setDevicesSource] = useState<DataSource>("netbox");
-  const [rackSource, setRackSource] = useState<DataSource>("netbox");
+  const [devicesSource, setDevicesSource] = useState<DataSource>(
+    () => initialDataSource?.devicesSource ?? "netbox"
+  );
+  const [rackSource, setRackSource] = useState<DataSource>(
+    () => initialDataSource?.rackSource ?? "netbox"
+  );
 
   // SoT-DB data
   const [sotSites, setSotSites] = useState<SotSite[]>([]);
@@ -867,6 +895,16 @@ const MasterCanvasInner: React.FC<Props> = ({
     };
     window.localStorage.setItem(selectionStorageKey, JSON.stringify(payload));
   }, [selectedLocationId, selectedRackId, selectedSiteId, selectedSiteSlug, selectionStorageKey]);
+
+  // Persist data source preferences (NetBox vs SoT-DB tabs)
+  useEffect(() => {
+    if (!dataSourceStorageKey || typeof window === "undefined") return;
+    const payload = {
+      devicesSource,
+      rackSource,
+    };
+    window.localStorage.setItem(dataSourceStorageKey, JSON.stringify(payload));
+  }, [devicesSource, rackSource, dataSourceStorageKey]);
 
   useEffect(() => {
     setRackLayout((prev) => {
