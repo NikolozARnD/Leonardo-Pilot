@@ -458,6 +458,9 @@ class SotDbRepository:
             joinedload(SotDevice.site),
             joinedload(SotDevice.rack),
             joinedload(SotDevice.location),
+            joinedload(SotDevice.interfaces),
+            joinedload(SotDevice.rear_ports),
+            joinedload(SotDevice.front_ports),
         )
         if site_id:
             stmt = stmt.where(SotDevice.site_id == site_id)
@@ -469,7 +472,7 @@ class SotDbRepository:
             stmt = stmt.where(SotDevice.role_id == role_id)
         stmt = stmt.order_by(SotDevice.name)
         rows = session.scalars(stmt).unique().all()
-        return [self._device_to_dict(r) for r in rows]
+        return [self._device_to_dict(r, include_ports=True) for r in rows]
 
     def get_device(self, session: Session, device_id: int) -> Optional[dict]:
         stmt = select(SotDevice).options(
