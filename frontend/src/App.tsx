@@ -18,9 +18,9 @@ import {
   LuLink2,
   LuMilestone,
   LuGrid,
-  LuGrid2x2,
   LuActivity,
 } from "react-icons/lu";
+import { TbGridDots } from "react-icons/tb";
 import { useStore } from "./store/useStore";
 import { SearchableSelect } from "./components/common/SearchableSelect";
 import { LAYER_META, type LayerId } from "./state/editorSlice";
@@ -3237,7 +3237,7 @@ function LeonardoApp({
               }}
               title="Cross Points (Y)"
             >
-              <LuGrid2x2 />
+              <TbGridDots />
             </button>
 
             <button
