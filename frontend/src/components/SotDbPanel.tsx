@@ -199,13 +199,18 @@ export default function SotDbPanel({ open, onClose }: Props) {
     setPortSeeds((prev) => ({ ...prev, [key]: { ...existing, ...patch } }));
   };
 
-  const existingNameSet = useMemo(() => {
-    const set = new Set<string>();
-    (portRows || []).forEach((p) => set.add((p.name || "").trim().toLowerCase()));
-    return set;
+  // Build a map of existing port names per kind+direction combination
+  const existingNamesByKindDir = useMemo(() => {
+    const map = new Map<string, Set<string>>();
+    (portRows || []).forEach((p) => {
+      const key = `${p.kind}-${p.direction}`;
+      if (!map.has(key)) map.set(key, new Set());
+      map.get(key)!.add((p.name || "").trim().toLowerCase());
+    });
+    return map;
   }, [portRows]);
 
-  const generateNames = (base: string, qty: number) => {
+  const generateNames = (base: string, qty: number, kind: PortKind, direction: "IN" | "OUT") => {
     const trimmed = base.trim();
     const match = trimmed.match(/^(.*?)(\d+)\s*$/);
     const prefix = (match ? (match[1] || "").trim() : trimmed) || trimmed || "PORT";
@@ -213,7 +218,9 @@ export default function SotDbPanel({ open, onClose }: Props) {
     const names: string[] = [];
     const count = Math.max(1, qty || 1);
     let nextNumber = Math.max(1, start);
-    const normalizedExisting = new Set(existingNameSet);
+    // Only check for duplicates within the same kind+direction
+    const kindDirKey = `${kind}-${direction}`;
+    const normalizedExisting = new Set(existingNamesByKindDir.get(kindDirKey) || []);
 
     while (names.length < count) {
       const candidate = `${prefix} ${nextNumber}`.trim();
@@ -229,7 +236,7 @@ export default function SotDbPanel({ open, onClose }: Props) {
   const addPortRow = (kind: PortKind, direction: "IN" | "OUT") => {
     const seed = getSeed(kind, direction);
     if (!seed.base.trim()) return;
-    const names = generateNames(seed.base, seed.qty);
+    const names = generateNames(seed.base, seed.qty, kind, direction);
     setPortRows((prev) => [
       ...prev,
       ...names.map((name) => ({
@@ -484,13 +491,16 @@ export default function SotDbPanel({ open, onClose }: Props) {
         case "devices": {
           const device = await createSotDevice(createFormData as { name: string; device_type_id: number; role_id: number; site_id: number });
           // Create ports for the device
+          // Store direction in description field as "dir=IN" or "dir=OUT" for later parsing
           for (const port of portRows) {
             if (!port.name.trim()) continue;
+            const dirDesc = port.direction ? `dir=${port.direction}` : "dir=IN";
             if (port.kind === "interface") {
               await createSotInterface({
                 device_id: device.id,
                 name: port.name,
                 type: port.type || "other",
+                description: dirDesc,
               });
             } else if (port.kind === "rear_port") {
               await createSotRearPort({
@@ -498,12 +508,14 @@ export default function SotDbPanel({ open, onClose }: Props) {
                 name: port.name,
                 type: port.type || "other",
                 positions: port.positions || 1,
+                description: dirDesc,
               });
             } else if (port.kind === "front_port") {
               await createSotFrontPort({
                 device_id: device.id,
                 name: port.name,
                 type: port.type || "other",
+                description: dirDesc,
               });
             }
           }
