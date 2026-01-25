@@ -43,7 +43,9 @@ type Mode =
   | "routeDraw"
   | "routePick"
   | "vertexConnect"
-  | "patchPanel";
+  | "patchPanel"
+  | "crossPoints"
+  | "videoFlow";
 
 type Props = {
   graph: GraphState;
@@ -100,11 +102,15 @@ type Props = {
   /** external abort signal (e.g., Escape pressed in parent) */
   abortToken?: number;
 
-  /** central relabel hook App can use too (we’ll call it locally as well) */
+  /** central relabel hook App can use too (we'll call it locally as well) */
   onRelabelSegment?: (routeId: string, segIndex: number) => void;
 
   patchPanelOpen?: boolean;
   onPatchPanelClose?: () => void;
+
+  /** Video flow tracing state */
+  videoFlowHighlight?: { deviceId: string; portId: string } | null;
+  onVideoFlowHighlight?: (highlight: { deviceId: string; portId: string } | null) => void;
 };
 
 const BOX_W = 160;
@@ -370,6 +376,8 @@ export function Canvas({
   abortToken,
   patchPanelOpen,
   onPatchPanelClose,
+  videoFlowHighlight,
+  onVideoFlowHighlight,
 }: Props) {
   const [connIdsSafe, setConnIdsSafe] = useState<Set<string>>(
     selectedConnIds ?? new Set<string>()
@@ -559,6 +567,87 @@ export function Canvas({
     () => new Set(focusedPorts ?? []),
     [focusedPorts]
   );
+
+  // Video Flow signal tracing - compute the full signal path
+  const videoFlowPath = useMemo(() => {
+    if (!videoFlowHighlight) return { connectionIds: new Set<string>(), portKeys: new Set<string>() };
+
+    const connectionIds = new Set<string>();
+    const portKeys = new Set<string>();
+    const visitedPorts = new Set<string>(); // To prevent infinite loops
+
+    // Helper to trace from a specific port
+    const traceFromPort = (deviceId: string, portId: string, direction: "forward" | "backward") => {
+      const portKey = `${deviceId}:${portId}`;
+      if (visitedPorts.has(portKey)) return;
+      visitedPorts.add(portKey);
+      portKeys.add(portKey);
+
+      const device = graph.devices.find((d) => d.id === deviceId);
+      if (!device) return;
+
+      const port = device.ports?.find((p) => p.id === portId);
+      if (!port) return;
+
+      // Find connections involving this port
+      const connections = graph.connections.filter((c) => {
+        const fromMatch = c.from.deviceId === deviceId && (c.from.portId === portId || c.from.portName === port.name);
+        const toMatch = c.to.deviceId === deviceId && (c.to.portId === portId || c.to.portName === port.name);
+        return fromMatch || toMatch;
+      });
+
+      for (const conn of connections) {
+        connectionIds.add(conn.id);
+
+        // Determine the other end of the connection
+        const isFrom = conn.from.deviceId === deviceId && (conn.from.portId === portId || conn.from.portName === port.name);
+        const otherEnd = isFrom ? conn.to : conn.from;
+
+        // Add the other port to the path
+        const otherDevice = graph.devices.find((d) => d.id === otherEnd.deviceId);
+        const otherPort = otherDevice?.ports?.find(
+          (p) => (otherEnd.portId && p.id === otherEnd.portId) || p.name === otherEnd.portName
+        );
+
+        if (otherPort) {
+          const otherPortKey = `${otherEnd.deviceId}:${otherPort.id}`;
+          portKeys.add(otherPortKey);
+
+          // Check for cross-points in the other device
+          const crossPoints = otherDevice?.crossPoints ?? [];
+          for (const xp of crossPoints) {
+            // If signal comes into an input port, check if there's a cross-point routing to an output
+            if (otherPort.direction === "IN" && xp.fromPortId === otherPort.id) {
+              traceFromPort(otherEnd.deviceId, xp.toPortId, "forward");
+            }
+            // If we're going backward and hit an output, check if there's a cross-point from an input
+            if (otherPort.direction === "OUT" && xp.toPortId === otherPort.id) {
+              traceFromPort(otherEnd.deviceId, xp.fromPortId, "backward");
+            }
+          }
+        }
+      }
+
+      // Also check cross-points within the starting device
+      const crossPoints = device.crossPoints ?? [];
+      for (const xp of crossPoints) {
+        if (port.direction === "IN" && xp.fromPortId === portId) {
+          // This input goes to an output via cross-point
+          traceFromPort(deviceId, xp.toPortId, "forward");
+        }
+        if (port.direction === "OUT" && xp.toPortId === portId) {
+          // This output is fed from an input via cross-point
+          traceFromPort(deviceId, xp.fromPortId, "backward");
+        }
+      }
+    };
+
+    // Start tracing from the highlighted port
+    traceFromPort(videoFlowHighlight.deviceId, videoFlowHighlight.portId, "forward");
+    traceFromPort(videoFlowHighlight.deviceId, videoFlowHighlight.portId, "backward");
+
+    return { connectionIds, portKeys };
+  }, [videoFlowHighlight, graph.devices, graph.connections]);
 
   const canvasRef = useRef<HTMLDivElement | null>(null);
   const worldRef = useRef<HTMLDivElement | null>(null);
@@ -2771,6 +2860,12 @@ export function Canvas({
   const [pendingConnColor, setPendingConnColor] = useState<string>(DEFAULT_CONN_COLORS[2].hex);
 
   function handlePortClick(d: Device, p: Port) {
+    // Video Flow mode: trace signal path from this port
+    if (mode === "videoFlow" && onVideoFlowHighlight) {
+      onVideoFlowHighlight({ deviceId: d.id, portId: p.id });
+      return;
+    }
+
     // NEW: if a river point is pending (anchor->port), link this port to that anchor
     if (mode === "routePick" && pendingAnchor) {
       const { routeId, anchorId } = pendingAnchor;
@@ -3073,8 +3168,10 @@ export function Canvas({
           const selected = armed === port.name;
           const portKey = makePortKey(d.id, port.id ?? null, port.name ?? null);
           const isSelectedPort = portKey ? focusedPortSet.has(portKey) : false;
-          const radius = selected || isSelectedPort ? 6 : 5;
-          const strokeColor = isSelectedPort ? "#bef264" : selected ? "#34d399" : "white";
+          const videoFlowPortKey = `${d.id}:${port.id}`;
+          const isInVideoFlow = videoFlowPath.portKeys.has(videoFlowPortKey);
+          const radius = selected || isSelectedPort || isInVideoFlow ? 6 : 5;
+          const strokeColor = isInVideoFlow ? "#22d3ee" : isSelectedPort ? "#bef264" : selected ? "#34d399" : "white";
           return (
             <g
               key={port.id}
@@ -3089,9 +3186,9 @@ export function Canvas({
                 cx={cx}
                 cy={cy}
                 r={radius}
-                fill="#10b981"
+                fill={isInVideoFlow ? "#06b6d4" : "#10b981"}
                 stroke={strokeColor}
-                strokeWidth={selected || isSelectedPort ? 3 : 2}
+                strokeWidth={selected || isSelectedPort || isInVideoFlow ? 3 : 2}
               />
               <text x={cx + 9} y={cy + 0.5} fontSize={PORT_FONT} fill="#e2e8f0" dominantBaseline="middle">
                 {port.name}
@@ -3112,8 +3209,10 @@ export function Canvas({
           const selected = armed === port.name;
           const portKey = makePortKey(d.id, port.id ?? null, port.name ?? null);
           const isSelectedPort = portKey ? focusedPortSet.has(portKey) : false;
-          const radius = selected || isSelectedPort ? 6 : 5;
-          const strokeColor = isSelectedPort ? "#bef264" : selected ? "#60a5fa" : "white";
+          const videoFlowPortKey = `${d.id}:${port.id}`;
+          const isInVideoFlow = videoFlowPath.portKeys.has(videoFlowPortKey);
+          const radius = selected || isSelectedPort || isInVideoFlow ? 6 : 5;
+          const strokeColor = isInVideoFlow ? "#22d3ee" : isSelectedPort ? "#bef264" : selected ? "#60a5fa" : "white";
           const GAP = 8;
           let cursorX = cx - 9;
 
@@ -3143,9 +3242,9 @@ export function Canvas({
                 cx={cx}
                 cy={cy}
                 r={radius}
-                fill="#38bdf8"
+                fill={isInVideoFlow ? "#06b6d4" : "#38bdf8"}
                 stroke={strokeColor}
-                strokeWidth={selected || isSelectedPort ? 3 : 2}
+                strokeWidth={selected || isSelectedPort || isInVideoFlow ? 3 : 2}
               />
               {hasCommentOut ? (
                 <text
@@ -3204,6 +3303,68 @@ export function Canvas({
           ) : null
         )}
 
+        {/* Cross-point internal routing lines */}
+        {(d.crossPoints ?? []).map((xp) => {
+          const inPos = inPortPositions.find((p) => p.port.id === xp.fromPortId);
+          const outPos = outPortPositions.find((p) => p.port.id === xp.toPortId);
+          if (!inPos || !outPos) return null;
+
+          const startX = inPos.cx + 12;
+          const startY = inPos.cy;
+          const endX = outPos.cx - 12;
+          const endY = outPos.cy;
+          const color = xp.color || "#94a3b8";
+
+          // If ports are roughly aligned (within 5px), draw a straight line
+          if (Math.abs(startY - endY) < 5) {
+            return (
+              <line
+                key={xp.id}
+                x1={startX}
+                y1={startY}
+                x2={endX}
+                y2={endY}
+                stroke={color}
+                strokeWidth={1.5}
+                strokeDasharray="4,2"
+                opacity={0.7}
+                pointerEvents="none"
+              />
+            );
+          }
+
+          // Otherwise, draw a curved/bent path
+          const midX = (startX + endX) / 2;
+          const pathD = `M ${startX} ${startY} C ${midX} ${startY}, ${midX} ${endY}, ${endX} ${endY}`;
+
+          return (
+            <g key={xp.id}>
+              <path
+                d={pathD}
+                fill="none"
+                stroke={color}
+                strokeWidth={1.5}
+                strokeDasharray="4,2"
+                opacity={0.7}
+                pointerEvents="none"
+              />
+              {/* Optional label in the middle */}
+              {xp.label && (
+                <text
+                  x={midX}
+                  y={(startY + endY) / 2}
+                  fontSize={8}
+                  fill={color}
+                  dominantBaseline="middle"
+                  textAnchor="middle"
+                  pointerEvents="none"
+                >
+                  {xp.label}
+                </text>
+              )}
+            </g>
+          );
+        })}
       </svg>
     );
   }
@@ -3417,14 +3578,16 @@ export function Canvas({
             ? [{ d: pathFromPoints(split.before) }, { d: pathFromPoints(split.after) }]
             : geom.paths;
 
+          const isInVideoFlow = videoFlowPath.connectionIds.has(c.id);
           return renderPaths.map((path, idx) => (
             <path
               key={`${c.id}-${idx}`}
               d={path.d}
               fill="none"
-              stroke={c.color ?? "rgba(148,163,184,0.9)"}
-              strokeWidth={path.thin ? 1.5 : 2}
+              stroke={isInVideoFlow ? "#22d3ee" : c.color ?? "rgba(148,163,184,0.9)"}
+              strokeWidth={isInVideoFlow ? 3 : path.thin ? 1.5 : 2}
               pointerEvents="none"
+              opacity={mode === "videoFlow" && videoFlowHighlight && !isInVideoFlow ? 0.2 : 1}
             />
           ));
         })}

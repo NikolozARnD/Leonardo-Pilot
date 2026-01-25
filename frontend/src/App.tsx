@@ -18,6 +18,8 @@ import {
   LuLink2,
   LuMilestone,
   LuGrid,
+  LuGrid2x2,
+  LuActivity,
 } from "react-icons/lu";
 import { useStore } from "./store/useStore";
 import { SearchableSelect } from "./components/common/SearchableSelect";
@@ -46,6 +48,7 @@ import { getNextExportSessionKey } from "./components/modals/exportSessionKey";
 import NetboxExportDeviceModal from "./components/NetboxExportDeviceModal";
 import VertexConnectModal from "./components/modals/VertexConnectModal";
 import RiverConnectionsModal from "./components/modals/RiverConnectionsModal";
+import CrossPointsModal from "./components/modals/CrossPointsModal";
 
 import {
   addDevice,
@@ -130,7 +133,9 @@ type Mode =
   | "routeDraw"
   | "routePick"
   | "vertexConnect"
-  | "patchPanel";
+  | "patchPanel"
+  | "crossPoints"
+  | "videoFlow";
 
 /** Local project storage key (legacy autosave for canvas content) */
 const LS_KEY = "leonardo.graph.v1";
@@ -772,6 +777,8 @@ function LeonardoApp({
   const [exportDeviceOpen, setExportDeviceOpen] = useState(false);
   const [exportPortsOpen, setExportPortsOpen] = useState(false);
   const [vertexConnectOpen, setVertexConnectOpen] = useState(false);
+  const [crossPointsModalOpen, setCrossPointsModalOpen] = useState(false);
+  const [videoFlowHighlight, setVideoFlowHighlight] = useState<{ deviceId: string; portId: string } | null>(null);
   const [patchPanelOpen, setPatchPanelOpen] = useState(false);
   const [selectedCableIds, setSelectedCableIds] = useState<Set<string>>(new Set());
 
@@ -930,6 +937,7 @@ function LeonardoApp({
     exportDeviceOpen ||
     exportPortsOpen ||
     vertexConnectOpen ||
+    crossPointsModalOpen ||
     bulkAssignOpen ||
     registrySiteOpen ||
     registryLocationOpen ||
@@ -1864,6 +1872,13 @@ function LeonardoApp({
     }
   }, [mode]);
 
+  // Clear video flow highlight when leaving videoFlow mode
+  useEffect(() => {
+    if (mode !== "videoFlow") {
+      setVideoFlowHighlight(null);
+    }
+  }, [mode]);
+
   useEffect(() => {
     function onKeyDown(e: KeyboardEvent) {
       if (isTypingTarget(e.target)) return;
@@ -1944,6 +1959,13 @@ function LeonardoApp({
       if (key === "g") {
         setMode("vertexConnect");
         setVertexConnectOpen(true);
+      }
+      if (key === "y") {
+        setMode("crossPoints");
+        setCrossPointsModalOpen(true);
+      }
+      if (key === "u") {
+        setMode("videoFlow");
       }
     }
     function onKeyUp(e: KeyboardEvent) {
@@ -3205,6 +3227,30 @@ function LeonardoApp({
             >
               <LuGrid />
             </button>
+
+            <button
+              type="button"
+              className={`w-8 h-8 grid place-items-center rounded-md border ${mode === "crossPoints" || crossPointsModalOpen ? "bg-slate-800 border-amber-500" : "bg-slate-900 border-slate-700"} text-slate-200`}
+              onClick={() => {
+                setMode("crossPoints");
+                setCrossPointsModalOpen(true);
+              }}
+              title="Cross Points (Y)"
+            >
+              <LuGrid2x2 />
+            </button>
+
+            <button
+              type="button"
+              className={`w-8 h-8 grid place-items-center rounded-md border ${mode === "videoFlow" ? "bg-slate-800 border-cyan-500" : "bg-slate-900 border-slate-700"} text-slate-200`}
+              onClick={() => {
+                setMode("videoFlow");
+                setVideoFlowHighlight(null);
+              }}
+              title="Video Flow (U)"
+            >
+              <LuActivity />
+            </button>
           </div>
 
           {/* Leonardo Logo */}
@@ -3689,6 +3735,8 @@ function LeonardoApp({
                     setPatchPanelOpen(false);
                     if (mode === "patchPanel") setMode("selectAll");
                   }}
+                  videoFlowHighlight={videoFlowHighlight}
+                  onVideoFlowHighlight={setVideoFlowHighlight}
                 />
 
                 {/* Route tool panel (only when Route Draw is active) */}
@@ -3821,6 +3869,13 @@ function LeonardoApp({
                 className={`px-3 py-1.5 text-xs rounded ${rightTab === "sotdb" ? "bg-slate-700 text-white" : "bg-slate-800 text-slate-300 hover:bg-slate-700"}`}
               >
                 SoT-DB
+              </button>
+              <button
+                type="button"
+                onClick={() => setRightTab("crosspoints")}
+                className={`px-3 py-1.5 text-xs rounded ${rightTab === "crosspoints" ? "bg-slate-700 text-white" : "bg-slate-800 text-slate-300 hover:bg-slate-700"}`}
+              >
+                Cross Points
               </button>
             </div>
             <button
@@ -4712,6 +4767,94 @@ function LeonardoApp({
                   );
                 })()}
               </div>
+
+              {/* Cross Points tab body */}
+              <div className={rightTab === "crosspoints" ? "space-y-3" : "hidden"}>
+                <div className="text-sm text-slate-300 mb-2">View and manage cross-points for the selected device.</div>
+                {(() => {
+                  const devId = Array.from(selectedIds)[0];
+                  const dev = graph.devices.find((d) => d.id === devId);
+                  if (!dev) {
+                    return <div className="text-slate-500 text-sm">No device selected.</div>;
+                  }
+                  const crossPoints = dev.crossPoints ?? [];
+                  const inputPorts = (dev.ports ?? []).filter((p) => p.direction === "IN");
+                  const outputPorts = (dev.ports ?? []).filter((p) => p.direction === "OUT");
+
+                  return (
+                    <div className="space-y-3">
+                      <div className="rounded border border-slate-700 p-3">
+                        <div className="flex items-center justify-between mb-2">
+                          <div className="text-xs font-semibold text-slate-300">
+                            {getDeviceUiName(dev)} - Cross Points ({crossPoints.length})
+                          </div>
+                          <button
+                            type="button"
+                            className="px-2 py-1 text-xs rounded bg-amber-600 hover:bg-amber-500 text-white"
+                            onClick={() => setCrossPointsModalOpen(true)}
+                          >
+                            Open Matrix
+                          </button>
+                        </div>
+                        <div className="text-[11px] text-slate-400 mb-2">
+                          {inputPorts.length} Inputs x {outputPorts.length} Outputs
+                        </div>
+
+                        {crossPoints.length === 0 ? (
+                          <div className="text-xs text-slate-500">
+                            No cross-points configured. Click "Open Matrix" to add.
+                          </div>
+                        ) : (
+                          <div className="space-y-1 max-h-64 overflow-y-auto">
+                            {crossPoints.map((xp) => (
+                              <div
+                                key={xp.id}
+                                className="flex items-center gap-2 bg-slate-800 rounded px-2 py-1.5 text-xs"
+                              >
+                                <div
+                                  className="w-3 h-3 rounded-full flex-shrink-0"
+                                  style={{ backgroundColor: xp.color || "#94a3b8" }}
+                                />
+                                <span className="text-emerald-300">{xp.fromPortName}</span>
+                                <span className="text-slate-500">→</span>
+                                <span className="text-sky-300">{xp.toPortName}</span>
+                                {xp.label && (
+                                  <span className="text-slate-400 ml-auto">{xp.label}</span>
+                                )}
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+
+                      {/* Color legend for cross-points */}
+                      {crossPoints.length > 0 && (
+                        <div className="rounded border border-slate-700 p-3">
+                          <div className="text-xs font-semibold text-slate-300 mb-2">Cross-Point Colors</div>
+                          <div className="flex flex-wrap gap-2">
+                            {Array.from(new Set(crossPoints.map((xp) => xp.color || "#94a3b8"))).map((color) => {
+                              const count = crossPoints.filter((xp) => (xp.color || "#94a3b8") === color).length;
+                              return (
+                                <div
+                                  key={color}
+                                  className="flex items-center gap-1 bg-slate-800 rounded px-2 py-1 text-[10px]"
+                                >
+                                  <div
+                                    className="w-3 h-3 rounded-full"
+                                    style={{ backgroundColor: color }}
+                                  />
+                                  <span className="text-slate-300">{count}x</span>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })()}
+              </div>
+
               {/* River tab body */}
               <div className={rightTab === "river" ? "space-y-3" : "hidden"}>
                 <div className="rounded-xl border border-slate-700 bg-slate-800/40 p-3">
@@ -5301,6 +5444,17 @@ function LeonardoApp({
           setVertexConnectOpen(false);
           if (mode === "vertexConnect") setMode("selectAll");
         }}
+      />
+
+      <CrossPointsModal
+        open={crossPointsModalOpen}
+        graph={graph}
+        selectedDeviceId={selectedIds.size === 1 ? Array.from(selectedIds)[0] : null}
+        onClose={() => {
+          setCrossPointsModalOpen(false);
+          if (mode === "crossPoints") setMode("selectAll");
+        }}
+        onUpdateDevice={handleUpdateDevice}
       />
 
       <RegistrySiteModal
