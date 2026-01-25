@@ -301,10 +301,16 @@ export default function AddEquipmentModal({ open, onClose, onSubmit }: Props) {
     choices?.rear_port_types?.map((x: any) => ({ value: x.value || String(x).toLowerCase(), label: x.label || x.value || String(x) })) ||
     choices?.rear_ports?.map((x: any) => ({ value: x.value || String(x).toLowerCase(), label: x.label || x.value || String(x) })) ||
     [
+      // Fallback to common NetBox rear port types
+      { value: "8p8c", label: "8P8C (RJ45)" },
       { value: "bnc", label: "BNC" },
       { value: "lc", label: "LC" },
       { value: "fc", label: "FC" },
-      { value: "hdmi", label: "HDMI" },
+      { value: "sc", label: "SC" },
+      { value: "st", label: "ST" },
+      { value: "mpo", label: "MPO" },
+      { value: "110-punch", label: "110 Punch" },
+      { value: "other", label: "Other" },
     ];
 
   // “Available at site” filter

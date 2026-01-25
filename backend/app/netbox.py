@@ -4567,6 +4567,7 @@ class SyncRackPort(BaseModel):
 class SyncRackDevice(BaseModel):
     name: str
     role: Optional[str]
+    role_color: Optional[str] = Field(default=None, alias="roleColor")
     manufacturer: Optional[str]
     device_type: Optional[str]
     status: Optional[str] = "active"
@@ -4577,6 +4578,9 @@ class SyncRackDevice(BaseModel):
     interfaces: List[SyncRackPort] = []
     rear_ports: List[SyncRackPort] = []
     front_ports: List[SyncRackPort] = []
+
+    class Config:
+        allow_population_by_field_name = True
 
 
 class SyncRackInfo(BaseModel):
@@ -4605,6 +4609,7 @@ class RackApplyDevice(BaseModel):
     local_id: Optional[str] = Field(default=None, alias="localId")
     netbox_device_id: Optional[int] = Field(default=None, alias="netboxDeviceId")
     role: Optional[str | int] = None
+    role_color: Optional[str] = Field(default=None, alias="roleColor")
     manufacturer: Optional[str | int] = None
     device_type: Optional[str | int] = Field(default=None, alias="deviceType")
     tenant: Optional[str | int] = None
@@ -7522,17 +7527,47 @@ async def _ensure_location(
     return created
 
 
-async def _ensure_device_role(name: Optional[str]) -> Optional[Dict[str, Any]]:
+async def _ensure_device_role(name: Optional[str], color: Optional[str] = None) -> Optional[Dict[str, Any]]:
     role = _clean_str(name)
     if not role:
         return None
     rows = await _nb_list_results("/api/dcim/device-roles/", {"slug": _nb_slugify(role), "limit": 1})
     if rows:
+        # If role exists and we have a color, update it if different
+        if color and rows[0]:
+            existing_color = (rows[0].get("color") or "").strip().lower().lstrip("#")
+            new_color = color.strip().lower().lstrip("#")
+            if new_color and new_color != existing_color:
+                try:
+                    # Patch the role with the new color (NetBox expects # prefix)
+                    color_with_hash = f"#{new_color}" if not new_color.startswith("#") else new_color
+                    await nb_patch(f"/api/dcim/device-roles/{rows[0]['id']}/", json={"color": color_with_hash})
+                    rows[0]["color"] = color_with_hash
+                except Exception:
+                    pass  # Ignore if patch fails, return existing role
         return rows[0]
     rows = await _nb_list_results("/api/dcim/device-roles/", {"name": role, "limit": 1})
     if rows:
+        # If role exists and we have a color, update it if different
+        if color and rows[0]:
+            existing_color = (rows[0].get("color") or "").strip().lower().lstrip("#")
+            new_color = color.strip().lower().lstrip("#")
+            if new_color and new_color != existing_color:
+                try:
+                    color_with_hash = f"#{new_color}" if not new_color.startswith("#") else new_color
+                    await nb_patch(f"/api/dcim/device-roles/{rows[0]['id']}/", json={"color": color_with_hash})
+                    rows[0]["color"] = color_with_hash
+                except Exception:
+                    pass
         return rows[0]
-    return await create_device_role({"name": role, "slug": _nb_slugify(role)})
+    # Create new role with color
+    payload = {"name": role, "slug": _nb_slugify(role)}
+    if color:
+        # Ensure color has # prefix for NetBox
+        clean_color = color.strip().lstrip("#")
+        if clean_color:
+            payload["color"] = f"#{clean_color}"
+    return await create_device_role(payload)
 
 
 async def _ensure_manufacturer(name: Optional[str]) -> Optional[Dict[str, Any]]:
@@ -7699,7 +7734,16 @@ async def sync_rack(body: RackSyncBody, _user: User = Depends(get_current_user))
             continue
 
         name = _clean_str(device.get("customName") or device.get("id")) or f"device-{slot.get('deviceId')}"
-        role_obj = await _ensure_device_role(device.get("role") or (device.get("netbox") or {}).get("role", {}).get("name"))
+        # Get role name and color from device
+        role_name = device.get("role") or (device.get("netbox") or {}).get("role", {}).get("name")
+        role_color = (
+            device.get("roleColor")
+            or device.get("role_color")
+            or device.get("netboxRoleColor")
+            or device.get("color")
+            or (device.get("netbox") or {}).get("role", {}).get("color")
+        )
+        role_obj = await _ensure_device_role(role_name, role_color)
         manufacturer_obj = await _ensure_manufacturer(
             device.get("manufacturer")
             or device.get("customManufacturerName")
@@ -7912,7 +7956,7 @@ async def sync_rack_devices(
             if isinstance(row.role, int):
                 payload["role"] = row.role
             else:
-                role_obj = await _ensure_device_role(row.role)
+                role_obj = await _ensure_device_role(row.role, row.role_color)
                 if role_obj:
                     payload["role"] = role_obj.get("id")
 
@@ -8107,7 +8151,7 @@ async def apply_rack_state(rack_id: int, body: RackApplyBody, _user: User = Depe
                 payload["role"] = device.role
             else:
                 try:
-                    payload["role"] = (await _ensure_device_role(str(device.role))).get("id")
+                    payload["role"] = (await _ensure_device_role(str(device.role), device.role_color)).get("id")
                 except Exception:
                     warnings.append(f"Unable to resolve role for {device.name}")
 

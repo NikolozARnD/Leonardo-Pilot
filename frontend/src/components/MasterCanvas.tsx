@@ -2098,11 +2098,21 @@ const MasterCanvasInner: React.FC<Props> = ({
         (device as any)?.__nb_role ||
         (device as any)?.netbox?.role;
 
+      // Get role color from device (supports various field names)
+      const roleColor =
+        (device as any)?.roleColor ||
+        (device as any)?.role_color ||
+        (device as any)?.netboxRoleColor ||
+        (device as any)?.color ||
+        (device as any)?.netbox?.role?.color ||
+        (device as any)?.netbox?.roleColor;
+
       return {
         localId: device?.id ?? slot.deviceId,
         name: getDeviceUiName(device),
         netboxDeviceId: netboxDeviceId != null ? Number(netboxDeviceId) : undefined,
         role: role || undefined,
+        roleColor: roleColor || undefined,
         manufacturer:
           (device as any)?.netbox?.manufacturerId ?? manufacturerName ?? (device as any)?.manufacturer,
         deviceType: deviceType,

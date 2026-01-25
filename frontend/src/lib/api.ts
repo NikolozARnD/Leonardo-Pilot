@@ -525,11 +525,13 @@ export async function ensureNetboxRole(name: string, slug?: string, color?: stri
     roles.find((r: any) => wantSlug && _norm(r.slug || r.name) === wantSlug) ||
     roles.find((r: any) => _norm(r.name) === wantName);
 
+  // Normalize the color (ensures 6-char hex without #)
+  const normalizedColor = color ? normalizeHexColor(color) : undefined;
+
   if (hit) {
     const updates: any = {};
     if (slug && _norm(hit.slug || hit.name) !== wantSlug) updates.slug = slug;
     if (name && hit.name !== name) updates.name = name;
-    const normalizedColor = color ? normalizeHexColor(color) : undefined;
     const existingColor = normalizeHexColor(hit.color);
     if (normalizedColor && normalizedColor !== existingColor) updates.color = `#${normalizedColor}`;
     if (Object.keys(updates).length) {
@@ -542,7 +544,9 @@ export async function ensureNetboxRole(name: string, slug?: string, color?: stri
     return hit as NetboxRole;
   }
 
-  return await createNetboxRole({ name, slug, color });
+  // When creating a new role, ensure color has # prefix for NetBox API
+  const colorWithHash = normalizedColor ? `#${normalizedColor}` : undefined;
+  return await createNetboxRole({ name, slug, color: colorWithHash });
 }
 
 export async function ensureNetboxDevice(input: {
@@ -906,6 +910,7 @@ export async function fetchNetboxDeviceType(deviceTypeId: number): Promise<any> 
 export type SyncRackDevicePayload = {
   name: string;
   role?: string | null;
+  roleColor?: string | null;
   manufacturer?: string | null;
   device_type?: string | null;
   status?: string | null;
@@ -1007,6 +1012,7 @@ export type RackApplyDevicePayload = {
   name: string;
   netboxDeviceId?: number | null;
   role?: string | number | null;
+  roleColor?: string | null;
   manufacturer?: string | number | null;
   deviceType?: string | number | null;
   tenant?: string | number | null;
