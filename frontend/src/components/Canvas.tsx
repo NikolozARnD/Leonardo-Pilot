@@ -3701,6 +3701,7 @@ export function Canvas({
                 Math.max(leftBoxX + leftBoxWidth, rightBoxX + rightBoxWidth) - inlineBoundsX;
               const inlineBoundsHeight = inlineBoxHeight;
 
+              const isInVideoFlow = videoFlowPath.connectionIds.has(c.id);
               return (
                 <g key={c.id}>
                   {renderPaths.map((path, idx) => (
@@ -3723,11 +3724,14 @@ export function Canvas({
                         stroke={
                           isSelected
                             ? "rgba(59,130,246,0.95)"
+                            : isInVideoFlow
+                            ? "#22d3ee"
                             : c.color ?? "rgba(148,163,184,0.9)"
                         }
-                        strokeWidth={isSelected ? (path.thin ? 2 : 3) : path.thin ? 1.5 : 2}
+                        strokeWidth={isSelected ? (path.thin ? 2 : 3) : isInVideoFlow ? 3 : path.thin ? 1.5 : 2}
                         data-connection-id={c.id}
                         pointerEvents="none"
+                        opacity={mode === "videoFlow" && videoFlowHighlight && !isInVideoFlow ? 0.2 : 1}
                       />
                     </g>
                   ))}
