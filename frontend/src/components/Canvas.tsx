@@ -19,6 +19,7 @@ import {
   type Viewport,
 } from "../lib/viewport";
 import { makePortKey } from "../lib/ports";
+import { getPortDirection } from "../lib/portDirection";
 import type {
   RouteAnchor,
   RouteCross,
@@ -125,6 +126,26 @@ const BODY_PAD_TOP = 72;
 const BODY_PAD_BOTTOM = 18;
 const DEBUG_PATCH_PANEL_MAINRUN = false;
 
+/**
+ * Natural sort key for port names - extracts numeric suffix for proper ordering.
+ * "SDI 1" -> ["SDI ", 1], "SDI 24" -> ["SDI ", 24]
+ * This ensures ports are ordered 1, 2, 3... instead of 1, 10, 11, 2, 3...
+ */
+function naturalSortKey(name: string): [string, number] {
+  const match = (name || "").match(/^(.*?)(\d+)\s*$/);
+  if (match) {
+    return [match[1], parseInt(match[2], 10)];
+  }
+  return [name || "", 0];
+}
+
+function comparePortsNaturally(a: Port, b: Port): number {
+  const [prefixA, numA] = naturalSortKey(a.name || "");
+  const [prefixB, numB] = naturalSortKey(b.name || "");
+  if (prefixA !== prefixB) return prefixA.localeCompare(prefixB);
+  return numA - numB;
+}
+
 const newId = () => {
   if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
     return crypto.randomUUID();
@@ -205,14 +226,16 @@ function getPortWorldPosition(
   portsOverride?: Port[]
 ) {
   const ports = portsOverride ?? device.ports ?? [];
-  const byDir = ports.filter((p) => p.direction === port.direction);
+  const portDir = getPortDirection(port);
+  // Sort by natural numeric order to match rendering (port 1 at top, port 2 below, etc.)
+  const byDir = ports.filter((p) => getPortDirection(p) === portDir).sort(comparePortsNaturally);
   const idx = byDir.findIndex((p) => p.id === port.id || p.name === port.name);
   if (idx === -1) return deviceCenter(device);
 
   const w = device.w ?? BOX_W; // BODY width
   const h = device.h ?? BOX_H; // BODY height
   const y = (device.y ?? 0) + pinYLocalBody(h, byDir.length, idx);
-  const x = port.direction === "IN"
+  const x = portDir === "IN"
     ? (device.x ?? 0) + PIN_INSET
     : (device.x ?? 0) + w - PIN_INSET;
 
@@ -3130,8 +3153,11 @@ export function Canvas({
     const ports = visiblePortsByDevice.get(d.id) ?? [];
     const w = d.w ?? BOX_W; // BODY width
     const h = d.h ?? BOX_H; // BODY height
-    const INs = ports.filter((p) => p.direction === "IN");
-    const OUTs = ports.filter((p) => p.direction === "OUT");
+    // Filter by direction and sort by natural numeric order (SDI 1, SDI 2, ... SDI 24)
+    // This ensures port numbering goes 1, 2, 3... from top to bottom
+    // Use getPortDirection to properly infer direction from port data (handles fallback to description/name)
+    const INs = ports.filter((p) => getPortDirection(p) === "IN").sort(comparePortsNaturally);
+    const OUTs = ports.filter((p) => getPortDirection(p) === "OUT").sort(comparePortsNaturally);
     const armed = pending?.from?.deviceId === d.id ? pending.from.portName : null;
 
     // Calculate position info for IN ports with X-Y names
