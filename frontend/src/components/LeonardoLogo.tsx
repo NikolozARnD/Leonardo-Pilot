@@ -194,11 +194,8 @@ export default function LeonardoLogo({ size = "md", showText = true }: Props) {
               fontSize: size === "sm" ? 16 : size === "md" ? 24 : 48,
               fontWeight: 300,
               fontFamily: "'Garamond', 'Georgia', serif",
-              background: "linear-gradient(90deg, #EF4444 0%, #22C55E 50%, #3B82F6 100%)",
-              WebkitBackgroundClip: "text",
-              WebkitTextFillColor: "transparent",
-              backgroundClip: "text",
-              textShadow: "0 2px 10px rgba(255, 255, 255, 0.2)",
+              color: "#FFFFFF",
+              textShadow: "0 2px 10px rgba(255, 255, 255, 0.3)",
             }}
           >
             LEONARDO
