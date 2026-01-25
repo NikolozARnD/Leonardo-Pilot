@@ -3975,16 +3975,19 @@ async def create_device_role(body: Dict[str, Any]):
     if not slug:
         slug = _nb_slugify(name)
 
+    # NetBox expects 6-character hex code WITHOUT # prefix
+    clean_color = color.lstrip("#") if color else None
+
     # MCP first
     try:
-        created = await mcp_call_tool("netbox_create_device_role", {"name": name, "slug": slug, "color": color})
+        created = await mcp_call_tool("netbox_create_device_role", {"name": name, "slug": slug, "color": clean_color})
         return unwrap_result(created)
     except HTTPException:
         pass
 
     payload = {"name": name, "slug": slug}
-    if color:
-        payload["color"] = color
+    if clean_color:
+        payload["color"] = clean_color
 
     try:
         return await nb_post("/api/dcim/device-roles/", json=payload)
@@ -7539,10 +7542,9 @@ async def _ensure_device_role(name: Optional[str], color: Optional[str] = None) 
             new_color = color.strip().lower().lstrip("#")
             if new_color and new_color != existing_color:
                 try:
-                    # Patch the role with the new color (NetBox expects # prefix)
-                    color_with_hash = f"#{new_color}" if not new_color.startswith("#") else new_color
-                    await nb_patch(f"/api/dcim/device-roles/{rows[0]['id']}/", json={"color": color_with_hash})
-                    rows[0]["color"] = color_with_hash
+                    # Patch the role with the new color (NetBox expects 6-char hex WITHOUT # prefix)
+                    await nb_patch(f"/api/dcim/device-roles/{rows[0]['id']}/", json={"color": new_color})
+                    rows[0]["color"] = new_color
                 except Exception:
                     pass  # Ignore if patch fails, return existing role
         return rows[0]
@@ -7554,19 +7556,19 @@ async def _ensure_device_role(name: Optional[str], color: Optional[str] = None) 
             new_color = color.strip().lower().lstrip("#")
             if new_color and new_color != existing_color:
                 try:
-                    color_with_hash = f"#{new_color}" if not new_color.startswith("#") else new_color
-                    await nb_patch(f"/api/dcim/device-roles/{rows[0]['id']}/", json={"color": color_with_hash})
-                    rows[0]["color"] = color_with_hash
+                    # NetBox expects 6-char hex WITHOUT # prefix
+                    await nb_patch(f"/api/dcim/device-roles/{rows[0]['id']}/", json={"color": new_color})
+                    rows[0]["color"] = new_color
                 except Exception:
                     pass
         return rows[0]
     # Create new role with color
     payload = {"name": role, "slug": _nb_slugify(role)}
     if color:
-        # Ensure color has # prefix for NetBox
+        # Pass color (create_device_role will strip # prefix for NetBox)
         clean_color = color.strip().lstrip("#")
         if clean_color:
-            payload["color"] = f"#{clean_color}"
+            payload["color"] = clean_color
     return await create_device_role(payload)
 
 
