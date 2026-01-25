@@ -62,6 +62,8 @@ export default function CrossPointsModal({
   const [selectedColor, setSelectedColor] = useState(CROSS_POINT_COLORS[0].value);
   const [editingLabel, setEditingLabel] = useState<string | null>(null);
   const [labelValue, setLabelValue] = useState("");
+  const [editingPortName, setEditingPortName] = useState<string | null>(null);
+  const [portNameValue, setPortNameValue] = useState("");
 
   // Create a map for quick cross-point lookup: "fromPortId-toPortId" -> CrossPoint
   const crossPointMap = useMemo(() => {
@@ -129,9 +131,26 @@ export default function CrossPointsModal({
     onUpdateDevice(selectedDevice.id, { crossPoints: [] });
   }, [selectedDevice, onUpdateDevice]);
 
-  // Port comment (name) management - using existing commentIn/commentOut fields
-  const getInputLabel = (port: Port) => port.commentIn?.trim() || port.name;
-  const getOutputLabel = (port: Port) => port.commentOut?.trim() || port.name;
+  // Update port X-Y name (commentIn for inputs, commentOut for outputs)
+  const updatePortXYName = useCallback(
+    (portId: string, direction: "IN" | "OUT", name: string) => {
+      if (!selectedDevice) return;
+      const newPorts = selectedDevice.ports.map((p) => {
+        if (p.id !== portId) return p;
+        if (direction === "IN") {
+          return { ...p, commentIn: name || null };
+        } else {
+          return { ...p, commentOut: name || null };
+        }
+      });
+      onUpdateDevice(selectedDevice.id, { ports: newPorts });
+    },
+    [selectedDevice, onUpdateDevice]
+  );
+
+  // Get display labels for ports
+  const getInputLabel = (port: Port) => port.commentIn?.trim() || "";
+  const getOutputLabel = (port: Port) => port.commentOut?.trim() || "";
 
   if (!open) return null;
 
@@ -215,73 +234,145 @@ export default function CrossPointsModal({
                   {/* Header row with output ports (destinations) */}
                   <div className="flex">
                     {/* Empty corner cell */}
-                    <div className="w-24 h-20 flex-shrink-0 border-b border-r border-slate-700 bg-slate-800/50 flex items-end justify-center pb-2">
+                    <div className="w-32 h-24 flex-shrink-0 border-b border-r border-slate-700 bg-slate-800/50 flex items-end justify-center pb-2">
                       <span className="text-[10px] text-slate-500 -rotate-45">
                         IN / OUT
                       </span>
                     </div>
 
-                    {/* Output port headers (vertical text) */}
-                    {outputPorts.map((outPort) => (
-                      <div
-                        key={outPort.id}
-                        className="w-10 h-20 flex-shrink-0 border-b border-r border-slate-700 bg-slate-800/50 relative"
-                      >
+                    {/* Output port headers (vertical text) - with editable names */}
+                    {outputPorts.map((outPort) => {
+                      const xyName = getOutputLabel(outPort);
+                      const isEditing = editingPortName === `out-${outPort.id}`;
+                      return (
                         <div
-                          className="absolute bottom-1 left-1/2 transform -translate-x-1/2 origin-bottom-left -rotate-45 text-[10px] text-sky-300 whitespace-nowrap max-w-[70px] truncate"
-                          title={getOutputLabel(outPort)}
+                          key={outPort.id}
+                          className="w-12 h-24 flex-shrink-0 border-b border-r border-slate-700 bg-slate-800/50 relative cursor-pointer hover:bg-slate-700/50"
+                          onClick={() => {
+                            if (!isEditing) {
+                              setEditingPortName(`out-${outPort.id}`);
+                              setPortNameValue(xyName);
+                            }
+                          }}
+                          title={`${outPort.name}${xyName ? ` (${xyName})` : ""} - Click to edit Y name`}
                         >
-                          {getOutputLabel(outPort)}
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-
-                  {/* Matrix rows */}
-                  {inputPorts.map((inPort) => (
-                    <div key={inPort.id} className="flex">
-                      {/* Input port label (row header) */}
-                      <div className="w-24 h-10 flex-shrink-0 border-b border-r border-slate-700 bg-slate-800/50 flex items-center px-2">
-                        <span
-                          className="text-[10px] text-emerald-300 truncate"
-                          title={getInputLabel(inPort)}
-                        >
-                          {getInputLabel(inPort)}
-                        </span>
-                      </div>
-
-                      {/* Cross-point cells */}
-                      {outputPorts.map((outPort) => {
-                        const key = `${inPort.id}-${outPort.id}`;
-                        const xp = crossPointMap.get(key);
-                        const isActive = !!xp;
-
-                        return (
-                          <div
-                            key={outPort.id}
-                            className={`w-10 h-10 flex-shrink-0 border-b border-r border-slate-700 flex items-center justify-center cursor-pointer transition-colors ${
-                              isActive
-                                ? "bg-slate-700/60"
-                                : "bg-slate-900 hover:bg-slate-800"
-                            }`}
-                            onClick={() => toggleCrossPoint(inPort, outPort)}
-                            title={`${getInputLabel(inPort)} -> ${getOutputLabel(outPort)}`}
-                          >
-                            {isActive && (
-                              <div
-                                className="w-5 h-5 rounded-full flex items-center justify-center"
-                                style={{ backgroundColor: xp?.color || selectedColor }}
-                              >
-                                <span className="text-[8px] font-bold text-white">
-                                  X
-                                </span>
+                          <div className="absolute bottom-1 left-1/2 transform -translate-x-1/2 origin-bottom-left -rotate-45 whitespace-nowrap">
+                            <div className="text-[9px] text-slate-400">{outPort.name}</div>
+                            {isEditing ? (
+                              <input
+                                type="text"
+                                value={portNameValue}
+                                onChange={(e) => setPortNameValue(e.target.value)}
+                                onBlur={() => {
+                                  updatePortXYName(outPort.id, "OUT", portNameValue);
+                                  setEditingPortName(null);
+                                }}
+                                onKeyDown={(e) => {
+                                  if (e.key === "Enter") {
+                                    updatePortXYName(outPort.id, "OUT", portNameValue);
+                                    setEditingPortName(null);
+                                  }
+                                  if (e.key === "Escape") {
+                                    setEditingPortName(null);
+                                  }
+                                }}
+                                onClick={(e) => e.stopPropagation()}
+                                className="w-16 bg-slate-700 border border-slate-500 rounded px-1 text-[10px] text-sky-300"
+                                autoFocus
+                              />
+                            ) : (
+                              <div className="text-[10px] text-sky-300 max-w-[60px] truncate">
+                                {xyName || <span className="text-slate-600 italic">Y name</span>}
                               </div>
                             )}
                           </div>
-                        );
-                      })}
-                    </div>
-                  ))}
+                        </div>
+                      );
+                    })}
+                  </div>
+
+                  {/* Matrix rows */}
+                  {inputPorts.map((inPort) => {
+                    const xyName = getInputLabel(inPort);
+                    const isEditing = editingPortName === `in-${inPort.id}`;
+                    return (
+                      <div key={inPort.id} className="flex">
+                        {/* Input port label (row header) - with editable name */}
+                        <div
+                          className="w-32 h-10 flex-shrink-0 border-b border-r border-slate-700 bg-slate-800/50 flex items-center px-2 cursor-pointer hover:bg-slate-700/50"
+                          onClick={() => {
+                            if (!isEditing) {
+                              setEditingPortName(`in-${inPort.id}`);
+                              setPortNameValue(xyName);
+                            }
+                          }}
+                          title={`${inPort.name}${xyName ? ` (${xyName})` : ""} - Click to edit X name`}
+                        >
+                          <div className="flex flex-col">
+                            <span className="text-[9px] text-slate-400">{inPort.name}</span>
+                            {isEditing ? (
+                              <input
+                                type="text"
+                                value={portNameValue}
+                                onChange={(e) => setPortNameValue(e.target.value)}
+                                onBlur={() => {
+                                  updatePortXYName(inPort.id, "IN", portNameValue);
+                                  setEditingPortName(null);
+                                }}
+                                onKeyDown={(e) => {
+                                  if (e.key === "Enter") {
+                                    updatePortXYName(inPort.id, "IN", portNameValue);
+                                    setEditingPortName(null);
+                                  }
+                                  if (e.key === "Escape") {
+                                    setEditingPortName(null);
+                                  }
+                                }}
+                                onClick={(e) => e.stopPropagation()}
+                                className="w-24 bg-slate-700 border border-slate-500 rounded px-1 text-[10px] text-emerald-300"
+                                autoFocus
+                              />
+                            ) : (
+                              <span className="text-[10px] text-emerald-300 truncate max-w-[100px]">
+                                {xyName || <span className="text-slate-600 italic">X name</span>}
+                              </span>
+                            )}
+                          </div>
+                        </div>
+
+                        {/* Cross-point cells */}
+                        {outputPorts.map((outPort) => {
+                          const key = `${inPort.id}-${outPort.id}`;
+                          const xp = crossPointMap.get(key);
+                          const isActive = !!xp;
+
+                          return (
+                            <div
+                              key={outPort.id}
+                              className={`w-12 h-10 flex-shrink-0 border-b border-r border-slate-700 flex items-center justify-center cursor-pointer transition-colors ${
+                                isActive
+                                  ? "bg-slate-700/60"
+                                  : "bg-slate-900 hover:bg-slate-800"
+                              }`}
+                              onClick={() => toggleCrossPoint(inPort, outPort)}
+                              title={`${inPort.name}${getInputLabel(inPort) ? ` (${getInputLabel(inPort)})` : ""} → ${outPort.name}${getOutputLabel(outPort) ? ` (${getOutputLabel(outPort)})` : ""}`}
+                            >
+                              {isActive && (
+                                <div
+                                  className="w-5 h-5 rounded-full flex items-center justify-center"
+                                  style={{ backgroundColor: xp?.color || selectedColor }}
+                                >
+                                  <span className="text-[8px] font-bold text-white">
+                                    X
+                                  </span>
+                                </div>
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    );
+                  })}
                 </div>
               </div>
 
@@ -292,74 +383,87 @@ export default function CrossPointsModal({
                     Active Cross-Points ({crossPoints.length})
                   </div>
                   <div className="flex flex-wrap gap-2 max-h-32 overflow-y-auto">
-                    {crossPoints.map((xp) => (
-                      <div
-                        key={xp.id}
-                        className="flex items-center gap-2 bg-slate-800 rounded px-2 py-1 text-xs"
-                      >
+                    {crossPoints.map((xp) => {
+                      const inPort = inputPorts.find((p) => p.id === xp.fromPortId);
+                      const outPort = outputPorts.find((p) => p.id === xp.toPortId);
+                      const inXYName = inPort ? getInputLabel(inPort) : "";
+                      const outXYName = outPort ? getOutputLabel(outPort) : "";
+                      return (
                         <div
-                          className="w-3 h-3 rounded-full"
-                          style={{ backgroundColor: xp.color || "#94a3b8" }}
-                        />
-                        <span className="text-emerald-300">{xp.fromPortName}</span>
-                        <span className="text-slate-500">→</span>
-                        <span className="text-sky-300">{xp.toPortName}</span>
-                        {editingLabel === xp.id ? (
-                          <input
-                            type="text"
-                            value={labelValue}
-                            onChange={(e) => setLabelValue(e.target.value)}
-                            onBlur={() => {
-                              updateCrossPointLabel(xp.id, labelValue);
-                              setEditingLabel(null);
-                            }}
-                            onKeyDown={(e) => {
-                              if (e.key === "Enter") {
+                          key={xp.id}
+                          className="flex items-center gap-2 bg-slate-800 rounded px-2 py-1 text-xs"
+                        >
+                          <div
+                            className="w-3 h-3 rounded-full"
+                            style={{ backgroundColor: xp.color || "#94a3b8" }}
+                          />
+                          <span className="text-emerald-300">
+                            {xp.fromPortName}
+                            {inXYName && <span className="text-emerald-400/70 ml-1">({inXYName})</span>}
+                          </span>
+                          <span className="text-slate-500">→</span>
+                          <span className="text-sky-300">
+                            {xp.toPortName}
+                            {outXYName && <span className="text-sky-400/70 ml-1">({outXYName})</span>}
+                          </span>
+                          {editingLabel === xp.id ? (
+                            <input
+                              type="text"
+                              value={labelValue}
+                              onChange={(e) => setLabelValue(e.target.value)}
+                              onBlur={() => {
                                 updateCrossPointLabel(xp.id, labelValue);
                                 setEditingLabel(null);
-                              }
-                              if (e.key === "Escape") {
-                                setEditingLabel(null);
-                              }
-                            }}
-                            className="w-20 bg-slate-700 border border-slate-600 rounded px-1 py-0.5 text-xs"
-                            autoFocus
-                          />
-                        ) : (
+                              }}
+                              onKeyDown={(e) => {
+                                if (e.key === "Enter") {
+                                  updateCrossPointLabel(xp.id, labelValue);
+                                  setEditingLabel(null);
+                                }
+                                if (e.key === "Escape") {
+                                  setEditingLabel(null);
+                                }
+                              }}
+                              className="w-20 bg-slate-700 border border-slate-600 rounded px-1 py-0.5 text-xs"
+                              autoFocus
+                            />
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setEditingLabel(xp.id);
+                                setLabelValue(xp.label || "");
+                              }}
+                              className="text-slate-400 hover:text-slate-200"
+                            >
+                              {xp.label || "(label)"}
+                            </button>
+                          )}
+                          <select
+                            value={xp.color || "#94a3b8"}
+                            onChange={(e) => updateCrossPointColor(xp.id, e.target.value)}
+                            className="bg-slate-700 border border-slate-600 rounded text-xs py-0.5"
+                          >
+                            {CROSS_POINT_COLORS.map((c) => (
+                              <option key={c.value} value={c.value}>
+                                {c.name}
+                              </option>
+                            ))}
+                          </select>
                           <button
                             type="button"
                             onClick={() => {
-                              setEditingLabel(xp.id);
-                              setLabelValue(xp.label || "");
+                              if (inPort && outPort) {
+                                toggleCrossPoint(inPort, outPort);
+                              }
                             }}
-                            className="text-slate-400 hover:text-slate-200"
+                            className="text-rose-400 hover:text-rose-300 ml-1"
                           >
-                            {xp.label || "(label)"}
+                            ×
                           </button>
-                        )}
-                        <select
-                          value={xp.color || "#94a3b8"}
-                          onChange={(e) => updateCrossPointColor(xp.id, e.target.value)}
-                          className="bg-slate-700 border border-slate-600 rounded text-xs py-0.5"
-                        >
-                          {CROSS_POINT_COLORS.map((c) => (
-                            <option key={c.value} value={c.value}>
-                              {c.name}
-                            </option>
-                          ))}
-                        </select>
-                        <button
-                          type="button"
-                          onClick={() => toggleCrossPoint(
-                            inputPorts.find((p) => p.id === xp.fromPortId)!,
-                            outputPorts.find((p) => p.id === xp.toPortId)!
-                          )}
-                          className="text-rose-400 hover:text-rose-300 ml-1"
-                        >
-                          ×
-                        </button>
-                      </div>
-                    ))}
+                        </div>
+                      );
+                    })}
                   </div>
                 </div>
               )}
