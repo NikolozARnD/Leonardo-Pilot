@@ -3134,27 +3134,51 @@ export function Canvas({
     const OUTs = ports.filter((p) => p.direction === "OUT");
     const armed = pending?.from?.deviceId === d.id ? pending.from.portName : null;
 
-    const inPortPositions = INs.map((p, idx) => ({
-      port: p,
-      cx: PIN_INSET,
-      cy: pinYLocalBody(h, INs.length, idx),
-      comment: (p.commentIn ?? "").trim(),
-      labelWidth: Math.max(0, (p.name?.length ?? 0) * PORT_FONT * 0.6),
-    }));
+    // Calculate position info for IN ports with X-Y names
+    const inPortPositions = INs.map((p, idx) => {
+      const xyName = (p.commentIn ?? "").trim();
+      const portNameWidth = Math.max(0, (p.name?.length ?? 0) * PORT_FONT * 0.6);
+      const xyNameWidth = xyName ? xyName.length * 8 * 0.6 : 0;
+      // Total text width: port circle + gap + port name + gap + xy name
+      const totalTextEndX = PIN_INSET + 9 + portNameWidth + (xyName ? 8 + xyNameWidth : 0);
+      return {
+        port: p,
+        cx: PIN_INSET,
+        cy: pinYLocalBody(h, INs.length, idx),
+        xyName,
+        portNameWidth,
+        xyNameWidth,
+        totalTextEndX: totalTextEndX + 8, // Add safe margin
+      };
+    });
 
+    // Calculate position info for OUT ports with X-Y names
     const outPortPositions = OUTs.map((p, idx) => {
-      const commentOut = (p.commentOut ?? "").trim();
-      const commentIn = (p.commentIn ?? "").trim();
+      const xyName = (p.commentOut ?? "").trim();
+      const portNameWidth = Math.max(0, (p.name?.length ?? 0) * PORT_FONT * 0.6);
+      const xyNameWidth = xyName ? xyName.length * 8 * 0.6 : 0;
+      // Total text start position from the right
+      const totalTextStartX = (w - PIN_INSET) - 9 - portNameWidth - (xyName ? 8 + xyNameWidth : 0);
       return {
         port: p,
         cx: w - PIN_INSET,
         cy: pinYLocalBody(h, OUTs.length, idx),
-        commentOut,
-        commentIn,
-        labelWidth: Math.max(0, (p.name?.length ?? 0) * PORT_FONT * 0.6),
-        commentInWidth: Math.max(0, commentIn.length * PORT_FONT * 0.6),
+        xyName,
+        portNameWidth,
+        xyNameWidth,
+        totalTextStartX: totalTextStartX - 8, // Add safe margin
       };
     });
+
+    // Calculate middle X for vertical routing (like vertex connect)
+    const midX = w / 2;
+
+    // Check if a cross-point is in the video flow path
+    const isXpInVideoFlow = (xp: { fromPortId: string; toPortId: string }) => {
+      const fromKey = `${d.id}:${xp.fromPortId}`;
+      const toKey = `${d.id}:${xp.toPortId}`;
+      return videoFlowPath.portKeys.has(fromKey) && videoFlowPath.portKeys.has(toKey);
+    };
 
     return (
       <svg
@@ -3164,7 +3188,45 @@ export function Canvas({
         className="absolute inset-0"
         style={{ overflow: "visible" }}
       >
-        {inPortPositions.map(({ port, cx, cy }) => {
+        {/* Cross-point internal routing lines - rendered first (behind ports) */}
+        {(d.crossPoints ?? []).map((xp) => {
+          const inPos = inPortPositions.find((p) => p.port.id === xp.fromPortId);
+          const outPos = outPortPositions.find((p) => p.port.id === xp.toPortId);
+          if (!inPos || !outPos) return null;
+
+          const color = xp.color || "#94a3b8";
+          const isHighlighted = mode === "videoFlow" && videoFlowHighlight && isXpInVideoFlow(xp);
+          const baseOpacity = mode === "videoFlow" && videoFlowHighlight ? (isHighlighted ? 0.9 : 0.1) : 0.15;
+
+          // Safe start X: after all input port text
+          const safeStartX = Math.max(inPos.totalTextEndX, midX - 20);
+          // Safe end X: before all output port text
+          const safeEndX = Math.min(outPos.totalTextStartX, midX + 20);
+
+          const startY = inPos.cy;
+          const endY = outPos.cy;
+
+          // Vertical-Horizontal routing through middle vertex
+          // Path: startX,startY -> midX,startY -> midX,endY -> endX,endY
+          const pathD = `M ${safeStartX} ${startY} H ${midX} V ${endY} H ${safeEndX}`;
+
+          return (
+            <g key={xp.id}>
+              <path
+                d={pathD}
+                fill="none"
+                stroke={isHighlighted ? color : "#64748b"}
+                strokeWidth={isHighlighted ? 2 : 1}
+                strokeDasharray={isHighlighted ? "none" : "3,2"}
+                opacity={baseOpacity}
+                pointerEvents="none"
+              />
+            </g>
+          );
+        })}
+
+        {/* IN Ports */}
+        {inPortPositions.map(({ port, cx, cy, xyName, portNameWidth }) => {
           const selected = armed === port.name;
           const portKey = makePortKey(d.id, port.id ?? null, port.name ?? null);
           const isSelectedPort = portKey ? focusedPortSet.has(portKey) : false;
@@ -3193,19 +3255,25 @@ export function Canvas({
               <text x={cx + 9} y={cy + 0.5} fontSize={PORT_FONT} fill="#e2e8f0" dominantBaseline="middle">
                 {port.name}
               </text>
+              {/* X-Y name for input port */}
+              {xyName && (
+                <text
+                  x={cx + 9 + portNameWidth + 6}
+                  y={cy + 0.5}
+                  fontSize={8}
+                  fill="#a3e635"
+                  dominantBaseline="middle"
+                  pointerEvents="none"
+                >
+                  {xyName}
+                </text>
+              )}
             </g>
           );
         })}
-        {outPortPositions.map(
-          ({
-            port,
-            cx,
-            cy,
-            commentOut,
-            commentIn,
-            labelWidth,
-            commentInWidth,
-          }) => {
+
+        {/* OUT Ports */}
+        {outPortPositions.map(({ port, cx, cy, xyName, portNameWidth }) => {
           const selected = armed === port.name;
           const portKey = makePortKey(d.id, port.id ?? null, port.name ?? null);
           const isSelectedPort = portKey ? focusedPortSet.has(portKey) : false;
@@ -3213,21 +3281,11 @@ export function Canvas({
           const isInVideoFlow = videoFlowPath.portKeys.has(videoFlowPortKey);
           const radius = selected || isSelectedPort || isInVideoFlow ? 6 : 5;
           const strokeColor = isInVideoFlow ? "#22d3ee" : isSelectedPort ? "#bef264" : selected ? "#60a5fa" : "white";
-          const GAP = 8;
-          let cursorX = cx - 9;
 
-          const hasCommentIn = !!commentIn;
-          const hasCommentOut = !!commentOut;
+          // Position text to the left of the port
+          const labelX = cx - 9;
+          const xyNameX = labelX - portNameWidth - 6;
 
-          const commentInX = hasCommentIn ? cursorX : null;
-          if (hasCommentIn) {
-            cursorX -= commentInWidth + GAP;
-          }
-
-          const labelX = cursorX;
-          cursorX -= labelWidth + (hasCommentOut ? GAP : 0);
-
-          const commentOutX = hasCommentOut ? cursorX : null;
           return (
             <g
               key={port.id}
@@ -3246,19 +3304,6 @@ export function Canvas({
                 stroke={strokeColor}
                 strokeWidth={selected || isSelectedPort || isInVideoFlow ? 3 : 2}
               />
-              {hasCommentOut ? (
-                <text
-                  x={commentOutX!}
-                  y={cy + 0.5}
-                  fontSize={10}
-                  fill="#f87171"
-                  dominantBaseline="middle"
-                  textAnchor="end"
-                  pointerEvents="none"
-                >
-                  {commentOut}
-                </text>
-              ) : null}
               <text
                 x={labelX}
                 y={cy + 0.5}
@@ -3269,97 +3314,18 @@ export function Canvas({
               >
                 {port.name}
               </text>
-              {hasCommentIn ? (
+              {/* X-Y name for output port */}
+              {xyName && (
                 <text
-                  x={commentInX!}
+                  x={xyNameX}
                   y={cy + 0.5}
-                  fontSize={10}
-                  fill="#f87171"
+                  fontSize={8}
+                  fill="#38bdf8"
                   dominantBaseline="middle"
                   textAnchor="end"
                   pointerEvents="none"
                 >
-                  {commentIn}
-                </text>
-              ) : null}
-            </g>
-          );
-        })}
-
-        {inPortPositions.map(({ port, cx, cy, comment, labelWidth }) =>
-          comment ? (
-            <text
-              key={`${port.id}-comment-in`}
-              x={cx + 9 + labelWidth + 8}
-              y={cy + 0.5}
-              fontSize={10}
-              fill="#f87171"
-              dominantBaseline="middle"
-              textAnchor="start"
-              pointerEvents="none"
-            >
-              {comment}
-            </text>
-          ) : null
-        )}
-
-        {/* Cross-point internal routing lines */}
-        {(d.crossPoints ?? []).map((xp) => {
-          const inPos = inPortPositions.find((p) => p.port.id === xp.fromPortId);
-          const outPos = outPortPositions.find((p) => p.port.id === xp.toPortId);
-          if (!inPos || !outPos) return null;
-
-          const startX = inPos.cx + 12;
-          const startY = inPos.cy;
-          const endX = outPos.cx - 12;
-          const endY = outPos.cy;
-          const color = xp.color || "#94a3b8";
-
-          // If ports are roughly aligned (within 5px), draw a straight line
-          if (Math.abs(startY - endY) < 5) {
-            return (
-              <line
-                key={xp.id}
-                x1={startX}
-                y1={startY}
-                x2={endX}
-                y2={endY}
-                stroke={color}
-                strokeWidth={1.5}
-                strokeDasharray="4,2"
-                opacity={0.7}
-                pointerEvents="none"
-              />
-            );
-          }
-
-          // Otherwise, draw a curved/bent path
-          const midX = (startX + endX) / 2;
-          const pathD = `M ${startX} ${startY} C ${midX} ${startY}, ${midX} ${endY}, ${endX} ${endY}`;
-
-          return (
-            <g key={xp.id}>
-              <path
-                d={pathD}
-                fill="none"
-                stroke={color}
-                strokeWidth={1.5}
-                strokeDasharray="4,2"
-                opacity={0.7}
-                pointerEvents="none"
-              />
-              {/* Optional label in the middle */}
-              {xp.label && (
-                <text
-                  x={midX}
-                  y={(startY + endY) / 2}
-                  fontSize={8}
-                  fill={color}
-                  dominantBaseline="middle"
-                  textAnchor="middle"
-                  pointerEvents="none"
-                >
-                  {xp.label}
+                  {xyName}
                 </text>
               )}
             </g>
