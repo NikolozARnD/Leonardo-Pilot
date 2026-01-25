@@ -2669,6 +2669,20 @@ def _template_type(raw: Any) -> str:
     return (str(raw or "").strip() or "").lower()
 
 
+def _natural_sort_key(name: str) -> tuple:
+    """
+    Extract sorting key from port name for natural ordering.
+    "SDI 1" -> ("SDI ", 1), "SDI 24" -> ("SDI ", 24), "ETH 10" -> ("ETH ", 10)
+    This ensures numeric suffixes are sorted numerically (1 < 2 < 10 < 24).
+    """
+    match = re.match(r'^(.*?)(\d+)\s*$', name or "")
+    if match:
+        prefix = match.group(1)
+        number = int(match.group(2))
+        return (prefix, number)
+    return (name or "", 0)
+
+
 def _map_nb_ports(
     interfaces: list[Dict[str, Any]],
     front_ports: list[Dict[str, Any]],
@@ -2708,6 +2722,11 @@ def _map_nb_ports(
                 "direction": _port_direction(fp.get("description")),
             }
         )
+
+    # Sort ports by direction (IN before OUT) and then by natural numeric order.
+    # This ensures port numbering goes 1, 2, 3... from top to bottom on the device box.
+    direction_order = {"IN": 0, "OUT": 1}
+    ports.sort(key=lambda p: (direction_order.get(p.get("direction"), 2), _natural_sort_key(p.get("name", ""))))
 
     return ports
 
