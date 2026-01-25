@@ -491,21 +491,25 @@ export default function SotDbPanel({ open, onClose }: Props) {
         case "devices": {
           const device = await createSotDevice(createFormData as { name: string; device_type_id: number; role_id: number; site_id: number });
           // Create ports for the device
-          // Store direction in description field as "dir=IN" or "dir=OUT" for later parsing
+          // Append direction suffix to port name (e.g., "SDI 1 In", "SDI 1 Out") to satisfy
+          // the database unique constraint (device_id, name) while allowing same base names
+          // for IN and OUT ports. The portDirectionFromText() function will infer direction from the name.
           for (const port of portRows) {
             if (!port.name.trim()) continue;
+            const dirSuffix = port.direction === "OUT" ? " Out" : " In";
+            const portName = `${port.name}${dirSuffix}`;
             const dirDesc = port.direction ? `dir=${port.direction}` : "dir=IN";
             if (port.kind === "interface") {
               await createSotInterface({
                 device_id: device.id,
-                name: port.name,
+                name: portName,
                 type: port.type || "other",
                 description: dirDesc,
               });
             } else if (port.kind === "rear_port") {
               await createSotRearPort({
                 device_id: device.id,
-                name: port.name,
+                name: portName,
                 type: port.type || "other",
                 positions: port.positions || 1,
                 description: dirDesc,
@@ -513,7 +517,7 @@ export default function SotDbPanel({ open, onClose }: Props) {
             } else if (port.kind === "front_port") {
               await createSotFrontPort({
                 device_id: device.id,
-                name: port.name,
+                name: portName,
                 type: port.type || "other",
                 description: dirDesc,
               });
