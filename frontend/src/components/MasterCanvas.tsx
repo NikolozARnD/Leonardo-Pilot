@@ -1328,10 +1328,39 @@ const MasterCanvasInner: React.FC<Props> = ({
     const deviceName = nbDevice.name || (nbDevice as any)?.display || `Device ${nbDevice.id}`;
     const deviceId = ensureUniqueDeviceId(deviceName);
 
-    // Build ports array from any interfaces/rear_ports/front_ports data in the device
+    // Build ports array from port data in the device
+    // Ports can come in two formats:
+    // 1. Separate arrays: interfaces[], rear_ports[], front_ports[], power_ports[] (from rack import)
+    // 2. Single array: ports[] (from include_ports=true in devices-by-site endpoint)
     const ports: Port[] = [];
     const nbAny = nbDevice as any;
 
+    // First check for pre-mapped ports array (from include_ports=true)
+    if (Array.isArray(nbAny.ports) && nbAny.ports.length > 0) {
+      nbAny.ports.forEach((port: any) => {
+        const name = port?.name || "Port";
+        const type = normalizePortType(port?.type);
+        // Direction comes from backend which reads from description
+        const dir = port?.direction?.toUpperCase() === "OUT" ? "OUT" : "IN";
+        // Determine kind from port id prefix
+        let kind: Port["kind"] = "interface";
+        const portId = String(port?.id || "");
+        if (portId.startsWith("rp-")) kind = "rear_port";
+        else if (portId.startsWith("fp-")) kind = "front_port";
+        else if (portId.startsWith("pp-")) kind = "power_port";
+        ports.push({
+          id: portId || `port-${ports.length + 1}`,
+          name,
+          type,
+          direction: dir,
+          kind,
+          source: "netbox",
+          description: port?.description ?? null,
+        });
+      });
+    }
+
+    // Also map separate port arrays if present (from rack import)
     // Map interfaces if present
     ((nbAny.interfaces as any[]) || []).forEach((iface: any, idx: number) => {
       const name = iface?.name || `Interface ${idx + 1}`;
