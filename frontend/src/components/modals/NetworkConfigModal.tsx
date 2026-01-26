@@ -41,6 +41,7 @@ import type {
   DuplexMode,
 } from "../../types/network";
 import { getDeviceUiName } from "../../lib/deviceDisplay";
+import { authHeaders } from "../lib/auth";
 
 // ============================================================================
 // Types
@@ -361,7 +362,7 @@ export default function NetworkConfigModal({
   const [showAddVRFForm, setShowAddVRFForm] = useState(false);
   const [newVRF, setNewVRF] = useState<Partial<VRF>>({});
 
-  // Filter only network switches from devices
+  // Filter only network switches from devices (for Devices tab display)
   const networkSwitches = useMemo(() => {
     return (devices || []).filter(
       (d) =>
@@ -374,11 +375,17 @@ export default function NetworkConfigModal({
     );
   }, [devices]);
 
+  // Filter devices that have been designated as network switches (for Switch Config tab)
+  const designatedSwitches = useMemo(() => {
+    return (devices || []).filter((d) => networkSwitchIds.has(d.id));
+  }, [devices, networkSwitchIds]);
+
   // Get selected device data (full device object from ID)
   const selectedDeviceData = useMemo(() => {
     if (!selectedDeviceId) return null;
-    return networkSwitches.find((d) => d.id === selectedDeviceId) || null;
-  }, [networkSwitches, selectedDeviceId]);
+    // Search in all devices since any device can be designated as a switch
+    return (devices || []).find((d) => d.id === selectedDeviceId) || null;
+  }, [devices, selectedDeviceId]);
 
   // Get or create switch config for selected device
   const selectedSwitchConfig = useMemo(() => {
@@ -589,11 +596,15 @@ export default function NetworkConfigModal({
   const designateAsSwitch = useCallback(
     async (deviceId: string) => {
       try {
-        await fetch(`/api/sotdb/network-switches`, {
+        const response = await fetch(`/api/sotdb/network-switches`, {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
+          headers: authHeaders({ "Content-Type": "application/json" }),
           body: JSON.stringify({ deviceId, projectId }),
         });
+        if (!response.ok) {
+          console.error("Failed to designate device as switch:", response.status, response.statusText);
+          return;
+        }
         setNetworkSwitchIds((prev) => new Set(prev).add(deviceId));
       } catch (error) {
         console.error("Failed to designate device as switch:", error);
@@ -606,12 +617,15 @@ export default function NetworkConfigModal({
     if (!projectId) return;
     try {
       const response = await fetch(
-        `/api/sotdb/network-switches?project_id=${projectId}`
+        `/api/sotdb/network-switches?project_id=${projectId}`,
+        { headers: authHeaders() }
       );
       if (response.ok) {
         const data = await response.json();
         const ids = (data.switches || []).map((s: { device_id: string }) => s.device_id);
         setNetworkSwitchIds(new Set(ids));
+      } else {
+        console.error("Failed to load network switch IDs:", response.status, response.statusText);
       }
     } catch (error) {
       console.error("Failed to load network switch IDs:", error);
@@ -2030,15 +2044,15 @@ export default function NetworkConfigModal({
                   className="w-full max-w-md rounded border border-slate-700 bg-slate-800 px-3 py-2"
                 >
                   <option value="">— Select a switch —</option>
-                  {networkSwitches.map((device) => (
+                  {designatedSwitches.map((device) => (
                     <option key={device.id} value={device.id}>
                       {getDeviceUiName(device)} ({device.deviceType || "Unknown Type"})
                     </option>
                   ))}
                 </select>
-                {networkSwitches.length === 0 && (
+                {designatedSwitches.length === 0 && (
                   <p className="text-sm text-amber-400">
-                    No network switches found in the project. Add a network switch device from the catalog.
+                    No switches have been designated. Go to the Devices tab and click "Designate as Switch" on devices you want to configure.
                   </p>
                 )}
               </div>
