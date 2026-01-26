@@ -1082,8 +1082,8 @@ def designate_network_switch(
             # Insert designation
             session.execute(
                 text("""
-                    INSERT INTO network_switches (device_id, project_id, status, created_at, updated_at)
-                    VALUES (:device_id, :project_id, 'pending', NOW(), NOW())
+                    INSERT INTO network_switches (device_id, project_id, status, vlan_count, ports_configured, total_ports, created_at, updated_at)
+                    VALUES (:device_id, :project_id, 'pending', 0, 0, 0, NOW(), NOW())
                 """),
                 {"device_id": device_id, "project_id": project_id}
             )
