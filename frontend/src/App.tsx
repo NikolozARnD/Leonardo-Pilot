@@ -19,6 +19,7 @@ import {
   LuMilestone,
   LuGrid,
   LuActivity,
+  LuNetwork,
 } from "react-icons/lu";
 import { TbGridDots } from "react-icons/tb";
 import { useStore } from "./store/useStore";
@@ -49,6 +50,7 @@ import NetboxExportDeviceModal from "./components/NetboxExportDeviceModal";
 import VertexConnectModal from "./components/modals/VertexConnectModal";
 import RiverConnectionsModal from "./components/modals/RiverConnectionsModal";
 import CrossPointsModal from "./components/modals/CrossPointsModal";
+import NetworkConfigModal from "./components/modals/NetworkConfigModal";
 
 import {
   addDevice,
@@ -778,6 +780,7 @@ function LeonardoApp({
   const [exportPortsOpen, setExportPortsOpen] = useState(false);
   const [vertexConnectOpen, setVertexConnectOpen] = useState(false);
   const [crossPointsModalOpen, setCrossPointsModalOpen] = useState(false);
+  const [networkConfigModalOpen, setNetworkConfigModalOpen] = useState(false);
   const [videoFlowHighlight, setVideoFlowHighlight] = useState<{ deviceId: string; portId: string } | null>(null);
   const [patchPanelOpen, setPatchPanelOpen] = useState(false);
   const [selectedCableIds, setSelectedCableIds] = useState<Set<string>>(new Set());
@@ -938,6 +941,7 @@ function LeonardoApp({
     exportPortsOpen ||
     vertexConnectOpen ||
     crossPointsModalOpen ||
+    networkConfigModalOpen ||
     bulkAssignOpen ||
     registrySiteOpen ||
     registryLocationOpen ||
@@ -1963,6 +1967,10 @@ function LeonardoApp({
       if (key === "y") {
         setMode("crossPoints");
         setCrossPointsModalOpen(true);
+      }
+      if (key === "n") {
+        setMode("networkConfig");
+        setNetworkConfigModalOpen(true);
       }
       if (key === "u") {
         setMode("videoFlow");
@@ -3250,6 +3258,18 @@ function LeonardoApp({
               title="Video Flow (U)"
             >
               <LuActivity />
+            </button>
+
+            <button
+              type="button"
+              className={`w-8 h-8 grid place-items-center rounded-md border ${mode === "networkConfig" || networkConfigModalOpen ? "bg-slate-800 border-indigo-500" : "bg-slate-900 border-slate-700"} text-slate-200`}
+              onClick={() => {
+                setMode("networkConfig");
+                setNetworkConfigModalOpen(true);
+              }}
+              title="Network Switch Configuration (N)"
+            >
+              <LuNetwork />
             </button>
           </div>
 
@@ -5459,6 +5479,16 @@ function LeonardoApp({
           if (mode === "crossPoints") setMode("selectAll");
         }}
         onUpdateDevice={handleUpdateDevice}
+      />
+
+      <NetworkConfigModal
+        open={networkConfigModalOpen}
+        onClose={() => {
+          setNetworkConfigModalOpen(false);
+          if (mode === "networkConfig") setMode("selectAll");
+        }}
+        devices={graph.devices}
+        projectId={currentProjectId}
       />
 
       <RegistrySiteModal
