@@ -286,12 +286,13 @@ export function flushProjectUpdate(id: string): Promise<ProjectDTO> | undefined 
   });
 }
 
-export async function heartbeatPresence(projectId: string): Promise<void> {
+export async function heartbeatPresence(projectId: string): Promise<PresenceEntry[]> {
   const res = await fetch(`${BASE}/${projectId}/presence`, {
     method: "POST",
     headers: authHeaders(),
   });
   if (!res.ok) throw new Error(`presence heartbeat failed: ${res.status}`);
+  return res.json();
 }
 
 export async function fetchPresence(projectId: string): Promise<PresenceEntry[]> {

@@ -1,5 +1,5 @@
 import { useEffect, useRef } from "react";
-import { fetchPresence, heartbeatPresence } from "../lib/projects";
+import { heartbeatPresence } from "../lib/projects";
 
 type Options = {
   projectId: string | null;
@@ -31,8 +31,8 @@ export function useProjectPresence({
       if (cancelled) return;
       if (document.visibilityState !== "visible") return;
       try {
-        await heartbeatPresence(projectId);
-        const list = await fetchPresence(projectId);
+        // Single POST call now returns presence list (optimized from 2 calls to 1)
+        const list = await heartbeatPresence(projectId);
         if (!cancelled && presenceRef.current) {
           presenceRef.current(list.map((p) => p.userId));
         }

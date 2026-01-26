@@ -693,14 +693,22 @@ def share_project(project_id: str, body: ShareIn, user: User = Depends(get_curre
     return project
 
 
-@router.post("/{project_id}/presence")
+@router.post("/{project_id}/presence", response_model=List[PresenceEntry])
 def heartbeat_presence(project_id: str, user: User = Depends(get_current_user)):
+    """Heartbeat presence and return current presence list (combines POST+GET into one call)."""
     project = load_project(project_id)
     if not project:
         raise HTTPException(404, "Project not found")
     _require_project_access(user, project, "read")
     _touch_presence(project_id, user)
-    return {"ok": True}
+    # Return presence list to eliminate need for separate GET call
+    if USE_DB and PRESENCE_REPO and SessionLocal:
+        cutoff_dt = datetime.now(timezone.utc) - PRESENCE_TTL
+        with SessionLocal() as session:
+            entries = PRESENCE_REPO.list_recent(session, project_id, cutoff_dt)
+        return [PresenceEntry(**entry) for entry in entries]
+    bucket = PROJECT_PRESENCE.get(project_id) or {}
+    return [PresenceEntry(userId=uid, lastSeen=ts) for uid, ts in bucket.items()]
 
 
 @router.get("/{project_id}/presence", response_model=List[PresenceEntry])
