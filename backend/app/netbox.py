@@ -3051,7 +3051,23 @@ async def _import_netbox_device_to_project(
 
 
 @router.get("/devices-by-site")
-async def list_devices_by_site(site: str, limit: int = 200, include_ports: bool = False):
+async def list_devices_by_site(
+    site: str,
+    limit: int = 200,
+    include_ports: bool = False,
+    lazy_ports: bool = True,
+):
+    """
+    Get devices for a site.
+
+    Args:
+        site: Site ID or slug
+        limit: Max devices to return
+        include_ports: Whether to include port data
+        lazy_ports: If True (default), return device list without ports (ports fetched
+                    separately per device via /device/{id}/ports). When False, fetch
+                    ports for all devices upfront (can cause large payloads / 413 errors).
+    """
     try:
         params = _page_params(limit, {"site": site})
         data = await mcp_call_tool("netbox_get_devices", params)
@@ -3080,6 +3096,25 @@ async def list_devices_by_site(site: str, limit: int = 200, include_ports: bool 
     else:
         # unknown shape; return as-is
         return payload
+
+    # Lazy loading mode: return devices without ports (frontend fetches ports on-demand)
+    if lazy_ports:
+        logger.info(
+            "Returning %d devices without ports (lazy loading enabled)",
+            len(results),
+            extra={"event": "netbox.devices_by_site_lazy", "device_count": len(results)},
+        )
+        for dev in results:
+            if isinstance(dev, dict):
+                dev["ports"] = None  # Signal that ports need to be fetched separately
+        return container
+
+    # Non-lazy mode: fetch all ports upfront (original behavior, can cause 413 errors)
+    logger.info(
+        "Fetching ports for %d devices (lazy_ports=False)",
+        len(results),
+        extra={"event": "netbox.devices_by_site_eager", "device_count": len(results)},
+    )
 
     for dev in results:
         if not isinstance(dev, dict):
@@ -3129,6 +3164,52 @@ async def list_devices_by_site(site: str, limit: int = 200, include_ports: bool 
             dev["module_bays"] = []
 
     return container
+
+
+@router.get("/device/{device_id}/ports")
+async def get_device_ports(device_id: int):
+    """
+    Fetch ports for a single device on-demand (lazy loading).
+    Called when user adds device to canvas from master view.
+
+    Returns:
+        device_id: The device ID
+        ports: List of ports (interfaces + front_ports + rear_ports) in Leonardo format
+    """
+    try:
+        ints, fps, rps = await _fetch_device_ports(device_id)
+        ports = _map_nb_ports(ints, fps, rps)
+
+        logger.info(
+            "Fetched %d ports for device %d (lazy load)",
+            len(ports),
+            device_id,
+            extra={
+                "event": "netbox.device_ports_lazy",
+                "device_id": device_id,
+                "port_count": len(ports),
+                "interfaces": len(ints),
+                "front_ports": len(fps),
+                "rear_ports": len(rps),
+            },
+        )
+
+        return {"device_id": device_id, "ports": ports}
+
+    except HTTPException:
+        raise
+    except Exception as exc:
+        logger.error(
+            "Failed to fetch ports for device %d: %s",
+            device_id,
+            exc,
+            extra={"event": "netbox.device_ports_lazy_failed", "device_id": device_id},
+        )
+        raise HTTPException(
+            status_code=500,
+            detail=f"Failed to fetch ports for device {device_id}: {str(exc)}",
+        )
+
 
 @router.get("/locations")
 async def list_locations(
