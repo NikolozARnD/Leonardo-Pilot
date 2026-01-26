@@ -288,7 +288,6 @@ export default function NetworkConfigModal({
   } | null>(null);
 
   // NEW: Device tab state
-  const [selectedDevice, setSelectedDevice] = useState<string | null>(null);
   const [networkSwitchIds, setNetworkSwitchIds] = useState<Set<string>>(new Set());
   const [deviceNetworkConfigs, setDeviceNetworkConfigs] = useState<
     Record<string, { managementIP?: string; subnet?: string; gateway?: string; hostname?: string }>
@@ -375,8 +374,8 @@ export default function NetworkConfigModal({
     );
   }, [devices]);
 
-  // Get selected device
-  const selectedDevice = useMemo(() => {
+  // Get selected device data (full device object from ID)
+  const selectedDeviceData = useMemo(() => {
     if (!selectedDeviceId) return null;
     return networkSwitches.find((d) => d.id === selectedDeviceId) || null;
   }, [networkSwitches, selectedDeviceId]);
@@ -955,9 +954,9 @@ export default function NetworkConfigModal({
                   return (
                     <div
                       key={device.id}
-                      onClick={() => setSelectedDevice(device.id)}
+                      onClick={() => setSelectedDeviceId(device.id)}
                       className={`cursor-pointer rounded border p-4 transition-colors ${
-                        selectedDevice === device.id
+                        selectedDeviceId === device.id
                           ? "border-indigo-500 bg-indigo-900/20"
                           : "border-slate-700 bg-slate-800/50 hover:border-slate-600"
                       }`}
@@ -1011,10 +1010,10 @@ export default function NetworkConfigModal({
               </div>
 
               {/* Selected Device Configuration Panel */}
-              {selectedDevice && (
+              {selectedDeviceId && (
                 <div className="rounded-lg border border-slate-700 bg-slate-800/50 p-4 space-y-4">
                   <h4 className="text-lg font-medium">
-                    Device Configuration: {devices?.find((d) => d.id === selectedDevice)?.name || selectedDevice}
+                    Device Configuration: {devices?.find((d) => d.id === selectedDeviceId)?.name || selectedDeviceId}
                   </h4>
 
                   <div className="grid grid-cols-2 gap-4">
@@ -1025,9 +1024,9 @@ export default function NetworkConfigModal({
                       <input
                         type="text"
                         placeholder="10.1.1.1"
-                        value={deviceNetworkConfigs[selectedDevice]?.managementIP || ""}
+                        value={deviceNetworkConfigs[selectedDeviceId]?.managementIP || ""}
                         onChange={(e) =>
-                          updateDeviceConfig(selectedDevice, "managementIP", e.target.value)
+                          updateDeviceConfig(selectedDeviceId, "managementIP", e.target.value)
                         }
                         className="w-full rounded border border-slate-700 bg-slate-800 px-3 py-2 text-sm"
                       />
@@ -1039,9 +1038,9 @@ export default function NetworkConfigModal({
                       <input
                         type="text"
                         placeholder="/24"
-                        value={deviceNetworkConfigs[selectedDevice]?.subnet || ""}
+                        value={deviceNetworkConfigs[selectedDeviceId]?.subnet || ""}
                         onChange={(e) =>
-                          updateDeviceConfig(selectedDevice, "subnet", e.target.value)
+                          updateDeviceConfig(selectedDeviceId, "subnet", e.target.value)
                         }
                         className="w-full rounded border border-slate-700 bg-slate-800 px-3 py-2 text-sm"
                       />
@@ -1053,9 +1052,9 @@ export default function NetworkConfigModal({
                       <input
                         type="text"
                         placeholder="10.1.1.254"
-                        value={deviceNetworkConfigs[selectedDevice]?.gateway || ""}
+                        value={deviceNetworkConfigs[selectedDeviceId]?.gateway || ""}
                         onChange={(e) =>
-                          updateDeviceConfig(selectedDevice, "gateway", e.target.value)
+                          updateDeviceConfig(selectedDeviceId, "gateway", e.target.value)
                         }
                         className="w-full rounded border border-slate-700 bg-slate-800 px-3 py-2 text-sm"
                       />
@@ -1067,16 +1066,16 @@ export default function NetworkConfigModal({
                       <input
                         type="text"
                         placeholder="device-01"
-                        value={deviceNetworkConfigs[selectedDevice]?.hostname || ""}
+                        value={deviceNetworkConfigs[selectedDeviceId]?.hostname || ""}
                         onChange={(e) =>
-                          updateDeviceConfig(selectedDevice, "hostname", e.target.value)
+                          updateDeviceConfig(selectedDeviceId, "hostname", e.target.value)
                         }
                         className="w-full rounded border border-slate-700 bg-slate-800 px-3 py-2 text-sm"
                       />
                     </div>
                   </div>
 
-                  {networkSwitchIds.has(selectedDevice) && (
+                  {networkSwitchIds.has(selectedDeviceId) && (
                     <div className="mt-4 rounded border border-emerald-800/50 bg-emerald-900/20 p-3">
                       <h5 className="text-sm font-medium text-emerald-400">
                         Switch-Specific Configuration
@@ -2045,10 +2044,10 @@ export default function NetworkConfigModal({
               </div>
 
               {/* Selected Device Configuration */}
-              {selectedDevice && (
+              {selectedDeviceData && (
                 <div className="space-y-6 rounded-lg border border-slate-700 bg-slate-800/50 p-4">
                   <h4 className="text-lg font-medium">
-                    Device Configuration: {getDeviceUiName(selectedDevice)}
+                    Device Configuration: {getDeviceUiName(selectedDeviceData)}
                   </h4>
 
                   {/* Device Info Grid */}
@@ -2130,7 +2129,7 @@ export default function NetworkConfigModal({
                     <h5 className="text-md font-medium text-slate-300">
                       Port Configuration
                     </h5>
-                    {selectedDevice.ports && selectedDevice.ports.length > 0 ? (
+                    {selectedDeviceData.ports && selectedDeviceData.ports.length > 0 ? (
                       <div className="overflow-x-auto rounded-lg border border-slate-700">
                         <table className="w-full">
                           <thead className="bg-slate-800 text-left text-xs">
@@ -2144,7 +2143,7 @@ export default function NetworkConfigModal({
                             </tr>
                           </thead>
                           <tbody>
-                            {selectedDevice.ports.map((port) => {
+                            {selectedDeviceData.ports.map((port) => {
                               const portConfig =
                                 selectedSwitchConfig?.ports[port.id] ||
                                 createDefaultPortConfig(port.id);
