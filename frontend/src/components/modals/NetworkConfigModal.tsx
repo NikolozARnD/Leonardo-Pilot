@@ -979,7 +979,7 @@ export default function NetworkConfigModal({
 
       const response = await fetch("/api/netbox/export-network-config", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: authHeaders({ "Content-Type": "application/json" }),
         body: JSON.stringify({
           vlans,
           ip_addresses: exportIPs,
