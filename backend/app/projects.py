@@ -971,3 +971,117 @@ def redo_project_history(project_id: str, user: User = Depends(get_current_user)
     history["index"] = target_index
     _commit_project_change(project, bump_version=False, snapshot=False)
     return project
+
+
+# ---- Network Config endpoints ----
+
+class NetworkConfigState(BaseModel):
+    """Network Switch configurator state - persisted per project."""
+    version: str = "1.0.0"
+    lastSaved: Optional[int] = None
+    vlans: List[Dict[str, Any]] = Field(default_factory=list)
+    switches: Dict[str, Any] = Field(default_factory=dict)
+    networkSwitchIds: List[str] = Field(default_factory=list)
+    deviceNetworkConfigs: Dict[str, Any] = Field(default_factory=dict)
+    ipAddresses: List[Dict[str, Any]] = Field(default_factory=list)
+    prefixes: List[Dict[str, Any]] = Field(default_factory=list)
+    aggregates: List[Dict[str, Any]] = Field(default_factory=list)
+    asns: List[Dict[str, Any]] = Field(default_factory=list)
+    vrfs: List[Dict[str, Any]] = Field(default_factory=list)
+
+
+# In-memory cache for network configs (backed by project state)
+NETWORK_CONFIGS: Dict[str, Dict[str, Any]] = {}
+
+
+def _network_config_file(project_id: str) -> Path:
+    return PROJECTS_DIR / f"{project_id}.network-config.json"
+
+
+def _load_network_config(project_id: str) -> Optional[Dict[str, Any]]:
+    """Load network config from cache or disk."""
+    if project_id in NETWORK_CONFIGS:
+        return NETWORK_CONFIGS[project_id]
+
+    path = _network_config_file(project_id)
+    if not path.exists():
+        return None
+
+    try:
+        with path.open("r", encoding="utf-8") as fh:
+            config = json.load(fh)
+        NETWORK_CONFIGS[project_id] = config
+        return config
+    except Exception as exc:
+        logger.error("Failed to read network config for %s: %s", project_id, exc)
+        return None
+
+
+def _save_network_config(project_id: str, config: Dict[str, Any]) -> None:
+    """Save network config to disk and cache."""
+    _ensure_storage_dirs()
+    path = _network_config_file(project_id)
+    lock = _get_project_lock(f"netconfig:{project_id}")
+
+    with lock:
+        try:
+            with path.open("w", encoding="utf-8") as fh:
+                json.dump(config, fh, indent=2)
+        except Exception as exc:
+            logger.error("Failed to write network config for %s: %s", project_id, exc)
+            raise HTTPException(status_code=500, detail="Unable to save network config")
+
+    NETWORK_CONFIGS[project_id] = config
+
+
+@router.get("/{project_id}/network-config")
+def get_network_config(project_id: str, user: User = Depends(get_current_user)):
+    """Get the network config for a project."""
+    project = load_project(project_id)
+    if not project:
+        raise HTTPException(404, "Project not found")
+    _require_project_access(user, project, "read")
+
+    config = _load_network_config(project_id)
+    if not config:
+        # Return empty default config
+        return {
+            "version": "1.0.0",
+            "lastSaved": None,
+            "vlans": [],
+            "switches": {},
+            "networkSwitchIds": [],
+            "deviceNetworkConfigs": {},
+            "ipAddresses": [],
+            "prefixes": [],
+            "aggregates": [],
+            "asns": [],
+            "vrfs": [],
+        }
+    return config
+
+
+@router.put("/{project_id}/network-config")
+def save_network_config(
+    project_id: str,
+    body: NetworkConfigState,
+    user: User = Depends(get_current_user),
+):
+    """Save/update the network config for a project."""
+    project = load_project(project_id)
+    if not project:
+        raise HTTPException(404, "Project not found")
+    _require_project_access(user, project, "write")
+
+    config = body.model_dump()
+    config["lastSaved"] = int(datetime.now(timezone.utc).timestamp() * 1000)
+    _save_network_config(project_id, config)
+
+    logger.info(
+        "Saved network config for project %s: %d VLANs, %d switches",
+        project_id,
+        len(config.get("vlans", [])),
+        len(config.get("switches", {})),
+    )
+
+    return config
