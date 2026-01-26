@@ -21,4 +21,5 @@ COPY backend/Leonardo ./backend/Leonardo
 COPY Test.py ./Test.py
 
 EXPOSE 10001
-CMD ["uvicorn", "backend.app.main:app", "--host", "0.0.0.0", "--port", "10001"]
+# Added --timeout-keep-alive for handling slow NetBox requests with many ports
+CMD ["uvicorn", "backend.app.main:app", "--host", "0.0.0.0", "--port", "10001", "--timeout-keep-alive", "120"]

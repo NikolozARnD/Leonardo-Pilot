@@ -453,12 +453,31 @@ export async function importSingleNetboxDeviceToProject(
 export async function fetchNetboxDevicesBySite(
   site: string,
   limit = 200,
-  opts?: { includePorts?: boolean }
+  opts?: { includePorts?: boolean; lazyPorts?: boolean }
 ): Promise<NetboxDevice[]> {
   const q = new URLSearchParams({ site, limit: String(limit) });
   if (opts?.includePorts) q.set("include_ports", "true");
+  // Enable lazy loading by default to avoid 413 errors with large sites
+  const lazyPorts = opts?.lazyPorts ?? true;
+  q.set("lazy_ports", String(lazyPorts));
   const data = await http<{ count: number; results: NetboxDevice[] }>(`/netbox/devices-by-site?${q.toString()}`);
   return data?.results ?? [];
+}
+
+/**
+ * Fetch ports for a single device on-demand (lazy loading).
+ * Called when user adds device to canvas from master view.
+ */
+export async function fetchDevicePorts(deviceId: number): Promise<NetboxPort[]> {
+  try {
+    const data = await http<{ device_id: number; ports: NetboxPort[] }>(
+      `/netbox/device/${deviceId}/ports`
+    );
+    return data?.ports ?? [];
+  } catch (error) {
+    console.error(`Error fetching ports for device ${deviceId}:`, error);
+    return [];
+  }
 }
 
 export async function fetchNetboxChoices(): Promise<{
@@ -696,6 +715,7 @@ export const api = {
   fetchNetboxDeviceTypes,
   fetchNetboxDevicesBySite,
   fetchNetboxDeviceWithPorts,
+  fetchDevicePorts,
   fetchNetboxChoices,
   netboxSync,
   netboxPreviewSync,

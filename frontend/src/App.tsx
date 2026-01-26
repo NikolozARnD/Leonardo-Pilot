@@ -90,6 +90,7 @@ import {
   fetchNetboxDevicesBySite,
   fetchNetboxRacks,
   fetchNetboxDeviceWithPorts,
+  fetchDevicePorts,
   fetchNetboxChoices,
   prepareNetboxDevice,
   createNetboxDeviceFromPayload,
@@ -1477,8 +1478,61 @@ function LeonardoApp({
     );
   }
 
-  function assignDeviceToLayerFromMaster(deviceId: string, layer: LayerId) {
+  async function assignDeviceToLayerFromMaster(deviceId: string, layer: LayerId) {
     console.log("[assignDeviceToLayerFromMaster] request", { deviceId, layer });
+
+    // Get current state to check if ports need to be fetched
+    let needsPortFetch = false;
+    let deviceNetboxId: number | null = null;
+
+    // Check if the device needs lazy port loading
+    updateGraphsWithHistory((prev) => {
+      const sourceDevice = prev.master.devices.find((d) => d.id === deviceId);
+      if (sourceDevice && (sourceDevice.ports === null || sourceDevice.ports === undefined)) {
+        needsPortFetch = true;
+        deviceNetboxId = sourceDevice.netboxId ?? null;
+      }
+      return prev; // No change yet
+    }, { skipHistory: true, markDirty: false });
+
+    // If ports need to be fetched, do it now
+    if (needsPortFetch && deviceNetboxId) {
+      console.log("[assignDeviceToLayerFromMaster] lazy-loading ports for device", deviceId, "netboxId:", deviceNetboxId);
+      try {
+        const ports = await fetchDevicePorts(deviceNetboxId);
+        console.log("[assignDeviceToLayerFromMaster] fetched", ports.length, "ports for device", deviceId);
+
+        // Update the device in master with the fetched ports
+        updateGraphsWithHistory((prev) => {
+          const deviceIndex = prev.master.devices.findIndex((d) => d.id === deviceId);
+          if (deviceIndex === -1) return prev;
+
+          const updatedDevices = [...prev.master.devices];
+          updatedDevices[deviceIndex] = {
+            ...updatedDevices[deviceIndex],
+            ports: ports.map((p) => ({
+              id: p.id,
+              name: p.name,
+              type: p.type || "GEN",
+              direction: p.direction || "IN",
+            })),
+          };
+
+          return {
+            ...prev,
+            master: {
+              ...prev.master,
+              devices: updatedDevices,
+            },
+          };
+        }, { skipHistory: true, markDirty: false });
+      } catch (err) {
+        console.error("[assignDeviceToLayerFromMaster] failed to fetch ports:", err);
+        // Continue without ports - they'll show as empty
+      }
+    }
+
+    // Now perform the actual assignment
     updateGraphsWithHistory((prev) => {
       const mc = prev;
       const sourceDevice = mc.master.devices.find((d) => d.id === deviceId);
