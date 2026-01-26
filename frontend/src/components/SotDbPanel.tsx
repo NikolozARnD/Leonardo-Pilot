@@ -117,7 +117,24 @@ const FALLBACK_REAR_PORT_TYPES = [
 // Front port types are the same as rear port types in NetBox
 const FALLBACK_FRONT_PORT_TYPES = FALLBACK_REAR_PORT_TYPES;
 
-type Tab = "overview" | "sites" | "locations" | "racks" | "manufacturers" | "roles" | "device-types" | "devices";
+type Tab = "overview" | "sites" | "locations" | "racks" | "manufacturers" | "roles" | "device-types" | "devices" | "network-switches";
+
+// Network switch designation type
+interface NetworkSwitch {
+  id: number;
+  device_id: string;
+  device_name?: string;
+  device_role?: string;
+  project_id?: string;
+  management_ip?: string;
+  gateway?: string;
+  subnet?: string;
+  hostname?: string;
+  status?: string;
+  vlan_count?: number;
+  ports_configured?: number;
+  total_ports?: number;
+}
 
 type Props = {
   open: boolean;
@@ -138,6 +155,8 @@ export default function SotDbPanel({ open, onClose }: Props) {
   const [roles, setRoles] = useState<SotDeviceRole[]>([]);
   const [deviceTypes, setDeviceTypes] = useState<SotDeviceType[]>([]);
   const [devices, setDevices] = useState<SotDevice[]>([]);
+  const [networkSwitches, setNetworkSwitches] = useState<NetworkSwitch[]>([]);
+  const [selectedNetworkDeviceId, setSelectedNetworkDeviceId] = useState<string | null>(null);
 
   // Filter state
   const [selectedSite, setSelectedSite] = useState<number | null>(null);
@@ -361,6 +380,83 @@ export default function SotDbPanel({ open, onClose }: Props) {
     }
   }, [selectedSite]);
 
+  const loadNetworkSwitches = useCallback(async () => {
+    setLoading(true);
+    try {
+      const response = await fetch("/api/sotdb/network-switches");
+      if (response.ok) {
+        const data = await response.json();
+        setNetworkSwitches(data.switches || []);
+        setError(null);
+      } else {
+        // API not yet available, use empty list
+        setNetworkSwitches([]);
+      }
+    } catch (e: any) {
+      // API not yet available, use empty list
+      setNetworkSwitches([]);
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  const handleDesignateSwitch = useCallback(async () => {
+    if (!selectedNetworkDeviceId) return;
+
+    setLoading(true);
+    try {
+      const response = await fetch("/api/sotdb/network-switches", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          deviceId: selectedNetworkDeviceId,
+          projectId: "default", // TODO: Get from context
+        }),
+      });
+
+      if (response.ok) {
+        setShowCreateForm(false);
+        setSelectedNetworkDeviceId(null);
+        await loadNetworkSwitches();
+      } else {
+        const errData = await response.json();
+        setError(errData.detail || "Failed to designate switch");
+      }
+    } catch (e: any) {
+      setError(e.message || "Failed to designate switch");
+    } finally {
+      setLoading(false);
+    }
+  }, [selectedNetworkDeviceId, loadNetworkSwitches]);
+
+  const removeNetworkSwitch = useCallback(async (deviceId: string) => {
+    if (!confirm("Remove network switch designation?")) return;
+
+    try {
+      const response = await fetch(`/api/sotdb/network-switches/${deviceId}`, {
+        method: "DELETE",
+      });
+
+      if (response.ok) {
+        await loadNetworkSwitches();
+      } else {
+        const errData = await response.json();
+        setError(errData.detail || "Failed to remove switch designation");
+      }
+    } catch (e: any) {
+      setError(e.message || "Failed to remove switch designation");
+    }
+  }, [loadNetworkSwitches]);
+
+  const openNetworkConfigurator = useCallback((deviceId: string) => {
+    // Dispatch event to open Network Configurator Tool with this device selected
+    window.dispatchEvent(
+      new CustomEvent("open-network-configurator", {
+        detail: { deviceId },
+      })
+    );
+  }, []);
+
   // Load data when tab changes
   useEffect(() => {
     if (!open) return;
@@ -392,6 +488,10 @@ export default function SotDbPanel({ open, onClose }: Props) {
         loadRoles();
         loadDeviceTypes();
         loadDevices();
+        break;
+      case "network-switches":
+        loadNetworkSwitches();
+        loadDevices(); // Load devices for designation form
         break;
     }
   }, [activeTab, open]);
@@ -592,6 +692,7 @@ export default function SotDbPanel({ open, onClose }: Props) {
     { key: "roles", label: "Device Roles" },
     { key: "device-types", label: "Device Types" },
     { key: "devices", label: "Devices" },
+    { key: "network-switches", label: "Network Switches" },
   ];
 
   return (
@@ -2174,6 +2275,206 @@ export default function SotDbPanel({ open, onClose }: Props) {
               {devices.length === 0 && !loading && (
                 <div style={{ textAlign: "center", padding: 24, color: "#64748b" }}>
                   No devices found. Click "Add Device" to create one.
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* Network Switches Tab */}
+          {activeTab === "network-switches" && (
+            <div>
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 16 }}>
+                <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
+                  <h3 style={{ color: "#e2e8f0", margin: 0 }}>Network Switch Designations</h3>
+                </div>
+                <button
+                  onClick={() => setShowCreateForm(true)}
+                  style={{
+                    padding: "6px 12px",
+                    borderRadius: 6,
+                    border: "none",
+                    background: "#4f46e5",
+                    color: "#fff",
+                    cursor: "pointer",
+                    fontSize: 13,
+                    display: "flex",
+                    alignItems: "center",
+                    gap: 6,
+                  }}
+                >
+                  + Designate Device as Switch
+                </button>
+              </div>
+
+              <div
+                style={{
+                  padding: 12,
+                  marginBottom: 16,
+                  background: "#1e3a5f",
+                  borderRadius: 8,
+                  border: "1px solid #2563eb30",
+                  color: "#93c5fd",
+                  fontSize: 13,
+                }}
+              >
+                💡 Designate any device in your project as a network switch to enable IP/VLAN
+                configuration in the Network Configurator Tool.
+              </div>
+
+              {/* Network Switches Table */}
+              <table style={{ width: "100%", borderCollapse: "collapse" }}>
+                <thead>
+                  <tr style={{ borderBottom: "1px solid #334155" }}>
+                    <th style={{ textAlign: "left", padding: 8, color: "#94a3b8", fontSize: 12 }}>Device Name</th>
+                    <th style={{ textAlign: "left", padding: 8, color: "#94a3b8", fontSize: 12 }}>Management IP</th>
+                    <th style={{ textAlign: "left", padding: 8, color: "#94a3b8", fontSize: 12 }}>VLANs</th>
+                    <th style={{ textAlign: "left", padding: 8, color: "#94a3b8", fontSize: 12 }}>Ports Configured</th>
+                    <th style={{ textAlign: "left", padding: 8, color: "#94a3b8", fontSize: 12 }}>Status</th>
+                    <th style={{ textAlign: "right", padding: 8, color: "#94a3b8", fontSize: 12 }}>Actions</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {networkSwitches.map((sw) => (
+                    <tr key={sw.id} style={{ borderBottom: "1px solid #1e293b" }}>
+                      <td style={{ padding: 8, color: "#e2e8f0" }}>{sw.device_name || sw.device_id}</td>
+                      <td style={{ padding: 8, color: "#64748b" }}>{sw.management_ip || "—"}</td>
+                      <td style={{ padding: 8, color: "#64748b" }}>{sw.vlan_count || 0}</td>
+                      <td style={{ padding: 8, color: "#64748b" }}>
+                        {sw.ports_configured || 0} / {sw.total_ports || 0}
+                      </td>
+                      <td style={{ padding: 8 }}>
+                        <span
+                          style={{
+                            padding: "2px 8px",
+                            borderRadius: 4,
+                            fontSize: 11,
+                            background: sw.status === "configured" ? "#064e3b" : "#1e293b",
+                            color: sw.status === "configured" ? "#34d399" : "#94a3b8",
+                          }}
+                        >
+                          {sw.status || "Pending"}
+                        </span>
+                      </td>
+                      <td style={{ padding: 8, textAlign: "right" }}>
+                        <button
+                          onClick={() => openNetworkConfigurator(sw.device_id)}
+                          style={{
+                            padding: "4px 8px",
+                            borderRadius: 4,
+                            border: "none",
+                            background: "#4f46e5",
+                            color: "#fff",
+                            cursor: "pointer",
+                            fontSize: 11,
+                            marginRight: 4,
+                          }}
+                          title="Configure in Network Tool"
+                        >
+                          Configure
+                        </button>
+                        <button
+                          onClick={() => removeNetworkSwitch(sw.device_id)}
+                          style={{
+                            padding: "4px 8px",
+                            borderRadius: 4,
+                            border: "none",
+                            background: "#991b1b",
+                            color: "#fff",
+                            cursor: "pointer",
+                            fontSize: 11,
+                          }}
+                          title="Remove designation"
+                        >
+                          Remove
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+
+              {networkSwitches.length === 0 && !loading && (
+                <div style={{ textAlign: "center", padding: 24, color: "#64748b" }}>
+                  No network switches designated. Click "Designate Device as Switch" to begin.
+                </div>
+              )}
+
+              {/* Designation Form Modal */}
+              {showCreateForm && (
+                <div style={{ marginTop: 16, padding: 16, background: "#1e293b", borderRadius: 8 }}>
+                  <h4 style={{ color: "#e2e8f0", margin: "0 0 12px" }}>Designate Device as Network Switch</h4>
+
+                  <div style={{ marginBottom: 12 }}>
+                    <label style={{ display: "block", color: "#94a3b8", fontSize: 12, marginBottom: 4 }}>
+                      Select Device
+                    </label>
+                    <select
+                      value={selectedNetworkDeviceId || ""}
+                      onChange={(e) => setSelectedNetworkDeviceId(e.target.value || null)}
+                      style={{
+                        width: "100%",
+                        padding: "8px 12px",
+                        background: "#0f172a",
+                        border: "1px solid #334155",
+                        borderRadius: 6,
+                        color: "#e2e8f0",
+                      }}
+                    >
+                      <option value="">— Select device —</option>
+                      {devices.map((device) => (
+                        <option key={device.id} value={device.id.toString()}>
+                          {device.name || `Device ${device.id}`} ({device.role?.name || "Unknown role"})
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div
+                    style={{
+                      padding: 8,
+                      marginBottom: 12,
+                      background: "#0f172a",
+                      borderRadius: 4,
+                      color: "#94a3b8",
+                      fontSize: 12,
+                    }}
+                  >
+                    ℹ️ Any device can be designated as a network switch. This enables IP/VLAN
+                    configuration and NetBox export.
+                  </div>
+
+                  <div style={{ display: "flex", gap: 8, justifyContent: "flex-end" }}>
+                    <button
+                      onClick={() => {
+                        setShowCreateForm(false);
+                        setSelectedNetworkDeviceId(null);
+                      }}
+                      style={{
+                        padding: "6px 12px",
+                        borderRadius: 6,
+                        border: "1px solid #475569",
+                        background: "transparent",
+                        color: "#94a3b8",
+                        cursor: "pointer",
+                      }}
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      onClick={handleDesignateSwitch}
+                      disabled={!selectedNetworkDeviceId}
+                      style={{
+                        padding: "6px 12px",
+                        borderRadius: 6,
+                        border: "none",
+                        background: selectedNetworkDeviceId ? "#4f46e5" : "#475569",
+                        color: "#fff",
+                        cursor: selectedNetworkDeviceId ? "pointer" : "not-allowed",
+                      }}
+                    >
+                      Designate as Switch
+                    </button>
+                  </div>
                 </div>
               )}
             </div>

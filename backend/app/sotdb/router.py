@@ -1017,3 +1017,304 @@ def delete_cable(
     if not repo.delete_cable(session, cable_id):
         raise HTTPException(status_code=404, detail="Cable not found")
     return {"ok": True}
+
+
+# ==================
+# Network Switch Designations
+# ==================
+
+
+class NetworkSwitchCreate(BaseModel):
+    deviceId: str
+    projectId: str = "default"
+
+
+class NetworkSwitchUpdate(BaseModel):
+    management_ip: Optional[str] = None
+    gateway: Optional[str] = None
+    subnet: Optional[str] = None
+    hostname: Optional[str] = None
+    loopback_ip: Optional[str] = None
+    status: Optional[str] = None
+
+
+# In-memory storage for network switches (when DB is not enabled)
+_network_switches_store: dict = {}
+
+
+@router.post("/network-switches")
+def designate_network_switch(
+    body: NetworkSwitchCreate,
+    session: Session = Depends(get_session) if USE_DB else None,
+    user: User = Depends(get_current_user),
+):
+    """
+    Designate a device as a network switch in SoT-DB.
+
+    Payload:
+    {
+      "deviceId": "device-123",
+      "projectId": "project-456"
+    }
+    """
+    device_id = body.deviceId
+    project_id = body.projectId
+
+    if not device_id:
+        raise HTTPException(status_code=400, detail="deviceId is required")
+
+    if USE_DB and session:
+        from sqlalchemy import text
+
+        try:
+            # Check if already designated
+            existing = session.execute(
+                text("""
+                    SELECT id FROM network_switches
+                    WHERE device_id = :device_id AND project_id = :project_id
+                """),
+                {"device_id": device_id, "project_id": project_id}
+            ).first()
+
+            if existing:
+                return {"message": "Device already designated as network switch", "device_id": device_id}
+
+            # Insert designation
+            session.execute(
+                text("""
+                    INSERT INTO network_switches (device_id, project_id, status, created_at, updated_at)
+                    VALUES (:device_id, :project_id, 'pending', NOW(), NOW())
+                """),
+                {"device_id": device_id, "project_id": project_id}
+            )
+            session.commit()
+
+            return {"message": "Device designated as network switch", "device_id": device_id}
+
+        except Exception as exc:
+            session.rollback()
+            logger.error("Failed to designate network switch", exc_info=exc)
+            raise HTTPException(status_code=500, detail=str(exc))
+    else:
+        # In-memory storage fallback
+        key = f"{project_id}:{device_id}"
+        if key in _network_switches_store:
+            return {"message": "Device already designated as network switch", "device_id": device_id}
+
+        _network_switches_store[key] = {
+            "id": len(_network_switches_store) + 1,
+            "device_id": device_id,
+            "project_id": project_id,
+            "status": "pending",
+            "management_ip": None,
+            "gateway": None,
+            "subnet": None,
+            "hostname": None,
+            "vlan_count": 0,
+            "ports_configured": 0,
+            "total_ports": 0,
+        }
+        return {"message": "Device designated as network switch", "device_id": device_id}
+
+
+@router.get("/network-switches")
+def list_network_switches(
+    project_id: str = Query(default=None),
+    session: Session = Depends(get_session) if USE_DB else None,
+    user: User = Depends(get_current_user),
+):
+    """
+    Get all network switch designations, optionally filtered by project.
+    """
+    if USE_DB and session:
+        from sqlalchemy import text
+
+        try:
+            if project_id:
+                rows = session.execute(
+                    text("""
+                        SELECT
+                            ns.*,
+                            d.name as device_name,
+                            dr.name as device_role
+                        FROM network_switches ns
+                        LEFT JOIN sot_devices d ON ns.device_id = CAST(d.id AS VARCHAR)
+                        LEFT JOIN sot_device_roles dr ON d.role_id = dr.id
+                        WHERE ns.project_id = :project_id
+                        ORDER BY ns.created_at DESC
+                    """),
+                    {"project_id": project_id}
+                ).fetchall()
+            else:
+                rows = session.execute(
+                    text("""
+                        SELECT
+                            ns.*,
+                            d.name as device_name,
+                            dr.name as device_role
+                        FROM network_switches ns
+                        LEFT JOIN sot_devices d ON ns.device_id = CAST(d.id AS VARCHAR)
+                        LEFT JOIN sot_device_roles dr ON d.role_id = dr.id
+                        ORDER BY ns.created_at DESC
+                    """)
+                ).fetchall()
+
+            switches = [dict(row._mapping) for row in rows]
+            return {"switches": switches}
+
+        except Exception as exc:
+            logger.error("Failed to list network switches", exc_info=exc)
+            return {"switches": []}
+    else:
+        # In-memory storage fallback
+        switches = list(_network_switches_store.values())
+        if project_id:
+            switches = [s for s in switches if s.get("project_id") == project_id]
+        return {"switches": switches}
+
+
+@router.get("/network-switches/{device_id}")
+def get_network_switch(
+    device_id: str,
+    session: Session = Depends(get_session) if USE_DB else None,
+    user: User = Depends(get_current_user),
+):
+    """
+    Get a specific network switch designation by device ID.
+    """
+    if USE_DB and session:
+        from sqlalchemy import text
+
+        try:
+            row = session.execute(
+                text("""
+                    SELECT
+                        ns.*,
+                        d.name as device_name,
+                        dr.name as device_role
+                    FROM network_switches ns
+                    LEFT JOIN sot_devices d ON ns.device_id = CAST(d.id AS VARCHAR)
+                    LEFT JOIN sot_device_roles dr ON d.role_id = dr.id
+                    WHERE ns.device_id = :device_id
+                """),
+                {"device_id": device_id}
+            ).first()
+
+            if not row:
+                raise HTTPException(status_code=404, detail="Network switch not found")
+
+            return dict(row._mapping)
+
+        except HTTPException:
+            raise
+        except Exception as exc:
+            logger.error("Failed to get network switch", exc_info=exc)
+            raise HTTPException(status_code=500, detail=str(exc))
+    else:
+        # In-memory storage fallback
+        for key, switch in _network_switches_store.items():
+            if switch.get("device_id") == device_id:
+                return switch
+        raise HTTPException(status_code=404, detail="Network switch not found")
+
+
+@router.patch("/network-switches/{device_id}")
+def update_network_switch(
+    device_id: str,
+    body: NetworkSwitchUpdate,
+    session: Session = Depends(get_session) if USE_DB else None,
+    user: User = Depends(get_current_user),
+):
+    """
+    Update a network switch designation.
+    """
+    update_data = {k: v for k, v in body.model_dump().items() if v is not None}
+
+    if not update_data:
+        raise HTTPException(status_code=400, detail="No fields to update")
+
+    if USE_DB and session:
+        from sqlalchemy import text
+
+        try:
+            # Build SET clause dynamically
+            set_clauses = [f"{k} = :{k}" for k in update_data.keys()]
+            set_clauses.append("updated_at = NOW()")
+            set_sql = ", ".join(set_clauses)
+
+            update_data["device_id"] = device_id
+
+            result = session.execute(
+                text(f"""
+                    UPDATE network_switches
+                    SET {set_sql}
+                    WHERE device_id = :device_id
+                    RETURNING *
+                """),
+                update_data
+            ).first()
+
+            if not result:
+                raise HTTPException(status_code=404, detail="Network switch not found")
+
+            session.commit()
+            return dict(result._mapping)
+
+        except HTTPException:
+            raise
+        except Exception as exc:
+            session.rollback()
+            logger.error("Failed to update network switch", exc_info=exc)
+            raise HTTPException(status_code=500, detail=str(exc))
+    else:
+        # In-memory storage fallback
+        for key, switch in _network_switches_store.items():
+            if switch.get("device_id") == device_id:
+                switch.update(update_data)
+                return switch
+        raise HTTPException(status_code=404, detail="Network switch not found")
+
+
+@router.delete("/network-switches/{device_id}")
+def remove_network_switch(
+    device_id: str,
+    session: Session = Depends(get_session) if USE_DB else None,
+    user: User = Depends(get_current_user),
+):
+    """
+    Remove network switch designation.
+    """
+    if USE_DB and session:
+        from sqlalchemy import text
+
+        try:
+            result = session.execute(
+                text("DELETE FROM network_switches WHERE device_id = :device_id RETURNING id"),
+                {"device_id": device_id}
+            ).first()
+
+            if not result:
+                raise HTTPException(status_code=404, detail="Network switch not found")
+
+            session.commit()
+            return {"message": "Network switch designation removed", "device_id": device_id}
+
+        except HTTPException:
+            raise
+        except Exception as exc:
+            session.rollback()
+            logger.error("Failed to remove network switch", exc_info=exc)
+            raise HTTPException(status_code=500, detail=str(exc))
+    else:
+        # In-memory storage fallback
+        key_to_remove = None
+        for key, switch in _network_switches_store.items():
+            if switch.get("device_id") == device_id:
+                key_to_remove = key
+                break
+
+        if key_to_remove:
+            del _network_switches_store[key_to_remove]
+            return {"message": "Network switch designation removed", "device_id": device_id}
+        else:
+            raise HTTPException(status_code=404, detail="Network switch not found")
