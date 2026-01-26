@@ -1,6 +1,8 @@
 // frontend/src/lib/api.ts
 import { API_ROOT, authHeaders } from "../components/lib/auth";
 import { getSessionProjectId } from "./projectSession";
+import { perfMonitor } from "./performanceMonitor";
+import { cacheManager } from "./cacheManager";
 
 type Json = Record<string, any>;
 
@@ -70,7 +72,23 @@ function qs(params?: Record<string, any>): string {
    Generic app endpoints
 ========================= */
 export async function getCatalog() {
-  return http("/catalog");
+  // Check cache first (7-day TTL for device catalog)
+  const cached = await cacheManager.get<Json>("deviceCatalog");
+  if (cached) {
+    perfMonitor.recordCacheHit("deviceCatalog");
+    return cached;
+  }
+
+  perfMonitor.recordCacheMiss("deviceCatalog");
+
+  const result = await perfMonitor.trackFetch("catalog", async () => {
+    return http("/catalog");
+  });
+
+  // Cache the result
+  await cacheManager.set("deviceCatalog", result);
+
+  return result;
 }
 
 export async function generate(
@@ -342,21 +360,33 @@ export type FrontPortInput = {
 export async function fetchNetboxSites(limit = 200, name_ic?: string): Promise<NetboxSite[]> {
   const q = new URLSearchParams({ limit: String(limit) });
   if (name_ic) q.set("name_ic", name_ic);
-  const data = await http<{ count: number; results: NetboxSite[] }>(`/netbox/sites?${q.toString()}`);
+
+  const data = await perfMonitor.trackFetch("netbox/sites", async () => {
+    return http<{ count: number; results: NetboxSite[] }>(`/netbox/sites?${q.toString()}`);
+  });
+
   return data?.results ?? [];
 }
 
 export async function fetchNetboxRoles(limit = 200, name_ic?: string): Promise<NetboxRole[]> {
   const q = new URLSearchParams({ limit: String(limit) });
   if (name_ic) q.set("name_ic", name_ic);
-  const data = await http<{ count: number; results: NetboxRole[] }>(`/netbox/roles?${q.toString()}`);
+
+  const data = await perfMonitor.trackFetch("netbox/roles", async () => {
+    return http<{ count: number; results: NetboxRole[] }>(`/netbox/roles?${q.toString()}`);
+  });
+
   return data?.results ?? [];
 }
 
 export async function fetchNetboxManufacturers(limit = 200, name_ic?: string): Promise<NetboxManufacturer[]> {
   const q = new URLSearchParams({ limit: String(limit) });
   if (name_ic) q.set("name_ic", name_ic);
-  const data = await http<{ count: number; results: NetboxManufacturer[] }>(`/netbox/manufacturers?${q.toString()}`);
+
+  const data = await perfMonitor.trackFetch("netbox/manufacturers", async () => {
+    return http<{ count: number; results: NetboxManufacturer[] }>(`/netbox/manufacturers?${q.toString()}`);
+  });
+
   return data?.results ?? [];
 }
 
@@ -389,12 +419,33 @@ export async function fetchNetboxDeviceTypes(params?: {
   slug?: string;
   include_bays?: boolean;
 }): Promise<any[]> {
+  // Check cache for device types (7-day TTL)
+  const cacheKey = params?.include_bays ? "deviceTypes:withBays" : "deviceTypes";
+  const cached = await cacheManager.get<any[]>(cacheKey);
+  if (cached && !params?.manufacturer_id && !params?.manufacturer && !params?.model && !params?.slug) {
+    perfMonitor.recordCacheHit(cacheKey);
+    return cached;
+  }
+
+  perfMonitor.recordCacheMiss(cacheKey);
+
   const url = `${API_ROOT}/netbox/device-types${qs({ limit: params?.limit ?? 200, ...(params || {}) })}`;
-  const res = await fetch(url, { headers: authHeaders() });
-  if (!res.ok) throw new Error(`device-types failed: ${res.status}`);
-  const data = await res.json();
-  // Your backend sometimes returns a {results: []} shape, sometimes a list – normalize:
-  return Array.isArray(data) ? data : (data.results ?? []);
+
+  const data = await perfMonitor.trackFetch("netbox/device-types", async () => {
+    const res = await fetch(url, { headers: authHeaders() });
+    if (!res.ok) throw new Error(`device-types failed: ${res.status}`);
+    return res.json();
+  });
+
+  // Normalize response
+  const result = Array.isArray(data) ? data : (data.results ?? []);
+
+  // Cache if this was a full fetch (no filters)
+  if (!params?.manufacturer_id && !params?.manufacturer && !params?.model && !params?.slug) {
+    await cacheManager.set(cacheKey, result);
+  }
+
+  return result;
 }
 
 export async function fetchNetboxModuleTypes(params?: {
@@ -730,6 +781,12 @@ export const api = {
   createInterfaces,
   createRearPorts,
   createFrontPorts,
+
+  // Cache management
+  clearAllCaches,
+  invalidateDeviceCaches,
+  getCacheStats,
+  logPerformanceSummary,
 };
 
 declare global { interface Window { leonardoApi?: typeof api } }
@@ -1146,10 +1203,19 @@ export async function netboxSync(options?: {
         includeCables: options.includeCables ?? true,
       }
     : undefined;
-  return http("/netbox/sync", {
-    method: "POST",
-    body: payload ? JSON.stringify(payload) : undefined,
+
+  const result = await perfMonitor.trackFetch("netbox/sync", async () => {
+    return http("/netbox/sync", {
+      method: "POST",
+      body: payload ? JSON.stringify(payload) : undefined,
+    });
   });
+
+  // Invalidate caches after sync since data may have changed
+  await cacheManager.invalidateByPattern("deviceTypes");
+  await cacheManager.delete("deviceCatalog");
+
+  return result;
 }
 
 export type NetboxPreviewSiteSummary = {
@@ -1610,4 +1676,42 @@ export async function patchNetboxCable(cableId: number, payload: Partial<{ label
     throw new Error(`patchNetboxCable failed: ${res.status} ${txt}`);
   }
   return res.json();
+}
+
+/* =========================
+   Cache Management
+========================= */
+
+/**
+ * Clear all API caches. Useful for debugging or forcing fresh data.
+ */
+export async function clearAllCaches(): Promise<void> {
+  await cacheManager.clear();
+  console.info("[API] All caches cleared");
+}
+
+/**
+ * Invalidate device-related caches (device types, catalog).
+ * Call after syncing with NetBox.
+ */
+export async function invalidateDeviceCaches(): Promise<void> {
+  await cacheManager.delete("deviceCatalog");
+  await cacheManager.delete("deviceTypes");
+  await cacheManager.delete("deviceTypes:withBays");
+  console.info("[API] Device caches invalidated");
+}
+
+/**
+ * Get cache statistics for debugging
+ */
+export async function getCacheStats() {
+  return cacheManager.getStats();
+}
+
+/**
+ * Log performance summary to console
+ */
+export function logPerformanceSummary(): void {
+  perfMonitor.logSummary();
+  perfMonitor.logStorageUsage();
 }

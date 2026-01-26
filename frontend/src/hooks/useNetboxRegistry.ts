@@ -53,7 +53,9 @@ type RegistryExpectedCounts = {
   racks?: number;
 };
 
-const TTL_MS = 30_000;
+// Increased TTL from 30s to 5 minutes to reduce unnecessary re-fetches
+// Static data like manufacturers, device types, roles rarely change
+const TTL_MS = 5 * 60 * 1000; // 5 minutes
 const NETBOX_REGISTRY_WAIT_INTERVAL_MS = 1_000;
 const NETBOX_REGISTRY_WAIT_TIMEOUT_MS = 180_000;
 
