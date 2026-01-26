@@ -11,7 +11,7 @@ type Options = {
 export function useProjectPresence({
   projectId,
   enabled,
-  intervalMs = 15000,
+  intervalMs = 30000,
   onPresence,
 }: Options) {
   const presenceRef = useRef(onPresence);

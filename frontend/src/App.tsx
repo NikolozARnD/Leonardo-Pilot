@@ -1129,7 +1129,7 @@ function LeonardoApp({
   useProjectPresence({
     projectId: currentProjectId,
     enabled: presencePollingEnabled,
-    intervalMs: 15000,
+    intervalMs: 30000,
     onPresence: setPresentUsers,
   });
 
