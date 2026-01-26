@@ -885,7 +885,7 @@ export default function NetworkConfigModal({
       onClick={onClose}
     >
       <div
-        className="flex h-[85vh] w-[90vw] max-w-6xl flex-col overflow-hidden rounded-lg border border-slate-700 bg-slate-900 text-slate-100 shadow-2xl"
+        className="flex h-[85vh] w-[90vw] max-w-[100rem] flex-col overflow-hidden rounded-lg border border-slate-700 bg-slate-900 text-slate-100 shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
