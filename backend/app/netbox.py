@@ -8418,3 +8418,308 @@ async def patch_device(device_id: int, body: Dict[str, Any]):
         return await _mcp_patch(f"/dcim/devices/{device_id}/", payload)
     except HTTPException:
         return await nb_patch(f"/api/dcim/devices/{device_id}/", json=payload)
+
+
+# =============================================================================
+# IPAM EXPORTS (VLANs, IP Addresses, Prefixes)
+# =============================================================================
+
+
+class ExportVLANsRequest(BaseModel):
+    vlans: List[Dict[str, Any]]
+
+
+class ExportIPAddressesRequest(BaseModel):
+    ip_addresses: List[Dict[str, Any]]
+
+
+class ExportPrefixesRequest(BaseModel):
+    prefixes: List[Dict[str, Any]]
+
+
+class ExportNetworkConfigRequest(BaseModel):
+    vlans: List[Dict[str, Any]] = []
+    ip_addresses: List[Dict[str, Any]] = []
+    prefixes: List[Dict[str, Any]] = []
+    aggregates: List[Dict[str, Any]] = []
+    asns: List[Dict[str, Any]] = []
+    vrfs: List[Dict[str, Any]] = []
+    site_id: Optional[int] = None
+
+
+@router.post("/export-vlans")
+async def export_vlans_to_netbox(request: ExportVLANsRequest, user: User = Depends(get_current_user)):
+    """
+    Export VLANs from Leonardo to NetBox.
+
+    Payload:
+    {
+      "vlans": [
+        {"id": 10, "name": "Management", "description": "...", "site_id": 1},
+        ...
+      ]
+    }
+    """
+    vlans = request.vlans or []
+    results = {"created": [], "failed": [], "skipped": []}
+
+    for vlan_data in vlans:
+        try:
+            # NetBox VLAN payload
+            payload = {
+                "vid": vlan_data.get("id"),
+                "name": vlan_data.get("name", f"VLAN {vlan_data.get('id')}"),
+                "description": vlan_data.get("description"),
+                "status": "active",
+            }
+
+            # Add site if provided
+            if vlan_data.get("site_id"):
+                payload["site"] = vlan_data.get("site_id")
+
+            # Remove None values
+            payload = {k: v for k, v in payload.items() if v is not None}
+
+            # Try to create VLAN via REST API
+            try:
+                result = await nb_post("/api/ipam/vlans/", payload)
+                results["created"].append({"vlan_id": vlan_data.get("id"), "netbox_id": result.get("id")})
+            except HTTPException as exc:
+                # Check if it's a duplicate (already exists)
+                if "already exists" in str(exc.detail).lower() or exc.status_code == 400:
+                    results["skipped"].append({
+                        "vlan_id": vlan_data.get("id"),
+                        "reason": "Already exists in NetBox",
+                    })
+                else:
+                    raise
+
+        except Exception as exc:
+            logger.error(f"Failed to export VLAN {vlan_data.get('id')}", exc_info=exc)
+            results["failed"].append({
+                "vlan_id": vlan_data.get("id"),
+                "error": str(exc),
+            })
+
+    return results
+
+
+@router.post("/export-ip-addresses")
+async def export_ip_addresses_to_netbox(request: ExportIPAddressesRequest, user: User = Depends(get_current_user)):
+    """
+    Export IP addresses from Leonardo to NetBox.
+
+    Payload:
+    {
+      "ip_addresses": [
+        {
+          "address": "10.1.1.10/24",
+          "device_id": 123,
+          "interface_id": 456,
+          "vlan_id": 10,
+          "dns_name": "device-01.local",
+          "description": "Management IP"
+        },
+        ...
+      ]
+    }
+    """
+    ip_addresses = request.ip_addresses or []
+    results = {"created": [], "failed": [], "skipped": []}
+
+    for ip_data in ip_addresses:
+        try:
+            # Ensure address has CIDR notation
+            address = ip_data.get("address", "")
+            if "/" not in address:
+                address = f"{address}/32"
+
+            # NetBox IP Address payload
+            payload = {
+                "address": address,
+                "dns_name": ip_data.get("dns_name"),
+                "description": ip_data.get("description"),
+                "status": "active",
+            }
+
+            # Add VRF if provided
+            if ip_data.get("vrf_id"):
+                payload["vrf"] = ip_data.get("vrf_id")
+
+            # Add interface assignment if provided
+            if ip_data.get("interface_id"):
+                payload["assigned_object_type"] = "dcim.interface"
+                payload["assigned_object_id"] = ip_data.get("interface_id")
+
+            # Remove None values
+            payload = {k: v for k, v in payload.items() if v is not None}
+
+            # Try to create IP address via REST API
+            try:
+                result = await nb_post("/api/ipam/ip-addresses/", payload)
+                results["created"].append({
+                    "address": ip_data.get("address"),
+                    "netbox_id": result.get("id"),
+                })
+            except HTTPException as exc:
+                # Check if it's a duplicate
+                if "already exists" in str(exc.detail).lower() or exc.status_code == 400:
+                    results["skipped"].append({
+                        "address": ip_data.get("address"),
+                        "reason": "Already exists in NetBox",
+                    })
+                else:
+                    raise
+
+        except Exception as exc:
+            logger.error(f"Failed to export IP {ip_data.get('address')}", exc_info=exc)
+            results["failed"].append({
+                "address": ip_data.get("address"),
+                "error": str(exc),
+            })
+
+    return results
+
+
+@router.post("/export-prefixes")
+async def export_prefixes_to_netbox(request: ExportPrefixesRequest, user: User = Depends(get_current_user)):
+    """
+    Export IP prefixes (subnets) from Leonardo to NetBox.
+
+    Payload:
+    {
+      "prefixes": [
+        {
+          "prefix": "10.1.1.0/24",
+          "vlan_id": 10,
+          "site_id": 1,
+          "description": "Management subnet",
+          "is_pool": false
+        },
+        ...
+      ]
+    }
+    """
+    prefixes = request.prefixes or []
+    results = {"created": [], "failed": [], "skipped": []}
+
+    for prefix_data in prefixes:
+        try:
+            payload = {
+                "prefix": prefix_data.get("prefix"),
+                "description": prefix_data.get("description"),
+                "is_pool": prefix_data.get("is_pool", False),
+                "status": "active",
+            }
+
+            # Add VLAN if provided
+            if prefix_data.get("vlan_id"):
+                payload["vlan"] = prefix_data.get("vlan_id")
+
+            # Add site if provided
+            if prefix_data.get("site_id"):
+                payload["site"] = prefix_data.get("site_id")
+
+            # Remove None values
+            payload = {k: v for k, v in payload.items() if v is not None}
+
+            # Try to create prefix via REST API
+            try:
+                result = await nb_post("/api/ipam/prefixes/", payload)
+                results["created"].append({
+                    "prefix": prefix_data.get("prefix"),
+                    "netbox_id": result.get("id"),
+                })
+            except HTTPException as exc:
+                # Check if it's a duplicate
+                if "already exists" in str(exc.detail).lower() or exc.status_code == 400:
+                    results["skipped"].append({
+                        "prefix": prefix_data.get("prefix"),
+                        "reason": "Already exists in NetBox",
+                    })
+                else:
+                    raise
+
+        except Exception as exc:
+            logger.error(f"Failed to export prefix {prefix_data.get('prefix')}", exc_info=exc)
+            results["failed"].append({
+                "prefix": prefix_data.get("prefix"),
+                "error": str(exc),
+            })
+
+    return results
+
+
+@router.post("/export-network-config")
+async def export_network_config_to_netbox(request: ExportNetworkConfigRequest, user: User = Depends(get_current_user)):
+    """
+    Unified export: VLANs + IP Addresses + Prefixes to NetBox.
+    This is the main export endpoint called by "Export to NetBox" button.
+
+    Payload:
+    {
+      "vlans": [...],
+      "ip_addresses": [...],
+      "prefixes": [...],
+      "aggregates": [...],
+      "asns": [...],
+      "vrfs": [...],
+      "site_id": 1
+    }
+    """
+    results = {
+        "vlans": {"created": 0, "failed": 0, "skipped": 0},
+        "ip_addresses": {"created": 0, "failed": 0, "skipped": 0},
+        "prefixes": {"created": 0, "failed": 0, "skipped": 0},
+        "errors": [],
+    }
+
+    # Export VLANs first
+    if request.vlans:
+        try:
+            vlan_result = await export_vlans_to_netbox(
+                ExportVLANsRequest(vlans=request.vlans),
+                user=user,
+            )
+            results["vlans"]["created"] = len(vlan_result.get("created", []))
+            results["vlans"]["failed"] = len(vlan_result.get("failed", []))
+            results["vlans"]["skipped"] = len(vlan_result.get("skipped", []))
+            for err in vlan_result.get("failed", []):
+                results["errors"].append(f"VLAN {err.get('vlan_id')}: {err.get('error')}")
+        except Exception as exc:
+            logger.error("Failed to export VLANs", exc_info=exc)
+            results["errors"].append(f"VLANs: {str(exc)}")
+
+    # Export Prefixes second
+    if request.prefixes:
+        try:
+            prefix_result = await export_prefixes_to_netbox(
+                ExportPrefixesRequest(prefixes=request.prefixes),
+                user=user,
+            )
+            results["prefixes"]["created"] = len(prefix_result.get("created", []))
+            results["prefixes"]["failed"] = len(prefix_result.get("failed", []))
+            results["prefixes"]["skipped"] = len(prefix_result.get("skipped", []))
+            for err in prefix_result.get("failed", []):
+                results["errors"].append(f"Prefix {err.get('prefix')}: {err.get('error')}")
+        except Exception as exc:
+            logger.error("Failed to export prefixes", exc_info=exc)
+            results["errors"].append(f"Prefixes: {str(exc)}")
+
+    # Export IP Addresses last (requires VLANs to exist)
+    if request.ip_addresses:
+        try:
+            ip_result = await export_ip_addresses_to_netbox(
+                ExportIPAddressesRequest(ip_addresses=request.ip_addresses),
+                user=user,
+            )
+            results["ip_addresses"]["created"] = len(ip_result.get("created", []))
+            results["ip_addresses"]["failed"] = len(ip_result.get("failed", []))
+            results["ip_addresses"]["skipped"] = len(ip_result.get("skipped", []))
+            for err in ip_result.get("failed", []):
+                results["errors"].append(f"IP {err.get('address')}: {err.get('error')}")
+        except Exception as exc:
+            logger.error("Failed to export IP addresses", exc_info=exc)
+            results["errors"].append(f"IP Addresses: {str(exc)}")
+
+    return results

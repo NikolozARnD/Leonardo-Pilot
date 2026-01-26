@@ -605,3 +605,41 @@ class SotCable(SotBase):
         Index("idx_sot_cables_term_a", "termination_a_type", "termination_a_id"),
         Index("idx_sot_cables_term_b", "termination_b_type", "termination_b_id"),
     )
+
+
+class NetworkSwitch(SotBase):
+    """
+    Tracks devices designated as network switches for the Network Configurator Tool.
+    Stores network configuration and status for switch management.
+    """
+    __tablename__ = "network_switches"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    device_id: Mapped[str] = mapped_column(String(255), nullable=False, index=True)
+    project_id: Mapped[str] = mapped_column(String(255), nullable=False, default="default", index=True)
+
+    # Network configuration
+    management_ip: Mapped[str | None] = mapped_column(String(45), nullable=True)
+    gateway: Mapped[str | None] = mapped_column(String(45), nullable=True)
+    subnet: Mapped[str | None] = mapped_column(String(45), nullable=True)
+    hostname: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    loopback_ip: Mapped[str | None] = mapped_column(String(45), nullable=True)
+
+    # Status tracking
+    status: Mapped[str] = mapped_column(String(50), default="pending", nullable=False)
+    vlan_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    ports_configured: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    total_ports: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+
+    # Timestamps
+    created_at: Mapped[datetime] = mapped_column(
+        TIMESTAMP(timezone=True), server_default=func.now(), nullable=False
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        TIMESTAMP(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False
+    )
+
+    __table_args__ = (
+        UniqueConstraint("device_id", "project_id", name="uq_network_switches_device_project"),
+        Index("idx_network_switches_status", "status"),
+    )
