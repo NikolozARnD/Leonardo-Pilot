@@ -8,7 +8,7 @@
  * - Ansible playbook generation
  */
 
-import React, { useState, useMemo, useCallback, useEffect } from "react";
+import React, { useState, useMemo, useCallback, useEffect, useRef } from "react";
 import {
   LuX,
   LuPlus,
@@ -30,6 +30,9 @@ import {
   LuFileCode,
   LuCircle,
   LuCircleDot,
+  LuSave,
+  LuCloud,
+  LuCloudOff,
 } from "react-icons/lu";
 import type { GraphState } from "../../lib/editor";
 import type {
@@ -42,6 +45,18 @@ import type {
 } from "../../types/network";
 import { getDeviceUiName } from "../../lib/deviceDisplay";
 import { authHeaders } from "../lib/auth";
+import {
+  loadNetworkConfig,
+  saveNetworkConfigDebounced,
+  flushPendingNetworkConfigSave,
+  getDefaultNetworkConfigState,
+  type IPAddressConfig,
+  type PrefixConfig,
+  type AggregateConfig,
+  type ASNConfig,
+  type VRFConfig,
+  type DeviceNetworkConfig,
+} from "../../lib/networkSwitchPersistence";
 
 // ============================================================================
 // Types
@@ -361,6 +376,114 @@ export default function NetworkConfigModal({
   const [vrfs, setVRFs] = useState<VRF[]>([]);
   const [showAddVRFForm, setShowAddVRFForm] = useState(false);
   const [newVRF, setNewVRF] = useState<Partial<VRF>>({});
+
+  // -------------------------------------------------------------------------
+  // Persistence State
+  // -------------------------------------------------------------------------
+  const [lastSaved, setLastSaved] = useState<number | null>(null);
+  const [saveStatus, setSaveStatus] = useState<"idle" | "saving" | "saved" | "error">("idle");
+  const isInitialLoad = useRef(true);
+  const loadedRef = useRef(false);
+
+  // -------------------------------------------------------------------------
+  // Load Persisted State on Mount
+  // -------------------------------------------------------------------------
+  useEffect(() => {
+    if (!projectId || !open || loadedRef.current) return;
+
+    const loadPersistedState = async () => {
+      try {
+        const persisted = await loadNetworkConfig(projectId);
+        if (persisted) {
+          console.info("[NetworkConfig] Restoring persisted state", {
+            vlans: persisted.vlans?.length,
+            switches: Object.keys(persisted.switches || {}).length,
+            lastSaved: persisted.lastSaved,
+          });
+
+          // Restore all state
+          if (persisted.vlans?.length) setVlans(persisted.vlans);
+          if (persisted.switches) setSwitchConfigs(persisted.switches);
+          if (persisted.networkSwitchIds?.length) {
+            setNetworkSwitchIds(new Set(persisted.networkSwitchIds));
+          }
+          if (persisted.deviceNetworkConfigs) {
+            setDeviceNetworkConfigs(persisted.deviceNetworkConfigs);
+          }
+          if (persisted.ipAddresses) setIPAddresses(persisted.ipAddresses as IPAddress[]);
+          if (persisted.prefixes) setPrefixes(persisted.prefixes as Prefix[]);
+          if (persisted.aggregates) setAggregates(persisted.aggregates as Aggregate[]);
+          if (persisted.asns) setASNs(persisted.asns as ASN[]);
+          if (persisted.vrfs) setVRFs(persisted.vrfs as VRF[]);
+
+          setLastSaved(persisted.lastSaved);
+          setSaveStatus("saved");
+        }
+      } catch (error) {
+        console.error("[NetworkConfig] Failed to load persisted state:", error);
+      } finally {
+        loadedRef.current = true;
+        // Give a tick for state to settle before enabling auto-save
+        setTimeout(() => {
+          isInitialLoad.current = false;
+        }, 100);
+      }
+    };
+
+    loadPersistedState();
+  }, [projectId, open]);
+
+  // Reset loaded state when modal closes
+  useEffect(() => {
+    if (!open) {
+      // Flush any pending saves when closing
+      flushPendingNetworkConfigSave();
+    }
+  }, [open]);
+
+  // -------------------------------------------------------------------------
+  // Auto-Save State Changes
+  // -------------------------------------------------------------------------
+  useEffect(() => {
+    // Skip initial load and when modal is closed
+    if (isInitialLoad.current || !open || !projectId || !loadedRef.current) return;
+
+    setSaveStatus("saving");
+
+    const stateToSave = {
+      vlans,
+      switches: switchConfigs,
+      networkSwitchIds: Array.from(networkSwitchIds),
+      deviceNetworkConfigs,
+      ipAddresses: ipAddresses as IPAddressConfig[],
+      prefixes: prefixes as PrefixConfig[],
+      aggregates: aggregates as AggregateConfig[],
+      asns: asns as ASNConfig[],
+      vrfs: vrfs as VRFConfig[],
+    };
+
+    saveNetworkConfigDebounced(projectId, stateToSave);
+
+    // Update save status after debounce
+    const timer = setTimeout(() => {
+      setLastSaved(Date.now());
+      setSaveStatus("saved");
+    }, 2100); // Slightly longer than debounce to account for backend save
+
+    return () => clearTimeout(timer);
+  }, [
+    vlans,
+    switchConfigs,
+    networkSwitchIds,
+    deviceNetworkConfigs,
+    ipAddresses,
+    prefixes,
+    aggregates,
+    asns,
+    vrfs,
+    projectId,
+    open,
+  ]);
 
   // Filter only network switches from devices (for Devices tab display)
   const networkSwitches = useMemo(() => {
@@ -907,6 +1030,27 @@ export default function NetworkConfigModal({
           <div className="flex items-center gap-3">
             <LuNetwork className="h-6 w-6 text-indigo-400" />
             <h2 className="text-xl font-semibold">Network Configurator Tool</h2>
+            {/* Save Status Indicator */}
+            <div className="flex items-center gap-2 ml-4">
+              {saveStatus === "saving" && (
+                <span className="flex items-center gap-1 text-xs text-amber-400">
+                  <LuCloud className="h-4 w-4 animate-pulse" />
+                  Saving...
+                </span>
+              )}
+              {saveStatus === "saved" && lastSaved && (
+                <span className="flex items-center gap-1 text-xs text-emerald-400">
+                  <LuCheck className="h-4 w-4" />
+                  Saved {new Date(lastSaved).toLocaleTimeString()}
+                </span>
+              )}
+              {saveStatus === "error" && (
+                <span className="flex items-center gap-1 text-xs text-rose-400">
+                  <LuCloudOff className="h-4 w-4" />
+                  Save failed
+                </span>
+              )}
+            </div>
           </div>
           <button
             onClick={onClose}
