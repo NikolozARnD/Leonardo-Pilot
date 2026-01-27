@@ -64,6 +64,7 @@ export default function CrossPointsModal({
   const [labelValue, setLabelValue] = useState("");
   const [editingPortName, setEditingPortName] = useState<string | null>(null);
   const [portNameValue, setPortNameValue] = useState("");
+  const [hoveredCell, setHoveredCell] = useState<{ inIdx: number; outIdx: number } | null>(null);
 
   // Create a map for quick cross-point lookup: "fromPortId-toPortId" -> CrossPoint
   const crossPointMap = useMemo(() => {
@@ -231,82 +232,96 @@ export default function CrossPointsModal({
               {/* Cross-point matrix */}
               <div className="flex-1 overflow-auto">
                 <div className="min-w-max">
-                  {/* Header row with output ports (destinations) */}
+                  {/* Header row with output ports (destinations) - X axis */}
                   <div className="flex">
-                    {/* Empty corner cell */}
-                    <div className="w-32 h-24 flex-shrink-0 border-b border-r border-slate-700 bg-slate-800/50 flex items-end justify-center pb-2">
-                      <span className="text-[10px] text-slate-500 -rotate-45">
-                        IN / OUT
-                      </span>
+                    {/* Corner cell with axis labels */}
+                    <div className="w-32 h-28 flex-shrink-0 border-b border-r border-slate-700 bg-slate-800/50 flex flex-col items-center justify-end pb-2">
+                      <div className="flex items-center gap-1 text-[10px]">
+                        <span className="text-emerald-400">Y (IN)</span>
+                        <span className="text-slate-500">\</span>
+                        <span className="text-sky-400">X (OUT)</span>
+                      </div>
                     </div>
 
-                    {/* Output port headers (vertical text) - with editable names */}
-                    {outputPorts.map((outPort) => {
+                    {/* Output port headers (vertical text) - X axis - with editable names */}
+                    {outputPorts.map((outPort, outIdx) => {
                       const xyName = getOutputLabel(outPort);
                       const isEditing = editingPortName === `out-${outPort.id}`;
+                      const isHighlighted = hoveredCell?.outIdx === outIdx;
                       return (
                         <div
                           key={outPort.id}
-                          className="w-12 h-24 flex-shrink-0 border-b border-r border-slate-700 bg-slate-800/50 relative cursor-pointer hover:bg-slate-700/50"
+                          className={`w-12 h-28 flex-shrink-0 border-b border-r border-slate-700 relative cursor-pointer transition-colors ${
+                            isHighlighted ? "bg-sky-900/30" : "bg-slate-800/50 hover:bg-slate-700/50"
+                          }`}
                           onClick={() => {
                             if (!isEditing) {
                               setEditingPortName(`out-${outPort.id}`);
                               setPortNameValue(xyName);
                             }
                           }}
-                          title={`${outPort.name}${xyName ? ` (${xyName})` : ""} - Click to edit Y name`}
+                          title={`${outPort.name}${xyName ? ` (${xyName})` : ""} - Click to edit X name`}
                         >
-                          <div className="absolute bottom-1 left-1/2 transform -translate-x-1/2 origin-bottom-left -rotate-45 whitespace-nowrap">
-                            <div className="text-[9px] text-slate-400">{outPort.name}</div>
-                            {isEditing ? (
-                              <input
-                                type="text"
-                                value={portNameValue}
-                                onChange={(e) => setPortNameValue(e.target.value)}
-                                onBlur={() => {
-                                  updatePortXYName(outPort.id, "OUT", portNameValue);
-                                  setEditingPortName(null);
-                                }}
-                                onKeyDown={(e) => {
-                                  if (e.key === "Enter") {
+                          <div className="absolute inset-0 flex items-center justify-center">
+                            <div
+                              className="whitespace-nowrap"
+                              style={{ writingMode: "vertical-rl", transform: "rotate(180deg)" }}
+                            >
+                              <div className="text-[9px] text-slate-400">{outPort.name}</div>
+                              {isEditing ? (
+                                <input
+                                  type="text"
+                                  value={portNameValue}
+                                  onChange={(e) => setPortNameValue(e.target.value)}
+                                  onBlur={() => {
                                     updatePortXYName(outPort.id, "OUT", portNameValue);
                                     setEditingPortName(null);
-                                  }
-                                  if (e.key === "Escape") {
-                                    setEditingPortName(null);
-                                  }
-                                }}
-                                onClick={(e) => e.stopPropagation()}
-                                className="w-16 bg-slate-700 border border-slate-500 rounded px-1 text-[10px] text-sky-300"
-                                autoFocus
-                              />
-                            ) : (
-                              <div className="text-[10px] text-sky-300 max-w-[60px] truncate">
-                                {xyName || <span className="text-slate-600 italic">Y name</span>}
-                              </div>
-                            )}
+                                  }}
+                                  onKeyDown={(e) => {
+                                    if (e.key === "Enter") {
+                                      updatePortXYName(outPort.id, "OUT", portNameValue);
+                                      setEditingPortName(null);
+                                    }
+                                    if (e.key === "Escape") {
+                                      setEditingPortName(null);
+                                    }
+                                  }}
+                                  onClick={(e) => e.stopPropagation()}
+                                  className="w-16 bg-slate-700 border border-slate-500 rounded px-1 text-[10px] text-sky-300"
+                                  style={{ writingMode: "horizontal-tb", transform: "none" }}
+                                  autoFocus
+                                />
+                              ) : (
+                                <div className="text-[10px] text-sky-300 max-w-[80px] truncate">
+                                  {xyName || <span className="text-slate-600 italic">X</span>}
+                                </div>
+                              )}
+                            </div>
                           </div>
                         </div>
                       );
                     })}
                   </div>
 
-                  {/* Matrix rows */}
-                  {inputPorts.map((inPort) => {
+                  {/* Matrix rows - Y axis */}
+                  {inputPorts.map((inPort, inIdx) => {
                     const xyName = getInputLabel(inPort);
                     const isEditing = editingPortName === `in-${inPort.id}`;
+                    const isRowHighlighted = hoveredCell?.inIdx === inIdx;
                     return (
                       <div key={inPort.id} className="flex">
-                        {/* Input port label (row header) - with editable name */}
+                        {/* Input port label (row header) - Y axis - with editable name */}
                         <div
-                          className="w-32 h-10 flex-shrink-0 border-b border-r border-slate-700 bg-slate-800/50 flex items-center px-2 cursor-pointer hover:bg-slate-700/50"
+                          className={`w-32 h-10 flex-shrink-0 border-b border-r border-slate-700 flex items-center px-2 cursor-pointer transition-colors ${
+                            isRowHighlighted ? "bg-emerald-900/30" : "bg-slate-800/50 hover:bg-slate-700/50"
+                          }`}
                           onClick={() => {
                             if (!isEditing) {
                               setEditingPortName(`in-${inPort.id}`);
                               setPortNameValue(xyName);
                             }
                           }}
-                          title={`${inPort.name}${xyName ? ` (${xyName})` : ""} - Click to edit X name`}
+                          title={`${inPort.name}${xyName ? ` (${xyName})` : ""} - Click to edit Y name`}
                         >
                           <div className="flex flex-col">
                             <span className="text-[9px] text-slate-400">{inPort.name}</span>
@@ -334,27 +349,35 @@ export default function CrossPointsModal({
                               />
                             ) : (
                               <span className="text-[10px] text-emerald-300 truncate max-w-[100px]">
-                                {xyName || <span className="text-slate-600 italic">X name</span>}
+                                {xyName || <span className="text-slate-600 italic">Y</span>}
                               </span>
                             )}
                           </div>
                         </div>
 
                         {/* Cross-point cells */}
-                        {outputPorts.map((outPort) => {
+                        {outputPorts.map((outPort, outIdx) => {
                           const key = `${inPort.id}-${outPort.id}`;
                           const xp = crossPointMap.get(key);
                           const isActive = !!xp;
+                          const isHovered = hoveredCell?.inIdx === inIdx && hoveredCell?.outIdx === outIdx;
+                          const isInHighlightLine = hoveredCell?.inIdx === inIdx || hoveredCell?.outIdx === outIdx;
 
                           return (
                             <div
                               key={outPort.id}
                               className={`w-12 h-10 flex-shrink-0 border-b border-r border-slate-700 flex items-center justify-center cursor-pointer transition-colors ${
-                                isActive
-                                  ? "bg-slate-700/60"
-                                  : "bg-slate-900 hover:bg-slate-800"
+                                isHovered
+                                  ? "bg-indigo-600/40 ring-2 ring-indigo-400 ring-inset"
+                                  : isActive
+                                    ? "bg-slate-700/60"
+                                    : isInHighlightLine
+                                      ? "bg-slate-800/80"
+                                      : "bg-slate-900 hover:bg-slate-800"
                               }`}
                               onClick={() => toggleCrossPoint(inPort, outPort)}
+                              onMouseEnter={() => setHoveredCell({ inIdx, outIdx })}
+                              onMouseLeave={() => setHoveredCell(null)}
                               title={`${inPort.name}${getInputLabel(inPort) ? ` (${getInputLabel(inPort)})` : ""} → ${outPort.name}${getOutputLabel(outPort) ? ` (${getOutputLabel(outPort)})` : ""}`}
                             >
                               {isActive && (
