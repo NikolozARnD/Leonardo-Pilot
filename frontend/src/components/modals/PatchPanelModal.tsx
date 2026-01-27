@@ -4,9 +4,11 @@ import type {
   PatchPanelInsert,
   PatchPanelPortPick,
   PatchPanelPortRef,
+  Port,
 } from "../../lib/editor";
 import { getDeviceUiName } from "../../lib/deviceDisplay";
 import { getPortTypeColorFromType, PORT_TYPE_PRESETS } from "../../lib/portTypeStyles";
+import { fetchDevicePorts } from "../../lib/api";
 
 type PatchPanelModalProps = {
   open: boolean;
@@ -71,6 +73,9 @@ export default function PatchPanelModal({
   const [editingSide, setEditingSide] = useState<"in" | "out">("in");
   const [patchPanelType, setPatchPanelType] = useState("");
   const [patchPanelDeviceId, setPatchPanelDeviceId] = useState<number | null>(null);
+  const [fetchedPorts, setFetchedPorts] = useState<Port[]>([]);
+  const [fetchingPorts, setFetchingPorts] = useState(false);
+  const [fetchError, setFetchError] = useState<string | null>(null);
   const [drafts, setDrafts] = useState<Record<string, CableDraft>>({});
   const [labelPrefix, setLabelPrefix] = useState("DV");
   const [startNumber, setStartNumber] = useState(1);
@@ -98,8 +103,80 @@ export default function PatchPanelModal({
     return netboxDevices.find((entry) => entry.netboxId === patchPanelDeviceId) ?? null;
   }, [netboxDevices, patchPanelDeviceId]);
 
+  // Fetch ports from NetBox when a device is selected
+  useEffect(() => {
+    if (!open) return;
+    if (!patchPanelDeviceId) {
+      setFetchedPorts([]);
+      setFetchError(null);
+      return;
+    }
+    let cancelled = false;
+    setFetchingPorts(true);
+    setFetchError(null);
+    fetchDevicePorts(patchPanelDeviceId)
+      .then((netboxPorts) => {
+        if (cancelled) return;
+        // Convert NetBox ports to Port format
+        // Backend returns IDs as prefixed strings like "rp-123", "fp-456", "if-789"
+        // We need to extract the numeric ID for netboxObjectId
+        const ports: Port[] = netboxPorts.map((np) => {
+          const idStr = String(np.id);
+          const numericMatch = idStr.match(/(\d+)$/);
+          const numericId = numericMatch ? parseInt(numericMatch[1], 10) : null;
+          // Determine kind from ID prefix
+          let kind: Port["kind"] = "rear_port";
+          if (idStr.startsWith("fp-")) kind = "front_port";
+          else if (idStr.startsWith("if-")) kind = "interface";
+          // Backend parses description and returns direction as "IN" or "OUT"
+          // We'll store this in description for the marker detection logic
+          const nbDirection = np.direction?.toUpperCase() ?? "";
+          const descMarker = nbDirection === "IN" ? "[LEONARDO] dir=IN" :
+                            nbDirection === "OUT" ? "[LEONARDO] dir=OUT" : "";
+          // Map backend direction to Port direction type
+          const portDirection = nbDirection === "OUT" ? "OUT" as const : "IN" as const;
+          return {
+            id: idStr,
+            name: np.name,
+            type: np.type ?? "other",
+            direction: portDirection,
+            kind,
+            source: "netbox" as const,
+            netboxObjectId: numericId ?? undefined,
+            netboxObjectType: kind,
+            description: descMarker || null,
+            label: (np as any).label ?? null,
+            positions: (np as any).positions ?? null,
+          };
+        });
+        setFetchedPorts(ports);
+        setFetchError(null);
+      })
+      .catch((err) => {
+        console.error("Failed to fetch ports for patch panel device:", err);
+        if (!cancelled) {
+          setFetchedPorts([]);
+          // Check if it's a 404 error (device might be deleted)
+          const errMsg = String(err?.message || err || "");
+          if (errMsg.includes("404") || errMsg.includes("not found")) {
+            setFetchError("Device not found in NetBox. It may have been deleted.");
+          } else {
+            setFetchError("Failed to fetch ports from NetBox.");
+          }
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setFetchingPorts(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [open, patchPanelDeviceId]);
+
   const mappingState = useMemo<MappingState>(() => {
-    const ports = selectedDevice?.device?.ports ?? [];
+    // Prefer fetched ports from NetBox, fallback to local device ports
+    const localPorts = selectedDevice?.device?.ports ?? [];
+    const ports = fetchedPorts.length > 0 ? fetchedPorts : localPorts;
     const validPorts = ports.filter((port) => typeof port.netboxObjectId === "number");
     const markedPorts = validPorts.filter((port) => {
       const desc = port.description ?? "";
@@ -156,7 +233,7 @@ export default function PatchPanelModal({
     }
 
     return { mapping, hasMarkers, deviceName: selectedDevice?.name };
-  }, [selectedDevice]);
+  }, [selectedDevice, fetchedPorts]);
 
   const orderedConnections = useMemo(() => {
     return selectedConnections.slice();
@@ -539,7 +616,11 @@ export default function PatchPanelModal({
               <div className="text-[10px] uppercase tracking-wide text-slate-400 mb-3">
                 Patch Panel Layout
               </div>
-              {patchPanelDeviceId && (mapping.A.length || mapping.B.length) ? (
+              {fetchingPorts ? (
+                <div className="text-xs text-slate-400">Loading ports from NetBox...</div>
+              ) : fetchError ? (
+                <div className="text-xs text-amber-400">{fetchError}</div>
+              ) : patchPanelDeviceId && (mapping.A.length || mapping.B.length) ? (
                 <div className="space-y-3">
                   {ROWS.map((row) => {
                     const ports = row === "A" ? mapping.A : mapping.B;
@@ -578,6 +659,10 @@ export default function PatchPanelModal({
                       </div>
                     );
                   })}
+                </div>
+              ) : patchPanelDeviceId ? (
+                <div className="text-xs text-slate-400">
+                  No ports found for this device. Make sure the device has rear ports configured in NetBox.
                 </div>
               ) : (
                 <div className="text-xs text-slate-400">
