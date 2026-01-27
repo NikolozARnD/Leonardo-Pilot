@@ -108,6 +108,7 @@ type Props = {
 
   patchPanelOpen?: boolean;
   onPatchPanelClose?: () => void;
+  designatedPatchPanelDeviceId?: number | null;
 
   /** Video flow tracing state */
   videoFlowHighlight?: { deviceId: string; portId: string } | null;
@@ -402,6 +403,7 @@ export function Canvas({
   abortToken,
   patchPanelOpen,
   onPatchPanelClose,
+  designatedPatchPanelDeviceId,
   videoFlowHighlight,
   onVideoFlowHighlight,
 }: Props) {
@@ -4837,6 +4839,7 @@ export function Canvas({
           graph={graph}
           projectDevices={projectDevices}
           selectedConnectionIds={selectedConnIds}
+          designatedPatchPanelDeviceId={designatedPatchPanelDeviceId}
           onClose={() => onPatchPanelClose?.()}
           onApply={handlePatchPanelApply}
         />

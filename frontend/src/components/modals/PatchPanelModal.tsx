@@ -24,6 +24,8 @@ type PatchPanelModalProps = {
   graph: GraphState;
   projectDevices?: GraphState["devices"];
   selectedConnectionIds: Set<string>;
+  /** Designated patch panel device ID (set via Cross Points tab) */
+  designatedPatchPanelDeviceId?: number | null;
   onClose: () => void;
   onApply: (payload: { patchPanelsByConnection: Record<string, PatchPanelInsert> }) => void;
 };
@@ -77,6 +79,7 @@ export default function PatchPanelModal({
   graph,
   projectDevices,
   selectedConnectionIds,
+  designatedPatchPanelDeviceId,
   onClose,
   onApply,
 }: PatchPanelModalProps) {
@@ -88,28 +91,32 @@ export default function PatchPanelModal({
   const [activeCableId, setActiveCableId] = useState<string | null>(null);
   const [editingSide, setEditingSide] = useState<"in" | "out">("in");
   const [patchPanelType, setPatchPanelType] = useState("");
-  const [patchPanelDeviceId, setPatchPanelDeviceId] = useState<number | null>(null);
+  // Use the designated patch panel device from props (set via Cross Points tab)
+  const [patchPanelDeviceId, setPatchPanelDeviceId] = useState<number | null>(designatedPatchPanelDeviceId ?? null);
   const [fetchedPorts, setFetchedPorts] = useState<Port[]>([]);
+
+  // Sync patchPanelDeviceId with designatedPatchPanelDeviceId prop when it changes
+  useEffect(() => {
+    if (designatedPatchPanelDeviceId !== undefined) {
+      setPatchPanelDeviceId(designatedPatchPanelDeviceId);
+    }
+  }, [designatedPatchPanelDeviceId]);
   const [fetchingPorts, setFetchingPorts] = useState(false);
   const [fetchError, setFetchError] = useState<string | null>(null);
   const [drafts, setDrafts] = useState<Record<string, CableDraft>>({});
   const [labelPrefix, setLabelPrefix] = useState("DV");
   const [startNumber, setStartNumber] = useState(1);
 
-  const netboxDevices = useMemo(() => {
-    // Build a set of device IDs that actually exist in the current graph
-    const graphDeviceIds = new Set((graph.devices ?? []).map((d) => d.id));
+  // Find the designated patch panel device info from the graph
+  const designatedDevice = useMemo(() => {
+    if (!patchPanelDeviceId) return null;
 
-    // Use projectDevices if provided, but only include devices that exist in the graph
-    const sourceDevices = projectDevices ?? graph.devices ?? [];
-    const devices = sourceDevices
-      .map((device) => {
-        // Filter out ghost devices: only include devices that exist in the current graph
-        if (!graphDeviceIds.has(device.id)) return null;
-
-        const nbIdRaw = (device as any)?.netboxDeviceId ?? (device as any)?.netbox?.id;
-        const nbId = typeof nbIdRaw === "number" ? nbIdRaw : Number(nbIdRaw);
-        if (!Number.isFinite(nbId)) return null;
+    // Search in both projectDevices and graph.devices
+    const sourceDevices = [...(projectDevices ?? []), ...(graph.devices ?? [])];
+    for (const device of sourceDevices) {
+      const nbIdRaw = (device as any)?.netboxDeviceId ?? (device as any)?.netbox?.id;
+      const nbId = typeof nbIdRaw === "number" ? nbIdRaw : Number(nbIdRaw);
+      if (Number.isFinite(nbId) && nbId === patchPanelDeviceId) {
         const netboxName =
           (device as any)?.netbox?.name || (device as any)?.name || getDeviceUiName(device);
         return {
@@ -117,21 +124,12 @@ export default function PatchPanelModal({
           name: netboxName,
           device,
         };
-      })
-      .filter(Boolean) as Array<{ netboxId: number; name: string; device: GraphState["devices"][number] }>;
-    // Deduplicate by netboxId (keep first occurrence)
-    const seen = new Set<number>();
-    return devices.filter((d) => {
-      if (seen.has(d.netboxId)) return false;
-      seen.add(d.netboxId);
-      return true;
-    });
-  }, [graph.devices, projectDevices]);
+      }
+    }
+    return null;
+  }, [graph.devices, projectDevices, patchPanelDeviceId]);
 
-  const selectedDevice = useMemo(() => {
-    if (!patchPanelDeviceId) return null;
-    return netboxDevices.find((entry) => entry.netboxId === patchPanelDeviceId) ?? null;
-  }, [netboxDevices, patchPanelDeviceId]);
+  const selectedDevice = designatedDevice;
 
   // Fetch ports from NetBox when a device is selected
   useEffect(() => {
@@ -296,13 +294,19 @@ export default function PatchPanelModal({
       "";
     setPatchPanelType(existingType);
 
-    const existingDeviceId =
-      selectedConnections.find((c) => c.patchPanel?.ppNetboxDeviceId)?.patchPanel?.ppNetboxDeviceId ||
-      selectedConnections.find((c) => c.patchPanel?.netboxDeviceId)?.patchPanel?.netboxDeviceId ||
-      null;
-    setPatchPanelDeviceId(
-      typeof existingDeviceId === "number" ? existingDeviceId : Number(existingDeviceId) || null
-    );
+    // Prioritize the designated patch panel device from props
+    // Only fall back to existing connection device ID if no designated device is set
+    if (designatedPatchPanelDeviceId) {
+      setPatchPanelDeviceId(designatedPatchPanelDeviceId);
+    } else {
+      const existingDeviceId =
+        selectedConnections.find((c) => c.patchPanel?.ppNetboxDeviceId)?.patchPanel?.ppNetboxDeviceId ||
+        selectedConnections.find((c) => c.patchPanel?.netboxDeviceId)?.patchPanel?.netboxDeviceId ||
+        null;
+      setPatchPanelDeviceId(
+        typeof existingDeviceId === "number" ? existingDeviceId : Number(existingDeviceId) || null
+      );
+    }
 
     const nextDrafts: Record<string, CableDraft> = {};
     selectedConnections.forEach((conn) => {
@@ -331,7 +335,7 @@ export default function PatchPanelModal({
       };
     });
     setDrafts(nextDrafts);
-  }, [open, selectedConnections]);
+  }, [open, selectedConnections, designatedPatchPanelDeviceId]);
 
   useEffect(() => {
     if (!open) return;
@@ -574,21 +578,18 @@ export default function PatchPanelModal({
               </div>
 
               <div className="space-y-1">
-                <label className="block text-xs font-medium text-slate-400">NetBox Device</label>
-                <select
-                  className="w-full rounded border border-slate-700 bg-slate-800 px-3 py-2 text-sm text-slate-100"
-                  value={patchPanelDeviceId ?? ""}
-                  onChange={(e) =>
-                    setPatchPanelDeviceId(e.target.value ? Number(e.target.value) : null)
-                  }
-                >
-                  <option value="">Select device...</option>
-                  {netboxDevices.map((device) => (
-                    <option key={device.netboxId} value={device.netboxId}>
-                      {device.name}
-                    </option>
-                  ))}
-                </select>
+                <label className="block text-xs font-medium text-slate-400">Patch Panel Device</label>
+                {designatedPatchPanelDeviceId && designatedDevice ? (
+                  <div className="flex items-center gap-2 rounded border border-emerald-700/50 bg-emerald-900/20 px-3 py-2 text-sm text-emerald-300">
+                    <LuServer className="h-4 w-4 flex-shrink-0" />
+                    <span className="font-medium">{designatedDevice.name}</span>
+                  </div>
+                ) : (
+                  <div className="rounded border border-amber-700/50 bg-amber-900/20 px-3 py-2 text-xs text-amber-300">
+                    No patch panel designated. Select a device in the <span className="font-semibold">Cross Points</span> tab
+                    and click <span className="font-semibold">"Set as Patch Panel"</span> to designate it.
+                  </div>
+                )}
               </div>
             </div>
 

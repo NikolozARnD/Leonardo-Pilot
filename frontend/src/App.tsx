@@ -786,6 +786,8 @@ function LeonardoApp({
   const [videoFlowHighlight, setVideoFlowHighlight] = useState<{ deviceId: string; portId: string } | null>(null);
   const [patchPanelOpen, setPatchPanelOpen] = useState(false);
   const [selectedCableIds, setSelectedCableIds] = useState<Set<string>>(new Set());
+  // Designated patch panel device (selected via Cross Points tab "Set as Patch Panel" button)
+  const [designatedPatchPanelDeviceId, setDesignatedPatchPanelDeviceId] = useState<number | null>(null);
 
   useEffect(() => {
     if (mode !== "patchPanel") {
@@ -3830,6 +3832,7 @@ function LeonardoApp({
                     setPatchPanelOpen(false);
                     if (mode === "patchPanel") setMode("selectAll");
                   }}
+                  designatedPatchPanelDeviceId={designatedPatchPanelDeviceId}
                   videoFlowHighlight={videoFlowHighlight}
                   onVideoFlowHighlight={setVideoFlowHighlight}
                 />
@@ -4883,13 +4886,39 @@ function LeonardoApp({
                           <div className="text-xs font-semibold text-slate-300">
                             {getDeviceUiName(dev)} - Cross Points ({crossPoints.length})
                           </div>
-                          <button
-                            type="button"
-                            className="px-2 py-1 text-xs rounded bg-amber-600 hover:bg-amber-500 text-white"
-                            onClick={() => setCrossPointsModalOpen(true)}
-                          >
-                            Open Matrix
-                          </button>
+                          <div className="flex items-center gap-2">
+                            {(() => {
+                              const nbId = (dev as any)?.netboxDeviceId ?? (dev as any)?.netbox?.id;
+                              const nbIdNum = typeof nbId === "number" ? nbId : Number(nbId);
+                              const isDesignatedPP = Number.isFinite(nbIdNum) && designatedPatchPanelDeviceId === nbIdNum;
+                              const hasValidNetboxId = Number.isFinite(nbIdNum);
+                              return hasValidNetboxId ? (
+                                <button
+                                  type="button"
+                                  className={`px-2 py-1 text-xs rounded ${
+                                    isDesignatedPP
+                                      ? "bg-emerald-700 text-emerald-100 cursor-default"
+                                      : "bg-emerald-600 hover:bg-emerald-500 text-white"
+                                  }`}
+                                  onClick={() => {
+                                    if (!isDesignatedPP) {
+                                      setDesignatedPatchPanelDeviceId(nbIdNum);
+                                    }
+                                  }}
+                                  title={isDesignatedPP ? "This device is set as Patch Panel" : "Set this device as the Patch Panel for cable routing"}
+                                >
+                                  {isDesignatedPP ? "Patch Panel ✓" : "Set as Patch Panel"}
+                                </button>
+                              ) : null;
+                            })()}
+                            <button
+                              type="button"
+                              className="px-2 py-1 text-xs rounded bg-amber-600 hover:bg-amber-500 text-white"
+                              onClick={() => setCrossPointsModalOpen(true)}
+                            >
+                              Open Matrix
+                            </button>
+                          </div>
                         </div>
                         <div className="text-[11px] text-slate-400 mb-2">
                           {inputPorts.length} Inputs x {outputPorts.length} Outputs
