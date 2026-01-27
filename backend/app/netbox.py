@@ -8746,7 +8746,10 @@ async def get_device_interfaces(device_id: int, user: User = Depends(get_current
         try:
             result = await mcp_call_tool("netbox_get_interfaces", {"device_id": device_id, "limit": 1000})
             interfaces = unwrap_result(result)
-            if not isinstance(interfaces, list):
+            # MCP returns {"results": [...]} - extract the list
+            if isinstance(interfaces, dict):
+                interfaces = interfaces.get("results", [])
+            elif not isinstance(interfaces, list):
                 interfaces = [interfaces] if interfaces else []
         except HTTPException:
             # REST fallback
