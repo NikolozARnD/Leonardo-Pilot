@@ -1,4 +1,13 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
+import {
+  LuX,
+  LuCheck,
+  LuCable,
+  LuGrid3X3,
+  LuTag,
+  LuSettings,
+  LuServer,
+} from "react-icons/lu";
 import type {
   GraphState,
   PatchPanelInsert,
@@ -117,23 +126,16 @@ export default function PatchPanelModal({
     fetchDevicePorts(patchPanelDeviceId)
       .then((netboxPorts) => {
         if (cancelled) return;
-        // Convert NetBox ports to Port format
-        // Backend returns IDs as prefixed strings like "rp-123", "fp-456", "if-789"
-        // We need to extract the numeric ID for netboxObjectId
         const ports: Port[] = netboxPorts.map((np) => {
           const idStr = String(np.id);
           const numericMatch = idStr.match(/(\d+)$/);
           const numericId = numericMatch ? parseInt(numericMatch[1], 10) : null;
-          // Determine kind from ID prefix
           let kind: Port["kind"] = "rear_port";
           if (idStr.startsWith("fp-")) kind = "front_port";
           else if (idStr.startsWith("if-")) kind = "interface";
-          // Backend parses description and returns direction as "IN" or "OUT"
-          // We'll store this in description for the marker detection logic
           const nbDirection = np.direction?.toUpperCase() ?? "";
           const descMarker = nbDirection === "IN" ? "[LEONARDO] dir=IN" :
                             nbDirection === "OUT" ? "[LEONARDO] dir=OUT" : "";
-          // Map backend direction to Port direction type
           const portDirection = nbDirection === "OUT" ? "OUT" as const : "IN" as const;
           return {
             id: idStr,
@@ -156,7 +158,6 @@ export default function PatchPanelModal({
         console.error("Failed to fetch ports for patch panel device:", err);
         if (!cancelled) {
           setFetchedPorts([]);
-          // Check if it's a 404 error (device might be deleted)
           const errMsg = String(err?.message || err || "");
           if (errMsg.includes("404") || errMsg.includes("not found")) {
             setFetchError("Device not found in NetBox. It may have been deleted.");
@@ -174,7 +175,6 @@ export default function PatchPanelModal({
   }, [open, patchPanelDeviceId]);
 
   const mappingState = useMemo<MappingState>(() => {
-    // Prefer fetched ports from NetBox, fallback to local device ports
     const localPorts = selectedDevice?.device?.ports ?? [];
     const ports = fetchedPorts.length > 0 ? fetchedPorts : localPorts;
     const validPorts = ports.filter((port) => typeof port.netboxObjectId === "number");
@@ -342,8 +342,15 @@ export default function PatchPanelModal({
   }, [mappingState.mapping, open]);
 
   const activeDraft = activeCableId ? drafts[activeCableId] : undefined;
-  const panelColor = getPortTypeColorFromType(patchPanelType) ?? "#1f2937";
+  const panelColor = getPortTypeColorFromType(patchPanelType) ?? "#6366f1";
   const mapping = mappingState.mapping;
+
+  const completedCount = useMemo(() => {
+    return orderedConnections.filter((conn) => {
+      const draft = drafts[conn.id];
+      return Boolean(draft?.in && draft?.out);
+    }).length;
+  }, [orderedConnections, drafts]);
 
   const isReady = useMemo(() => {
     if (!patchPanelType || !patchPanelDeviceId) return false;
@@ -398,118 +405,84 @@ export default function PatchPanelModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/60"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm"
       onClick={onClose}
     >
       <div
-        className="w-[1100px] max-w-[98vw] max-h-[90vh] rounded-xl border border-slate-700 bg-slate-900 shadow-xl flex flex-col"
+        className="flex h-[80vh] w-[90vw] max-w-[1200px] flex-col overflow-hidden rounded-lg border border-slate-700 bg-slate-900 text-slate-100 shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="flex items-center justify-between border-b border-slate-800 px-4 py-3">
-          <div className="text-sm font-semibold text-slate-100">Patch Panel</div>
+        {/* Header */}
+        <div className="flex items-center justify-between border-b border-slate-700 px-6 py-4">
+          <div className="flex items-center gap-3">
+            <LuGrid3X3 className="h-6 w-6 text-indigo-400" />
+            <h2 className="text-xl font-semibold">Patch Panel Configuration</h2>
+            {orderedConnections.length > 0 && (
+              <span className="ml-2 rounded-full bg-slate-800 px-3 py-1 text-xs text-slate-400">
+                {completedCount}/{orderedConnections.length} configured
+              </span>
+            )}
+          </div>
           <button
-            type="button"
             onClick={onClose}
-            className="rounded px-2 py-1 text-sm text-slate-300 hover:bg-slate-800"
+            className="rounded p-1 text-slate-400 hover:bg-slate-800 hover:text-slate-200"
           >
-            Close
+            <LuX size={20} />
           </button>
         </div>
 
-        <div className="flex-1 px-4 py-4 text-sm text-slate-100 flex flex-col gap-4 overflow-hidden">
-          <div className="grid grid-cols-[240px_1fr] gap-4 overflow-hidden">
-            <div className="flex flex-col gap-4 overflow-hidden">
-              <div>
-                <div className="text-[10px] uppercase tracking-wide text-slate-400 mb-2">
-                  Selected cables
-                </div>
-                <div className="space-y-1 max-h-48 overflow-y-auto pr-1">
-                  {orderedConnections.map((conn, idx) => {
-                    const typeLabel = conn.type || conn.connectionType || "";
-                    const label = conn.label || "";
-                    const draft = drafts[conn.id];
-                    const complete = Boolean(draft?.in && draft?.out);
-                    const isActive = conn.id === activeCableId;
-                    return (
-                      <button
-                        key={conn.id}
-                        type="button"
-                        onClick={() => setActiveCableId(conn.id)}
-                        className={`w-full rounded px-2 py-1 text-left text-xs ${
-                          isActive
-                            ? "bg-slate-800 text-white"
-                            : "bg-slate-900/40 text-slate-300 hover:bg-slate-800/60"
-                        }`}
-                      >
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="truncate">
-                            {typeLabel} {label}
-                          </span>
-                          {complete ? <span className="text-emerald-400">✓</span> : null}
-                        </div>
-                      </button>
-                    );
-                  })}
-                </div>
+        {/* Main Content */}
+        <div className="flex flex-1 overflow-hidden">
+          {/* Left Sidebar */}
+          <div className="w-[300px] flex-shrink-0 border-r border-slate-700 overflow-y-auto">
+            {/* Cables Section */}
+            <div className="border-b border-slate-700 p-4">
+              <div className="flex items-center gap-2 mb-3">
+                <LuCable className="h-4 w-4 text-slate-400" />
+                <span className="text-sm font-medium text-slate-300">Selected Cables</span>
               </div>
-
-              <div className="rounded border border-slate-700 bg-slate-900/50 p-3 text-xs text-slate-300">
-                <div className="text-[10px] uppercase tracking-wide text-slate-400 mb-2">
-                  Segment B labels (PP → Target)
-                </div>
-                <div className="flex items-center gap-3 text-[11px] text-slate-300">
-                  <label className="flex items-center gap-2">
-                    Prefix
-                    <input
-                      className="w-20 rounded border border-slate-700 bg-slate-800 px-2 py-1 text-[11px]"
-                      value={labelPrefix}
-                      onChange={(e) => setLabelPrefix(e.target.value.toUpperCase())}
-                    />
-                  </label>
-                  <label className="flex items-center gap-2">
-                    Start
-                    <input
-                      type="number"
-                      className="w-16 rounded border border-slate-700 bg-slate-800 px-2 py-1 text-[11px]"
-                      value={startNumber}
-                      onChange={(e) => setStartNumber(parseInt(e.target.value || "1", 10) || 1)}
-                    />
-                  </label>
-                </div>
-                <div className="mt-2 max-h-32 overflow-y-auto space-y-1 pr-1">
-                  {orderedConnections.map((conn, idx) => {
-                    const draft = drafts[conn.id];
-                    const autoLabel = makeAutoLabel(idx);
-                    const value = (draft?.splitLabel ?? "").trim() || autoLabel;
-                    const displayName = conn.label || conn.id;
-                    return (
-                      <div key={conn.id} className="flex items-center gap-2 text-[11px]">
-                        <div className="flex-1 truncate text-slate-200">{displayName}</div>
-                        <input
-                          className="w-24 rounded border border-slate-700 bg-slate-900 px-2 py-0.5 text-[11px]"
-                          value={value}
-                          onChange={(e) => {
-                            const nextVal = e.target.value.toUpperCase();
-                            setDrafts((prev) => ({
-                              ...prev,
-                              [conn.id]: {
-                                ...(prev[conn.id] ?? {}),
-                                splitLabel: nextVal.trim() || null,
-                              },
-                            }));
-                          }}
-                        />
+              <div className="space-y-1 max-h-40 overflow-y-auto">
+                {orderedConnections.map((conn) => {
+                  const typeLabel = conn.type || conn.connectionType || "";
+                  const label = conn.label || "";
+                  const draft = drafts[conn.id];
+                  const complete = Boolean(draft?.in && draft?.out);
+                  const isActive = conn.id === activeCableId;
+                  return (
+                    <button
+                      key={conn.id}
+                      type="button"
+                      onClick={() => setActiveCableId(conn.id)}
+                      className={`w-full rounded border px-3 py-2 text-left text-sm transition-colors ${
+                        isActive
+                          ? "border-indigo-500 bg-indigo-900/30 text-white"
+                          : "border-slate-700 bg-slate-800/50 text-slate-300 hover:border-slate-600 hover:bg-slate-800"
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="truncate font-medium">
+                          {typeLabel} {label || conn.id.slice(0, 8)}
+                        </span>
+                        {complete && <LuCheck className="h-4 w-4 text-emerald-400 flex-shrink-0" />}
                       </div>
-                    );
-                  })}
-                </div>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Device & Type Settings */}
+            <div className="border-b border-slate-700 p-4 space-y-4">
+              <div className="flex items-center gap-2 mb-1">
+                <LuServer className="h-4 w-4 text-slate-400" />
+                <span className="text-sm font-medium text-slate-300">Patch Panel Settings</span>
               </div>
 
-              <label className="block text-xs text-slate-400">
-                Patch panel type
-                <div className="mt-1 flex items-center gap-2">
+              <div className="space-y-1">
+                <label className="block text-xs font-medium text-slate-400">Panel Type</label>
+                <div className="flex items-center gap-2">
                   <select
-                    className="w-full rounded border border-slate-700 bg-slate-800 px-2 py-1 text-sm text-slate-100"
+                    className="flex-1 rounded border border-slate-700 bg-slate-800 px-3 py-2 text-sm text-slate-100"
                     value={patchPanelType}
                     onChange={(e) => setPatchPanelType(e.target.value)}
                   >
@@ -521,162 +494,258 @@ export default function PatchPanelModal({
                     ))}
                   </select>
                   <span
-                    className="h-5 w-5 rounded border border-slate-700"
+                    className="h-8 w-8 rounded border border-slate-600 flex-shrink-0"
                     style={{ backgroundColor: panelColor }}
                   />
                 </div>
-              </label>
+              </div>
 
-              <label className="block text-xs text-slate-400">
-                Patch panel device (A row)
-                <div className="mt-1">
-                  <select
-                    className="w-full rounded border border-slate-700 bg-slate-800 px-2 py-1 text-sm text-slate-100"
-                    value={patchPanelDeviceId ?? ""}
-                    onChange={(e) =>
-                      setPatchPanelDeviceId(e.target.value ? Number(e.target.value) : null)
-                    }
-                  >
-                    <option value="">Select device...</option>
-                    {netboxDevices.map((device) => (
-                      <option key={device.netboxId} value={device.netboxId}>
-                        {device.name}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              </label>
-
-              <label className="block text-xs text-slate-400">
-                Patch panel device (B row)
-                <div className="mt-1">
-                  <select
-                    className="w-full rounded border border-slate-700 bg-slate-800 px-2 py-1 text-sm text-slate-100"
-                    value={patchPanelDeviceId ?? ""}
-                    onChange={(e) =>
-                      setPatchPanelDeviceId(e.target.value ? Number(e.target.value) : null)
-                    }
-                  >
-                    <option value="">Select device...</option>
-                    {netboxDevices.map((device) => (
-                      <option key={`${device.netboxId}-b`} value={device.netboxId}>
-                        {device.name}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              </label>
-
-              <div className="rounded border border-slate-700 bg-slate-900/50 p-3 text-xs text-slate-300">
-                <div className="text-[10px] uppercase tracking-wide text-slate-400 mb-2">
-                  Editing termination
-                </div>
-                <div className="flex gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setEditingSide("in")}
-                    className={`flex-1 rounded px-2 py-1 ${
-                      editingSide === "in"
-                        ? "bg-emerald-600 text-white"
-                        : "bg-slate-800 text-slate-200"
-                    }`}
-                  >
-                    IN
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setEditingSide("out")}
-                    className={`flex-1 rounded px-2 py-1 ${
-                      editingSide === "out"
-                        ? "bg-emerald-600 text-white"
-                        : "bg-slate-800 text-slate-200"
-                    }`}
-                  >
-                    OUT
-                  </button>
-                </div>
-                <div className="mt-3 space-y-1 text-[11px] text-slate-400">
-                  <div>
-                    IN:{" "}
-                    {activeDraft?.in
-                      ? `${activeDraft.in.row}-${activeDraft.in.index}`
-                      : "—"}
-                  </div>
-                  <div>
-                    OUT:{" "}
-                    {activeDraft?.out
-                      ? `${activeDraft.out.row}-${activeDraft.out.index}`
-                      : "—"}
-                  </div>
-                </div>
+              <div className="space-y-1">
+                <label className="block text-xs font-medium text-slate-400">NetBox Device</label>
+                <select
+                  className="w-full rounded border border-slate-700 bg-slate-800 px-3 py-2 text-sm text-slate-100"
+                  value={patchPanelDeviceId ?? ""}
+                  onChange={(e) =>
+                    setPatchPanelDeviceId(e.target.value ? Number(e.target.value) : null)
+                  }
+                >
+                  <option value="">Select device...</option>
+                  {netboxDevices.map((device) => (
+                    <option key={device.netboxId} value={device.netboxId}>
+                      {device.name}
+                    </option>
+                  ))}
+                </select>
               </div>
             </div>
 
-            <div className="overflow-auto rounded border border-slate-700 bg-slate-900/40 p-4">
-              <div className="text-[10px] uppercase tracking-wide text-slate-400 mb-3">
-                Patch Panel Layout
+            {/* Labels Section */}
+            <div className="border-b border-slate-700 p-4 space-y-3">
+              <div className="flex items-center gap-2 mb-1">
+                <LuTag className="h-4 w-4 text-slate-400" />
+                <span className="text-sm font-medium text-slate-300">Cable Labels</span>
               </div>
-              {fetchingPorts ? (
-                <div className="text-xs text-slate-400">Loading ports from NetBox...</div>
-              ) : fetchError ? (
-                <div className="text-xs text-amber-400">{fetchError}</div>
-              ) : patchPanelDeviceId && (mapping.A.length || mapping.B.length) ? (
-                <div className="space-y-3">
-                  {ROWS.map((row) => {
-                    const ports = row === "A" ? mapping.A : mapping.B;
-                    return (
-                      <div key={row} className="flex items-center gap-3">
-                        <div className="w-6 text-center text-sm font-semibold text-slate-200">
-                          {row}
-                        </div>
-                        <div className="grid grid-cols-12 gap-2">
-                          {ports.map((entry) => {
-                            const isIn = activeDraft?.in?.netboxPortId === entry.netboxPortId;
-                            const isOut = activeDraft?.out?.netboxPortId === entry.netboxPortId;
-                            const displayLabel = mappingState.hasMarkers
-                              ? entry.netboxPortName ?? entry.index
-                              : entry.index;
-                            return (
-                              <button
-                                key={`${row}-${entry.netboxPortId}`}
-                                type="button"
-                                onClick={() => handlePortClick(entry)}
-                                className={`h-8 w-10 rounded border text-[10px] font-semibold transition ${
-                                  isIn || isOut
-                                    ? "border-emerald-400 text-white"
-                                    : "border-slate-700 text-slate-200 hover:border-slate-500"
-                                }`}
-                                style={{
-                                  backgroundColor:
-                                    isIn || isOut ? panelColor : "rgba(15,23,42,0.8)",
-                                }}
-                              >
-                                {displayLabel}
-                              </button>
-                            );
-                          })}
-                        </div>
-                      </div>
-                    );
-                  })}
+
+              <div className="grid grid-cols-2 gap-2">
+                <div className="space-y-1">
+                  <label className="block text-xs font-medium text-slate-400">Prefix</label>
+                  <input
+                    className="w-full rounded border border-slate-700 bg-slate-800 px-3 py-2 text-sm"
+                    value={labelPrefix}
+                    onChange={(e) => setLabelPrefix(e.target.value.toUpperCase())}
+                    placeholder="DV"
+                  />
                 </div>
-              ) : patchPanelDeviceId ? (
-                <div className="text-xs text-slate-400">
-                  No ports found for this device. Make sure the device has rear ports configured in NetBox.
+                <div className="space-y-1">
+                  <label className="block text-xs font-medium text-slate-400">Start #</label>
+                  <input
+                    type="number"
+                    className="w-full rounded border border-slate-700 bg-slate-800 px-3 py-2 text-sm"
+                    value={startNumber}
+                    onChange={(e) => setStartNumber(parseInt(e.target.value || "1", 10) || 1)}
+                    min={1}
+                  />
                 </div>
-              ) : (
-                <div className="text-xs text-slate-400">
-                  Select a NetBox patch panel device with ports to populate the grid.
+              </div>
+
+              <div className="max-h-32 overflow-y-auto space-y-1">
+                {orderedConnections.map((conn, idx) => {
+                  const draft = drafts[conn.id];
+                  const autoLabel = makeAutoLabel(idx);
+                  const value = (draft?.splitLabel ?? "").trim() || autoLabel;
+                  const displayName = conn.label || conn.id.slice(0, 12);
+                  return (
+                    <div key={conn.id} className="flex items-center gap-2">
+                      <span className="flex-1 truncate text-xs text-slate-400">{displayName}</span>
+                      <input
+                        className="w-20 rounded border border-slate-700 bg-slate-800 px-2 py-1 text-xs"
+                        value={value}
+                        onChange={(e) => {
+                          const nextVal = e.target.value.toUpperCase();
+                          setDrafts((prev) => ({
+                            ...prev,
+                            [conn.id]: {
+                              ...(prev[conn.id] ?? {}),
+                              splitLabel: nextVal.trim() || null,
+                            },
+                          }));
+                        }}
+                      />
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Termination Mode */}
+            <div className="p-4">
+              <div className="flex items-center gap-2 mb-3">
+                <LuSettings className="h-4 w-4 text-slate-400" />
+                <span className="text-sm font-medium text-slate-300">Active Termination</span>
+              </div>
+
+              <div className="flex gap-2 mb-3">
+                <button
+                  type="button"
+                  onClick={() => setEditingSide("in")}
+                  className={`flex-1 rounded border px-3 py-2 text-sm font-medium transition-colors ${
+                    editingSide === "in"
+                      ? "border-indigo-500 bg-indigo-600 text-white"
+                      : "border-slate-700 bg-slate-800 text-slate-300 hover:border-slate-600"
+                  }`}
+                >
+                  IN (Row A)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setEditingSide("out")}
+                  className={`flex-1 rounded border px-3 py-2 text-sm font-medium transition-colors ${
+                    editingSide === "out"
+                      ? "border-indigo-500 bg-indigo-600 text-white"
+                      : "border-slate-700 bg-slate-800 text-slate-300 hover:border-slate-600"
+                  }`}
+                >
+                  OUT (Row B)
+                </button>
+              </div>
+
+              <div className="rounded border border-slate-700 bg-slate-800/50 p-3 space-y-2">
+                <div className="flex items-center justify-between text-xs">
+                  <span className="text-slate-400">IN Port:</span>
+                  <span className="font-mono text-slate-200">
+                    {activeDraft?.in
+                      ? activeDraft.in.netboxPortName || `${activeDraft.in.row}-${activeDraft.in.index}`
+                      : "—"}
+                  </span>
                 </div>
-              )}
+                <div className="flex items-center justify-between text-xs">
+                  <span className="text-slate-400">OUT Port:</span>
+                  <span className="font-mono text-slate-200">
+                    {activeDraft?.out
+                      ? activeDraft.out.netboxPortName || `${activeDraft.out.row}-${activeDraft.out.index}`
+                      : "—"}
+                  </span>
+                </div>
+              </div>
             </div>
           </div>
 
-          <div className="flex justify-end gap-2">
+          {/* Main Panel - Port Grid */}
+          <div className="flex-1 overflow-auto p-6">
+            <div className="mb-4">
+              <h3 className="text-lg font-medium text-slate-200 mb-1">Patch Panel Layout</h3>
+              {selectedDevice && (
+                <p className="text-sm text-slate-400">
+                  Device: <span className="text-slate-300">{selectedDevice.name}</span>
+                  {mappingState.hasMarkers && (
+                    <span className="ml-2 text-emerald-400">(direction markers detected)</span>
+                  )}
+                </p>
+              )}
+            </div>
+
+            {fetchingPorts ? (
+              <div className="flex items-center justify-center h-48 rounded-lg border border-slate-700 bg-slate-800/30">
+                <div className="text-center">
+                  <div className="animate-spin h-8 w-8 border-2 border-indigo-500 border-t-transparent rounded-full mx-auto mb-2" />
+                  <p className="text-sm text-slate-400">Loading ports from NetBox...</p>
+                </div>
+              </div>
+            ) : fetchError ? (
+              <div className="rounded-lg border border-amber-800/50 bg-amber-900/20 p-4">
+                <p className="text-sm text-amber-300">{fetchError}</p>
+              </div>
+            ) : patchPanelDeviceId && (mapping.A.length || mapping.B.length) ? (
+              <div className="space-y-6">
+                {ROWS.map((row) => {
+                  const ports = row === "A" ? mapping.A : mapping.B;
+                  const rowLabel = row === "A" ? "Row A (IN)" : "Row B (OUT)";
+                  return (
+                    <div key={row} className="rounded-lg border border-slate-700 bg-slate-800/30 p-4">
+                      <div className="flex items-center gap-2 mb-3">
+                        <span className="text-sm font-semibold text-slate-300">{rowLabel}</span>
+                        <span className="text-xs text-slate-500">({ports.length} ports)</span>
+                      </div>
+                      <div className="flex flex-wrap gap-2">
+                        {ports.map((entry) => {
+                          const isIn = activeDraft?.in?.netboxPortId === entry.netboxPortId;
+                          const isOut = activeDraft?.out?.netboxPortId === entry.netboxPortId;
+                          const isSelected = isIn || isOut;
+                          const displayLabel = mappingState.hasMarkers
+                            ? entry.netboxPortName ?? String(entry.index)
+                            : String(entry.index);
+                          return (
+                            <button
+                              key={`${row}-${entry.netboxPortId}`}
+                              type="button"
+                              onClick={() => handlePortClick(entry)}
+                              title={entry.netboxPortName || `Port ${entry.index}`}
+                              className={`min-w-[60px] px-2 py-2 rounded border text-xs font-medium transition-all ${
+                                isSelected
+                                  ? "border-white/50 text-white shadow-lg scale-105"
+                                  : "border-slate-600 text-slate-300 hover:border-slate-500 hover:bg-slate-700/50"
+                              }`}
+                              style={{
+                                backgroundColor: isSelected ? panelColor : "rgba(30,41,59,0.8)",
+                              }}
+                            >
+                              <span className="block truncate max-w-[80px]">{displayLabel}</span>
+                              {isSelected && (
+                                <span className="block text-[10px] opacity-75 mt-0.5">
+                                  {isIn ? "IN" : "OUT"}
+                                </span>
+                              )}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            ) : patchPanelDeviceId ? (
+              <div className="rounded-lg border border-slate-700 bg-slate-800/30 p-8 text-center">
+                <LuGrid3X3 className="h-12 w-12 text-slate-600 mx-auto mb-3" />
+                <p className="text-sm text-slate-400">
+                  No ports found for this device.
+                </p>
+                <p className="text-xs text-slate-500 mt-1">
+                  Make sure the device has rear ports or front ports configured in NetBox.
+                </p>
+              </div>
+            ) : (
+              <div className="rounded-lg border border-indigo-800/50 bg-indigo-900/20 p-6 text-center">
+                <LuServer className="h-12 w-12 text-indigo-400/50 mx-auto mb-3" />
+                <p className="text-sm text-indigo-300">
+                  Select a NetBox device to load the patch panel port layout.
+                </p>
+                <p className="text-xs text-indigo-400/70 mt-1">
+                  The device should have ports configured with direction markers.
+                </p>
+              </div>
+            )}
+          </div>
+        </div>
+
+        {/* Footer */}
+        <div className="flex items-center justify-between border-t border-slate-700 px-6 py-4">
+          <div className="text-sm text-slate-400">
+            {isReady ? (
+              <span className="text-emerald-400 flex items-center gap-2">
+                <LuCheck className="h-4 w-4" />
+                All cables configured
+              </span>
+            ) : (
+              <span>
+                Configure IN and OUT ports for each cable, then apply.
+              </span>
+            )}
+          </div>
+          <div className="flex gap-3">
             <button
               type="button"
               onClick={onClose}
-              className="rounded bg-slate-800 px-3 py-1 text-xs text-slate-200 hover:bg-slate-700"
+              className="rounded border border-slate-700 bg-slate-800 px-4 py-2 text-sm text-slate-200 hover:bg-slate-700 transition-colors"
             >
               Cancel
             </button>
@@ -705,9 +774,9 @@ export default function PatchPanelModal({
                 });
                 onApply({ patchPanelsByConnection });
               }}
-              className="rounded bg-emerald-600 px-3 py-1 text-xs font-semibold text-white hover:bg-emerald-500 disabled:opacity-50"
+              className="rounded bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-500 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
             >
-              Apply
+              Apply Configuration
             </button>
           </div>
         </div>
