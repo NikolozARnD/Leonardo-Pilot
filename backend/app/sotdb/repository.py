@@ -582,15 +582,15 @@ class SotDbRepository:
 
         if include_ports:
             result["interfaces"] = [
-                {"id": i.id, "name": i.name, "label": i.label, "type": i.type, "enabled": i.enabled}
+                {"id": i.id, "name": i.name, "label": i.label, "type": i.type, "enabled": i.enabled, "description": i.description}
                 for i in (device.interfaces or [])
             ]
             result["rear_ports"] = [
-                {"id": rp.id, "name": rp.name, "label": rp.label, "type": rp.type, "positions": rp.positions}
+                {"id": rp.id, "name": rp.name, "label": rp.label, "type": rp.type, "positions": rp.positions, "description": rp.description}
                 for rp in (device.rear_ports or [])
             ]
             result["front_ports"] = [
-                {"id": fp.id, "name": fp.name, "label": fp.label, "type": fp.type, "rear_port_id": fp.rear_port_id}
+                {"id": fp.id, "name": fp.name, "label": fp.label, "type": fp.type, "rear_port_id": fp.rear_port_id, "description": fp.description}
                 for fp in (device.front_ports or [])
             ]
 

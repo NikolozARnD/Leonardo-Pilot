@@ -129,10 +129,13 @@ const DEBUG_PATCH_PANEL_MAINRUN = false;
 /**
  * Natural sort key for port names - extracts numeric suffix for proper ordering.
  * "SDI 1" -> ["SDI ", 1], "SDI 24" -> ["SDI ", 24]
+ * "SDI 1 In" -> ["SDI ", 1], "SDI 24 Out" -> ["SDI ", 24]
  * This ensures ports are ordered 1, 2, 3... instead of 1, 10, 11, 2, 3...
+ * Handles optional direction suffix (" In" or " Out") in port names.
  */
 function naturalSortKey(name: string): [string, number] {
-  const match = (name || "").match(/^(.*?)(\d+)\s*$/);
+  // Match port names with optional direction suffix: "SDI 1", "SDI 1 In", "SDI 1 Out"
+  const match = (name || "").match(/^(.*?)(\d+)(?:\s+(?:In|Out))?\s*$/i);
   if (match) {
     return [match[1], parseInt(match[2], 10)];
   }
