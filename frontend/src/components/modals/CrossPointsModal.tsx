@@ -1,4 +1,5 @@
 import React, { useState, useMemo, useCallback } from "react";
+import { LuX, LuGrid, LuTrash2 } from "react-icons/lu";
 import type { Device, DeviceCrossPoint, GraphState, Port } from "../../lib/editor";
 import { getDeviceUiName } from "../../lib/deviceDisplay";
 
@@ -157,81 +158,89 @@ export default function CrossPointsModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/70"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm"
       onClick={onClose}
     >
       <div
-        className="w-[95vw] max-w-[1400px] max-h-[90vh] rounded-xl border border-slate-700 bg-slate-900 shadow-xl flex flex-col"
+        className="flex h-[85vh] w-[95vw] max-w-[1400px] flex-col overflow-hidden rounded-lg border border-slate-700 bg-slate-900 text-slate-100 shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
-        <div className="flex items-center justify-between border-b border-slate-800 px-4 py-3">
-          <div className="flex items-center gap-4">
-            <div className="text-sm font-semibold text-slate-100">
-              Cross Points - {selectedDevice ? getDeviceUiName(selectedDevice) : "No device selected"}
-            </div>
+        <div className="flex items-center justify-between border-b border-slate-700 px-6 py-4">
+          <div className="flex items-center gap-3">
+            <LuGrid className="h-6 w-6 text-indigo-400" />
+            <h2 className="text-xl font-semibold">Cross Points Configuration</h2>
             {selectedDevice && (
-              <div className="text-xs text-slate-400">
-                {inputPorts.length} Inputs x {outputPorts.length} Outputs
-              </div>
+              <span className="ml-2 rounded-full bg-slate-800 px-3 py-1 text-xs text-slate-400">
+                {getDeviceUiName(selectedDevice)}
+              </span>
             )}
-          </div>
-          <div className="flex items-center gap-2">
             {selectedDevice && crossPoints.length > 0 && (
-              <button
-                type="button"
-                onClick={clearAllCrossPoints}
-                className="rounded px-2 py-1 text-xs text-rose-400 hover:bg-slate-800"
-              >
-                Clear All
-              </button>
+              <span className="rounded-full bg-emerald-900/50 px-3 py-1 text-xs text-emerald-400">
+                {crossPoints.length} active
+              </span>
             )}
-            <button
-              type="button"
-              onClick={onClose}
-              className="rounded px-2 py-1 text-sm text-slate-300 hover:bg-slate-800"
-            >
-              Close
-            </button>
           </div>
+          <button
+            onClick={onClose}
+            className="rounded p-1 text-slate-400 hover:bg-slate-800 hover:text-slate-200"
+          >
+            <LuX size={20} />
+          </button>
         </div>
 
-        {/* Body */}
-        <div className="flex-1 overflow-hidden flex flex-col p-4 gap-4">
+        {/* Main Content */}
+        <div className="flex-1 overflow-auto p-6">
           {!selectedDevice ? (
-            <div className="flex-1 flex items-center justify-center text-slate-500">
-              Select a device on the canvas to configure its cross-points.
+            <div className="rounded-lg border border-indigo-800/50 bg-indigo-900/20 p-8 text-center">
+              <LuGrid className="h-12 w-12 text-indigo-400/50 mx-auto mb-3" />
+              <p className="text-sm text-indigo-300">
+                Select a device on the canvas to configure its cross-points.
+              </p>
+              <p className="text-xs text-indigo-400/70 mt-1">
+                Cross-points define internal routing between input and output ports.
+              </p>
             </div>
           ) : inputPorts.length === 0 || outputPorts.length === 0 ? (
-            <div className="flex-1 flex items-center justify-center text-slate-500">
-              This device needs both input and output ports to configure cross-points.
+            <div className="rounded-lg border border-amber-800/50 bg-amber-900/20 p-8 text-center">
+              <p className="text-sm text-amber-300">
+                This device needs both input and output ports to configure cross-points.
+              </p>
+              <p className="text-xs text-amber-400/70 mt-1">
+                Inputs: {inputPorts.length} • Outputs: {outputPorts.length}
+              </p>
             </div>
           ) : (
-            <>
+            <div className="space-y-4">
               {/* Color picker */}
-              <div className="flex items-center gap-2 text-xs text-slate-300">
-                <span>New cross-point color:</span>
-                <div className="flex gap-1">
-                  {CROSS_POINT_COLORS.map((c) => (
-                    <button
-                      key={c.value}
-                      type="button"
-                      onClick={() => setSelectedColor(c.value)}
-                      className={`w-5 h-5 rounded border-2 ${
-                        selectedColor === c.value
-                          ? "border-white"
-                          : "border-transparent"
-                      }`}
-                      style={{ backgroundColor: c.value }}
-                      title={c.name}
-                    />
-                  ))}
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-3 text-sm text-slate-300">
+                  <span className="font-medium">New cross-point color:</span>
+                  <div className="flex gap-1">
+                    {CROSS_POINT_COLORS.map((c) => (
+                      <button
+                        key={c.value}
+                        type="button"
+                        onClick={() => setSelectedColor(c.value)}
+                        className={`w-6 h-6 rounded border-2 transition-all ${
+                          selectedColor === c.value
+                            ? "border-white scale-110"
+                            : "border-transparent hover:border-slate-500"
+                        }`}
+                        style={{ backgroundColor: c.value }}
+                        title={c.name}
+                      />
+                    ))}
+                  </div>
+                </div>
+                <div className="text-sm text-slate-400">
+                  {inputPorts.length} Inputs × {outputPorts.length} Outputs
                 </div>
               </div>
 
               {/* Cross-point matrix */}
-              <div className="flex-1 overflow-auto">
-                <div className="min-w-max">
+              <div className="overflow-auto rounded-lg border border-slate-700">
+                <div className="min-w-max bg-slate-800/30">
                   {/* Header row with output ports (destinations) - X axis */}
                   <div className="flex">
                     {/* Corner cell with axis labels */}
@@ -401,11 +410,21 @@ export default function CrossPointsModal({
 
               {/* Cross-points list */}
               {crossPoints.length > 0 && (
-                <div className="border-t border-slate-700 pt-3">
-                  <div className="text-xs font-semibold text-slate-300 mb-2">
-                    Active Cross-Points ({crossPoints.length})
+                <div className="rounded-lg border border-slate-700 bg-slate-800/30 p-4">
+                  <div className="flex items-center justify-between mb-3">
+                    <h4 className="text-sm font-semibold text-slate-300">
+                      Active Cross-Points ({crossPoints.length})
+                    </h4>
+                    <button
+                      type="button"
+                      onClick={clearAllCrossPoints}
+                      className="flex items-center gap-1 rounded border border-rose-800/50 bg-rose-900/20 px-2 py-1 text-xs text-rose-400 hover:bg-rose-900/40 transition-colors"
+                    >
+                      <LuTrash2 size={12} />
+                      Clear All
+                    </button>
                   </div>
-                  <div className="flex flex-wrap gap-2 max-h-32 overflow-y-auto">
+                  <div className="flex flex-wrap gap-2 max-h-40 overflow-y-auto">
                     {crossPoints.map((xp) => {
                       const inPort = inputPorts.find((p) => p.id === xp.fromPortId);
                       const outPort = outputPorts.find((p) => p.id === xp.toPortId);
@@ -490,8 +509,32 @@ export default function CrossPointsModal({
                   </div>
                 </div>
               )}
-            </>
+            </div>
           )}
+        </div>
+
+        {/* Footer */}
+        <div className="flex items-center justify-between border-t border-slate-700 px-6 py-4">
+          <div className="text-sm text-slate-400">
+            {selectedDevice ? (
+              crossPoints.length > 0 ? (
+                <span className="text-emerald-400">
+                  {crossPoints.length} cross-point{crossPoints.length !== 1 ? "s" : ""} configured
+                </span>
+              ) : (
+                <span>Click cells in the matrix to add cross-points</span>
+              )
+            ) : (
+              <span>Select a device to configure cross-points</span>
+            )}
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            className="rounded bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-500 transition-colors"
+          >
+            Done
+          </button>
         </div>
       </div>
     </div>

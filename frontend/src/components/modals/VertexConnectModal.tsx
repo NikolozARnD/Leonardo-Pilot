@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from "react";
+import { LuX, LuCable, LuArrowRight } from "react-icons/lu";
 import type {
   CreateConnectionsFromVertexMappingPayload,
   Device,
@@ -304,88 +305,113 @@ export default function VertexConnectModal({ open, graph, onClose, onCreate }: P
 
   if (!open) return null;
 
+  const mappedCount = mapping.filter((row) => row.targetPortId).length;
+
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/60"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm"
       onClick={onClose}
     >
       <div
-        className="w-[1100px] max-w-[98vw] max-h-[90vh] rounded-xl border border-slate-700 bg-slate-900 shadow-xl flex flex-col"
+        className="flex h-[85vh] w-[1200px] max-w-[98vw] flex-col overflow-hidden rounded-lg border border-slate-700 bg-slate-900 text-slate-100 shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="flex items-center justify-between border-b border-slate-800 px-4 py-3">
-          <div className="text-sm font-semibold text-slate-100">Vertex Connect</div>
+        {/* Header */}
+        <div className="flex items-center justify-between border-b border-slate-700 px-6 py-4">
+          <div className="flex items-center gap-3">
+            <LuCable className="h-6 w-6 text-indigo-400" />
+            <h2 className="text-xl font-semibold">Vertex Connect</h2>
+            {mappedCount > 0 && (
+              <span className="ml-2 rounded-full bg-emerald-900/50 px-3 py-1 text-xs text-emerald-400">
+                {mappedCount} route{mappedCount !== 1 ? "s" : ""} configured
+              </span>
+            )}
+          </div>
           <button
-            type="button"
             onClick={onClose}
-            className="rounded px-2 py-1 text-sm text-slate-300 hover:bg-slate-800"
+            className="rounded p-1 text-slate-400 hover:bg-slate-800 hover:text-slate-200"
           >
-            Close
+            <LuX size={20} />
           </button>
         </div>
 
-        <div className="flex-1 px-4 py-4 text-sm text-slate-100 flex flex-col gap-4 overflow-hidden">
-          <div className="grid grid-cols-2 gap-4">
-            <label className="block text-xs text-slate-400">
-              Source vertex
-              <select
-                className="mt-1 w-full rounded border border-slate-700 bg-slate-800 px-2 py-1 text-sm"
-                value={sourceVertexId ?? ""}
-                onChange={(e) => setSourceVertexId(e.target.value || null)}
-              >
-                <option value="">— none —</option>
-                {sourceVertices.map((v) => (
-                  <option key={v.id} value={v.id}>
-                    {v.deviceLabel} ({v.side})
-                  </option>
-                ))}
-              </select>
-            </label>
+        {/* Main Content */}
+        <div className="flex-1 overflow-auto p-6 flex flex-col gap-4">
+          {/* Vertex Selection */}
+          <div className="rounded-lg border border-slate-700 bg-slate-800/30 p-4">
+            <div className="grid grid-cols-2 gap-6">
+              <div className="space-y-2">
+                <label className="block text-sm font-medium text-slate-300">
+                  Source Vertex (OUT)
+                </label>
+                <select
+                  className="w-full rounded border border-slate-700 bg-slate-800 px-3 py-2 text-sm"
+                  value={sourceVertexId ?? ""}
+                  onChange={(e) => setSourceVertexId(e.target.value || null)}
+                >
+                  <option value="">— Select source —</option>
+                  {sourceVertices.map((v) => (
+                    <option key={v.id} value={v.id}>
+                      {v.deviceLabel} ({v.side})
+                    </option>
+                  ))}
+                </select>
+              </div>
 
-            <label className="block text-xs text-slate-400">
-              Target vertex
-              <select
-                className="mt-1 w-full rounded border border-slate-700 bg-slate-800 px-2 py-1 text-sm"
-                value={targetVertexId ?? ""}
-                onChange={(e) => setTargetVertexId(e.target.value || null)}
-              >
-                <option value="">— none —</option>
-                {targetVertices.map((v) => (
-                  <option key={v.id} value={v.id}>
-                    {v.deviceLabel} ({v.side})
-                  </option>
-                ))}
-              </select>
-            </label>
+              <div className="space-y-2">
+                <label className="block text-sm font-medium text-slate-300">
+                  Target Vertex (IN)
+                </label>
+                <select
+                  className="w-full rounded border border-slate-700 bg-slate-800 px-3 py-2 text-sm"
+                  value={targetVertexId ?? ""}
+                  onChange={(e) => setTargetVertexId(e.target.value || null)}
+                >
+                  <option value="">— Select target —</option>
+                  {targetVertices.map((v) => (
+                    <option key={v.id} value={v.id}>
+                      {v.deviceLabel} ({v.side})
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+
+            <div className="mt-4 flex items-center gap-4 border-t border-slate-700 pt-4">
+              <div className="flex items-center gap-2 text-sm text-slate-300">
+                <label className="font-medium">Label Prefix:</label>
+                <input
+                  className="w-24 rounded border border-slate-700 bg-slate-800 px-3 py-1.5 text-sm"
+                  value={labelPrefix}
+                  onChange={(e) => setLabelPrefix(e.target.value)}
+                />
+              </div>
+              <div className="flex items-center gap-2 text-sm text-slate-300">
+                <label className="font-medium">Start #:</label>
+                <input
+                  type="number"
+                  className="w-20 rounded border border-slate-700 bg-slate-800 px-3 py-1.5 text-sm"
+                  value={startNumber}
+                  onChange={(e) => setStartNumber(parseInt(e.target.value || "1", 10) || 1)}
+                  min={1}
+                />
+              </div>
+            </div>
           </div>
 
-          <div className="flex items-center gap-3 text-xs text-slate-300">
-            <label className="flex items-center gap-2">
-              Prefix
-              <input
-                className="w-24 rounded border border-slate-700 bg-slate-800 px-2 py-1 text-xs"
-                value={labelPrefix}
-                onChange={(e) => setLabelPrefix(e.target.value)}
-              />
-            </label>
-            <label className="flex items-center gap-2">
-              Start from
-              <input
-                type="number"
-                className="w-20 rounded border border-slate-700 bg-slate-800 px-2 py-1 text-xs"
-                value={startNumber}
-                onChange={(e) => setStartNumber(parseInt(e.target.value || "1", 10) || 1)}
-              />
-            </label>
-          </div>
-
+          {/* Three-panel layout */}
           <div className="flex gap-4 flex-1 min-h-0">
             {/* Left: Source ports */}
-            <div className="flex-1 flex flex-col min-w-[260px]">
-              <div className="text-xs font-semibold mb-2">
-                Source ports (OUT) ({sourcePorts.length})
+            <div className="flex-1 flex flex-col min-w-[280px]">
+              <div className="flex items-center justify-between mb-3">
+                <h3 className="text-sm font-semibold text-slate-200">
+                  Source Ports (OUT)
+                </h3>
+                <span className="text-xs text-slate-400">
+                  {sourcePorts.length} ports
+                </span>
               </div>
-              <div className="flex-1 rounded border border-slate-700 bg-slate-950/40 p-2 overflow-y-auto grid grid-cols-2 gap-2">
+              <div className="flex-1 rounded-lg border border-slate-700 bg-slate-800/30 p-3 overflow-y-auto grid grid-cols-2 gap-2">
                 {sourcePorts.map((sp) => {
                   const row = mapping.find((r) => r.sourcePortId === sp.id);
                   const isActive = armedSourceIds.includes(sp.id);
@@ -440,26 +466,37 @@ export default function VertexConnectModal({ open, graph, onClose, onCreate }: P
               </div>
             </div>
 
-            <div className="w-72 flex flex-col min-w-[260px]">
-              <div className="text-xs font-semibold mb-1">
-                Routes
+            {/* Center: Routes */}
+            <div className="w-80 flex flex-col min-w-[280px]">
+              <div className="flex items-center justify-between mb-3">
+                <h3 className="text-sm font-semibold text-slate-200">
+                  Routes
+                </h3>
+                <span className="text-xs text-slate-400">
+                  {mapping.filter((row) => row.targetPortId).length} mapped
+                </span>
               </div>
-              <div className="text-[11px] text-slate-400 mb-2">
+              <div className="text-xs text-slate-400 mb-2 flex items-center gap-2">
                 {sourceDevice && targetDevice ? (
                   <>
-                    {getDeviceLabel(devices, sourceDevice.id)}{" "}
-                    <span className="text-slate-500">/</span>{" "}
-                    {getDeviceLabel(devices, targetDevice.id)}
+                    <span className="text-emerald-400">{getDeviceLabel(devices, sourceDevice.id)}</span>
+                    <LuArrowRight className="text-slate-500" size={14} />
+                    <span className="text-sky-400">{getDeviceLabel(devices, targetDevice.id)}</span>
                   </>
                 ) : (
-                  <>Pick source and target vertices.</>
+                  <span className="text-slate-500">Select source and target vertices</span>
                 )}
               </div>
 
-              <div className="flex-1 rounded border border-slate-700 bg-slate-950/40 p-2 overflow-y-auto space-y-1">
+              <div className="flex-1 rounded-lg border border-slate-700 bg-slate-800/30 p-3 overflow-y-auto space-y-2">
                 {mapping.filter((row) => row.targetPortId).length === 0 && (
-                  <div className="text-[11px] text-slate-500">
-                    No routes yet. Arm source ports on the left, then click target ports on the right.
+                  <div className="rounded-lg border border-indigo-800/50 bg-indigo-900/20 p-3 text-center">
+                    <p className="text-xs text-indigo-300">
+                      No routes yet
+                    </p>
+                    <p className="text-[10px] text-indigo-400/70 mt-1">
+                      Click source ports, then target ports to create routes
+                    </p>
                   </div>
                 )}
 
@@ -516,11 +553,16 @@ export default function VertexConnectModal({ open, graph, onClose, onCreate }: P
             </div>
 
             {/* Right: Target ports */}
-            <div className="flex-1 flex flex-col min-w-[260px]">
-              <div className="text-xs font-semibold mb-2">
-                Target ports (IN) ({targetPorts.length})
+            <div className="flex-1 flex flex-col min-w-[280px]">
+              <div className="flex items-center justify-between mb-3">
+                <h3 className="text-sm font-semibold text-slate-200">
+                  Target Ports (IN)
+                </h3>
+                <span className="text-xs text-slate-400">
+                  {targetPorts.length} ports
+                </span>
               </div>
-              <div className="flex-1 rounded border border-slate-700 bg-slate-950/40 p-2 overflow-y-auto grid grid-cols-2 gap-2">
+              <div className="flex-1 rounded-lg border border-slate-700 bg-slate-800/30 p-3 overflow-y-auto grid grid-cols-2 gap-2">
                 {targetPorts.map((tp) => {
                   const targetVertex = vertices.find((v) => v.id === targetVertexId);
                   const targetDevice = targetVertex
@@ -629,26 +671,38 @@ export default function VertexConnectModal({ open, graph, onClose, onCreate }: P
           </div>
 
           {submitError && (
-            <div className="text-[12px] text-rose-300 text-right mt-1">
+            <div className="rounded-lg border border-rose-800/50 bg-rose-900/20 px-4 py-2 text-sm text-rose-400">
               {submitError}
             </div>
           )}
+        </div>
 
-          <div className="flex justify-end gap-2">
+        {/* Footer */}
+        <div className="flex items-center justify-between border-t border-slate-700 px-6 py-4">
+          <div className="text-sm text-slate-400">
+            {mappedCount > 0 ? (
+              <span className="text-emerald-400">
+                {mappedCount} connection{mappedCount !== 1 ? "s" : ""} ready to create
+              </span>
+            ) : (
+              <span>Map source ports to target ports to create connections</span>
+            )}
+          </div>
+          <div className="flex gap-3">
             <button
               type="button"
-              className="rounded px-3 py-2 text-sm text-slate-200 hover:bg-slate-800"
+              className="rounded border border-slate-700 bg-slate-800 px-4 py-2 text-sm text-slate-200 hover:bg-slate-700 transition-colors"
               onClick={onClose}
             >
               Cancel
             </button>
             <button
               type="button"
-              className="rounded bg-emerald-600 px-3 py-2 text-sm font-semibold text-white hover:bg-emerald-500"
+              className="rounded bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-500 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
               onClick={handleSubmit}
-              disabled={!sourceVertexId}
+              disabled={!sourceVertexId || mappedCount === 0}
             >
-              Create connections
+              Create Connections
             </button>
           </div>
         </div>
