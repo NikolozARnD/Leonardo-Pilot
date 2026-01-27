@@ -3,7 +3,7 @@ import {
   LuX,
   LuCheck,
   LuCable,
-  LuGrid3x3,
+  LuGrid,
   LuTag,
   LuSettings,
   LuServer,
@@ -441,7 +441,7 @@ export default function PatchPanelModal({
         {/* Header */}
         <div className="flex items-center justify-between border-b border-slate-700 px-6 py-4">
           <div className="flex items-center gap-3">
-            <LuGrid3x3 className="h-6 w-6 text-indigo-400" />
+            <LuGrid className="h-6 w-6 text-indigo-400" />
             <h2 className="text-xl font-semibold">Patch Panel Configuration</h2>
             {orderedConnections.length > 0 && (
               <span className="ml-2 rounded-full bg-slate-800 px-3 py-1 text-xs text-slate-400">
@@ -758,7 +758,7 @@ export default function PatchPanelModal({
               </div>
             ) : patchPanelDeviceId ? (
               <div className="rounded-lg border border-slate-700 bg-slate-800/30 p-8 text-center">
-                <LuGrid3x3 className="h-12 w-12 text-slate-600 mx-auto mb-3" />
+                <LuGrid className="h-12 w-12 text-slate-600 mx-auto mb-3" />
                 <p className="text-sm text-slate-400">
                   No ports found for this device.
                 </p>
