@@ -328,6 +328,18 @@ export default function NetworkConfigModal({
   const [selectedVLANFilter, setSelectedVLANFilter] = useState<string>("all");
   const [ipValidationError, setIPValidationError] = useState<string | null>(null);
 
+  // Device interface selection for IP assignment
+  interface NetboxInterface {
+    id: number;
+    name: string;
+    type?: string;
+    type_label?: string;
+    enabled?: boolean;
+    description?: string;
+  }
+  const [deviceInterfaces, setDeviceInterfaces] = useState<NetboxInterface[]>([]);
+  const [loadingInterfaces, setLoadingInterfaces] = useState(false);
+
   // NEW: Prefix management state
   interface Prefix {
     id: string;
@@ -771,6 +783,73 @@ export default function NetworkConfigModal({
     );
   }, [ipAddresses, selectedVLANFilter]);
 
+  // Fetch interfaces for a device from NetBox
+  const fetchDeviceInterfaces = useCallback(
+    async (deviceId: string) => {
+      setDeviceInterfaces([]);
+      setLoadingInterfaces(true);
+
+      // Find the device to get its NetBox ID
+      const device = devices?.find((d) => d.id === deviceId);
+      const netboxDeviceId = device?.netboxDeviceId || device?.netbox?.id;
+
+      if (!netboxDeviceId) {
+        // Device not synced with NetBox - no interfaces available
+        setLoadingInterfaces(false);
+        return;
+      }
+
+      try {
+        const response = await fetch(
+          `/api/netbox/device-interfaces/${netboxDeviceId}`,
+          { headers: authHeaders() }
+        );
+        if (response.ok) {
+          const data = await response.json();
+          setDeviceInterfaces(data.interfaces || []);
+        } else {
+          console.error("Failed to fetch device interfaces:", response.status);
+        }
+      } catch (error) {
+        console.error("Failed to fetch device interfaces:", error);
+      } finally {
+        setLoadingInterfaces(false);
+      }
+    },
+    [devices]
+  );
+
+  // Handle device selection change in IP form
+  const handleIPDeviceChange = useCallback(
+    (deviceId: string) => {
+      setNewIP((prev) => ({
+        ...prev,
+        deviceId,
+        interfaceId: undefined,
+        interface: undefined,
+      }));
+      if (deviceId) {
+        fetchDeviceInterfaces(deviceId);
+      } else {
+        setDeviceInterfaces([]);
+      }
+    },
+    [fetchDeviceInterfaces]
+  );
+
+  // Handle interface selection change in IP form
+  const handleIPInterfaceChange = useCallback(
+    (interfaceId: string) => {
+      const iface = deviceInterfaces.find((i) => String(i.id) === interfaceId);
+      setNewIP((prev) => ({
+        ...prev,
+        interfaceId: interfaceId || undefined,
+        interface: iface?.name || undefined,
+      }));
+    },
+    [deviceInterfaces]
+  );
+
   const handleAddIPAddress = useCallback(() => {
     if (!newIP.address) {
       setIPValidationError("IP address is required");
@@ -793,6 +872,8 @@ export default function NetworkConfigModal({
       vlanId: newIP.vlanId,
       deviceId: newIP.deviceId,
       deviceName: devices?.find((d) => d.id === newIP.deviceId)?.name,
+      interfaceId: newIP.interfaceId,
+      interface: newIP.interface,
       dnsName: newIP.dnsName,
       status: newIP.deviceId ? "assigned" : "available",
     };
@@ -800,6 +881,7 @@ export default function NetworkConfigModal({
     setIPAddresses((prev) => [...prev, ip]);
     setShowAddIPForm(false);
     setNewIP({});
+    setDeviceInterfaces([]);
     setIPValidationError(null);
   }, [newIP, ipAddresses, devices]);
 
@@ -1435,7 +1517,7 @@ export default function NetworkConfigModal({
                       </label>
                       <select
                         value={newIP.deviceId || ""}
-                        onChange={(e) => setNewIP({ ...newIP, deviceId: e.target.value })}
+                        onChange={(e) => handleIPDeviceChange(e.target.value)}
                         className="w-full rounded border border-slate-700 bg-slate-900 px-3 py-2"
                       >
                         <option value="">— Unassigned —</option>
@@ -1445,6 +1527,36 @@ export default function NetworkConfigModal({
                           </option>
                         ))}
                       </select>
+                    </div>
+                    <div className="space-y-1">
+                      <label className="block text-sm font-medium text-slate-400">
+                        Interface {newIP.deviceId ? "" : "(select device first)"}
+                      </label>
+                      <select
+                        value={newIP.interfaceId || ""}
+                        onChange={(e) => handleIPInterfaceChange(e.target.value)}
+                        disabled={!newIP.deviceId || loadingInterfaces}
+                        className="w-full rounded border border-slate-700 bg-slate-900 px-3 py-2 disabled:opacity-50 disabled:cursor-not-allowed"
+                      >
+                        <option value="">
+                          {loadingInterfaces
+                            ? "Loading interfaces..."
+                            : deviceInterfaces.length === 0 && newIP.deviceId
+                            ? "— No interfaces found —"
+                            : "— Select Interface —"}
+                        </option>
+                        {deviceInterfaces.map((iface) => (
+                          <option key={iface.id} value={iface.id}>
+                            {iface.name}
+                            {iface.type_label ? ` (${iface.type_label})` : ""}
+                          </option>
+                        ))}
+                      </select>
+                      {newIP.deviceId && deviceInterfaces.length === 0 && !loadingInterfaces && (
+                        <p className="text-xs text-amber-500 mt-1">
+                          Device not synced with NetBox or has no interfaces
+                        </p>
+                      )}
                     </div>
                     <div className="space-y-1">
                       <label className="block text-sm font-medium text-slate-400">
@@ -1471,6 +1583,7 @@ export default function NetworkConfigModal({
                       onClick={() => {
                         setShowAddIPForm(false);
                         setNewIP({});
+                        setDeviceInterfaces([]);
                         setIPValidationError(null);
                       }}
                       className="rounded bg-slate-700 px-3 py-1.5 text-sm font-semibold hover:bg-slate-600"

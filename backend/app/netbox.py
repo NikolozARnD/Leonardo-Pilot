@@ -8547,9 +8547,11 @@ async def export_ip_addresses_to_netbox(request: ExportIPAddressesRequest, user:
                 payload["vrf"] = ip_data.get("vrf_id")
 
             # Add interface assignment if provided
-            if ip_data.get("interface_id"):
+            interface_id = ip_data.get("interface_id")
+            if interface_id:
                 payload["assigned_object_type"] = "dcim.interface"
-                payload["assigned_object_id"] = ip_data.get("interface_id")
+                # Ensure interface_id is an integer (frontend may send as string)
+                payload["assigned_object_id"] = int(interface_id) if isinstance(interface_id, str) else interface_id
 
             # Remove None values
             payload = {k: v for k, v in payload.items() if v is not None}
@@ -8723,3 +8725,50 @@ async def export_network_config_to_netbox(request: ExportNetworkConfigRequest, u
             results["errors"].append(f"IP Addresses: {str(exc)}")
 
     return results
+
+
+@router.get("/device-interfaces/{device_id}")
+async def get_device_interfaces(device_id: int, user: User = Depends(get_current_user)):
+    """
+    Fetch interfaces for a device by NetBox device ID.
+    Used by the IP address assignment form to select an interface.
+
+    Returns:
+    {
+      "interfaces": [
+        {"id": 123, "name": "eth0", "type": "1000base-t", "enabled": true},
+        ...
+      ]
+    }
+    """
+    try:
+        # Use MCP tool if available, otherwise fall back to REST
+        try:
+            result = await mcp_call_tool("netbox_get_interfaces", {"device_id": device_id, "limit": 1000})
+            interfaces = unwrap_result(result)
+            if not isinstance(interfaces, list):
+                interfaces = [interfaces] if interfaces else []
+        except HTTPException:
+            # REST fallback
+            interfaces = await nb_get(f"/api/dcim/interfaces/?device_id={device_id}&limit=1000")
+            if isinstance(interfaces, dict):
+                interfaces = interfaces.get("results", [])
+
+        # Simplify response to just the fields needed for IP assignment
+        simplified = []
+        for iface in interfaces:
+            simplified.append({
+                "id": iface.get("id"),
+                "name": iface.get("name"),
+                "type": iface.get("type", {}).get("value") if isinstance(iface.get("type"), dict) else iface.get("type"),
+                "type_label": iface.get("type", {}).get("label") if isinstance(iface.get("type"), dict) else None,
+                "enabled": iface.get("enabled", True),
+                "description": iface.get("description"),
+                "mac_address": iface.get("mac_address"),
+            })
+
+        return {"interfaces": simplified}
+
+    except Exception as exc:
+        logger.error(f"Failed to fetch interfaces for device {device_id}", exc_info=exc)
+        raise HTTPException(500, f"Failed to fetch interfaces: {str(exc)}")
