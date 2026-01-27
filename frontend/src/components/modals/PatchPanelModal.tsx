@@ -47,6 +47,13 @@ type MappingState = {
 
 const LEONARDO_DIR_RE = /\[leonardo\][\s\S]*?\bdir\s*=\s*(in|out)\b/i;
 
+// Natural sort function for port names (e.g., SDI 1, SDI 2, SDI 10 instead of SDI 1, SDI 10, SDI 2)
+function naturalSortPorts(a: PatchPanelPortPick, b: PatchPanelPortPick): number {
+  const nameA = a.netboxPortName ?? String(a.index);
+  const nameB = b.netboxPortName ?? String(b.index);
+  return nameA.localeCompare(nameB, undefined, { numeric: true, sensitivity: "base" });
+}
+
 function resolvePatchPanelPick(
   ref: PatchPanelPortRef | undefined,
   mapping: MappingState["mapping"]
@@ -91,7 +98,7 @@ export default function PatchPanelModal({
 
   const netboxDevices = useMemo(() => {
     const sourceDevices = projectDevices ?? graph.devices ?? [];
-    return sourceDevices
+    const devices = sourceDevices
       .map((device) => {
         const nbIdRaw = (device as any)?.netboxDeviceId ?? (device as any)?.netbox?.id;
         const nbId = typeof nbIdRaw === "number" ? nbIdRaw : Number(nbIdRaw);
@@ -105,6 +112,13 @@ export default function PatchPanelModal({
         };
       })
       .filter(Boolean) as Array<{ netboxId: number; name: string; device: GraphState["devices"][number] }>;
+    // Deduplicate by netboxId (keep first occurrence)
+    const seen = new Set<number>();
+    return devices.filter((d) => {
+      if (seen.has(d.netboxId)) return false;
+      seen.add(d.netboxId);
+      return true;
+    });
   }, [graph.devices, projectDevices]);
 
   const selectedDevice = useMemo(() => {
@@ -376,29 +390,41 @@ export default function PatchPanelModal({
     patchPanelType,
   ]);
 
+  // Track which ports are used by other cables (to show as busy)
+  const usedPortsByOtherCables = useMemo(() => {
+    const usedIn = new Map<number, string>(); // netboxPortId -> cableLabel
+    const usedOut = new Map<number, string>();
+    Object.entries(drafts).forEach(([cableId, draft]) => {
+      if (cableId === activeCableId) return;
+      const conn = orderedConnections.find((c) => c.id === cableId);
+      const cableLabel = conn?.label || cableId.slice(0, 8);
+      if (draft.in?.netboxPortId) {
+        usedIn.set(draft.in.netboxPortId, cableLabel);
+      }
+      if (draft.out?.netboxPortId) {
+        usedOut.set(draft.out.netboxPortId, cableLabel);
+      }
+    });
+    return { usedIn, usedOut };
+  }, [drafts, activeCableId, orderedConnections]);
+
   const handlePortClick = (entry: PatchPanelPortPick) => {
     if (!activeCableId) return;
-    let nextEditing: "in" | "out" | null = null;
+    // Determine side based on the port's row: A = IN, B = OUT
+    const side: "in" | "out" = entry.row === "A" ? "in" : "out";
     setDrafts((prev) => {
       const existing = prev[activeCableId] ?? {};
-      let side: "in" | "out" = editingSide;
-      if (!existing.in) side = "in";
-      else if (!existing.out) side = "out";
       const updated: CableDraft = {
         ...existing,
         [side]: entry,
       };
-      if (side === "in" && !existing.out) {
-        nextEditing = "out";
-      }
       return {
         ...prev,
         [activeCableId]: updated,
       };
     });
-    if (nextEditing) {
-      setEditingSide(nextEditing);
-    }
+    // Auto-switch editing side to help guide user
+    setEditingSide(side === "in" ? "out" : "in");
   };
 
   if (!open) return null;
@@ -409,7 +435,7 @@ export default function PatchPanelModal({
       onClick={onClose}
     >
       <div
-        className="flex h-[80vh] w-[90vw] max-w-[1200px] flex-col overflow-hidden rounded-lg border border-slate-700 bg-slate-900 text-slate-100 shadow-2xl"
+        className="flex h-[85vh] w-[95vw] max-w-[1600px] flex-col overflow-hidden rounded-lg border border-slate-700 bg-slate-900 text-slate-100 shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
@@ -658,12 +684,20 @@ export default function PatchPanelModal({
             ) : patchPanelDeviceId && (mapping.A.length || mapping.B.length) ? (
               <div className="space-y-6">
                 {ROWS.map((row) => {
-                  const ports = row === "A" ? mapping.A : mapping.B;
+                  const unsortedPorts = row === "A" ? mapping.A : mapping.B;
+                  const ports = [...unsortedPorts].sort(naturalSortPorts);
                   const rowLabel = row === "A" ? "Row A (IN)" : "Row B (OUT)";
+                  const rowColor = row === "A" ? "#22c55e" : "#3b82f6"; // Green for IN, Blue for OUT
+                  const rowBorderColor = row === "A" ? "border-emerald-700" : "border-blue-700";
                   return (
-                    <div key={row} className="rounded-lg border border-slate-700 bg-slate-800/30 p-4">
+                    <div key={row} className={`rounded-lg border ${rowBorderColor} bg-slate-800/30 p-4`}>
                       <div className="flex items-center gap-2 mb-3">
-                        <span className="text-sm font-semibold text-slate-300">{rowLabel}</span>
+                        <span
+                          className="text-sm font-semibold"
+                          style={{ color: rowColor }}
+                        >
+                          {rowLabel}
+                        </span>
                         <span className="text-xs text-slate-500">({ports.length} ports)</span>
                       </div>
                       <div className="flex flex-wrap gap-2">
@@ -671,28 +705,47 @@ export default function PatchPanelModal({
                           const isIn = activeDraft?.in?.netboxPortId === entry.netboxPortId;
                           const isOut = activeDraft?.out?.netboxPortId === entry.netboxPortId;
                           const isSelected = isIn || isOut;
+                          // Check if port is used by another cable
+                          const usedByMap = row === "A" ? usedPortsByOtherCables.usedIn : usedPortsByOtherCables.usedOut;
+                          const usedByCable = usedByMap.get(entry.netboxPortId);
+                          const isBusy = !!usedByCable;
                           const displayLabel = mappingState.hasMarkers
                             ? entry.netboxPortName ?? String(entry.index)
                             : String(entry.index);
+                          const baseColor = row === "A" ? "rgba(34, 197, 94, 0.2)" : "rgba(59, 130, 246, 0.2)";
+                          const selectedBgColor = row === "A" ? "#22c55e" : "#3b82f6";
+                          const busyBgColor = "rgba(251, 146, 60, 0.4)";
+                          const hoverColor = row === "A" ? "hover:bg-emerald-900/40" : "hover:bg-blue-900/40";
                           return (
                             <button
                               key={`${row}-${entry.netboxPortId}`}
                               type="button"
                               onClick={() => handlePortClick(entry)}
-                              title={entry.netboxPortName || `Port ${entry.index}`}
-                              className={`min-w-[60px] px-2 py-2 rounded border text-xs font-medium transition-all ${
+                              title={
+                                isBusy
+                                  ? `${entry.netboxPortName || `Port ${entry.index}`} - Used by ${usedByCable}`
+                                  : entry.netboxPortName || `Port ${entry.index}`
+                              }
+                              className={`min-w-[60px] px-2 py-2 rounded border text-xs font-medium transition-all relative ${
                                 isSelected
                                   ? "border-white/50 text-white shadow-lg scale-105"
-                                  : "border-slate-600 text-slate-300 hover:border-slate-500 hover:bg-slate-700/50"
+                                  : isBusy
+                                    ? "border-orange-500/50 text-orange-200"
+                                    : `border-slate-600 text-slate-300 hover:border-slate-500 ${hoverColor}`
                               }`}
                               style={{
-                                backgroundColor: isSelected ? panelColor : "rgba(30,41,59,0.8)",
+                                backgroundColor: isSelected ? selectedBgColor : isBusy ? busyBgColor : baseColor,
                               }}
                             >
                               <span className="block truncate max-w-[80px]">{displayLabel}</span>
                               {isSelected && (
                                 <span className="block text-[10px] opacity-75 mt-0.5">
                                   {isIn ? "IN" : "OUT"}
+                                </span>
+                              )}
+                              {isBusy && !isSelected && (
+                                <span className="block text-[9px] text-orange-300 truncate mt-0.5">
+                                  ({usedByCable})
                                 </span>
                               )}
                             </button>
