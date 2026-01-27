@@ -790,8 +790,15 @@ export default function NetworkConfigModal({
       setLoadingInterfaces(true);
 
       // Find the device to get its NetBox ID
+      // Check multiple possible locations where NetBox device ID might be stored
       const device = devices?.find((d) => d.id === deviceId);
-      const netboxDeviceId = device?.netboxDeviceId || device?.netbox?.id;
+      const deviceAny = device as any;
+      const netboxDeviceId =
+        deviceAny?.netboxDeviceId ??
+        deviceAny?.netbox?.id ??
+        deviceAny?.__nb_device_id ??
+        deviceAny?.netbox_device_id ??
+        null;
 
       if (!netboxDeviceId) {
         // Device not synced with NetBox - no interfaces available
