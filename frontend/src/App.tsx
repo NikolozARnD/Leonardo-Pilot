@@ -51,6 +51,7 @@ import VertexConnectModal from "./components/modals/VertexConnectModal";
 import RiverConnectionsModal from "./components/modals/RiverConnectionsModal";
 import CrossPointsModal from "./components/modals/CrossPointsModal";
 import NetworkConfigModal from "./components/modals/NetworkConfigModal";
+import HelpModal from "./components/modals/HelpModal";
 
 import {
   addDevice,
@@ -810,6 +811,9 @@ function LeonardoApp({
   const [registryRoleOpen, setRegistryRoleOpen] = useState(false);
   const [registryDeviceOpen, setRegistryDeviceOpen] = useState(false);
   const [bayManagerOpen, setBayManagerOpen] = useState(false);
+
+  // Help modal
+  const [helpModalOpen, setHelpModalOpen] = useState(false);
 
   // NB port modal
   const [portModalOpen, setPortModalOpen] = useState(false);
@@ -3185,13 +3189,26 @@ function LeonardoApp({
             ) : null}
           </div>
 
-          <button
-            type="button"
-            onClick={handleLogout}
-            className="ml-2 px-2 py-1 rounded bg-slate-700 hover:bg-slate-600"
-          >
-            Log out
-          </button>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setHelpModalOpen(true)}
+              className="px-2 py-1 rounded bg-slate-700 hover:bg-slate-600 flex items-center gap-1"
+              title="Help & Documentation"
+            >
+              <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M8.228 9c.549-1.165 2.03-2 3.772-2 2.21 0 4 1.343 4 3 0 1.4-1.278 2.575-3.006 2.907-.542.104-.994.54-.994 1.093m0 3h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
+              </svg>
+              Help
+            </button>
+            <button
+              type="button"
+              onClick={handleLogout}
+              className="px-2 py-1 rounded bg-slate-700 hover:bg-slate-600"
+            >
+              Log out
+            </button>
+          </div>
         </div>
       </div>
 
@@ -5694,6 +5711,11 @@ function LeonardoApp({
             positions: r.positions || 1,
           }));
         })()}
+      />
+
+      <HelpModal
+        open={helpModalOpen}
+        onClose={() => setHelpModalOpen(false)}
       />
     </div>
   );
