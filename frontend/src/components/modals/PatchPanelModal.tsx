@@ -97,9 +97,16 @@ export default function PatchPanelModal({
   const [startNumber, setStartNumber] = useState(1);
 
   const netboxDevices = useMemo(() => {
+    // Build a set of device IDs that actually exist in the current graph
+    const graphDeviceIds = new Set((graph.devices ?? []).map((d) => d.id));
+
+    // Use projectDevices if provided, but only include devices that exist in the graph
     const sourceDevices = projectDevices ?? graph.devices ?? [];
     const devices = sourceDevices
       .map((device) => {
+        // Filter out ghost devices: only include devices that exist in the current graph
+        if (!graphDeviceIds.has(device.id)) return null;
+
         const nbIdRaw = (device as any)?.netboxDeviceId ?? (device as any)?.netbox?.id;
         const nbId = typeof nbIdRaw === "number" ? nbIdRaw : Number(nbIdRaw);
         if (!Number.isFinite(nbId)) return null;
@@ -390,7 +397,7 @@ export default function PatchPanelModal({
     patchPanelType,
   ]);
 
-  // Track which ports are used by other cables (to show as busy)
+  // Track which ports are used by other cables in the current selection (to show as busy)
   const usedPortsByOtherCables = useMemo(() => {
     const usedIn = new Map<number, string>(); // netboxPortId -> cableLabel
     const usedOut = new Map<number, string>();
@@ -407,6 +414,46 @@ export default function PatchPanelModal({
     });
     return { usedIn, usedOut };
   }, [drafts, activeCableId, orderedConnections]);
+
+  // Track ALL existing routed ports on this patch panel device (from ALL connections, not just selected)
+  // This shows ports that are already used by other cables even if they're not in the current selection
+  const existingRoutedPorts = useMemo(() => {
+    if (!patchPanelDeviceId) return { routedIn: new Map<number, { outPortId: number; outPortName?: string; cableLabel: string }>(), routedOut: new Map<number, { inPortId: number; inPortName?: string; cableLabel: string }>() };
+
+    const routedIn = new Map<number, { outPortId: number; outPortName?: string; cableLabel: string }>();
+    const routedOut = new Map<number, { inPortId: number; inPortName?: string; cableLabel: string }>();
+
+    // Look through ALL connections in the graph for ones using this patch panel device
+    (graph.connections ?? []).forEach((conn) => {
+      const pp = conn.patchPanel;
+      if (!pp?.enabled) return;
+
+      // Check if this connection uses the same patch panel device
+      const connDeviceId = pp.ppNetboxDeviceId ?? pp.netboxDeviceId;
+      if (connDeviceId !== patchPanelDeviceId) return;
+
+      // Skip connections that are in the current selection (they're handled by drafts)
+      if (selectedConnectionIds.has(conn.id)) return;
+
+      const cableLabel = pp.splitLabel || conn.label || conn.id.slice(0, 8);
+
+      // Track IN port -> OUT port routing
+      if (pp.in?.netboxPortId && pp.out?.netboxPortId) {
+        routedIn.set(pp.in.netboxPortId, {
+          outPortId: pp.out.netboxPortId,
+          outPortName: pp.out.netboxPortName,
+          cableLabel,
+        });
+        routedOut.set(pp.out.netboxPortId, {
+          inPortId: pp.in.netboxPortId,
+          inPortName: pp.in.netboxPortName,
+          cableLabel,
+        });
+      }
+    });
+
+    return { routedIn, routedOut };
+  }, [graph.connections, patchPanelDeviceId, selectedConnectionIds]);
 
   const handlePortClick = (entry: PatchPanelPortPick) => {
     if (!activeCableId) return;
@@ -705,45 +752,80 @@ export default function PatchPanelModal({
                           const isIn = activeDraft?.in?.netboxPortId === entry.netboxPortId;
                           const isOut = activeDraft?.out?.netboxPortId === entry.netboxPortId;
                           const isSelected = isIn || isOut;
-                          // Check if port is used by another cable
+                          // Check if port is used by another cable in current selection
                           const usedByMap = row === "A" ? usedPortsByOtherCables.usedIn : usedPortsByOtherCables.usedOut;
                           const usedByCable = usedByMap.get(entry.netboxPortId);
-                          const isBusy = !!usedByCable;
+                          const isBusyInSelection = !!usedByCable;
+
+                          // Check if port is already routed in existing connections (not in current selection)
+                          const existingRouteMap = row === "A" ? existingRoutedPorts.routedIn : existingRoutedPorts.routedOut;
+                          const existingRoute = existingRouteMap.get(entry.netboxPortId);
+                          const isExistingRouted = !!existingRoute;
+
+                          const isBusy = isBusyInSelection || isExistingRouted;
+
                           const displayLabel = mappingState.hasMarkers
                             ? entry.netboxPortName ?? String(entry.index)
                             : String(entry.index);
+
+                          // Determine what to show for routed port info
+                          let routedToInfo: string | null = null;
+                          if (existingRoute) {
+                            routedToInfo = existingRoute.outPortName ?? existingRoute.inPortName ??
+                              (row === "A" ? `B-${existingRoute.outPortId}` : `A-${existingRoute.inPortId}`);
+                          }
+
                           const baseColor = row === "A" ? "rgba(34, 197, 94, 0.2)" : "rgba(59, 130, 246, 0.2)";
                           const selectedBgColor = row === "A" ? "#22c55e" : "#3b82f6";
                           const busyBgColor = "rgba(251, 146, 60, 0.4)";
+                          const existingRoutedBgColor = "rgba(139, 92, 246, 0.4)"; // Purple for already routed
                           const hoverColor = row === "A" ? "hover:bg-emerald-900/40" : "hover:bg-blue-900/40";
+
+                          // Determine background color
+                          let bgColor = baseColor;
+                          if (isSelected) {
+                            bgColor = selectedBgColor;
+                          } else if (isBusyInSelection) {
+                            bgColor = busyBgColor;
+                          } else if (isExistingRouted) {
+                            bgColor = existingRoutedBgColor;
+                          }
+
                           return (
                             <button
                               key={`${row}-${entry.netboxPortId}`}
                               type="button"
                               onClick={() => handlePortClick(entry)}
                               title={
-                                isBusy
-                                  ? `${entry.netboxPortName || `Port ${entry.index}`} - Used by ${usedByCable}`
-                                  : entry.netboxPortName || `Port ${entry.index}`
+                                isExistingRouted
+                                  ? `${entry.netboxPortName || `Port ${entry.index}`} - Routed to ${routedToInfo} (${existingRoute.cableLabel})`
+                                  : isBusyInSelection
+                                    ? `${entry.netboxPortName || `Port ${entry.index}`} - Used by ${usedByCable}`
+                                    : entry.netboxPortName || `Port ${entry.index}`
                               }
-                              className={`min-w-[60px] px-2 py-2 rounded border text-xs font-medium transition-all relative ${
+                              className={`min-w-[80px] px-2 py-2 rounded border text-xs font-medium transition-all relative ${
                                 isSelected
                                   ? "border-white/50 text-white shadow-lg scale-105"
-                                  : isBusy
+                                  : isBusyInSelection
                                     ? "border-orange-500/50 text-orange-200"
-                                    : `border-slate-600 text-slate-300 hover:border-slate-500 ${hoverColor}`
+                                    : isExistingRouted
+                                      ? "border-violet-500/50 text-violet-200"
+                                      : `border-slate-600 text-slate-300 hover:border-slate-500 ${hoverColor}`
                               }`}
-                              style={{
-                                backgroundColor: isSelected ? selectedBgColor : isBusy ? busyBgColor : baseColor,
-                              }}
+                              style={{ backgroundColor: bgColor }}
                             >
-                              <span className="block truncate max-w-[80px]">{displayLabel}</span>
+                              <span className="block truncate max-w-[100px] font-semibold">{displayLabel}</span>
                               {isSelected && (
                                 <span className="block text-[10px] opacity-75 mt-0.5">
                                   {isIn ? "IN" : "OUT"}
                                 </span>
                               )}
-                              {isBusy && !isSelected && (
+                              {isExistingRouted && !isSelected && (
+                                <span className="block text-[9px] text-violet-300 truncate mt-0.5">
+                                  → {routedToInfo}
+                                </span>
+                              )}
+                              {isBusyInSelection && !isSelected && !isExistingRouted && (
                                 <span className="block text-[9px] text-orange-300 truncate mt-0.5">
                                   ({usedByCable})
                                 </span>
