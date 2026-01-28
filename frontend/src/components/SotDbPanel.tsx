@@ -706,7 +706,6 @@ export default function SotDbPanel({ open, onClose }: Props) {
         alignItems: "center",
         zIndex: 90,
       }}
-      onClick={(e) => e.target === e.currentTarget && onClose()}
     >
       <div
         style={{
