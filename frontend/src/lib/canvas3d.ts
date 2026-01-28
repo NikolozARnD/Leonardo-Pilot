@@ -201,6 +201,7 @@ export interface Canvas3DState {
 export type Tool3DType =
   | 'select'        // Select objects
   | 'move'          // Move objects with transform gizmo
+  | 'rotate'        // Rotate objects with transform gizmo
   | 'orbit'         // Orbit camera
   | 'pan'           // Pan camera
   | 'zoom'          // Zoom camera
