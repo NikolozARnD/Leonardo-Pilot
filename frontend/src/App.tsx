@@ -131,7 +131,7 @@ import { useProjectPresence } from "./hooks/useProjectPresence";
 import { ThreeCanvas } from "./components/ThreeCanvas";
 import { Toolbar3D } from "./components/ThreeCanvas/Toolbar3D";
 import { PropertiesPanel3D } from "./components/ThreeCanvas/PropertiesPanel3D";
-import { Canvas3DState, createEmpty3DCanvas } from "./lib/canvas3d";
+import { Canvas3DState, ViewMode, createEmpty3DCanvas } from "./lib/canvas3d";
 
 type Mode =
   | "selectAll"
@@ -281,6 +281,7 @@ function LeonardoApp({
   const currentProjectRef = useRef<any>(null);
   const [rackLayout, setRackLayout] = useState<RackLayoutState>(() => createEmptyRackLayout());
   const [canvas3D, setCanvas3D] = useState<Canvas3DState>(() => createEmpty3DCanvas());
+  const [viewMode3D, setViewMode3D] = useState<ViewMode>('perspective');
   const [focusedRack, setFocusedRack] = useState<{ rackId: string | null; deviceId: string | null }>({
     rackId: null,
     deviceId: null,
@@ -3257,6 +3258,8 @@ function LeonardoApp({
               onStateChange={setCanvas3D}
               rackLayout={rackLayout}
               onBack={handleBack2DFromCanvas}
+              viewMode={viewMode3D}
+              onViewModeChange={setViewMode3D}
             />
           ) : (
             <>
@@ -3796,6 +3799,8 @@ function LeonardoApp({
                 onStateChange={setCanvas3D}
                 rackLayout={rackLayout}
                 projectDevices={projectDevices}
+                viewMode={viewMode3D}
+                onViewModeChange={setViewMode3D}
               />
             ) : canvasKind === "master" ? (
               <MasterCanvas
@@ -4008,6 +4013,16 @@ function LeonardoApp({
               onStateChange={setCanvas3D}
               rackLayout={rackLayout}
               projectDevices={projectDevices}
+              onSelectObject={(id) => setCanvas3D(prev => ({
+                ...prev,
+                selectedObjectIds: [id],
+                selectedRouteIds: [],
+              }))}
+              onDeleteObject={(id) => setCanvas3D(prev => ({
+                ...prev,
+                objects: prev.objects.filter(o => o.id !== id),
+                selectedObjectIds: prev.selectedObjectIds.filter(i => i !== id),
+              }))}
             />
           ) : (
             <>
