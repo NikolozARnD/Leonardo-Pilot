@@ -68,6 +68,11 @@ function RoomMeshComponent({ mesh, selected, onClick }: RoomMeshComponentProps) 
       position={[position.x / 1000, position.y / 1000, position.z / 1000]}
       onClick={(e) => { e.stopPropagation(); onClick(); }}
     >
+      {/* Invisible clickable bounding box for easier selection */}
+      <mesh position={[w / 2, h / 2, d / 2]} onClick={(e) => { e.stopPropagation(); onClick(); }}>
+        <boxGeometry args={[w, h, d]} />
+        <meshBasicMaterial visible={false} />
+      </mesh>
       {/* Floor - sketch style with edges */}
       {mesh.hasFloor && (
         <group position={[w / 2, wt / 2, d / 2]}>
@@ -192,7 +197,8 @@ function RackMeshComponent({ mesh, selected, onClick, linkedRack, projectDevices
     if (!linkedRack?.devices) return [];
     return linkedRack.devices.map(slot => {
       const device = projectDevices.find(dev => dev.id === slot.deviceId);
-      return { ...slot, device };
+      // Use slot.height for device U size (RackSlotDevice uses 'height' not 'uHeight')
+      return { ...slot, deviceUHeight: slot.height || 1, device };
     }).filter(d => d.device);
   }, [linkedRack, projectDevices]);
 
@@ -201,6 +207,12 @@ function RackMeshComponent({ mesh, selected, onClick, linkedRack, projectDevices
       position={[position.x / 1000, position.y / 1000, position.z / 1000]}
       onClick={(e) => { e.stopPropagation(); onClick(); }}
     >
+      {/* Invisible clickable bounding box for easier selection */}
+      <mesh position={[w / 2, h / 2, d / 2]} onClick={(e) => { e.stopPropagation(); onClick(); }}>
+        <boxGeometry args={[w, h, d]} />
+        <meshBasicMaterial visible={false} />
+      </mesh>
+
       {/* Main outline box - sketch style */}
       <group position={[w / 2, h / 2, d / 2]}>
         <mesh>
@@ -241,9 +253,9 @@ function RackMeshComponent({ mesh, selected, onClick, linkedRack, projectDevices
       })}
 
       {/* Render devices inside rack when linked */}
-      {rackDevices.map(({ uStart, uHeight: deviceU, device, face }) => {
+      {rackDevices.map(({ uStart, deviceUHeight, device, face }) => {
         if (!device) return null;
-        const deviceH = ((deviceU || 1) * RACK_CONSTANTS.U_HEIGHT) / 1000;
+        const deviceH = (deviceUHeight * RACK_CONSTANTS.U_HEIGHT) / 1000;
         const deviceY = ((uStart - 1) * RACK_CONSTANTS.U_HEIGHT) / 1000 + deviceH / 2;
         const deviceW = w * 0.85;
         const deviceD = d * 0.4;
@@ -318,6 +330,12 @@ function OBTruckMeshComponent({ mesh, selected, onClick }: OBTruckMeshComponentP
       position={[position.x / 1000, position.y / 1000, position.z / 1000]}
       onClick={(e) => { e.stopPropagation(); onClick(); }}
     >
+      {/* Invisible clickable bounding box for easier selection */}
+      <mesh position={[w / 2, wheelH + h / 2, totalLength / 2]} onClick={(e) => { e.stopPropagation(); onClick(); }}>
+        <boxGeometry args={[w, h + wheelH, totalLength]} />
+        <meshBasicMaterial visible={false} />
+      </mesh>
+
       {/* Truck body - main box outline sketch style */}
       <group position={[w / 2, wheelH + h / 2, bodyL / 2]}>
         <mesh>
@@ -397,6 +415,14 @@ function CableTrayMeshComponent({ mesh, selected, onClick }: CableTrayMeshCompon
   const edgeColor = selected ? '#00ff00' : (color || '#888888');
   const lineWidth = selected ? 2 : 1;
 
+  // Invisible clickable bounding box for all types
+  const invisibleClickBox = (
+    <mesh position={[w / 2, h / 2, d / 2]} onClick={(e) => { e.stopPropagation(); onClick(); }}>
+      <boxGeometry args={[Math.max(w, 0.1), Math.max(h, 0.1), d]} />
+      <meshBasicMaterial visible={false} />
+    </mesh>
+  );
+
   if (type === 'conduit') {
     // Render as tube - sketch style with rings
     const radius = w / 2;
@@ -406,6 +432,9 @@ function CableTrayMeshComponent({ mesh, selected, onClick }: CableTrayMeshCompon
         position={[position.x / 1000, position.y / 1000, position.z / 1000]}
         onClick={(e) => { e.stopPropagation(); onClick(); }}
       >
+        {/* Invisible clickable bounding box */}
+        {invisibleClickBox}
+
         {/* Main tube as wireframe */}
         <mesh rotation={[Math.PI / 2, 0, 0]} position={[0, 0, d / 2]}>
           <cylinderGeometry args={[radius, radius, d, 12, 1, true]} />
@@ -463,6 +492,9 @@ function CableTrayMeshComponent({ mesh, selected, onClick }: CableTrayMeshCompon
       position={[position.x / 1000, position.y / 1000, position.z / 1000]}
       onClick={(e) => { e.stopPropagation(); onClick(); }}
     >
+      {/* Invisible clickable bounding box */}
+      {invisibleClickBox}
+
       {/* U-shape outline using lines */}
       {/* Bottom edges */}
       <Line points={[[0, 0, 0], [w, 0, 0]]} color={edgeColor} lineWidth={lineWidth} />
@@ -602,62 +634,55 @@ function CableRouteComponent({ route, selected, onClick, unit }: CableRouteCompo
   );
 }
 
-// ============ Checkerboard Floor Grid Component ============
+// ============ Simple Grid Floor Component ============
 
-interface CheckerboardFloorProps {
+interface SimpleGridFloorProps {
   size: number;
   divisions: number;
 }
 
-function CheckerboardFloor({ size, divisions }: CheckerboardFloorProps) {
+function SimpleGridFloor({ size, divisions }: SimpleGridFloorProps) {
   const gridSize = size / 1000; // Convert mm to meters
   const cellSize = gridSize / divisions;
+  const majorDivision = 5; // Every 5th line is major
 
-  // Create checkerboard pattern with smaller cells
-  const cells = useMemo(() => {
-    const items: { x: number; z: number; isWhite: boolean }[] = [];
-    for (let i = 0; i < divisions; i++) {
-      for (let j = 0; j < divisions; j++) {
-        const x = (i - divisions / 2 + 0.5) * cellSize;
-        const z = (j - divisions / 2 + 0.5) * cellSize;
-        const isWhite = (i + j) % 2 === 0;
-        items.push({ x, z, isWhite });
-      }
-    }
-    return items;
-  }, [divisions, cellSize]);
+  // Use fewer divisions for grid lines (every 500mm instead of every 100mm)
+  const effectiveDivisions = Math.min(divisions, 40); // Cap at 40 lines
+  const effectiveCellSize = gridSize / effectiveDivisions;
 
   return (
     <group position={[0, -0.001, 0]}>
-      {cells.map((cell, i) => (
-        <mesh key={i} position={[cell.x, 0, cell.z]} rotation={[-Math.PI / 2, 0, 0]}>
-          <planeGeometry args={[cellSize, cellSize]} />
-          <meshBasicMaterial
-            color={cell.isWhite ? '#3a3a3a' : '#2a2a2a'}
-            transparent
-            opacity={0.8}
-          />
-        </mesh>
-      ))}
-      {/* Grid lines */}
-      {Array.from({ length: divisions + 1 }, (_, i) => {
-        const pos = (i - divisions / 2) * cellSize;
-        const isMajor = i % 5 === 0;
+      {/* White floor plane */}
+      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0, 0]}>
+        <planeGeometry args={[gridSize, gridSize]} />
+        <meshBasicMaterial color="#f5f5f5" />
+      </mesh>
+
+      {/* Grid lines - simple black lines */}
+      {Array.from({ length: effectiveDivisions + 1 }, (_, i) => {
+        const pos = (i - effectiveDivisions / 2) * effectiveCellSize;
+        const isMajor = i % majorDivision === 0;
+        const lineColor = isMajor ? '#333333' : '#999999';
+        const lineWidth = isMajor ? 1.5 : 0.5;
         return (
           <group key={`grid-${i}`}>
             <Line
-              points={[[-gridSize / 2, 0.001, pos], [gridSize / 2, 0.001, pos]]}
-              color={isMajor ? '#555' : '#444'}
-              lineWidth={isMajor ? 1 : 0.5}
+              points={[[-gridSize / 2, 0.002, pos], [gridSize / 2, 0.002, pos]]}
+              color={lineColor}
+              lineWidth={lineWidth}
             />
             <Line
-              points={[[pos, 0.001, -gridSize / 2], [pos, 0.001, gridSize / 2]]}
-              color={isMajor ? '#555' : '#444'}
-              lineWidth={isMajor ? 1 : 0.5}
+              points={[[pos, 0.002, -gridSize / 2], [pos, 0.002, gridSize / 2]]}
+              color={lineColor}
+              lineWidth={lineWidth}
             />
           </group>
         );
       })}
+
+      {/* Origin axes */}
+      <Line points={[[0, 0.003, -gridSize / 2], [0, 0.003, gridSize / 2]]} color="#cc0000" lineWidth={2} />
+      <Line points={[[-gridSize / 2, 0.003, 0], [gridSize / 2, 0.003, 0]]} color="#0000cc" lineWidth={2} />
     </group>
   );
 }
@@ -827,6 +852,85 @@ function ObjectDimensions({ object, unit }: ObjectDimensionsProps) {
   );
 }
 
+// ============ Drawing Preview Component ============
+
+interface DrawingPreviewProps {
+  start: Vector3D | null;
+  currentPoint: Vector3D | null;
+  type: 'cable-tray' | 'cable-ladder' | 'conduit';
+  unit: Canvas3DState['measurements']['unit'];
+  defaultHeight?: number; // Default height in mm
+  defaultWidth?: number;  // Default width in mm
+}
+
+function DrawingPreview({ start, currentPoint, type, unit, defaultHeight = 100, defaultWidth = 300 }: DrawingPreviewProps) {
+  if (!start || !currentPoint) return null;
+
+  const startV = new THREE.Vector3(start.x / 1000, start.y / 1000, start.z / 1000);
+  const endV = new THREE.Vector3(currentPoint.x / 1000, currentPoint.y / 1000, currentPoint.z / 1000);
+
+  // Calculate direction and length
+  const direction = endV.clone().sub(startV);
+  const length = direction.length();
+  if (length < 0.01) return null; // Minimum length
+
+  const midPoint = startV.clone().add(endV).multiplyScalar(0.5);
+  const angle = Math.atan2(direction.x, direction.z);
+
+  const w = defaultWidth / 1000;
+  const h = defaultHeight / 1000;
+  const lengthMm = length * 1000;
+
+  // Determine color based on type
+  const color = type === 'cable-ladder' ? '#ff8800' : type === 'conduit' ? '#8888ff' : '#88ff88';
+
+  return (
+    <group>
+      {/* Preview outline */}
+      <group position={midPoint} rotation={[0, angle, 0]}>
+        {type === 'conduit' ? (
+          // Conduit preview as cylinder outline
+          <mesh rotation={[Math.PI / 2, 0, 0]}>
+            <cylinderGeometry args={[w / 2, w / 2, length, 12, 1, true]} />
+            <meshBasicMaterial color={color} transparent opacity={0.3} side={THREE.DoubleSide} />
+          </mesh>
+        ) : (
+          // Cable tray/ladder preview as box outline
+          <mesh position={[0, h / 2, 0]}>
+            <boxGeometry args={[w, h, length]} />
+            <meshBasicMaterial color={color} transparent opacity={0.3} />
+          </mesh>
+        )}
+      </group>
+
+      {/* Start point marker */}
+      <mesh position={startV}>
+        <sphereGeometry args={[0.03, 12, 12]} />
+        <meshBasicMaterial color="#00ff00" />
+      </mesh>
+
+      {/* End point marker */}
+      <mesh position={endV}>
+        <sphereGeometry args={[0.03, 12, 12]} />
+        <meshBasicMaterial color="#ff0000" />
+      </mesh>
+
+      {/* Length label */}
+      <Html position={[midPoint.x, midPoint.y + 0.2, midPoint.z]} center>
+        <div className="bg-blue-600 text-white px-2 py-1 rounded text-xs whitespace-nowrap shadow-lg">
+          <div>{formatMeasurement(lengthMm, unit)}</div>
+          <div className="text-[10px] text-blue-200">
+            {type === 'cable-ladder' ? 'Cable Ladder' : type === 'conduit' ? 'Conduit' : 'Cable Tray'}
+          </div>
+        </div>
+      </Html>
+
+      {/* Direction line */}
+      <Line points={[startV, endV]} color={color} lineWidth={2} dashed dashSize={0.05} gapSize={0.02} />
+    </group>
+  );
+}
+
 // ============ Main Scene Component ============
 
 interface Scene3DProps {
@@ -837,6 +941,7 @@ interface Scene3DProps {
   onObjectSelect: (id: string | null) => void;
   onRouteSelect: (id: string | null) => void;
   onObjectMove: (id: string, position: Vector3D) => void;
+  onObjectRotate: (id: string, rotation: { x: number; y: number; z: number }) => void;
   measureStart: Vector3D | null;
   measureEnd: Vector3D | null;
   measureCurrentPoint: Vector3D | null;
@@ -844,6 +949,10 @@ interface Scene3DProps {
   onMeasureClick: (point: Vector3D, objectId?: string) => void;
   onMouseMove: (point: Vector3D) => void;
   showDimensions: boolean;
+  // Drawing state for cable pathways
+  drawingStart: Vector3D | null;
+  drawingCurrentPoint: Vector3D | null;
+  onDrawingClick: (point: Vector3D) => void;
 }
 
 function Scene3D({
@@ -854,6 +963,7 @@ function Scene3D({
   onObjectSelect,
   onRouteSelect,
   onObjectMove,
+  onObjectRotate,
   measureStart,
   measureEnd,
   measureCurrentPoint,
@@ -861,6 +971,9 @@ function Scene3D({
   onMeasureClick,
   onMouseMove,
   showDimensions,
+  drawingStart,
+  drawingCurrentPoint,
+  onDrawingClick,
 }: Scene3DProps) {
   const { camera, raycaster, gl, scene } = useThree();
   const controlsRef = useRef<any>(null);
@@ -872,22 +985,29 @@ function Scene3D({
     return state.objects.find(o => o.id === state.selectedObjectIds[0]) || null;
   }, [state.objects, state.selectedObjectIds]);
 
-  // Handle pointer move for measurement preview
+  // Check if current tool is a drawing tool
+  const isDrawingTool = ['draw-tray', 'draw-ladder', 'draw-conduit'].includes(state.activeTool);
+
+  // Handle pointer move for measurement or drawing preview
   const handlePointerMove = useCallback((e: ThreeEvent<PointerEvent>) => {
-    if (state.activeTool !== 'measure') return;
     const point = e.point;
-    let measuredPoint = {
+    let worldPoint = {
       x: point.x * 1000,
       y: point.y * 1000,
       z: point.z * 1000,
     };
     if (state.grid.snapEnabled) {
-      measuredPoint = snapVector3D(measuredPoint, state.grid.snapSize);
+      worldPoint = snapVector3D(worldPoint, state.grid.snapSize);
     }
-    onMouseMove(measuredPoint);
-  }, [state.activeTool, state.grid.snapEnabled, state.grid.snapSize, onMouseMove]);
 
-  // Handle click on ground plane for measurements
+    if (state.activeTool === 'measure') {
+      onMouseMove(worldPoint);
+    } else if (isDrawingTool && drawingStart) {
+      onMouseMove(worldPoint);
+    }
+  }, [state.activeTool, state.grid.snapEnabled, state.grid.snapSize, onMouseMove, isDrawingTool, drawingStart]);
+
+  // Handle click on ground plane for measurements or drawing
   const handleGroundClick = useCallback((e: ThreeEvent<MouseEvent>) => {
     e.stopPropagation();
     const point = e.point;
@@ -902,10 +1022,12 @@ function Scene3D({
 
     if (state.activeTool === 'measure') {
       onMeasureClick(clickPoint);
+    } else if (isDrawingTool) {
+      onDrawingClick(clickPoint);
     } else if (state.activeTool === 'select') {
       onObjectSelect(null); // Deselect on ground click
     }
-  }, [state.activeTool, state.grid.snapEnabled, state.grid.snapSize, onMeasureClick, onObjectSelect]);
+  }, [state.activeTool, state.grid.snapEnabled, state.grid.snapSize, onMeasureClick, onObjectSelect, isDrawingTool, onDrawingClick]);
 
   // Handle object click for measurement or selection
   const handleObjectClick = useCallback((e: ThreeEvent<MouseEvent>, objectId: string) => {
@@ -930,30 +1052,45 @@ function Scene3D({
         }
         onMeasureClick(nearestCorner, objectId);
       }
-    } else if (state.activeTool === 'select' || state.activeTool === 'move' || state.activeTool === 'assign-rack') {
+    } else if (state.activeTool === 'select' || state.activeTool === 'move' || state.activeTool === 'rotate' || state.activeTool === 'assign-rack') {
       onObjectSelect(objectId);
     }
   }, [state.activeTool, state.objects, onMeasureClick, onObjectSelect]);
 
-  // Handle transform controls change
+  // Determine transform mode based on active tool
+  const transformMode = state.activeTool === 'rotate' ? 'rotate' : 'translate';
+
+  // Handle transform controls change (position or rotation)
   const handleTransformChange = useCallback(() => {
     if (!transformRef.current || !selectedObject) return;
     const obj = transformRef.current.object;
     if (obj) {
-      const newPos: Vector3D = {
-        x: obj.position.x * 1000,
-        y: obj.position.y * 1000,
-        z: obj.position.z * 1000,
-      };
-      // Snap if enabled
-      if (state.grid.snapEnabled) {
-        const snapped = snapVector3D(newPos, state.grid.snapSize);
-        onObjectMove(selectedObject.id, snapped);
+      if (state.activeTool === 'rotate') {
+        // Handle rotation change
+        const euler = obj.rotation;
+        const newRotation = {
+          x: THREE.MathUtils.radToDeg(euler.x),
+          y: THREE.MathUtils.radToDeg(euler.y),
+          z: THREE.MathUtils.radToDeg(euler.z),
+        };
+        onObjectRotate(selectedObject.id, newRotation);
       } else {
-        onObjectMove(selectedObject.id, newPos);
+        // Handle position change
+        const newPos: Vector3D = {
+          x: obj.position.x * 1000,
+          y: obj.position.y * 1000,
+          z: obj.position.z * 1000,
+        };
+        // Snap if enabled
+        if (state.grid.snapEnabled) {
+          const snapped = snapVector3D(newPos, state.grid.snapSize);
+          onObjectMove(selectedObject.id, snapped);
+        } else {
+          onObjectMove(selectedObject.id, newPos);
+        }
       }
     }
-  }, [selectedObject, state.grid.snapEnabled, state.grid.snapSize, onObjectMove]);
+  }, [selectedObject, state.activeTool, state.grid.snapEnabled, state.grid.snapSize, onObjectMove, onObjectRotate]);
 
   // Find linked rack for each rack mesh
   const getLinkedRack = useCallback((mesh: RackMesh): Rack | undefined => {
@@ -961,21 +1098,27 @@ function Scene3D({
     return rackLayout.racks.find(r => r.id === mesh.linkedRackId);
   }, [rackLayout.racks]);
 
+  // State to track if transform control is being dragged
+  const [isDragging, setIsDragging] = useState(false);
+
   // Disable orbit controls when using transform controls
   useEffect(() => {
-    if (controlsRef.current && transformRef.current) {
-      const controls = controlsRef.current;
-      const transform = transformRef.current;
-      const onDragStart = () => { controls.enabled = false; };
-      const onDragEnd = () => { controls.enabled = true; };
-      transform.addEventListener('dragging-changed', (e: any) => {
-        controls.enabled = !e.value;
-      });
-      return () => {
-        transform.removeEventListener('dragging-changed', onDragStart);
-      };
-    }
-  }, []);
+    if (!controlsRef.current || !transformRef.current) return;
+
+    const controls = controlsRef.current;
+    const transform = transformRef.current;
+
+    const handleDraggingChanged = (event: { value: boolean }) => {
+      setIsDragging(event.value);
+      controls.enabled = !event.value;
+    };
+
+    transform.addEventListener('dragging-changed', handleDraggingChanged);
+
+    return () => {
+      transform.removeEventListener('dragging-changed', handleDraggingChanged);
+    };
+  }, [selectedObject]); // Re-attach when selected object changes
 
   return (
     <>
@@ -1021,9 +1164,9 @@ function Scene3D({
       <directionalLight position={[-5, 10, -5]} intensity={0.3} />
       <hemisphereLight args={['#666', '#222', 0.3]} />
 
-      {/* Checkerboard Floor Grid */}
+      {/* Simple Grid Floor - white background with black lines */}
       {state.grid.visible && (
-        <CheckerboardFloor size={state.grid.size} divisions={50} />
+        <SimpleGridFloor size={state.grid.size} divisions={20} />
       )}
 
       {/* Ground plane for raycasting */}
@@ -1037,19 +1180,25 @@ function Scene3D({
         <meshBasicMaterial visible={false} transparent opacity={0} />
       </mesh>
 
-      {/* Transform Controls for Move Tool */}
-      {selectedObject && (state.activeTool === 'move' || state.activeTool === 'select') && (
+      {/* Transform Controls for Move/Rotate Tool */}
+      {selectedObject && (state.activeTool === 'move' || state.activeTool === 'select' || state.activeTool === 'rotate') && (
         <TransformControls
           ref={transformRef}
-          mode="translate"
+          mode={transformMode}
           position={[
             selectedObject.position.x / 1000,
             selectedObject.position.y / 1000,
             selectedObject.position.z / 1000,
           ]}
+          rotation={[
+            THREE.MathUtils.degToRad(selectedObject.rotation.x),
+            THREE.MathUtils.degToRad(selectedObject.rotation.y),
+            THREE.MathUtils.degToRad(selectedObject.rotation.z),
+          ]}
           size={0.8}
           onObjectChange={handleTransformChange}
           translationSnap={state.grid.snapEnabled ? state.grid.snapSize / 1000 : undefined}
+          rotationSnap={THREE.MathUtils.degToRad(15)} // Snap to 15 degree increments
         />
       )}
 
@@ -1138,6 +1287,16 @@ function Scene3D({
         isComplete={measureComplete}
       />
 
+      {/* Drawing preview for cable pathways */}
+      {isDrawingTool && (
+        <DrawingPreview
+          start={drawingStart}
+          currentPoint={drawingCurrentPoint}
+          type={state.activeTool === 'draw-ladder' ? 'cable-ladder' : state.activeTool === 'draw-conduit' ? 'conduit' : 'cable-tray'}
+          unit={state.measurements.unit}
+        />
+      )}
+
       {/* Gizmo helper */}
       <GizmoHelper alignment="bottom-right" margin={[80, 80]}>
         <GizmoViewport axisColors={['#ff0000', '#00ff00', '#0000ff']} labelColor="white" />
@@ -1187,9 +1346,16 @@ export function ThreeCanvas({
   const [measureCurrentPoint, setMeasureCurrentPoint] = useState<Vector3D | null>(null);
   const [measureComplete, setMeasureComplete] = useState(false);
 
+  // Drawing state for cable pathways
+  const [drawingStart, setDrawingStart] = useState<Vector3D | null>(null);
+  const [drawingCurrentPoint, setDrawingCurrentPoint] = useState<Vector3D | null>(null);
+
+  // Check if current tool is a drawing tool
+  const isDrawingTool = ['draw-tray', 'draw-ladder', 'draw-conduit'].includes(state.activeTool);
+
   // Handle object selection - now works for all applicable tools
   const handleObjectSelect = useCallback((id: string | null) => {
-    const selectableTools = ['select', 'move', 'assign-rack', 'measure'];
+    const selectableTools = ['select', 'move', 'rotate', 'assign-rack', 'measure'];
     if (!selectableTools.includes(state.activeTool)) return;
 
     onStateChange({
@@ -1224,6 +1390,20 @@ export function ThreeCanvas({
     });
   }, [state, onStateChange]);
 
+  // Handle object rotate via transform controls
+  const handleObjectRotate = useCallback((id: string, newRotation: { x: number; y: number; z: number }) => {
+    const updatedObjects = state.objects.map(obj => {
+      if (obj.id === id) {
+        return { ...obj, rotation: newRotation };
+      }
+      return obj;
+    });
+    onStateChange({
+      ...state,
+      objects: updatedObjects,
+    });
+  }, [state, onStateChange]);
+
   // Handle measurement click with continuous measurement support
   const handleMeasureClick = useCallback((point: Vector3D, objectId?: string) => {
     if (state.activeTool !== 'measure') return;
@@ -1246,12 +1426,61 @@ export function ThreeCanvas({
     }
   }, [state.activeTool, measureStart, measureComplete]);
 
-  // Handle mouse move for live measurement preview
+  // Handle mouse move for live measurement or drawing preview
   const handleMouseMove = useCallback((point: Vector3D) => {
     if (state.activeTool === 'measure' && measureStart && !measureComplete) {
       setMeasureCurrentPoint(point);
+    } else if (isDrawingTool && drawingStart) {
+      setDrawingCurrentPoint(point);
     }
-  }, [state.activeTool, measureStart, measureComplete]);
+  }, [state.activeTool, measureStart, measureComplete, isDrawingTool, drawingStart]);
+
+  // Handle drawing click for cable pathways
+  const handleDrawingClick = useCallback((point: Vector3D) => {
+    if (!isDrawingTool) return;
+
+    if (!drawingStart) {
+      // First click - start drawing
+      setDrawingStart(point);
+      setDrawingCurrentPoint(null);
+    } else {
+      // Second click - complete drawing and create the object
+      const length = distance3D(drawingStart, point);
+      if (length < 100) return; // Minimum 100mm length
+
+      // Calculate position at the start point
+      const position = { ...drawingStart };
+
+      // Create cable pathway mesh
+      const pathwayType = state.activeTool === 'draw-ladder' ? 'cable-ladder' :
+                          state.activeTool === 'draw-conduit' ? 'conduit' : 'cable-tray';
+
+      const tray = createCableTrayMesh(
+        `${pathwayType === 'cable-ladder' ? 'Ladder' : pathwayType === 'conduit' ? 'Conduit' : 'Tray'} ${state.objects.filter(o => o.type === pathwayType).length + 1}`,
+        length,
+        300,  // default width
+        100   // default height
+      );
+      tray.type = pathwayType;
+      tray.position = position;
+
+      // Calculate rotation to align with drawing direction
+      const dx = point.x - drawingStart.x;
+      const dz = point.z - drawingStart.z;
+      const angle = Math.atan2(dx, dz) * (180 / Math.PI);
+      tray.rotation = { x: 0, y: angle, z: 0 };
+
+      onStateChange({
+        ...state,
+        objects: [...state.objects, tray],
+        selectedObjectIds: [tray.id],
+      });
+
+      // Reset drawing state
+      setDrawingStart(null);
+      setDrawingCurrentPoint(null);
+    }
+  }, [isDrawingTool, drawingStart, state, onStateChange]);
 
   // Clear measurement when tool changes
   useEffect(() => {
@@ -1262,6 +1491,14 @@ export function ThreeCanvas({
       setMeasureComplete(false);
     }
   }, [state.activeTool]);
+
+  // Clear drawing when tool changes
+  useEffect(() => {
+    if (!isDrawingTool) {
+      setDrawingStart(null);
+      setDrawingCurrentPoint(null);
+    }
+  }, [isDrawingTool]);
 
   // Handle canvas click to deselect
   const handleCanvasClick = useCallback(() => {
@@ -1293,6 +1530,7 @@ export function ThreeCanvas({
           onObjectSelect={handleObjectSelect}
           onRouteSelect={handleRouteSelect}
           onObjectMove={handleObjectMove}
+          onObjectRotate={handleObjectRotate}
           measureStart={measureStart}
           measureEnd={measureEnd}
           measureCurrentPoint={measureCurrentPoint}
@@ -1300,6 +1538,9 @@ export function ThreeCanvas({
           onMeasureClick={handleMeasureClick}
           onMouseMove={handleMouseMove}
           showDimensions={showDimensions}
+          drawingStart={drawingStart}
+          drawingCurrentPoint={drawingCurrentPoint}
+          onDrawingClick={handleDrawingClick}
         />
       </Canvas>
     </div>

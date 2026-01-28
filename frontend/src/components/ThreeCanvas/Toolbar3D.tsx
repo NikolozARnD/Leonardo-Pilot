@@ -335,6 +335,13 @@ export function Toolbar3D({
           />
           <ToolButton
             icon={<LuRotate3D size={16} />}
+            label="Rotate"
+            active={state.activeTool === 'rotate'}
+            onClick={() => setTool('rotate')}
+            title="Rotate Tool (R) - Drag rings to rotate objects"
+          />
+          <ToolButton
+            icon={<LuMove3D size={16} />}
             label="Orbit"
             active={state.activeTool === 'orbit'}
             onClick={() => setTool('orbit')}
@@ -403,42 +410,41 @@ export function Toolbar3D({
 
       {/* Cable Pathway Tools */}
       <div className="flex flex-col gap-2">
-        <div className="text-[10px] text-slate-400 uppercase tracking-wider">Cable Pathways (Mine)</div>
+        <div className="text-[10px] text-slate-400 uppercase tracking-wider">Cable Pathways (Draw)</div>
         <div className="flex flex-wrap gap-1">
           <ToolButton
             icon={<GiStairs size={16} />}
             label="Cable Tray"
             active={state.activeTool === 'draw-tray'}
-            onClick={() => {
-              setTool('draw-tray');
-              setTrayForm(f => ({ ...f, type: 'cable-tray' }));
-              setShowAddTray(true);
-            }}
-            title="Draw Cable Tray"
+            onClick={() => setTool('draw-tray')}
+            title="Draw Cable Tray - Click to set start, click again to set end"
           />
           <ToolButton
             icon={<LuLayoutGrid size={16} />}
             label="Cable Ladder"
             active={state.activeTool === 'draw-ladder'}
-            onClick={() => {
-              setTool('draw-ladder');
-              setTrayForm(f => ({ ...f, type: 'cable-ladder' }));
-              setShowAddTray(true);
-            }}
-            title="Draw Cable Ladder"
+            onClick={() => setTool('draw-ladder')}
+            title="Draw Cable Ladder - Click to set start, click again to set end"
           />
           <ToolButton
             icon={<GiPipes size={16} />}
             label="Conduit"
             active={state.activeTool === 'draw-conduit'}
-            onClick={() => {
-              setTool('draw-conduit');
-              setTrayForm(f => ({ ...f, type: 'conduit' }));
-              setShowAddTray(true);
-            }}
-            title="Draw Conduit/Pipe"
+            onClick={() => setTool('draw-conduit')}
+            title="Draw Conduit - Click to set start, click again to set end"
           />
         </div>
+        {/* Quick add via modal option */}
+        <button
+          type="button"
+          onClick={() => {
+            setTrayForm(f => ({ ...f, type: 'cable-tray' }));
+            setShowAddTray(true);
+          }}
+          className="text-[10px] text-slate-400 hover:text-slate-200 underline"
+        >
+          + Add with specific dimensions...
+        </button>
       </div>
 
       {/* Cable Routing Tools */}
