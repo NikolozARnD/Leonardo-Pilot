@@ -131,7 +131,7 @@ import { useProjectPresence } from "./hooks/useProjectPresence";
 import { ThreeCanvas } from "./components/ThreeCanvas";
 import { Toolbar3D } from "./components/ThreeCanvas/Toolbar3D";
 import { PropertiesPanel3D } from "./components/ThreeCanvas/PropertiesPanel3D";
-import { Canvas3DState, ViewMode, createEmpty3DCanvas } from "./lib/canvas3d";
+import { Canvas3DState, ViewMode, MovementAxis, createEmpty3DCanvas } from "./lib/canvas3d";
 
 type Mode =
   | "selectAll"
@@ -282,6 +282,7 @@ function LeonardoApp({
   const [rackLayout, setRackLayout] = useState<RackLayoutState>(() => createEmptyRackLayout());
   const [canvas3D, setCanvas3D] = useState<Canvas3DState>(() => createEmpty3DCanvas());
   const [viewMode3D, setViewMode3D] = useState<ViewMode>('perspective');
+  const [movementAxis3D, setMovementAxis3D] = useState<MovementAxis>('free');
   const [focusedRack, setFocusedRack] = useState<{ rackId: string | null; deviceId: string | null }>({
     rackId: null,
     deviceId: null,
@@ -3260,6 +3261,8 @@ function LeonardoApp({
               onBack={handleBack2DFromCanvas}
               viewMode={viewMode3D}
               onViewModeChange={setViewMode3D}
+              movementAxis={movementAxis3D}
+              onMovementAxisChange={setMovementAxis3D}
             />
           ) : (
             <>
@@ -3801,6 +3804,8 @@ function LeonardoApp({
                 projectDevices={projectDevices}
                 viewMode={viewMode3D}
                 onViewModeChange={setViewMode3D}
+                movementAxis={movementAxis3D}
+                onMovementAxisChange={setMovementAxis3D}
               />
             ) : canvasKind === "master" ? (
               <MasterCanvas

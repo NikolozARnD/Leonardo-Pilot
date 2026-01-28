@@ -19,9 +19,10 @@ import {
   RoomMesh,
   RackMesh,
   OBTruckMesh,
-  OBTruckSideColors,
-  CablePathwayMesh,
-  Cable3DRoute,
+  MineMesh,
+  MineSurface,
+  MinePlacement,
+  MovementAxis,
   Vector3D,
   Tool3DType,
   ViewMode,
@@ -31,7 +32,7 @@ import {
   createRoomMesh,
   createOBTruckMesh,
   createRackMesh,
-  createCableTrayMesh,
+  createMineMesh,
   calculateCableLength,
   formatMeasurement,
   parseDimension,
@@ -39,6 +40,9 @@ import {
   distance3D,
   RACK_CONSTANTS,
   generateCableLengthReport,
+  constrainToContainer,
+  isPointInsideContainer,
+  snapToContainerSurface,
 } from '../../lib/canvas3d';
 import type { RackLayoutState, Rack, RackSlotDevice } from '../../lib/racks';
 import type { Device } from '../../lib/editor';
@@ -509,96 +513,28 @@ function OBTruckMeshComponent({ mesh, selected, onClick }: OBTruckMeshComponentP
   );
 }
 
-interface CableTrayMeshComponentProps {
-  mesh: CablePathwayMesh;
+// ============ Mine (Cable Rectangle) Component ============
+
+interface MineMeshComponentProps {
+  mesh: MineMesh;
   selected: boolean;
   onClick: () => void;
 }
 
-function CableTrayMeshComponent({ mesh, selected, onClick }: CableTrayMeshComponentProps) {
-  const { dimensions, position, rotation, color, opacity, type } = mesh;
+function MineMeshComponent({ mesh, selected, onClick }: MineMeshComponentProps) {
+  const { dimensions, position, rotation, color, opacity, mineName, surface, placement } = mesh;
   const w = dimensions.width / 1000;
   const h = dimensions.height / 1000;
   const d = dimensions.depth / 1000;
 
-  const edgeColor = selected ? '#00ff00' : (color || '#888888');
-  const lineWidth = selected ? 2 : 1;
+  const edgeColor = selected ? '#00ff00' : (color || '#ff8800');
+  const lineWidth = selected ? 3 : 2;
 
-  // Invisible clickable bounding box for all types
-  const invisibleClickBox = (
-    <mesh position={[w / 2, h / 2, d / 2]}>
-      <boxGeometry args={[Math.max(w, 0.1), Math.max(h, 0.1), d]} />
-      <meshBasicMaterial visible={false} transparent opacity={0} />
-    </mesh>
-  );
+  // Create geometry for edge rendering
+  const boxGeom = useMemo(() => new THREE.BoxGeometry(w, h, d), [w, h, d]);
 
-  if (type === 'conduit') {
-    // Render as tube - sketch style with rings
-    const radius = w / 2;
-    const numRings = Math.ceil(d / 0.2);
-    return (
-      <group
-        position={[position.x / 1000, position.y / 1000, position.z / 1000]}
-        rotation={[
-          THREE.MathUtils.degToRad(rotation.x),
-          THREE.MathUtils.degToRad(rotation.y),
-          THREE.MathUtils.degToRad(rotation.z),
-        ]}
-      >
-        {/* Invisible clickable bounding box */}
-        {invisibleClickBox}
-
-        {/* Main tube as wireframe */}
-        <mesh rotation={[Math.PI / 2, 0, 0]} position={[0, 0, d / 2]}>
-          <cylinderGeometry args={[radius, radius, d, 12, 1, true]} />
-          <meshBasicMaterial
-            color={color || '#888'}
-            transparent
-            opacity={selected ? 0.15 : 0.08}
-            side={THREE.DoubleSide}
-          />
-        </mesh>
-        {/* Ring outlines for sketch effect */}
-        {Array.from({ length: numRings + 1 }, (_, i) => (
-          <group key={i} position={[0, 0, (i / numRings) * d]} rotation={[Math.PI / 2, 0, 0]}>
-            <mesh>
-              <torusGeometry args={[radius, 0.003, 4, 24]} />
-              <meshBasicMaterial color={edgeColor} />
-            </mesh>
-          </group>
-        ))}
-        {/* Length lines */}
-        <Line points={[[0, radius, 0], [0, radius, d]]} color={edgeColor} lineWidth={lineWidth} />
-        <Line points={[[0, -radius, 0], [0, -radius, d]]} color={edgeColor} lineWidth={lineWidth} />
-        <Line points={[[radius, 0, 0], [radius, 0, d]]} color={edgeColor} lineWidth={lineWidth} />
-        <Line points={[[-radius, 0, 0], [-radius, 0, d]]} color={edgeColor} lineWidth={lineWidth} />
-
-        {/* Connection points */}
-        {mesh.connectionPoints?.map((cp, i) => (
-          <mesh
-            key={i}
-            position={[
-              cp.localPosition.x / 1000,
-              cp.localPosition.y / 1000,
-              cp.localPosition.z / 1000,
-            ]}
-          >
-            <sphereGeometry args={[0.015, 8, 8]} />
-            <meshBasicMaterial color={cp.connectedToId ? '#00ff00' : '#ffaa00'} />
-          </mesh>
-        ))}
-
-        <Html position={[0, radius + 0.05, d / 2]} center>
-          <div className={`bg-black/70 text-white px-1 py-0.5 rounded text-[10px] whitespace-nowrap ${selected ? 'ring-1 ring-green-400' : ''}`}>
-            {mesh.name}
-          </div>
-        </Html>
-      </group>
-    );
-  }
-
-  // Cable tray / ladder - U-shaped channel sketch style
-  const thickness = 0.005;  // 5mm material thickness
+  // Surface-specific colors
+  const surfaceColor = surface === 'floor' ? '#ffaa00' : surface === 'roof' ? '#00aaff' : '#ff6600';
 
   return (
     <group
@@ -610,143 +546,37 @@ function CableTrayMeshComponent({ mesh, selected, onClick }: CableTrayMeshCompon
       ]}
     >
       {/* Invisible clickable bounding box */}
-      {invisibleClickBox}
-
-      {/* U-shape outline using lines */}
-      {/* Bottom edges */}
-      <Line points={[[0, 0, 0], [w, 0, 0]]} color={edgeColor} lineWidth={lineWidth} />
-      <Line points={[[0, 0, d], [w, 0, d]]} color={edgeColor} lineWidth={lineWidth} />
-      <Line points={[[0, 0, 0], [0, 0, d]]} color={edgeColor} lineWidth={lineWidth} />
-      <Line points={[[w, 0, 0], [w, 0, d]]} color={edgeColor} lineWidth={lineWidth} />
-
-      {/* Left side edges */}
-      <Line points={[[0, 0, 0], [0, h, 0]]} color={edgeColor} lineWidth={lineWidth} />
-      <Line points={[[0, 0, d], [0, h, d]]} color={edgeColor} lineWidth={lineWidth} />
-      <Line points={[[0, h, 0], [0, h, d]]} color={edgeColor} lineWidth={lineWidth} />
-
-      {/* Right side edges */}
-      <Line points={[[w, 0, 0], [w, h, 0]]} color={edgeColor} lineWidth={lineWidth} />
-      <Line points={[[w, 0, d], [w, h, d]]} color={edgeColor} lineWidth={lineWidth} />
-      <Line points={[[w, h, 0], [w, h, d]]} color={edgeColor} lineWidth={lineWidth} />
-
-      {/* Bottom fill */}
-      <mesh position={[w / 2, thickness / 2, d / 2]}>
-        <boxGeometry args={[w, thickness, d]} />
-        <meshBasicMaterial color={color || '#666'} transparent opacity={selected ? 0.2 : 0.1} />
+      <mesh position={[w / 2, h / 2, d / 2]}>
+        <boxGeometry args={[Math.max(w, 0.05), Math.max(h, 0.05), Math.max(d, 0.05)]} />
+        <meshBasicMaterial visible={false} transparent opacity={0} />
       </mesh>
 
-      {/* Cross rungs for ladder type */}
-      {type === 'cable-ladder' && Array.from({ length: Math.floor(d / 0.3) }, (_, i) => (
-        <Line
-          key={i}
-          points={[[0, thickness, i * 0.3 + 0.15], [w, thickness, i * 0.3 + 0.15]]}
-          color={edgeColor}
-          lineWidth={1}
-        />
-      ))}
-
-      {/* Connection points visualization */}
-      {mesh.connectionPoints?.map((cp, i) => (
-        <mesh
-          key={i}
-          position={[
-            cp.localPosition.x / 1000,
-            cp.localPosition.y / 1000,
-            cp.localPosition.z / 1000,
-          ]}
-        >
-          <sphereGeometry args={[0.015, 8, 8]} />
-          <meshBasicMaterial color={cp.connectedToId ? '#00ff00' : '#ffaa00'} />
+      {/* Main rectangle */}
+      <group position={[w / 2, h / 2, d / 2]}>
+        <mesh>
+          <boxGeometry args={[w, h, d]} />
+          <meshBasicMaterial
+            color={color || surfaceColor}
+            transparent
+            opacity={selected ? 0.5 : 0.3}
+          />
         </mesh>
-      ))}
+        <lineSegments>
+          <edgesGeometry args={[boxGeom]} />
+          <lineBasicMaterial color={edgeColor} linewidth={lineWidth} />
+        </lineSegments>
+      </group>
 
+      {/* Label */}
       <Html position={[w / 2, h + 0.1, d / 2]} center>
-        <div className={`bg-black/70 text-white px-1 py-0.5 rounded text-[10px] whitespace-nowrap ${selected ? 'ring-1 ring-green-400' : ''}`}>
-          {mesh.name}
+        <div className={`bg-orange-600/90 text-white px-2 py-1 rounded text-xs whitespace-nowrap ${selected ? 'ring-2 ring-green-400' : ''}`}>
+          <div className="font-bold">{mineName}</div>
+          <div className="text-[9px] opacity-80">
+            {surface} • {placement}
+            {mesh.assignedDevices.length > 0 && ` • ${mesh.assignedDevices.length} devices`}
+          </div>
         </div>
       </Html>
-    </group>
-  );
-}
-
-interface CableRouteComponentProps {
-  route: Cable3DRoute;
-  selected: boolean;
-  onClick: () => void;
-  unit: Canvas3DState['measurements']['unit'];
-}
-
-function CableRouteComponent({ route, selected, onClick, unit }: CableRouteComponentProps) {
-  // Build path points
-  const points: THREE.Vector3[] = useMemo(() => {
-    const pts: THREE.Vector3[] = [];
-    pts.push(new THREE.Vector3(
-      route.sourcePosition.x / 1000,
-      route.sourcePosition.y / 1000,
-      route.sourcePosition.z / 1000
-    ));
-
-    for (const wp of route.waypoints) {
-      pts.push(new THREE.Vector3(
-        wp.localPosition.x / 1000,
-        wp.localPosition.y / 1000,
-        wp.localPosition.z / 1000
-      ));
-    }
-
-    pts.push(new THREE.Vector3(
-      route.targetPosition.x / 1000,
-      route.targetPosition.y / 1000,
-      route.targetPosition.z / 1000
-    ));
-
-    return pts;
-  }, [route]);
-
-  const length = route.calculatedLength || calculateCableLength(route);
-  const midPoint = points[Math.floor(points.length / 2)];
-
-  return (
-    <group onClick={(e) => { e.stopPropagation(); onClick(); }}>
-      <Line
-        points={points}
-        color={selected ? '#00ff00' : (route.color || '#ff6600')}
-        lineWidth={selected ? 3 : 2}
-      />
-
-      {/* Start and end markers */}
-      <mesh position={points[0]}>
-        <sphereGeometry args={[0.015, 8, 8]} />
-        <meshStandardMaterial color="#00ff00" />
-      </mesh>
-      <mesh position={points[points.length - 1]}>
-        <sphereGeometry args={[0.015, 8, 8]} />
-        <meshStandardMaterial color="#ff0000" />
-      </mesh>
-
-      {/* Waypoint markers */}
-      {route.waypoints.map((wp, i) => (
-        <mesh
-          key={wp.id}
-          position={[
-            wp.localPosition.x / 1000,
-            wp.localPosition.y / 1000,
-            wp.localPosition.z / 1000,
-          ]}
-        >
-          <sphereGeometry args={[0.01, 8, 8]} />
-          <meshStandardMaterial color="#ffff00" />
-        </mesh>
-      ))}
-
-      {/* Length label */}
-      {selected && (
-        <Html position={midPoint} center>
-          <div className="bg-orange-600 text-white px-2 py-1 rounded text-xs whitespace-nowrap">
-            {formatMeasurement(length, unit)}
-          </div>
-        </Html>
-      )}
     </group>
   );
 }
@@ -1004,55 +834,56 @@ function ObjectDimensions({ object, unit }: ObjectDimensionsProps) {
   );
 }
 
-// ============ Drawing Preview Component ============
+// ============ Mine Drawing Preview Component ============
 
-interface DrawingPreviewProps {
+interface MineDrawingPreviewProps {
   start: Vector3D | null;
   currentPoint: Vector3D | null;
-  type: 'cable-tray' | 'cable-ladder' | 'conduit';
+  surface: MineSurface;
+  placement: MinePlacement;
   unit: Canvas3DState['measurements']['unit'];
-  defaultHeight?: number; // Default height in mm
-  defaultWidth?: number;  // Default width in mm
 }
 
-function DrawingPreview({ start, currentPoint, type, unit, defaultHeight = 100, defaultWidth = 300 }: DrawingPreviewProps) {
+function MineDrawingPreview({ start, currentPoint, surface, placement, unit }: MineDrawingPreviewProps) {
   if (!start || !currentPoint) return null;
 
   const startV = new THREE.Vector3(start.x / 1000, start.y / 1000, start.z / 1000);
   const endV = new THREE.Vector3(currentPoint.x / 1000, currentPoint.y / 1000, currentPoint.z / 1000);
 
-  // Calculate direction and length
-  const direction = endV.clone().sub(startV);
-  const length = direction.length();
-  if (length < 0.01) return null; // Minimum length
+  // Calculate dimensions based on surface
+  let width = Math.abs(currentPoint.x - start.x);
+  let height = 50; // Default height 50mm
+  let depth = Math.abs(currentPoint.z - start.z);
 
-  const midPoint = startV.clone().add(endV).multiplyScalar(0.5);
-  const angle = Math.atan2(direction.x, direction.z);
+  if (surface === 'wall') {
+    // For walls, height is the vertical dimension
+    height = Math.abs(currentPoint.y - start.y);
+    depth = 50; // Wall depth is thin
+  }
 
-  const w = defaultWidth / 1000;
-  const h = defaultHeight / 1000;
-  const lengthMm = length * 1000;
+  const w = width / 1000;
+  const h = height / 1000;
+  const d = depth / 1000;
 
-  // Determine color based on type
-  const color = type === 'cable-ladder' ? '#ff8800' : type === 'conduit' ? '#8888ff' : '#88ff88';
+  // Calculate position (bottom-left corner)
+  const minX = Math.min(start.x, currentPoint.x);
+  const minY = surface === 'wall' ? Math.min(start.y, currentPoint.y) : start.y;
+  const minZ = Math.min(start.z, currentPoint.z);
+
+  const color = surface === 'floor' ? '#ffaa00' : surface === 'roof' ? '#00aaff' : '#ff6600';
 
   return (
     <group>
-      {/* Preview outline */}
-      <group position={midPoint} rotation={[0, angle, 0]}>
-        {type === 'conduit' ? (
-          // Conduit preview as cylinder outline
-          <mesh rotation={[Math.PI / 2, 0, 0]}>
-            <cylinderGeometry args={[w / 2, w / 2, length, 12, 1, true]} />
-            <meshBasicMaterial color={color} transparent opacity={0.3} side={THREE.DoubleSide} />
-          </mesh>
-        ) : (
-          // Cable tray/ladder preview as box outline
-          <mesh position={[0, h / 2, 0]}>
-            <boxGeometry args={[w, h, length]} />
-            <meshBasicMaterial color={color} transparent opacity={0.3} />
-          </mesh>
-        )}
+      {/* Preview rectangle */}
+      <group position={[minX / 1000 + w / 2, minY / 1000 + h / 2, minZ / 1000 + d / 2]}>
+        <mesh>
+          <boxGeometry args={[Math.max(w, 0.01), Math.max(h, 0.01), Math.max(d, 0.01)]} />
+          <meshBasicMaterial color={color} transparent opacity={0.3} />
+        </mesh>
+        <lineSegments>
+          <edgesGeometry args={[new THREE.BoxGeometry(Math.max(w, 0.01), Math.max(h, 0.01), Math.max(d, 0.01))]} />
+          <lineBasicMaterial color={color} linewidth={2} />
+        </lineSegments>
       </group>
 
       {/* Start point marker */}
@@ -1067,18 +898,13 @@ function DrawingPreview({ start, currentPoint, type, unit, defaultHeight = 100, 
         <meshBasicMaterial color="#ff0000" />
       </mesh>
 
-      {/* Length label */}
-      <Html position={[midPoint.x, midPoint.y + 0.2, midPoint.z]} center>
-        <div className="bg-blue-600 text-white px-2 py-1 rounded text-xs whitespace-nowrap shadow-lg">
-          <div>{formatMeasurement(lengthMm, unit)}</div>
-          <div className="text-[10px] text-blue-200">
-            {type === 'cable-ladder' ? 'Cable Ladder' : type === 'conduit' ? 'Conduit' : 'Cable Tray'}
-          </div>
+      {/* Dimension label */}
+      <Html position={[(minX + width / 2) / 1000, (minY + height / 2 + 200) / 1000, (minZ + depth / 2) / 1000]} center>
+        <div className="bg-orange-600 text-white px-2 py-1 rounded text-xs whitespace-nowrap shadow-lg">
+          <div>{formatMeasurement(width, unit)} x {formatMeasurement(surface === 'wall' ? height : depth, unit)}</div>
+          <div className="text-[10px] opacity-80">{surface} • {placement}</div>
         </div>
       </Html>
-
-      {/* Direction line */}
-      <Line points={[startV, endV]} color={color} lineWidth={2} dashed dashSize={0.05} gapSize={0.02} />
     </group>
   );
 }
@@ -1091,7 +917,6 @@ interface Scene3DProps {
   projectDevices: Device[];
   onStateChange: (state: Canvas3DState) => void;
   onObjectSelect: (id: string | null) => void;
-  onRouteSelect: (id: string | null) => void;
   onObjectMove: (id: string, position: Vector3D) => void;
   onObjectRotate: (id: string, rotation: { x: number; y: number; z: number }) => void;
   measureStart: Vector3D | null;
@@ -1101,14 +926,20 @@ interface Scene3DProps {
   onMeasureClick: (point: Vector3D, objectId?: string) => void;
   onMouseMove: (point: Vector3D) => void;
   showDimensions: boolean;
-  // Drawing state for cable pathways
-  drawingStart: Vector3D | null;
-  drawingCurrentPoint: Vector3D | null;
-  onDrawingClick: (point: Vector3D) => void;
+  // Drawing state for mines
+  mineDrawingStart: Vector3D | null;
+  mineDrawingCurrentPoint: Vector3D | null;
+  mineSurface: MineSurface;
+  minePlacement: MinePlacement;
+  onMineDrawingClick: (point: Vector3D) => void;
+  // Movement axis constraint
+  movementAxis: MovementAxis;
   // Camera override for view modes
   cameraOverride?: { position: Vector3D; target: Vector3D };
   // Disable controls for quad view sub-panels
   disableControls?: boolean;
+  // Cursor style
+  cursorStyle: string;
 }
 
 function Scene3D({
@@ -1117,7 +948,6 @@ function Scene3D({
   projectDevices,
   onStateChange,
   onObjectSelect,
-  onRouteSelect,
   onObjectMove,
   onObjectRotate,
   measureStart,
@@ -1127,11 +957,15 @@ function Scene3D({
   onMeasureClick,
   onMouseMove,
   showDimensions,
-  drawingStart,
-  drawingCurrentPoint,
-  onDrawingClick,
+  mineDrawingStart,
+  mineDrawingCurrentPoint,
+  mineSurface,
+  minePlacement,
+  onMineDrawingClick,
+  movementAxis,
   cameraOverride,
   disableControls = false,
+  cursorStyle,
 }: Scene3DProps) {
   const { camera, raycaster, gl, scene } = useThree();
   const controlsRef = useRef<any>(null);
@@ -1147,8 +981,8 @@ function Scene3D({
     return state.objects.find(o => o.id === state.selectedObjectIds[0]) || null;
   }, [state.objects, state.selectedObjectIds]);
 
-  // Check if current tool is a drawing tool
-  const isDrawingTool = ['draw-tray', 'draw-ladder', 'draw-conduit'].includes(state.activeTool);
+  // Check if current tool is mine drawing tool
+  const isDrawingMine = state.activeTool === 'draw-mine';
 
   // Handle pointer move for measurement or drawing preview
   const handlePointerMove = useCallback((e: ThreeEvent<PointerEvent>) => {
@@ -1164,10 +998,10 @@ function Scene3D({
 
     if (state.activeTool === 'measure') {
       onMouseMove(worldPoint);
-    } else if (isDrawingTool && drawingStart) {
+    } else if (isDrawingMine && mineDrawingStart) {
       onMouseMove(worldPoint);
     }
-  }, [state.activeTool, state.grid.snapEnabled, state.grid.snapSize, onMouseMove, isDrawingTool, drawingStart]);
+  }, [state.activeTool, state.grid.snapEnabled, state.grid.snapSize, onMouseMove, isDrawingMine, mineDrawingStart]);
 
   // Handle click on ground plane for measurements or drawing
   const handleGroundClick = useCallback((e: ThreeEvent<MouseEvent>) => {
@@ -1184,12 +1018,11 @@ function Scene3D({
 
     if (state.activeTool === 'measure') {
       onMeasureClick(clickPoint);
-    } else if (isDrawingTool) {
-      onDrawingClick(clickPoint);
-    } else if (state.activeTool === 'select') {
-      onObjectSelect(null); // Deselect on ground click
+    } else if (isDrawingMine) {
+      onMineDrawingClick(clickPoint);
     }
-  }, [state.activeTool, state.grid.snapEnabled, state.grid.snapSize, onMeasureClick, onObjectSelect, isDrawingTool, onDrawingClick]);
+    // Note: We don't deselect on ground click anymore - user must press ESC
+  }, [state.activeTool, state.grid.snapEnabled, state.grid.snapSize, onMeasureClick, isDrawingMine, onMineDrawingClick]);
 
   // Handle object click for measurement or selection
   const handleObjectClick = useCallback((e: ThreeEvent<MouseEvent>, objectId: string) => {
@@ -1214,17 +1047,29 @@ function Scene3D({
         }
         onMeasureClick(nearestCorner, objectId);
       }
-    } else {
-      // Allow selection with most tools (except pure navigation tools and drawing tools)
-      const nonSelectableTools = ['orbit', 'pan', 'zoom', 'draw-room', 'draw-truck', 'draw-tray', 'draw-ladder', 'draw-conduit'];
-      if (!nonSelectableTools.includes(state.activeTool)) {
+    } else if (state.selectedObjectIds.length === 0) {
+      // Only allow selection if nothing is currently selected
+      // User must press ESC to deselect first
+      const selectableTools = ['select', 'move', 'rotate', 'assign-rack'];
+      if (selectableTools.includes(state.activeTool)) {
         onObjectSelect(objectId);
       }
     }
-  }, [state.activeTool, state.objects, onMeasureClick, onObjectSelect]);
+    // If something is already selected, ignore clicks on other objects
+  }, [state.activeTool, state.objects, state.selectedObjectIds, onMeasureClick, onObjectSelect]);
 
   // Determine transform mode based on active tool
   const transformMode = state.activeTool === 'rotate' ? 'rotate' : 'translate';
+
+  // Get axis constraint for transform controls
+  const getAxisConstraint = (): [boolean, boolean, boolean] | undefined => {
+    if (movementAxis === 'free') return undefined;
+    return [
+      movementAxis === 'x',
+      movementAxis === 'y',
+      movementAxis === 'z',
+    ];
+  };
 
   // Handle transform controls change (position or rotation)
   const handleTransformChange = useCallback(() => {
@@ -1242,21 +1087,32 @@ function Scene3D({
         onObjectRotate(selectedObject.id, newRotation);
       } else {
         // Handle position change
-        const newPos: Vector3D = {
+        let newPos: Vector3D = {
           x: obj.position.x * 1000,
           y: obj.position.y * 1000,
           z: obj.position.z * 1000,
         };
+
         // Snap if enabled
         if (state.grid.snapEnabled) {
-          const snapped = snapVector3D(newPos, state.grid.snapSize);
-          onObjectMove(selectedObject.id, snapped);
-        } else {
-          onObjectMove(selectedObject.id, newPos);
+          newPos = snapVector3D(newPos, state.grid.snapSize);
         }
+
+        // Check if this object is a mine and should be constrained to a container
+        if (selectedObject.type === 'mine') {
+          const mine = selectedObject as MineMesh;
+          if (mine.containerId) {
+            const container = state.objects.find(o => o.id === mine.containerId);
+            if (container) {
+              newPos = constrainToContainer(newPos, mine.dimensions, container, mine.placement);
+            }
+          }
+        }
+
+        onObjectMove(selectedObject.id, newPos);
       }
     }
-  }, [selectedObject, state.activeTool, state.grid.snapEnabled, state.grid.snapSize, onObjectMove, onObjectRotate]);
+  }, [selectedObject, state.activeTool, state.grid.snapEnabled, state.grid.snapSize, state.objects, onObjectMove, onObjectRotate]);
 
   // Find linked rack for each rack mesh
   const getLinkedRack = useCallback((mesh: RackMesh): Rack | undefined => {
@@ -1285,6 +1141,11 @@ function Scene3D({
       transform.removeEventListener('dragging-changed', handleDraggingChanged);
     };
   }, [selectedObject]); // Re-attach when selected object changes
+
+  // Update cursor style on canvas
+  useEffect(() => {
+    gl.domElement.style.cursor = cursorStyle;
+  }, [gl, cursorStyle]);
 
   return (
     <>
@@ -1353,7 +1214,7 @@ function Scene3D({
       </mesh>
 
       {/* Transform Controls for Move/Rotate Tool */}
-      {selectedObject && (state.activeTool === 'move' || state.activeTool === 'select' || state.activeTool === 'rotate') && (
+      {selectedObject && (state.activeTool === 'move' || state.activeTool === 'rotate') && (
         <TransformControls
           ref={transformRef}
           mode={transformMode}
@@ -1361,6 +1222,9 @@ function Scene3D({
           onObjectChange={handleTransformChange}
           translationSnap={state.grid.snapEnabled ? state.grid.snapSize / 1000 : undefined}
           rotationSnap={THREE.MathUtils.degToRad(15)} // Snap to 15 degree increments
+          showX={movementAxis === 'free' || movementAxis === 'x'}
+          showY={movementAxis === 'free' || movementAxis === 'y'}
+          showZ={movementAxis === 'free' || movementAxis === 'z'}
         >
           <mesh
             position={[
@@ -1421,13 +1285,11 @@ function Scene3D({
                 />
               </group>
             );
-          case 'cable-tray':
-          case 'cable-ladder':
-          case 'conduit':
+          case 'mine':
             return (
               <group key={obj.id} onClick={handleClick}>
-                <CableTrayMeshComponent
-                  mesh={obj as CablePathwayMesh}
+                <MineMeshComponent
+                  mesh={obj as MineMesh}
                   selected={isSelected}
                   onClick={() => {}}
                 />
@@ -1446,17 +1308,6 @@ function Scene3D({
         />
       )}
 
-      {/* Render cable routes */}
-      {state.cableRoutes.map(route => (
-        <CableRouteComponent
-          key={route.id}
-          route={route}
-          selected={state.selectedRouteIds.includes(route.id)}
-          onClick={() => onRouteSelect(route.id)}
-          unit={state.measurements.unit}
-        />
-      ))}
-
       {/* Measurement line with live preview */}
       <MeasurementLine
         start={measureStart}
@@ -1466,12 +1317,13 @@ function Scene3D({
         isComplete={measureComplete}
       />
 
-      {/* Drawing preview for cable pathways */}
-      {isDrawingTool && (
-        <DrawingPreview
-          start={drawingStart}
-          currentPoint={drawingCurrentPoint}
-          type={state.activeTool === 'draw-ladder' ? 'cable-ladder' : state.activeTool === 'draw-conduit' ? 'conduit' : 'cable-tray'}
+      {/* Mine drawing preview */}
+      {isDrawingMine && (
+        <MineDrawingPreview
+          start={mineDrawingStart}
+          currentPoint={mineDrawingCurrentPoint}
+          surface={mineSurface}
+          placement={minePlacement}
           unit={state.measurements.unit}
         />
       )}
@@ -1514,6 +1366,10 @@ export interface ThreeCanvasProps {
   viewMode?: ViewMode;
   onViewModeChange?: (mode: ViewMode) => void;
   onDeleteObjects?: () => void;
+  movementAxis?: MovementAxis;
+  onMovementAxisChange?: (axis: MovementAxis) => void;
+  mineSurface?: MineSurface;
+  minePlacement?: MinePlacement;
 }
 
 // Maximum number of undo history states
@@ -1527,6 +1383,10 @@ export function ThreeCanvas({
   viewMode = 'perspective',
   onViewModeChange,
   onDeleteObjects,
+  movementAxis = 'free',
+  onMovementAxisChange,
+  mineSurface = 'floor',
+  minePlacement = 'inside',
 }: ThreeCanvasProps) {
   // Measurement state
   const [measureStart, setMeasureStart] = useState<Vector3D | null>(null);
@@ -1534,12 +1394,12 @@ export function ThreeCanvas({
   const [measureCurrentPoint, setMeasureCurrentPoint] = useState<Vector3D | null>(null);
   const [measureComplete, setMeasureComplete] = useState(false);
 
-  // Drawing state for cable pathways
-  const [drawingStart, setDrawingStart] = useState<Vector3D | null>(null);
-  const [drawingCurrentPoint, setDrawingCurrentPoint] = useState<Vector3D | null>(null);
+  // Mine drawing state
+  const [mineDrawingStart, setMineDrawingStart] = useState<Vector3D | null>(null);
+  const [mineDrawingCurrentPoint, setMineDrawingCurrentPoint] = useState<Vector3D | null>(null);
 
-  // Shift key state for axis-locking during drawing
-  const [shiftPressed, setShiftPressed] = useState(false);
+  // Cursor style state
+  const [cursorStyle, setCursorStyle] = useState('default');
 
   // Undo/Redo history
   const [undoHistory, setUndoHistory] = useState<Canvas3DState[]>([]);
@@ -1619,15 +1479,34 @@ export function ThreeCanvas({
     lastStateRef.current = createStateSnapshot(nextState);
   }, [redoHistory, state, onStateChange, createStateSnapshot]);
 
-  // Check if current tool is a drawing tool
-  const isDrawingTool = ['draw-tray', 'draw-ladder', 'draw-conduit'].includes(state.activeTool);
+  // Check if current tool is mine drawing tool
+  const isDrawingMine = state.activeTool === 'draw-mine';
+
+  // Update cursor based on tool and state
+  useEffect(() => {
+    if (state.activeTool === 'move' && state.selectedObjectIds.length > 0) {
+      setCursorStyle('move');
+    } else if (state.activeTool === 'rotate' && state.selectedObjectIds.length > 0) {
+      setCursorStyle('crosshair');
+    } else if (state.activeTool === 'pan') {
+      setCursorStyle('grab');
+    } else if (state.activeTool === 'orbit') {
+      setCursorStyle('move');
+    } else if (state.activeTool === 'measure') {
+      setCursorStyle('crosshair');
+    } else if (isDrawingMine) {
+      setCursorStyle('crosshair');
+    } else {
+      setCursorStyle('default');
+    }
+  }, [state.activeTool, state.selectedObjectIds, isDrawingMine]);
 
   // Handle Escape key - cancel drawing or deselect
   const handleEscape = useCallback(() => {
-    // If drawing, cancel drawing
-    if (isDrawingTool && drawingStart) {
-      setDrawingStart(null);
-      setDrawingCurrentPoint(null);
+    // If drawing mine, cancel drawing
+    if (isDrawingMine && mineDrawingStart) {
+      setMineDrawingStart(null);
+      setMineDrawingCurrentPoint(null);
       return;
     }
     // If measuring, cancel measurement
@@ -1645,7 +1524,7 @@ export function ThreeCanvas({
       selectedRouteIds: [],
       activeTool: 'select',
     });
-  }, [isDrawingTool, drawingStart, state, measureStart, onStateChange]);
+  }, [isDrawingMine, mineDrawingStart, state, measureStart, onStateChange]);
 
   // Handle Delete key - delete selected objects
   const handleDelete = useCallback(() => {
@@ -1667,12 +1546,7 @@ export function ThreeCanvas({
   // Keyboard event handler
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      // Track shift key state for axis-locking
-      if (e.key === 'Shift') {
-        setShiftPressed(true);
-      }
-
-      // Don't handle other keys if typing in an input
+      // Don't handle keys if typing in an input
       if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) {
         return;
       }
@@ -1708,57 +1582,18 @@ export function ThreeCanvas({
       }
     };
 
-    const handleKeyUp = (e: KeyboardEvent) => {
-      if (e.key === 'Shift') {
-        setShiftPressed(false);
-      }
-    };
-
     window.addEventListener('keydown', handleKeyDown);
-    window.addEventListener('keyup', handleKeyUp);
     return () => {
       window.removeEventListener('keydown', handleKeyDown);
-      window.removeEventListener('keyup', handleKeyUp);
     };
   }, [handleEscape, handleDelete, handleUndo, handleRedo]);
 
-  // Helper function to lock point to axis when shift is pressed
-  const lockToAxis = useCallback((start: Vector3D, end: Vector3D): Vector3D => {
-    if (!shiftPressed) return end;
-
-    const dx = Math.abs(end.x - start.x);
-    const dz = Math.abs(end.z - start.z);
-
-    // Lock to dominant axis (X or Z - Y is typically height)
-    if (dx > dz) {
-      // Lock to X axis (horizontal)
-      return { x: end.x, y: start.y, z: start.z };
-    } else {
-      // Lock to Z axis (depth)
-      return { x: start.x, y: start.y, z: end.z };
-    }
-  }, [shiftPressed]);
-
-  // Handle object selection - now works for all applicable tools
+  // Handle object selection
   const handleObjectSelect = useCallback((id: string | null) => {
-    const selectableTools = ['select', 'move', 'rotate', 'assign-rack', 'measure'];
-    if (!selectableTools.includes(state.activeTool)) return;
-
     onStateChange({
       ...state,
       selectedObjectIds: id ? [id] : [],
       selectedRouteIds: [],
-    });
-  }, [state, onStateChange]);
-
-  // Handle route selection
-  const handleRouteSelect = useCallback((id: string | null) => {
-    if (state.activeTool !== 'select' && state.activeTool !== 'route-cable') return;
-
-    onStateChange({
-      ...state,
-      selectedObjectIds: [],
-      selectedRouteIds: id ? [id] : [],
     });
   }, [state, onStateChange]);
 
@@ -1812,67 +1647,81 @@ export function ThreeCanvas({
     }
   }, [state.activeTool, measureStart, measureComplete]);
 
-  // Handle mouse move for live measurement or drawing preview
+  // Handle mouse move for live measurement or mine drawing preview
   const handleMouseMove = useCallback((point: Vector3D) => {
     if (state.activeTool === 'measure' && measureStart && !measureComplete) {
-      // Apply axis lock for measurement when shift is pressed
-      const lockedPoint = lockToAxis(measureStart, point);
-      setMeasureCurrentPoint(lockedPoint);
-    } else if (isDrawingTool && drawingStart) {
-      // Apply axis lock for drawing when shift is pressed
-      const lockedPoint = lockToAxis(drawingStart, point);
-      setDrawingCurrentPoint(lockedPoint);
+      setMeasureCurrentPoint(point);
+    } else if (isDrawingMine && mineDrawingStart) {
+      setMineDrawingCurrentPoint(point);
     }
-  }, [state.activeTool, measureStart, measureComplete, isDrawingTool, drawingStart, lockToAxis]);
+  }, [state.activeTool, measureStart, measureComplete, isDrawingMine, mineDrawingStart]);
 
-  // Handle drawing click for cable pathways
-  const handleDrawingClick = useCallback((point: Vector3D) => {
-    if (!isDrawingTool) return;
+  // Handle mine drawing click
+  const handleMineDrawingClick = useCallback((point: Vector3D) => {
+    if (!isDrawingMine) return;
 
-    if (!drawingStart) {
+    if (!mineDrawingStart) {
       // First click - start drawing
-      setDrawingStart(point);
-      setDrawingCurrentPoint(null);
+      setMineDrawingStart(point);
+      setMineDrawingCurrentPoint(null);
     } else {
-      // Apply axis lock if shift is pressed for the final point
-      const finalPoint = lockToAxis(drawingStart, point);
-      // Second click - complete drawing and create the object
-      const length = distance3D(drawingStart, finalPoint);
-      if (length < 100) return; // Minimum 100mm length
+      // Second click - complete drawing and create the mine
+      const endPoint = mineDrawingCurrentPoint || point;
 
-      // Calculate position at the start point
-      const position = { ...drawingStart };
+      // Calculate dimensions
+      const width = Math.abs(endPoint.x - mineDrawingStart.x);
+      const height = mineSurface === 'wall' ? Math.abs(endPoint.y - mineDrawingStart.y) : 50;
+      const depth = mineSurface === 'wall' ? 50 : Math.abs(endPoint.z - mineDrawingStart.z);
 
-      // Create cable pathway mesh
-      const pathwayType = state.activeTool === 'draw-ladder' ? 'cable-ladder' :
-                          state.activeTool === 'draw-conduit' ? 'conduit' : 'cable-tray';
+      if (width < 50 && depth < 50) {
+        // Too small, cancel
+        setMineDrawingStart(null);
+        setMineDrawingCurrentPoint(null);
+        return;
+      }
 
-      const tray = createCableTrayMesh(
-        `${pathwayType === 'cable-ladder' ? 'Ladder' : pathwayType === 'conduit' ? 'Conduit' : 'Tray'} ${state.objects.filter(o => o.type === pathwayType).length + 1}`,
-        length,
-        300,  // default width
-        100   // default height
+      // Calculate position (bottom-left corner)
+      const position: Vector3D = {
+        x: Math.min(mineDrawingStart.x, endPoint.x),
+        y: mineSurface === 'wall' ? Math.min(mineDrawingStart.y, endPoint.y) : mineDrawingStart.y,
+        z: Math.min(mineDrawingStart.z, endPoint.z),
+      };
+
+      // Find container (truck or room) at this position
+      const containers = state.objects.filter(o => o.type === 'ob-truck' || o.type === 'room');
+      let containerId: string | undefined;
+      for (const container of containers) {
+        if (isPointInsideContainer(position, container)) {
+          containerId = container.id;
+          break;
+        }
+      }
+
+      // Generate mine name
+      const mineCount = state.objects.filter(o => o.type === 'mine').length;
+      const mineName = `CAB.${String(mineCount + 1).padStart(2, '0')}`;
+
+      // Create mine
+      const mine = createMineMesh(
+        mineName,
+        { width: Math.max(width, 100), height: Math.max(height, 50), depth: Math.max(depth, 100) },
+        mineSurface,
+        minePlacement,
+        position,
+        containerId
       );
-      tray.type = pathwayType;
-      tray.position = position;
-
-      // Calculate rotation to align with drawing direction
-      const dx = finalPoint.x - drawingStart.x;
-      const dz = finalPoint.z - drawingStart.z;
-      const angle = Math.atan2(dx, dz) * (180 / Math.PI);
-      tray.rotation = { x: 0, y: angle, z: 0 };
 
       onStateChange({
         ...state,
-        objects: [...state.objects, tray],
-        selectedObjectIds: [tray.id],
+        objects: [...state.objects, mine],
+        selectedObjectIds: [mine.id],
       });
 
       // Reset drawing state
-      setDrawingStart(null);
-      setDrawingCurrentPoint(null);
+      setMineDrawingStart(null);
+      setMineDrawingCurrentPoint(null);
     }
-  }, [isDrawingTool, drawingStart, state, onStateChange, lockToAxis]);
+  }, [isDrawingMine, mineDrawingStart, mineDrawingCurrentPoint, mineSurface, minePlacement, state, onStateChange]);
 
   // Clear measurement when tool changes
   useEffect(() => {
@@ -1884,25 +1733,13 @@ export function ThreeCanvas({
     }
   }, [state.activeTool]);
 
-  // Clear drawing when tool changes
+  // Clear mine drawing when tool changes
   useEffect(() => {
-    if (!isDrawingTool) {
-      setDrawingStart(null);
-      setDrawingCurrentPoint(null);
+    if (!isDrawingMine) {
+      setMineDrawingStart(null);
+      setMineDrawingCurrentPoint(null);
     }
-  }, [isDrawingTool]);
-
-  // Handle canvas click to deselect
-  const handleCanvasClick = useCallback(() => {
-    if (state.activeTool === 'measure') return; // Don't deselect during measurement
-    if (state.selectedObjectIds.length || state.selectedRouteIds.length) {
-      onStateChange({
-        ...state,
-        selectedObjectIds: [],
-        selectedRouteIds: [],
-      });
-    }
-  }, [state, onStateChange]);
+  }, [isDrawingMine]);
 
   // Show dimensions when ruler is selected and an object is selected
   const showDimensions = state.activeTool === 'measure' && state.selectedObjectIds.length === 1;
@@ -1923,7 +1760,6 @@ export function ThreeCanvas({
       <Canvas
         shadows
         gl={{ antialias: true, alpha: false }}
-        onPointerMissed={handleCanvasClick}
       >
         <Scene3D
           state={state}
@@ -1931,7 +1767,6 @@ export function ThreeCanvas({
           projectDevices={projectDevices}
           onStateChange={onStateChange}
           onObjectSelect={handleObjectSelect}
-          onRouteSelect={handleRouteSelect}
           onObjectMove={handleObjectMove}
           onObjectRotate={handleObjectRotate}
           measureStart={measureStart}
@@ -1941,11 +1776,15 @@ export function ThreeCanvas({
           onMeasureClick={handleMeasureClick}
           onMouseMove={handleMouseMove}
           showDimensions={showDimensions}
-          drawingStart={drawingStart}
-          drawingCurrentPoint={drawingCurrentPoint}
-          onDrawingClick={handleDrawingClick}
+          mineDrawingStart={mineDrawingStart}
+          mineDrawingCurrentPoint={mineDrawingCurrentPoint}
+          mineSurface={mineSurface}
+          minePlacement={minePlacement}
+          onMineDrawingClick={handleMineDrawingClick}
+          movementAxis={movementAxis}
           cameraOverride={cameraOverride}
           disableControls={disableControls}
+          cursorStyle={cursorStyle}
         />
       </Canvas>
       {label && (
