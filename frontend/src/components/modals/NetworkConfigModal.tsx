@@ -857,11 +857,72 @@ export default function NetworkConfigModal({
     [deviceInterfaces]
   );
 
+  // Validate IP address format
+  const validateIPAddress = useCallback((address: string): string | null => {
+    if (!address) {
+      return "IP address is required";
+    }
+
+    // Check for invalid characters (only allow digits, dots, and forward slash for CIDR)
+    if (/[^0-9./]/.test(address)) {
+      return "IP address contains invalid characters. Only digits, dots, and / are allowed";
+    }
+
+    // Check for double dots
+    if (/\.\./.test(address)) {
+      return "IP address cannot contain consecutive dots (..)";
+    }
+
+    // Check for comma
+    if (address.includes(",")) {
+      return "IP address cannot contain commas";
+    }
+
+    // Check for leading or trailing dots
+    if (address.startsWith(".") || address.endsWith(".")) {
+      return "IP address cannot start or end with a dot";
+    }
+
+    // Extract IP part (without CIDR notation)
+    const ipPart = address.split("/")[0];
+    const octets = ipPart.split(".");
+
+    // Must have exactly 4 octets
+    if (octets.length !== 4) {
+      return "IP address must have exactly 4 octets (e.g., 192.168.1.1)";
+    }
+
+    // Validate each octet
+    for (const octet of octets) {
+      if (octet === "") {
+        return "IP address octets cannot be empty";
+      }
+      const num = parseInt(octet, 10);
+      if (isNaN(num) || num < 0 || num > 255) {
+        return "Each IP address octet must be between 0 and 255";
+      }
+    }
+
+    // Validate CIDR if present
+    if (address.includes("/")) {
+      const cidrPart = address.split("/")[1];
+      const cidr = parseInt(cidrPart, 10);
+      if (isNaN(cidr) || cidr < 0 || cidr > 32) {
+        return "CIDR notation must be between 0 and 32";
+      }
+    }
+
+    return null;
+  }, []);
+
   const handleAddIPAddress = useCallback(() => {
-    if (!newIP.address) {
-      setIPValidationError("IP address is required");
+    // Validate IP address format
+    const validationError = validateIPAddress(newIP.address || "");
+    if (validationError) {
+      setIPValidationError(validationError);
       return;
     }
+
     if (!newIP.vlanId) {
       setIPValidationError("VLAN is required");
       return;
@@ -890,7 +951,7 @@ export default function NetworkConfigModal({
     setNewIP({});
     setDeviceInterfaces([]);
     setIPValidationError(null);
-  }, [newIP, ipAddresses, devices]);
+  }, [newIP, ipAddresses, devices, validateIPAddress]);
 
   const removeIPAddress = useCallback((id: string) => {
     setIPAddresses((prev) => prev.filter((ip) => ip.id !== id));
@@ -938,6 +999,77 @@ export default function NetworkConfigModal({
       lastIP: lastIP.join("."),
     };
   }, []);
+
+  // Calculate the next free IP address for a given VLAN
+  const getNextFreeIP = useCallback(
+    (vlanId: number): string | null => {
+      const vlan = vlans.find((v) => v.id === vlanId);
+      if (!vlan || !vlan.subnet || !vlan.subnet.includes("/")) {
+        return null;
+      }
+
+      const range = calculateIPRange(vlan.subnet);
+      if (range.firstIP === "N/A" || range.lastIP === "N/A") {
+        return null;
+      }
+
+      // Get all IPs assigned to this VLAN (extract IP without CIDR)
+      const assignedIPSet = new Set(
+        ipAddresses
+          .filter((ip) => ip.vlanId === vlanId)
+          .map((ip) => ip.address.split("/")[0])
+      );
+
+      // Helper to convert IP string to number for comparison
+      const ipToNumber = (ip: string): number => {
+        const parts = ip.split(".").map(Number);
+        return (parts[0] << 24) | (parts[1] << 16) | (parts[2] << 8) | parts[3];
+      };
+
+      // Helper to convert number back to IP string
+      const numberToIP = (num: number): string => {
+        return [
+          (num >>> 24) & 255,
+          (num >>> 16) & 255,
+          (num >>> 8) & 255,
+          num & 255,
+        ].join(".");
+      };
+
+      const firstIPNum = ipToNumber(range.firstIP);
+      const lastIPNum = ipToNumber(range.lastIP);
+
+      // Find the first free IP in the range
+      for (let ipNum = firstIPNum; ipNum <= lastIPNum; ipNum++) {
+        const ipStr = numberToIP(ipNum);
+        if (!assignedIPSet.has(ipStr)) {
+          return ipStr;
+        }
+      }
+
+      return null; // No free IPs available
+    },
+    [vlans, ipAddresses, calculateIPRange]
+  );
+
+  // Handle VLAN selection change in IP form - auto-populate next free IP
+  const handleIPVlanChange = useCallback(
+    (vlanId: number | undefined) => {
+      if (!vlanId) {
+        setNewIP((prev) => ({ ...prev, vlanId: undefined }));
+        return;
+      }
+
+      const nextFreeIP = getNextFreeIP(vlanId);
+      setNewIP((prev) => ({
+        ...prev,
+        vlanId,
+        address: nextFreeIP || prev.address || "",
+      }));
+      setIPValidationError(null);
+    },
+    [getNextFreeIP]
+  );
 
   // -------------------------------------------------------------------------
   // Prefix Tab Helpers
@@ -1506,7 +1638,9 @@ export default function NetworkConfigModal({
                       <select
                         value={newIP.vlanId || ""}
                         onChange={(e) =>
-                          setNewIP({ ...newIP, vlanId: parseInt(e.target.value) })
+                          handleIPVlanChange(
+                            e.target.value ? parseInt(e.target.value) : undefined
+                          )
                         }
                         className="w-full rounded border border-slate-700 bg-slate-900 px-3 py-2"
                       >
@@ -1677,21 +1811,56 @@ export default function NetworkConfigModal({
                         </div>
                       </div>
 
-                      {/* Assigned IPs in this range */}
+                      {/* Assigned IPs in this range with gap indicators */}
                       {assignedIPs.length > 0 && (
                         <div className="mt-3 pt-3 border-t border-slate-700">
                           <span className="text-xs text-slate-500 block mb-2">
                             Assigned Addresses:
                           </span>
-                          <div className="flex flex-wrap gap-1">
-                            {assignedIPs.map((ip) => (
-                              <span
-                                key={ip.id}
-                                className="rounded bg-emerald-900/30 border border-emerald-700/50 px-2 py-0.5 text-xs font-mono text-emerald-400"
-                              >
-                                {ip.address}
-                              </span>
-                            ))}
+                          <div className="flex flex-wrap gap-1 items-center">
+                            {(() => {
+                              // Helper to convert IP string to number for sorting
+                              const ipToNumber = (ip: string): number => {
+                                const parts = ip.split("/")[0].split(".").map(Number);
+                                return (parts[0] << 24) | (parts[1] << 16) | (parts[2] << 8) | parts[3];
+                              };
+
+                              // Sort IPs by numeric value
+                              const sortedIPs = [...assignedIPs].sort(
+                                (a, b) => ipToNumber(a.address) - ipToNumber(b.address)
+                              );
+
+                              // Build elements with gap indicators
+                              const elements: React.ReactNode[] = [];
+                              sortedIPs.forEach((ip, index) => {
+                                // Check if there's a gap before this IP (not consecutive)
+                                if (index > 0) {
+                                  const prevIPNum = ipToNumber(sortedIPs[index - 1].address);
+                                  const currentIPNum = ipToNumber(ip.address);
+                                  if (currentIPNum - prevIPNum > 1) {
+                                    // There's a gap - add dots
+                                    elements.push(
+                                      <span
+                                        key={`gap-${ip.id}`}
+                                        className="text-slate-500 px-1 text-xs"
+                                      >
+                                        ....
+                                      </span>
+                                    );
+                                  }
+                                }
+                                // Add the IP badge
+                                elements.push(
+                                  <span
+                                    key={ip.id}
+                                    className="rounded bg-emerald-900/30 border border-emerald-700/50 px-2 py-0.5 text-xs font-mono text-emerald-400"
+                                  >
+                                    {ip.address}
+                                  </span>
+                                );
+                              });
+                              return elements;
+                            })()}
                           </div>
                         </div>
                       )}
