@@ -19,6 +19,7 @@ import {
   RoomMesh,
   RackMesh,
   OBTruckMesh,
+  OBTruckSideColors,
   CablePathwayMesh,
   Cable3DRoute,
   Vector3D,
@@ -51,7 +52,7 @@ interface RoomMeshComponentProps {
 }
 
 function RoomMeshComponent({ mesh, selected, onClick }: RoomMeshComponentProps) {
-  const { dimensions, position, wallThickness, color, opacity } = mesh;
+  const { dimensions, position, rotation, wallThickness, color, opacity } = mesh;
   const w = dimensions.width / 1000;  // Convert mm to meters for Three.js
   const h = dimensions.height / 1000;
   const d = dimensions.depth / 1000;
@@ -68,6 +69,11 @@ function RoomMeshComponent({ mesh, selected, onClick }: RoomMeshComponentProps) 
   return (
     <group
       position={[position.x / 1000, position.y / 1000, position.z / 1000]}
+      rotation={[
+        THREE.MathUtils.degToRad(rotation.x),
+        THREE.MathUtils.degToRad(rotation.y),
+        THREE.MathUtils.degToRad(rotation.z),
+      ]}
     >
       {/* Invisible clickable bounding box for easier selection */}
       <mesh position={[w / 2, h / 2, d / 2]}>
@@ -180,7 +186,7 @@ interface RackMeshComponentProps {
 }
 
 function RackMeshComponent({ mesh, selected, onClick, linkedRack, projectDevices }: RackMeshComponentProps) {
-  const { dimensions, position, uHeight, color } = mesh;
+  const { dimensions, position, rotation, uHeight, color } = mesh;
   const w = dimensions.width / 1000;
   const h = dimensions.height / 1000;
   const d = dimensions.depth / 1000;
@@ -206,6 +212,11 @@ function RackMeshComponent({ mesh, selected, onClick, linkedRack, projectDevices
   return (
     <group
       position={[position.x / 1000, position.y / 1000, position.z / 1000]}
+      rotation={[
+        THREE.MathUtils.degToRad(rotation.x),
+        THREE.MathUtils.degToRad(rotation.y),
+        THREE.MathUtils.degToRad(rotation.z),
+      ]}
     >
       {/* Invisible clickable bounding box for easier selection */}
       <mesh position={[w / 2, h / 2, d / 2]}>
@@ -309,7 +320,7 @@ interface OBTruckMeshComponentProps {
 }
 
 function OBTruckMeshComponent({ mesh, selected, onClick }: OBTruckMeshComponentProps) {
-  const { dimensions, position, bodyLength, cabinLength, wheelwellHeight, wallThickness, color, opacity } = mesh;
+  const { dimensions, position, rotation, bodyLength, cabinLength, wheelwellHeight, wallThickness, color, opacity, sideColors, selectedSide } = mesh;
   const w = dimensions.width / 1000;
   const h = dimensions.height / 1000;
   const totalLength = (bodyLength + cabinLength) / 1000;
@@ -318,16 +329,35 @@ function OBTruckMeshComponent({ mesh, selected, onClick }: OBTruckMeshComponentP
   const wheelH = wheelwellHeight / 1000;
   const wt = wallThickness / 1000;
 
+  // Get colors for each side, using defaults if not set
+  const floorColor = sideColors?.floor?.color || '#2a2a2a';
+  const floorOpacity = sideColors?.floor?.opacity ?? 0.6;
+  const wallsColor = sideColors?.walls?.color || color || '#1e3a5f';
+  const wallsOpacity = sideColors?.walls?.opacity ?? 0.4;
+  const roofColor = sideColors?.roof?.color || '#1a1a2e';
+  const roofOpacity = sideColors?.roof?.opacity ?? 0.3;
+
   const edgeColor = selected ? '#00ff00' : (color || '#4488aa');
   const lineWidth = selected ? 2 : 1;
 
   // Geometries for sketch style
-  const bodyGeom = useMemo(() => new THREE.BoxGeometry(w, h, bodyL), [w, h, bodyL]);
+  const floorGeom = useMemo(() => new THREE.BoxGeometry(w - wt * 2, wt, bodyL), [w, wt, bodyL]);
+  const wallNSGeom = useMemo(() => new THREE.BoxGeometry(w, h, wt), [w, h, wt]);
+  const wallEWGeom = useMemo(() => new THREE.BoxGeometry(wt, h, bodyL), [wt, h, bodyL]);
+  const roofGeom = useMemo(() => new THREE.BoxGeometry(w, wt, bodyL), [w, wt, bodyL]);
   const cabinGeom = useMemo(() => new THREE.BoxGeometry(w, h * 0.7, cabinL), [w, h, cabinL]);
+
+  // Helper to highlight selected side
+  const getHighlight = (side: 'floor' | 'walls' | 'roof') => selectedSide === side ? 0.2 : 0;
 
   return (
     <group
       position={[position.x / 1000, position.y / 1000, position.z / 1000]}
+      rotation={[
+        THREE.MathUtils.degToRad(rotation.x),
+        THREE.MathUtils.degToRad(rotation.y),
+        THREE.MathUtils.degToRad(rotation.z),
+      ]}
     >
       {/* Invisible clickable bounding box for easier selection */}
       <mesh position={[w / 2, wheelH + h / 2, totalLength / 2]}>
@@ -335,19 +365,99 @@ function OBTruckMeshComponent({ mesh, selected, onClick }: OBTruckMeshComponentP
         <meshBasicMaterial visible={false} transparent opacity={0} />
       </mesh>
 
-      {/* Truck body - main box outline sketch style */}
-      <group position={[w / 2, wheelH + h / 2, bodyL / 2]}>
+      {/* Floor - separate selectable mesh */}
+      <group position={[w / 2, wheelH + wt / 2, bodyL / 2]}>
         <mesh>
-          <boxGeometry args={[w, h, bodyL]} />
+          <boxGeometry args={[w - wt * 2, wt, bodyL]} />
           <meshBasicMaterial
-            color={color || '#1e3a5f'}
+            color={floorColor}
             transparent
-            opacity={selected ? 0.15 : 0.08}
+            opacity={(selected ? floorOpacity + 0.1 : floorOpacity) + getHighlight('floor')}
           />
         </mesh>
         <lineSegments>
-          <edgesGeometry args={[bodyGeom]} />
-          <lineBasicMaterial color={edgeColor} linewidth={lineWidth} />
+          <edgesGeometry args={[floorGeom]} />
+          <lineBasicMaterial color={selectedSide === 'floor' ? '#ffff00' : edgeColor} linewidth={selectedSide === 'floor' ? 3 : lineWidth} />
+        </lineSegments>
+      </group>
+
+      {/* Left wall */}
+      <group position={[wt / 2, wheelH + h / 2, bodyL / 2]}>
+        <mesh>
+          <boxGeometry args={[wt, h, bodyL]} />
+          <meshBasicMaterial
+            color={wallsColor}
+            transparent
+            opacity={(selected ? wallsOpacity + 0.1 : wallsOpacity) + getHighlight('walls')}
+          />
+        </mesh>
+        <lineSegments>
+          <edgesGeometry args={[wallEWGeom]} />
+          <lineBasicMaterial color={selectedSide === 'walls' ? '#ffff00' : edgeColor} linewidth={selectedSide === 'walls' ? 3 : lineWidth} />
+        </lineSegments>
+      </group>
+
+      {/* Right wall */}
+      <group position={[w - wt / 2, wheelH + h / 2, bodyL / 2]}>
+        <mesh>
+          <boxGeometry args={[wt, h, bodyL]} />
+          <meshBasicMaterial
+            color={wallsColor}
+            transparent
+            opacity={(selected ? wallsOpacity + 0.1 : wallsOpacity) + getHighlight('walls')}
+          />
+        </mesh>
+        <lineSegments>
+          <edgesGeometry args={[wallEWGeom]} />
+          <lineBasicMaterial color={selectedSide === 'walls' ? '#ffff00' : edgeColor} linewidth={selectedSide === 'walls' ? 3 : lineWidth} />
+        </lineSegments>
+      </group>
+
+      {/* Front wall */}
+      <group position={[w / 2, wheelH + h / 2, wt / 2]}>
+        <mesh>
+          <boxGeometry args={[w, h, wt]} />
+          <meshBasicMaterial
+            color={wallsColor}
+            transparent
+            opacity={(selected ? wallsOpacity + 0.1 : wallsOpacity) + getHighlight('walls')}
+          />
+        </mesh>
+        <lineSegments>
+          <edgesGeometry args={[wallNSGeom]} />
+          <lineBasicMaterial color={selectedSide === 'walls' ? '#ffff00' : edgeColor} linewidth={selectedSide === 'walls' ? 3 : lineWidth} />
+        </lineSegments>
+      </group>
+
+      {/* Rear wall (partial - connects to cabin) */}
+      <group position={[w / 2, wheelH + h / 2, bodyL - wt / 2]}>
+        <mesh>
+          <boxGeometry args={[w, h, wt]} />
+          <meshBasicMaterial
+            color={wallsColor}
+            transparent
+            opacity={(selected ? wallsOpacity + 0.1 : wallsOpacity) + getHighlight('walls')}
+          />
+        </mesh>
+        <lineSegments>
+          <edgesGeometry args={[wallNSGeom]} />
+          <lineBasicMaterial color={selectedSide === 'walls' ? '#ffff00' : edgeColor} linewidth={selectedSide === 'walls' ? 3 : lineWidth} />
+        </lineSegments>
+      </group>
+
+      {/* Roof - separate selectable mesh */}
+      <group position={[w / 2, wheelH + h - wt / 2, bodyL / 2]}>
+        <mesh>
+          <boxGeometry args={[w, wt, bodyL]} />
+          <meshBasicMaterial
+            color={roofColor}
+            transparent
+            opacity={(selected ? roofOpacity + 0.1 : roofOpacity) + getHighlight('roof')}
+          />
+        </mesh>
+        <lineSegments>
+          <edgesGeometry args={[roofGeom]} />
+          <lineBasicMaterial color={selectedSide === 'roof' ? '#ffff00' : edgeColor} linewidth={selectedSide === 'roof' ? 3 : lineWidth} />
         </lineSegments>
       </group>
 
@@ -406,7 +516,7 @@ interface CableTrayMeshComponentProps {
 }
 
 function CableTrayMeshComponent({ mesh, selected, onClick }: CableTrayMeshComponentProps) {
-  const { dimensions, position, color, opacity, type } = mesh;
+  const { dimensions, position, rotation, color, opacity, type } = mesh;
   const w = dimensions.width / 1000;
   const h = dimensions.height / 1000;
   const d = dimensions.depth / 1000;
@@ -429,6 +539,11 @@ function CableTrayMeshComponent({ mesh, selected, onClick }: CableTrayMeshCompon
     return (
       <group
         position={[position.x / 1000, position.y / 1000, position.z / 1000]}
+        rotation={[
+          THREE.MathUtils.degToRad(rotation.x),
+          THREE.MathUtils.degToRad(rotation.y),
+          THREE.MathUtils.degToRad(rotation.z),
+        ]}
       >
         {/* Invisible clickable bounding box */}
         {invisibleClickBox}
@@ -488,6 +603,11 @@ function CableTrayMeshComponent({ mesh, selected, onClick }: CableTrayMeshCompon
   return (
     <group
       position={[position.x / 1000, position.y / 1000, position.z / 1000]}
+      rotation={[
+        THREE.MathUtils.degToRad(rotation.x),
+        THREE.MathUtils.degToRad(rotation.y),
+        THREE.MathUtils.degToRad(rotation.z),
+      ]}
     >
       {/* Invisible clickable bounding box */}
       {invisibleClickBox}
@@ -639,27 +759,62 @@ interface SimpleGridFloorProps {
 }
 
 function SimpleGridFloor({ size, divisions }: SimpleGridFloorProps) {
-  const gridSize = size / 1000; // Convert mm to meters
-  const cellSize = gridSize / divisions;
+  // Use a much larger grid size to cover the visible area
+  const baseGridSize = size / 1000; // Convert mm to meters
+  const gridSize = baseGridSize * 4; // Extend grid 4x in all directions
   const majorDivision = 5; // Every 5th line is major
 
-  // Use fewer divisions for grid lines (every 500mm instead of every 100mm)
-  const effectiveDivisions = Math.min(divisions, 40); // Cap at 40 lines
+  // Use fewer divisions for grid lines for performance
+  const effectiveDivisions = Math.min(divisions * 4, 80); // Scale with grid size
   const effectiveCellSize = gridSize / effectiveDivisions;
+
+  // Create checkerboard pattern using shader material
+  const checkerShader = useMemo(() => ({
+    uniforms: {
+      uColor1: { value: new THREE.Color('#e8e8e8') },
+      uColor2: { value: new THREE.Color('#f5f5f5') },
+      uScale: { value: effectiveCellSize },
+    },
+    vertexShader: `
+      varying vec2 vUv;
+      varying vec3 vPosition;
+      void main() {
+        vUv = uv;
+        vPosition = position;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }
+    `,
+    fragmentShader: `
+      uniform vec3 uColor1;
+      uniform vec3 uColor2;
+      uniform float uScale;
+      varying vec3 vPosition;
+      void main() {
+        float checker = mod(floor(vPosition.x / uScale) + floor(vPosition.z / uScale), 2.0);
+        vec3 color = mix(uColor1, uColor2, checker);
+        gl_FragColor = vec4(color, 1.0);
+      }
+    `,
+  }), [effectiveCellSize]);
 
   return (
     <group position={[0, -0.001, 0]}>
-      {/* White floor plane */}
+      {/* Checker pattern floor - covers entire visible area */}
       <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0, 0]}>
         <planeGeometry args={[gridSize, gridSize]} />
-        <meshBasicMaterial color="#f5f5f5" />
+        <shaderMaterial
+          vertexShader={checkerShader.vertexShader}
+          fragmentShader={checkerShader.fragmentShader}
+          uniforms={checkerShader.uniforms}
+          side={THREE.DoubleSide}
+        />
       </mesh>
 
       {/* Grid lines - simple black lines */}
       {Array.from({ length: effectiveDivisions + 1 }, (_, i) => {
         const pos = (i - effectiveDivisions / 2) * effectiveCellSize;
         const isMajor = i % majorDivision === 0;
-        const lineColor = isMajor ? '#333333' : '#999999';
+        const lineColor = isMajor ? '#333333' : '#aaaaaa';
         const lineWidth = isMajor ? 1.5 : 0.5;
         return (
           <group key={`grid-${i}`}>
@@ -677,7 +832,7 @@ function SimpleGridFloor({ size, divisions }: SimpleGridFloorProps) {
         );
       })}
 
-      {/* Origin axes */}
+      {/* Origin axes - extend across entire grid */}
       <Line points={[[0, 0.003, -gridSize / 2], [0, 0.003, gridSize / 2]]} color="#cc0000" lineWidth={2} />
       <Line points={[[-gridSize / 2, 0.003, 0], [gridSize / 2, 0.003, 0]]} color="#0000cc" lineWidth={2} />
     </group>
@@ -1146,7 +1301,11 @@ function Scene3D({
         far={state.camera.far / 1000}
       />
 
-      {/* Controls - only active when specific tools are selected and not disabled */}
+      {/* Controls - always active for navigation:
+          - Right mouse button: Rotate camera
+          - Scroll wheel: Zoom in/out
+          - Middle mouse button: Pan camera
+          These work globally regardless of the active tool */}
       <OrbitControls
         ref={controlsRef}
         target={[
@@ -1154,15 +1313,15 @@ function Scene3D({
           cameraTarget.y / 1000,
           cameraTarget.z / 1000,
         ]}
-        enablePan={!disableControls && state.activeTool === 'pan'}
-        enableRotate={!disableControls && state.activeTool === 'orbit'}
-        enableZoom={!disableControls && state.activeTool === 'zoom'}
+        enablePan={!disableControls}
+        enableRotate={!disableControls}
+        enableZoom={!disableControls}
         mouseButtons={{
           LEFT: disableControls ? undefined :
                 state.activeTool === 'pan' ? THREE.MOUSE.PAN :
                 state.activeTool === 'orbit' ? THREE.MOUSE.ROTATE : undefined,
-          MIDDLE: disableControls || state.activeTool !== 'pan' ? undefined : THREE.MOUSE.PAN,
-          RIGHT: disableControls || state.activeTool !== 'pan' ? undefined : THREE.MOUSE.PAN,
+          MIDDLE: disableControls ? undefined : THREE.MOUSE.PAN,
+          RIGHT: disableControls ? undefined : THREE.MOUSE.ROTATE,
         }}
         maxPolarAngle={Math.PI * 0.95}
         minPolarAngle={0.05}
@@ -1198,21 +1357,28 @@ function Scene3D({
         <TransformControls
           ref={transformRef}
           mode={transformMode}
-          position={[
-            selectedObject.position.x / 1000,
-            selectedObject.position.y / 1000,
-            selectedObject.position.z / 1000,
-          ]}
-          rotation={[
-            THREE.MathUtils.degToRad(selectedObject.rotation.x),
-            THREE.MathUtils.degToRad(selectedObject.rotation.y),
-            THREE.MathUtils.degToRad(selectedObject.rotation.z),
-          ]}
           size={0.8}
           onObjectChange={handleTransformChange}
           translationSnap={state.grid.snapEnabled ? state.grid.snapSize / 1000 : undefined}
           rotationSnap={THREE.MathUtils.degToRad(15)} // Snap to 15 degree increments
-        />
+        >
+          <mesh
+            position={[
+              selectedObject.position.x / 1000,
+              selectedObject.position.y / 1000,
+              selectedObject.position.z / 1000,
+            ]}
+            rotation={[
+              THREE.MathUtils.degToRad(selectedObject.rotation.x),
+              THREE.MathUtils.degToRad(selectedObject.rotation.y),
+              THREE.MathUtils.degToRad(selectedObject.rotation.z),
+            ]}
+          >
+            {/* Invisible pivot point for transforms */}
+            <boxGeometry args={[0.01, 0.01, 0.01]} />
+            <meshBasicMaterial visible={false} transparent opacity={0} />
+          </mesh>
+        </TransformControls>
       )}
 
       {/* Render objects */}
@@ -1350,6 +1516,9 @@ export interface ThreeCanvasProps {
   onDeleteObjects?: () => void;
 }
 
+// Maximum number of undo history states
+const MAX_UNDO_HISTORY = 50;
+
 export function ThreeCanvas({
   state,
   onStateChange,
@@ -1368,6 +1537,87 @@ export function ThreeCanvas({
   // Drawing state for cable pathways
   const [drawingStart, setDrawingStart] = useState<Vector3D | null>(null);
   const [drawingCurrentPoint, setDrawingCurrentPoint] = useState<Vector3D | null>(null);
+
+  // Shift key state for axis-locking during drawing
+  const [shiftPressed, setShiftPressed] = useState(false);
+
+  // Undo/Redo history
+  const [undoHistory, setUndoHistory] = useState<Canvas3DState[]>([]);
+  const [redoHistory, setRedoHistory] = useState<Canvas3DState[]>([]);
+  const lastStateRef = useRef<string>('');
+
+  // Create a state snapshot for comparison (exclude transient state like selectedSide)
+  const createStateSnapshot = useCallback((s: Canvas3DState): string => {
+    // Only track meaningful changes (objects, routes, etc.)
+    return JSON.stringify({
+      objects: s.objects,
+      cableRoutes: s.cableRoutes,
+    });
+  }, []);
+
+  // Push current state to undo history when it changes significantly
+  useEffect(() => {
+    const currentSnapshot = createStateSnapshot(state);
+    if (currentSnapshot !== lastStateRef.current && lastStateRef.current !== '') {
+      // State changed - push previous state to undo history
+      setUndoHistory(prev => {
+        const prevState = JSON.parse(lastStateRef.current);
+        const newHistory = [...prev, { ...state, objects: prevState.objects, cableRoutes: prevState.cableRoutes }];
+        // Limit history size
+        if (newHistory.length > MAX_UNDO_HISTORY) {
+          return newHistory.slice(-MAX_UNDO_HISTORY);
+        }
+        return newHistory;
+      });
+      // Clear redo history on new action
+      setRedoHistory([]);
+    }
+    lastStateRef.current = currentSnapshot;
+  }, [state, createStateSnapshot]);
+
+  // Undo function
+  const handleUndo = useCallback(() => {
+    if (undoHistory.length === 0) return;
+
+    const previousState = undoHistory[undoHistory.length - 1];
+    const newUndoHistory = undoHistory.slice(0, -1);
+
+    // Push current state to redo history
+    setRedoHistory(prev => [...prev, state]);
+    setUndoHistory(newUndoHistory);
+
+    // Restore previous state while keeping UI state
+    onStateChange({
+      ...state,
+      objects: previousState.objects,
+      cableRoutes: previousState.cableRoutes,
+      selectedObjectIds: [],
+      selectedRouteIds: [],
+    });
+    lastStateRef.current = createStateSnapshot(previousState);
+  }, [undoHistory, state, onStateChange, createStateSnapshot]);
+
+  // Redo function
+  const handleRedo = useCallback(() => {
+    if (redoHistory.length === 0) return;
+
+    const nextState = redoHistory[redoHistory.length - 1];
+    const newRedoHistory = redoHistory.slice(0, -1);
+
+    // Push current state to undo history
+    setUndoHistory(prev => [...prev, state]);
+    setRedoHistory(newRedoHistory);
+
+    // Restore next state while keeping UI state
+    onStateChange({
+      ...state,
+      objects: nextState.objects,
+      cableRoutes: nextState.cableRoutes,
+      selectedObjectIds: [],
+      selectedRouteIds: [],
+    });
+    lastStateRef.current = createStateSnapshot(nextState);
+  }, [redoHistory, state, onStateChange, createStateSnapshot]);
 
   // Check if current tool is a drawing tool
   const isDrawingTool = ['draw-tray', 'draw-ladder', 'draw-conduit'].includes(state.activeTool);
@@ -1417,9 +1667,32 @@ export function ThreeCanvas({
   // Keyboard event handler
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      // Don't handle if typing in an input
+      // Track shift key state for axis-locking
+      if (e.key === 'Shift') {
+        setShiftPressed(true);
+      }
+
+      // Don't handle other keys if typing in an input
       if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) {
         return;
+      }
+
+      // Ctrl+Z for undo, Ctrl+Shift+Z or Ctrl+Y for redo
+      if (e.ctrlKey || e.metaKey) {
+        if (e.key === 'z' || e.key === 'Z') {
+          e.preventDefault();
+          if (e.shiftKey) {
+            handleRedo();
+          } else {
+            handleUndo();
+          }
+          return;
+        }
+        if (e.key === 'y' || e.key === 'Y') {
+          e.preventDefault();
+          handleRedo();
+          return;
+        }
       }
 
       switch (e.key) {
@@ -1435,9 +1708,36 @@ export function ThreeCanvas({
       }
     };
 
+    const handleKeyUp = (e: KeyboardEvent) => {
+      if (e.key === 'Shift') {
+        setShiftPressed(false);
+      }
+    };
+
     window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [handleEscape, handleDelete]);
+    window.addEventListener('keyup', handleKeyUp);
+    return () => {
+      window.removeEventListener('keydown', handleKeyDown);
+      window.removeEventListener('keyup', handleKeyUp);
+    };
+  }, [handleEscape, handleDelete, handleUndo, handleRedo]);
+
+  // Helper function to lock point to axis when shift is pressed
+  const lockToAxis = useCallback((start: Vector3D, end: Vector3D): Vector3D => {
+    if (!shiftPressed) return end;
+
+    const dx = Math.abs(end.x - start.x);
+    const dz = Math.abs(end.z - start.z);
+
+    // Lock to dominant axis (X or Z - Y is typically height)
+    if (dx > dz) {
+      // Lock to X axis (horizontal)
+      return { x: end.x, y: start.y, z: start.z };
+    } else {
+      // Lock to Z axis (depth)
+      return { x: start.x, y: start.y, z: end.z };
+    }
+  }, [shiftPressed]);
 
   // Handle object selection - now works for all applicable tools
   const handleObjectSelect = useCallback((id: string | null) => {
@@ -1515,11 +1815,15 @@ export function ThreeCanvas({
   // Handle mouse move for live measurement or drawing preview
   const handleMouseMove = useCallback((point: Vector3D) => {
     if (state.activeTool === 'measure' && measureStart && !measureComplete) {
-      setMeasureCurrentPoint(point);
+      // Apply axis lock for measurement when shift is pressed
+      const lockedPoint = lockToAxis(measureStart, point);
+      setMeasureCurrentPoint(lockedPoint);
     } else if (isDrawingTool && drawingStart) {
-      setDrawingCurrentPoint(point);
+      // Apply axis lock for drawing when shift is pressed
+      const lockedPoint = lockToAxis(drawingStart, point);
+      setDrawingCurrentPoint(lockedPoint);
     }
-  }, [state.activeTool, measureStart, measureComplete, isDrawingTool, drawingStart]);
+  }, [state.activeTool, measureStart, measureComplete, isDrawingTool, drawingStart, lockToAxis]);
 
   // Handle drawing click for cable pathways
   const handleDrawingClick = useCallback((point: Vector3D) => {
@@ -1530,8 +1834,10 @@ export function ThreeCanvas({
       setDrawingStart(point);
       setDrawingCurrentPoint(null);
     } else {
+      // Apply axis lock if shift is pressed for the final point
+      const finalPoint = lockToAxis(drawingStart, point);
       // Second click - complete drawing and create the object
-      const length = distance3D(drawingStart, point);
+      const length = distance3D(drawingStart, finalPoint);
       if (length < 100) return; // Minimum 100mm length
 
       // Calculate position at the start point
@@ -1551,8 +1857,8 @@ export function ThreeCanvas({
       tray.position = position;
 
       // Calculate rotation to align with drawing direction
-      const dx = point.x - drawingStart.x;
-      const dz = point.z - drawingStart.z;
+      const dx = finalPoint.x - drawingStart.x;
+      const dz = finalPoint.z - drawingStart.z;
       const angle = Math.atan2(dx, dz) * (180 / Math.PI);
       tray.rotation = { x: 0, y: angle, z: 0 };
 
@@ -1566,7 +1872,7 @@ export function ThreeCanvas({
       setDrawingStart(null);
       setDrawingCurrentPoint(null);
     }
-  }, [isDrawingTool, drawingStart, state, onStateChange]);
+  }, [isDrawingTool, drawingStart, state, onStateChange, lockToAxis]);
 
   // Clear measurement when tool changes
   useEffect(() => {

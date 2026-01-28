@@ -78,6 +78,15 @@ export interface RoomMesh extends Object3D {
 }
 
 /**
+ * OB Truck side colors and opacity
+ */
+export interface OBTruckSideColors {
+  floor: { color: string; opacity: number };
+  walls: { color: string; opacity: number };
+  roof: { color: string; opacity: number };
+}
+
+/**
  * OB Truck mesh - specialized room
  */
 export interface OBTruckMesh extends Object3D {
@@ -86,6 +95,10 @@ export interface OBTruckMesh extends Object3D {
   wheelwellHeight: number;
   cabinLength: number;  // Front cabin area
   bodyLength: number;   // Equipment area
+  // Individual side colors
+  sideColors?: OBTruckSideColors;
+  // Selected side for editing
+  selectedSide?: 'floor' | 'walls' | 'roof' | null;
 }
 
 /**
@@ -346,6 +359,13 @@ export function createOBTruckMesh(
     opacity: 0.4,
     visible: true,
     locked: false,
+    // Default side colors
+    sideColors: {
+      floor: { color: '#2a2a2a', opacity: 0.6 },
+      walls: { color: '#1e3a5f', opacity: 0.4 },
+      roof: { color: '#1a1a2e', opacity: 0.3 },
+    },
+    selectedSide: null,
   };
 }
 
