@@ -310,7 +310,6 @@ export default function VertexConnectModal({ open, graph, onClose, onCreate }: P
   return (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm"
-      onClick={onClose}
     >
       <div
         className="flex h-[85vh] w-[1200px] max-w-[98vw] flex-col overflow-hidden rounded-lg border border-slate-700 bg-slate-900 text-slate-100 shadow-2xl"
