@@ -1,35 +1,28 @@
 // frontend/src/components/ThreeCanvas/Toolbar3D.tsx
 // Toolbar component for 3D Canvas tools
 
-import React, { useState, useCallback, useMemo } from 'react';
+import React, { useState, useCallback, useMemo, useEffect } from 'react';
 import {
   LuMousePointer,
   LuMove3D,
   LuMove,
   LuHand,
-  LuZoomIn,
   LuRuler,
   LuBox,
   LuTruck,
   LuServer,
-  LuCable,
   LuLink2,
-  LuLayoutGrid,
   LuFileText,
   LuSettings,
   LuTrash2,
   LuCopy,
-  LuDownload,
-  LuUpload,
-  LuMaximize,
   LuRotate3D,
-  LuEye,
+  LuSquare,
   LuLayoutGrid,
 } from 'react-icons/lu';
 import { TbAxisX, TbAxisY, TbPerspective } from 'react-icons/tb';
 import { MdOutlineZoomOutMap } from 'react-icons/md';
-import { TbCube, TbWall, TbArrowAutofitWidth } from 'react-icons/tb';
-import { GiPipes, GiStairs } from 'react-icons/gi';
+import { TbWall } from 'react-icons/tb';
 import {
   Canvas3DState,
   Tool3DType,
@@ -39,16 +32,19 @@ import {
   RoomMesh,
   RackMesh,
   OBTruckMesh,
-  CablePathwayMesh,
-  Cable3DRoute,
+  MineMesh,
+  MineSurface,
+  MinePlacement,
+  MovementAxis,
   createRoomMesh,
   createOBTruckMesh,
   createRackMesh,
-  createCableTrayMesh,
+  createMineMesh,
   generate3DId,
   parseDimension,
   formatMeasurement,
   generateCableLengthReport,
+  generateMineCableLengthReport,
   RACK_CONSTANTS,
 } from '../../lib/canvas3d';
 import type { RackLayoutState, Rack } from '../../lib/racks';
@@ -60,9 +56,10 @@ interface ToolButtonProps {
   onClick: () => void;
   title?: string;
   disabled?: boolean;
+  shortcut?: string;
 }
 
-function ToolButton({ icon, label, active, onClick, title, disabled }: ToolButtonProps) {
+function ToolButton({ icon, label, active, onClick, title, disabled, shortcut }: ToolButtonProps) {
   return (
     <button
       type="button"
@@ -74,7 +71,7 @@ function ToolButton({ icon, label, active, onClick, title, disabled }: ToolButto
           : 'bg-slate-900 border-slate-700 text-slate-200 hover:bg-slate-800'
       }`}
       onClick={onClick}
-      title={title || label}
+      title={title || `${label}${shortcut ? ` (${shortcut})` : ''}`}
       disabled={disabled}
     >
       {icon}
@@ -89,6 +86,8 @@ interface Toolbar3DProps {
   onBack: () => void;
   viewMode: ViewMode;
   onViewModeChange: (mode: ViewMode) => void;
+  movementAxis: MovementAxis;
+  onMovementAxisChange: (axis: MovementAxis) => void;
 }
 
 export function Toolbar3D({
@@ -98,15 +97,21 @@ export function Toolbar3D({
   onBack,
   viewMode,
   onViewModeChange,
+  movementAxis,
+  onMovementAxisChange,
 }: Toolbar3DProps) {
   // Modal states
   const [showAddRoom, setShowAddRoom] = useState(false);
   const [showAddTruck, setShowAddTruck] = useState(false);
   const [showAddRack, setShowAddRack] = useState(false);
-  const [showAddTray, setShowAddTray] = useState(false);
   const [showAssignRack, setShowAssignRack] = useState(false);
   const [showReport, setShowReport] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
+  const [showMineSettings, setShowMineSettings] = useState(false);
+
+  // Mine tool settings
+  const [mineSurface, setMineSurface] = useState<MineSurface>('floor');
+  const [minePlacement, setMinePlacement] = useState<MinePlacement>('inside');
 
   // Form states for adding objects
   const [roomForm, setRoomForm] = useState({
@@ -135,18 +140,77 @@ export function Toolbar3D({
       .map(o => (o as RackMesh).linkedRackId);
     return rackLayout.racks.filter(r => !linkedRackIds.includes(r.id));
   }, [state.objects, rackLayout.racks]);
-  const [trayForm, setTrayForm] = useState({
-    name: 'Cable Tray 1',
-    type: 'cable-tray' as 'cable-tray' | 'cable-ladder' | 'conduit',
-    length: '2000',
-    width: '300',
-    height: '100',
-  });
 
   // Tool change handler
   const setTool = useCallback((tool: Tool3DType) => {
     onStateChange({ ...state, activeTool: tool });
   }, [state, onStateChange]);
+
+  // Keyboard shortcuts for tools
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      // Skip if typing in an input
+      if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) {
+        return;
+      }
+
+      // Tool shortcuts
+      switch (e.key.toLowerCase()) {
+        case 'v':
+          e.preventDefault();
+          setTool('select');
+          break;
+        case 'g':
+          e.preventDefault();
+          setTool('move');
+          break;
+        case 'r':
+          e.preventDefault();
+          setTool('rotate');
+          break;
+        case 'o':
+          e.preventDefault();
+          setTool('orbit');
+          break;
+        case 'h':
+          e.preventDefault();
+          setTool('pan');
+          break;
+        case 'm':
+          e.preventDefault();
+          setTool('measure');
+          break;
+        // Axis selection for move/rotate tools
+        case 'x':
+          if (state.activeTool === 'move' || state.activeTool === 'rotate') {
+            e.preventDefault();
+            onMovementAxisChange('x');
+          }
+          break;
+        case 'y':
+          if (state.activeTool === 'move' || state.activeTool === 'rotate') {
+            e.preventDefault();
+            onMovementAxisChange('y');
+          }
+          break;
+        case 'z':
+          if (state.activeTool === 'move' || state.activeTool === 'rotate') {
+            e.preventDefault();
+            onMovementAxisChange('z');
+          }
+          break;
+        case 'f':
+          if (state.activeTool === 'move' || state.activeTool === 'rotate') {
+            e.preventDefault();
+            onMovementAxisChange('free');
+          }
+          break;
+      }
+    };
+
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [setTool, state.activeTool, onMovementAxisChange]);
 
   // Add room
   const handleAddRoom = useCallback(() => {
@@ -216,23 +280,6 @@ export function Toolbar3D({
     // Reset form
     setRackForm({ name: 'Rack 1', uHeight: '42', depth: '1000', linkedRackId: '' });
   }, [state, onStateChange, rackForm, rackLayout.racks]);
-
-  // Add cable tray
-  const handleAddTray = useCallback(() => {
-    const length = parseDimension(trayForm.length);
-    const width = parseDimension(trayForm.width);
-    const height = parseDimension(trayForm.height);
-    if (!length || !width || !height) return;
-
-    const tray = createCableTrayMesh(trayForm.name, length, width, height);
-    tray.type = trayForm.type;
-    onStateChange({
-      ...state,
-      objects: [...state.objects, tray],
-      selectedObjectIds: [tray.id],
-    });
-    setShowAddTray(false);
-  }, [state, onStateChange, trayForm]);
 
   // Delete selected objects
   const handleDelete = useCallback(() => {
@@ -313,6 +360,17 @@ export function Toolbar3D({
 
   // Generate cable length report
   const report = generateCableLengthReport(state, state.measurements.unit);
+  const mineReport = generateMineCableLengthReport(state, state.measurements.unit);
+
+  // Get axis display name
+  const getAxisLabel = (axis: MovementAxis) => {
+    switch (axis) {
+      case 'x': return 'X Axis';
+      case 'y': return 'Y Axis';
+      case 'z': return 'Z Axis';
+      case 'free': return 'Free';
+    }
+  };
 
   return (
     <div className="flex flex-col gap-4 p-2">
@@ -334,27 +392,31 @@ export function Toolbar3D({
             label="Select"
             active={state.activeTool === 'select'}
             onClick={() => setTool('select')}
-            title="Select (V) - Click to select, drag gizmo to move"
+            shortcut="V"
+            title="Select (V) - Click to select objects"
           />
           <ToolButton
             icon={<LuMove size={16} />}
             label="Move"
             active={state.activeTool === 'move'}
             onClick={() => setTool('move')}
-            title="Move Tool (G) - Drag XYZ arrows to move objects"
+            shortcut="G"
+            title="Move Tool (G) - Click object and drag. X/Y/Z to constrain axis, F for free"
           />
           <ToolButton
             icon={<LuRotate3D size={16} />}
             label="Rotate"
             active={state.activeTool === 'rotate'}
             onClick={() => setTool('rotate')}
-            title="Rotate Tool (R) - Drag rings to rotate objects"
+            shortcut="R"
+            title="Rotate Tool (R) - Click object and drag. X/Y/Z to constrain axis, F for free"
           />
           <ToolButton
             icon={<LuMove3D size={16} />}
             label="Orbit"
             active={state.activeTool === 'orbit'}
             onClick={() => setTool('orbit')}
+            shortcut="O"
             title="Orbit Camera (O) - Left mouse to orbit"
           />
           <ToolButton
@@ -362,24 +424,62 @@ export function Toolbar3D({
             label="Pan"
             active={state.activeTool === 'pan'}
             onClick={() => setTool('pan')}
+            shortcut="H"
             title="Pan (H) - Left mouse to pan, or use Middle/Right mouse anywhere"
-          />
-          <ToolButton
-            icon={<LuZoomIn size={16} />}
-            label="Zoom"
-            active={state.activeTool === 'zoom'}
-            onClick={() => setTool('zoom')}
-            title="Zoom (Z) - Use scroll wheel"
           />
           <ToolButton
             icon={<LuRuler size={16} />}
             label="Measure"
             active={state.activeTool === 'measure'}
             onClick={() => setTool('measure')}
-            title="Measure (M) - Click to start, move to preview, click to finish. Snaps to object vertices."
+            shortcut="M"
+            title="Measure (M) - Click to start, click again to finish"
           />
         </div>
       </div>
+
+      {/* Axis Constraint (for Move/Rotate) */}
+      {(state.activeTool === 'move' || state.activeTool === 'rotate') && (
+        <div className="flex flex-col gap-2">
+          <div className="text-[10px] text-slate-400 uppercase tracking-wider">
+            Axis: {getAxisLabel(movementAxis)}
+          </div>
+          <div className="flex flex-wrap gap-1">
+            <button
+              type="button"
+              onClick={() => onMovementAxisChange('x')}
+              className={`px-2 py-1 text-xs rounded ${movementAxis === 'x' ? 'bg-red-600 text-white' : 'bg-slate-700 text-slate-300'}`}
+              title="X Axis (X key)"
+            >
+              X
+            </button>
+            <button
+              type="button"
+              onClick={() => onMovementAxisChange('y')}
+              className={`px-2 py-1 text-xs rounded ${movementAxis === 'y' ? 'bg-green-600 text-white' : 'bg-slate-700 text-slate-300'}`}
+              title="Y Axis (Y key)"
+            >
+              Y
+            </button>
+            <button
+              type="button"
+              onClick={() => onMovementAxisChange('z')}
+              className={`px-2 py-1 text-xs rounded ${movementAxis === 'z' ? 'bg-blue-600 text-white' : 'bg-slate-700 text-slate-300'}`}
+              title="Z Axis (Z key)"
+            >
+              Z
+            </button>
+            <button
+              type="button"
+              onClick={() => onMovementAxisChange('free')}
+              className={`px-2 py-1 text-xs rounded ${movementAxis === 'free' ? 'bg-purple-600 text-white' : 'bg-slate-700 text-slate-300'}`}
+              title="Free Movement (F key)"
+            >
+              Free
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* View Modes */}
       <div className="flex flex-col gap-2">
@@ -460,56 +560,55 @@ export function Toolbar3D({
         </div>
       </div>
 
-      {/* Cable Pathway Tools */}
+      {/* Mine Rectangle Tool */}
       <div className="flex flex-col gap-2">
-        <div className="text-[10px] text-slate-400 uppercase tracking-wider">Cable Pathways (Draw)</div>
+        <div className="text-[10px] text-slate-400 uppercase tracking-wider">Cable Pathways</div>
         <div className="flex flex-wrap gap-1">
           <ToolButton
-            icon={<GiStairs size={16} />}
-            label="Cable Tray"
-            active={state.activeTool === 'draw-tray'}
-            onClick={() => setTool('draw-tray')}
-            title="Draw Cable Tray - Click to set start, click again to set end"
-          />
-          <ToolButton
-            icon={<LuLayoutGrid size={16} />}
-            label="Cable Ladder"
-            active={state.activeTool === 'draw-ladder'}
-            onClick={() => setTool('draw-ladder')}
-            title="Draw Cable Ladder - Click to set start, click again to set end"
-          />
-          <ToolButton
-            icon={<GiPipes size={16} />}
-            label="Conduit"
-            active={state.activeTool === 'draw-conduit'}
-            onClick={() => setTool('draw-conduit')}
-            title="Draw Conduit - Click to set start, click again to set end"
+            icon={<LuSquare size={16} />}
+            label="Mine Rectangle"
+            active={state.activeTool === 'draw-mine'}
+            onClick={() => {
+              setTool('draw-mine');
+              setShowMineSettings(true);
+            }}
+            title="Draw Mine Rectangle - Click to start drawing, click again to finish"
           />
         </div>
-        {/* Quick add via modal option */}
-        <button
-          type="button"
-          onClick={() => {
-            setTrayForm(f => ({ ...f, type: 'cable-tray' }));
-            setShowAddTray(true);
-          }}
-          className="text-[10px] text-slate-400 hover:text-slate-200 underline"
-        >
-          + Add with specific dimensions...
-        </button>
+        {state.activeTool === 'draw-mine' && (
+          <div className="bg-slate-800 p-2 rounded text-xs space-y-2">
+            <div>
+              <label className="block text-slate-400 mb-1">Surface</label>
+              <select
+                value={mineSurface}
+                onChange={(e) => setMineSurface(e.target.value as MineSurface)}
+                className="w-full bg-slate-700 border border-slate-600 rounded px-2 py-1"
+              >
+                <option value="floor">Floor</option>
+                <option value="wall">Wall</option>
+                <option value="roof">Roof</option>
+              </select>
+            </div>
+            <div>
+              <label className="block text-slate-400 mb-1">Placement</label>
+              <select
+                value={minePlacement}
+                onChange={(e) => setMinePlacement(e.target.value as MinePlacement)}
+                className="w-full bg-slate-700 border border-slate-600 rounded px-2 py-1"
+              >
+                <option value="inside">Inside Truck/Room</option>
+                <option value="outside">Outside Truck/Room</option>
+              </select>
+            </div>
+            <p className="text-slate-500">Click inside/outside truck to start drawing, click again to finish</p>
+          </div>
+        )}
       </div>
 
-      {/* Cable Routing Tools */}
+      {/* Rack Assignment */}
       <div className="flex flex-col gap-2">
-        <div className="text-[10px] text-slate-400 uppercase tracking-wider">Cable Routing</div>
+        <div className="text-[10px] text-slate-400 uppercase tracking-wider">Assignment</div>
         <div className="flex flex-wrap gap-1">
-          <ToolButton
-            icon={<LuCable size={16} />}
-            label="Route Cable"
-            active={state.activeTool === 'route-cable'}
-            onClick={() => setTool('route-cable')}
-            title="Route Cable Through Pathways"
-          />
           <ToolButton
             icon={<LuLink2 size={16} />}
             label="Assign Rack"
@@ -535,7 +634,7 @@ export function Toolbar3D({
             label="Duplicate"
             active={false}
             onClick={handleDuplicate}
-            title="Duplicate Selected"
+            title="Duplicate Selected (Ctrl+D)"
             disabled={state.selectedObjectIds.length === 0}
           />
           <ToolButton
@@ -543,7 +642,7 @@ export function Toolbar3D({
             label="Delete"
             active={false}
             onClick={handleDelete}
-            title="Delete Selected"
+            title="Delete Selected (Delete)"
             disabled={state.selectedObjectIds.length === 0 && state.selectedRouteIds.length === 0}
           />
         </div>
@@ -573,6 +672,14 @@ export function Toolbar3D({
           <LuSettings size={16} />
           <span>Grid & Units</span>
         </button>
+      </div>
+
+      {/* Keyboard Shortcuts Help */}
+      <div className="text-[10px] text-slate-500 mt-4 space-y-1">
+        <p><kbd className="bg-slate-700 px-1 rounded">ESC</kbd> Deselect / Cancel</p>
+        <p><kbd className="bg-slate-700 px-1 rounded">X/Y/Z</kbd> Axis constraint</p>
+        <p><kbd className="bg-slate-700 px-1 rounded">F</kbd> Free movement</p>
+        <p><kbd className="bg-slate-700 px-1 rounded">Scroll</kbd> Zoom in/out</p>
       </div>
 
       {/* ========== MODALS ========== */}
@@ -625,7 +732,7 @@ export function Toolbar3D({
                 </div>
               </div>
               <div className="text-[10px] text-slate-500">
-                Supports: mm, cm, m, in, ft (e.g., "2m80cm" = 2800mm)
+                Supports: mm, cm, m, in, ft
               </div>
             </div>
             <div className="flex gap-2 mt-4">
@@ -824,72 +931,55 @@ export function Toolbar3D({
         </div>
       )}
 
-      {/* Add Cable Tray Modal */}
-      {showAddTray && (
+      {/* Mine Settings Modal */}
+      {showMineSettings && (
         <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50">
           <div className="bg-slate-800 rounded-lg p-4 w-80 max-w-[90vw]">
-            <h3 className="text-lg font-semibold mb-4">
-              Add {trayForm.type === 'conduit' ? 'Conduit' : trayForm.type === 'cable-ladder' ? 'Cable Ladder' : 'Cable Tray'}
-            </h3>
+            <h3 className="text-lg font-semibold mb-4">Mine Rectangle Settings</h3>
             <div className="space-y-3">
               <div>
-                <label className="block text-xs text-slate-400 mb-1">Name</label>
-                <input
-                  type="text"
-                  value={trayForm.name}
-                  onChange={e => setTrayForm(f => ({ ...f, name: e.target.value }))}
+                <label className="block text-xs text-slate-400 mb-1">Surface</label>
+                <select
+                  value={mineSurface}
+                  onChange={(e) => setMineSurface(e.target.value as MineSurface)}
                   className="w-full bg-slate-700 border border-slate-600 rounded px-2 py-1 text-sm"
-                />
+                >
+                  <option value="floor">Floor</option>
+                  <option value="wall">Wall</option>
+                  <option value="roof">Roof</option>
+                </select>
               </div>
-              <div className="grid grid-cols-3 gap-2">
-                <div>
-                  <label className="block text-xs text-slate-400 mb-1">Length</label>
-                  <input
-                    type="text"
-                    value={trayForm.length}
-                    onChange={e => setTrayForm(f => ({ ...f, length: e.target.value }))}
-                    className="w-full bg-slate-700 border border-slate-600 rounded px-2 py-1 text-sm"
-                    placeholder="2000mm"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs text-slate-400 mb-1">
-                    {trayForm.type === 'conduit' ? 'Diameter' : 'Width'}
-                  </label>
-                  <input
-                    type="text"
-                    value={trayForm.width}
-                    onChange={e => setTrayForm(f => ({ ...f, width: e.target.value }))}
-                    className="w-full bg-slate-700 border border-slate-600 rounded px-2 py-1 text-sm"
-                    placeholder="300mm"
-                  />
-                </div>
-                {trayForm.type !== 'conduit' && (
-                  <div>
-                    <label className="block text-xs text-slate-400 mb-1">Height</label>
-                    <input
-                      type="text"
-                      value={trayForm.height}
-                      onChange={e => setTrayForm(f => ({ ...f, height: e.target.value }))}
-                      className="w-full bg-slate-700 border border-slate-600 rounded px-2 py-1 text-sm"
-                      placeholder="100mm"
-                    />
-                  </div>
-                )}
+              <div>
+                <label className="block text-xs text-slate-400 mb-1">Placement</label>
+                <select
+                  value={minePlacement}
+                  onChange={(e) => setMinePlacement(e.target.value as MinePlacement)}
+                  className="w-full bg-slate-700 border border-slate-600 rounded px-2 py-1 text-sm"
+                >
+                  <option value="inside">Inside Truck/Room</option>
+                  <option value="outside">Outside Truck/Room</option>
+                </select>
+              </div>
+              <div className="text-[10px] text-slate-500">
+                Click inside the truck/room to start drawing, then click again to complete.
+                The rectangle will snap to the selected surface.
               </div>
             </div>
             <div className="flex gap-2 mt-4">
               <button
-                onClick={() => setShowAddTray(false)}
+                onClick={() => {
+                  setShowMineSettings(false);
+                  setTool('select');
+                }}
                 className="flex-1 bg-slate-700 hover:bg-slate-600 px-3 py-2 rounded"
               >
                 Cancel
               </button>
               <button
-                onClick={handleAddTray}
+                onClick={() => setShowMineSettings(false)}
                 className="flex-1 bg-blue-600 hover:bg-blue-700 px-3 py-2 rounded"
               >
-                Add
+                Start Drawing
               </button>
             </div>
           </div>
@@ -962,12 +1052,41 @@ export function Toolbar3D({
           <div className="bg-slate-800 rounded-lg p-4 w-[500px] max-w-[90vw] max-h-[80vh] flex flex-col">
             <h3 className="text-lg font-semibold mb-4">Cable Length Report</h3>
             <div className="flex-1 overflow-y-auto">
-              {report.routes.length === 0 ? (
-                <p className="text-slate-500 text-center py-8">
-                  No cable routes defined. Use the Cable Route tool to create routes.
-                </p>
-              ) : (
+              {/* Mine-based cable report */}
+              {mineReport.connections.length > 0 && (
+                <div className="mb-6">
+                  <h4 className="font-semibold text-orange-400 mb-2">Mine Connections</h4>
+                  <table className="w-full text-sm">
+                    <thead className="bg-slate-700">
+                      <tr>
+                        <th className="text-left px-2 py-1">From</th>
+                        <th className="text-left px-2 py-1">To</th>
+                        <th className="text-right px-2 py-1">Distance</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {mineReport.connections.map((c, i) => (
+                        <tr key={i} className="border-b border-slate-700">
+                          <td className="px-2 py-1">{c.sourceMine}</td>
+                          <td className="px-2 py-1">{c.targetMine}</td>
+                          <td className="px-2 py-1 text-right font-mono">{c.distanceFormatted}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                    <tfoot className="bg-slate-700 font-semibold">
+                      <tr>
+                        <td colSpan={2} className="px-2 py-1">Total</td>
+                        <td className="px-2 py-1 text-right font-mono">{mineReport.totalLengthFormatted}</td>
+                      </tr>
+                    </tfoot>
+                  </table>
+                </div>
+              )}
+
+              {/* Route-based cable report (legacy) */}
+              {report.routes.length > 0 && (
                 <>
+                  <h4 className="font-semibold mb-2">Cable Routes</h4>
                   <table className="w-full text-sm">
                     <thead className="bg-slate-700">
                       <tr>
@@ -981,56 +1100,26 @@ export function Toolbar3D({
                       {report.routes.map(r => (
                         <tr key={r.id} className="border-b border-slate-700">
                           <td className="px-2 py-1">{r.name}</td>
-                          <td className="px-2 py-1 text-slate-400">
-                            {r.sourceRack || '-'}
-                          </td>
-                          <td className="px-2 py-1 text-slate-400">
-                            {r.targetRack || '-'}
-                          </td>
-                          <td className="px-2 py-1 text-right font-mono">
-                            {r.lengthFormatted}
-                          </td>
+                          <td className="px-2 py-1 text-slate-400">{r.sourceRack || '-'}</td>
+                          <td className="px-2 py-1 text-slate-400">{r.targetRack || '-'}</td>
+                          <td className="px-2 py-1 text-right font-mono">{r.lengthFormatted}</td>
                         </tr>
                       ))}
                     </tbody>
                     <tfoot className="bg-slate-700 font-semibold">
                       <tr>
                         <td colSpan={3} className="px-2 py-1">Total</td>
-                        <td className="px-2 py-1 text-right font-mono">
-                          {report.totalLengthFormatted}
-                        </td>
+                        <td className="px-2 py-1 text-right font-mono">{report.totalLengthFormatted}</td>
                       </tr>
                     </tfoot>
                   </table>
-
-                  {report.byRackPair.length > 0 && (
-                    <div className="mt-4">
-                      <h4 className="font-semibold mb-2">Summary by Rack Pair</h4>
-                      <table className="w-full text-sm">
-                        <thead className="bg-slate-700">
-                          <tr>
-                            <th className="text-left px-2 py-1">From → To</th>
-                            <th className="text-right px-2 py-1">Count</th>
-                            <th className="text-right px-2 py-1">Total</th>
-                          </tr>
-                        </thead>
-                        <tbody>
-                          {report.byRackPair.map((p, i) => (
-                            <tr key={i} className="border-b border-slate-700">
-                              <td className="px-2 py-1">
-                                {p.sourceRack} → {p.targetRack}
-                              </td>
-                              <td className="px-2 py-1 text-right">{p.count}</td>
-                              <td className="px-2 py-1 text-right font-mono">
-                                {formatMeasurement(p.totalLengthMm, state.measurements.unit)}
-                              </td>
-                            </tr>
-                          ))}
-                        </tbody>
-                      </table>
-                    </div>
-                  )}
                 </>
+              )}
+
+              {mineReport.connections.length === 0 && report.routes.length === 0 && (
+                <p className="text-slate-500 text-center py-8">
+                  No cable connections defined. Add mines and assign devices to calculate cable lengths.
+                </p>
               )}
             </div>
             <div className="flex gap-2 mt-4">
@@ -1043,11 +1132,12 @@ export function Toolbar3D({
               <button
                 onClick={() => {
                   // Export as CSV
-                  const csv = [
-                    ['Cable', 'From', 'To', 'Length (mm)'].join(','),
-                    ...report.routes.map(r => [r.name, r.sourceRack || '', r.targetRack || '', r.lengthMm].join(',')),
-                    ['Total', '', '', report.totalLengthMm].join(','),
-                  ].join('\n');
+                  const lines = [['Source', 'Target', 'Distance (mm)'].join(',')];
+                  for (const c of mineReport.connections) {
+                    lines.push([c.sourceMine, c.targetMine, c.distanceMm.toString()].join(','));
+                  }
+                  lines.push(['Total', '', mineReport.totalLengthMm.toString()].join(','));
+                  const csv = lines.join('\n');
                   const blob = new Blob([csv], { type: 'text/csv' });
                   const url = URL.createObjectURL(blob);
                   const a = document.createElement('a');

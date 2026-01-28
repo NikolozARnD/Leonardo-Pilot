@@ -37,9 +37,7 @@ export type MeshType =
   | 'rack'           // Equipment rack (19" standard)
   | 'ob-truck'       // OB truck shell
   | 'cabinet'        // Generic cabinet
-  | 'cable-tray'     // Horizontal cable tray (mine)
-  | 'cable-ladder'   // Vertical cable ladder
-  | 'conduit'        // Cable conduit/pipe
+  | 'mine'           // Cable mine/rectangle on walls/floor/roof
   | 'floor-box'      // Floor junction box
   | 'wall-plate'     // Wall plate/patch point
   | 'custom';        // User-defined mesh
@@ -114,25 +112,41 @@ export interface RackMesh extends Object3D {
 }
 
 /**
- * Cable pathway types
+ * Mine placement surface
  */
-export type CablePathwayType = 'cable-tray' | 'cable-ladder' | 'conduit';
+export type MineSurface = 'floor' | 'wall' | 'roof';
 
 /**
- * Cable Tray/Mine - where cables run
+ * Mine placement side (inside or outside truck/room)
  */
-export interface CablePathwayMesh extends Object3D {
-  type: CablePathwayType;
-  // For cable trays: width x depth (height is tray depth)
-  // For conduits: width = depth = diameter
-  capacity?: number;  // Max cables or fill percentage
-  // Connection points to other pathways
-  connectionPoints?: {
-    id: string;
-    localPosition: Vector3D;  // Relative to mesh origin
-    connectedToId?: string;   // Other pathway mesh id
-    connectedPointId?: string;
-  }[];
+export type MinePlacement = 'inside' | 'outside';
+
+/**
+ * Device assigned to a mine for cable calculation
+ */
+export interface MineDevice {
+  deviceId: string;        // Reference to device ID
+  rackId: string;          // Reference to rack where device is located
+  addedAt: number;         // Timestamp when added
+}
+
+/**
+ * Mine (Cable Rectangle) - where cables run
+ */
+export interface MineMesh extends Object3D {
+  type: 'mine';
+  // Mine name (e.g., "CAB.01")
+  mineName: string;
+  // Surface where mine is placed
+  surface: MineSurface;
+  // Inside or outside the container
+  placement: MinePlacement;
+  // Parent container ID (truck or room)
+  containerId?: string;
+  // Devices assigned to this mine
+  assignedDevices: MineDevice[];
+  // Which wall (for wall placement): 'north' | 'south' | 'east' | 'west'
+  wallSide?: 'north' | 'south' | 'east' | 'west';
 }
 
 /**
@@ -217,16 +231,17 @@ export type Tool3DType =
   | 'rotate'        // Rotate objects with transform gizmo
   | 'orbit'         // Orbit camera
   | 'pan'           // Pan camera
-  | 'zoom'          // Zoom camera
   | 'measure'       // Measure distances
   | 'draw-room'     // Draw room/enclosure
   | 'draw-truck'    // Draw OB truck
   | 'place-rack'    // Place rack
-  | 'draw-tray'     // Draw cable tray
-  | 'draw-ladder'   // Draw cable ladder
-  | 'draw-conduit'  // Draw conduit
-  | 'route-cable'   // Route cables through pathways
+  | 'draw-mine'     // Draw mine rectangle on walls/floor/roof
   | 'assign-rack';  // Assign Leonardo rack to 3D rack
+
+/**
+ * Movement axis constraint
+ */
+export type MovementAxis = 'x' | 'y' | 'z' | 'free';
 
 /**
  * Camera view presets
@@ -399,40 +414,34 @@ export function createRackMesh(
 }
 
 /**
- * Create a cable tray mesh
+ * Create a mine (cable rectangle) mesh
  */
-export function createCableTrayMesh(
-  name: string,
-  length: number,
-  width: number = 300,
-  height: number = 100,
-  position: Vector3D = { x: 0, y: 0, z: 0 }
-): CablePathwayMesh {
+export function createMineMesh(
+  mineName: string,
+  dimensions: Dimensions3D,
+  surface: MineSurface,
+  placement: MinePlacement,
+  position: Vector3D = { x: 0, y: 0, z: 0 },
+  containerId?: string,
+  wallSide?: 'north' | 'south' | 'east' | 'west'
+): MineMesh {
   return {
-    id: generate3DId('tray'),
-    name,
-    type: 'cable-tray',
+    id: generate3DId('mine'),
+    name: mineName,
+    type: 'mine',
+    mineName,
     position,
     rotation: { x: 0, y: 0, z: 0 },
-    dimensions: {
-      width,
-      height,
-      depth: length,
-    },
-    color: '#666666',
+    dimensions,
+    surface,
+    placement,
+    containerId,
+    wallSide,
+    assignedDevices: [],
+    color: '#ff8800',
     opacity: 0.6,
     visible: true,
     locked: false,
-    connectionPoints: [
-      {
-        id: generate3DId('cp'),
-        localPosition: { x: 0, y: height / 2, z: 0 },
-      },
-      {
-        id: generate3DId('cp'),
-        localPosition: { x: 0, y: height / 2, z: length },
-      },
-    ],
   };
 }
 
@@ -646,4 +655,188 @@ export function generateCableLengthReport(
     totalLengthFormatted: formatMeasurement(totalLengthMm, unit),
     byRackPair,
   };
+}
+
+/**
+ * Calculate cable distance between two mines
+ */
+export function calculateMineToCableDistance(
+  mine1: MineMesh,
+  mine2: MineMesh
+): number {
+  // Calculate center of each mine
+  const center1: Vector3D = {
+    x: mine1.position.x + mine1.dimensions.width / 2,
+    y: mine1.position.y + mine1.dimensions.height / 2,
+    z: mine1.position.z + mine1.dimensions.depth / 2,
+  };
+  const center2: Vector3D = {
+    x: mine2.position.x + mine2.dimensions.width / 2,
+    y: mine2.position.y + mine2.dimensions.height / 2,
+    z: mine2.position.z + mine2.dimensions.depth / 2,
+  };
+
+  return distance3D(center1, center2);
+}
+
+/**
+ * Mine cable length report
+ */
+export interface MineCableLengthReport {
+  connections: {
+    sourceMine: string;
+    targetMine: string;
+    sourceDevices: string[];
+    targetDevices: string[];
+    distanceMm: number;
+    distanceFormatted: string;
+  }[];
+  totalLengthMm: number;
+  totalLengthFormatted: string;
+}
+
+/**
+ * Generate cable length report based on mine connections
+ */
+export function generateMineCableLengthReport(
+  state: Canvas3DState,
+  unit: Canvas3DState['measurements']['unit'] = 'mm'
+): MineCableLengthReport {
+  const mines = state.objects.filter(o => o.type === 'mine') as MineMesh[];
+  const connections: MineCableLengthReport['connections'] = [];
+
+  // Calculate distance between all mine pairs that have devices
+  for (let i = 0; i < mines.length; i++) {
+    for (let j = i + 1; j < mines.length; j++) {
+      const mine1 = mines[i];
+      const mine2 = mines[j];
+
+      // Only include if both mines have devices
+      if (mine1.assignedDevices.length > 0 && mine2.assignedDevices.length > 0) {
+        const distance = calculateMineToCableDistance(mine1, mine2);
+        connections.push({
+          sourceMine: mine1.mineName,
+          targetMine: mine2.mineName,
+          sourceDevices: mine1.assignedDevices.map(d => d.deviceId),
+          targetDevices: mine2.assignedDevices.map(d => d.deviceId),
+          distanceMm: distance,
+          distanceFormatted: formatMeasurement(distance, unit),
+        });
+      }
+    }
+  }
+
+  const totalLengthMm = connections.reduce((sum, c) => sum + c.distanceMm, 0);
+
+  return {
+    connections,
+    totalLengthMm,
+    totalLengthFormatted: formatMeasurement(totalLengthMm, unit),
+  };
+}
+
+/**
+ * Check if a point is inside a container (truck or room)
+ */
+export function isPointInsideContainer(
+  point: Vector3D,
+  container: Object3D
+): boolean {
+  const { position, dimensions } = container;
+  const wallThickness = (container as OBTruckMesh).wallThickness ||
+                        (container as RoomMesh).wallThickness || 100;
+
+  return (
+    point.x >= position.x + wallThickness &&
+    point.x <= position.x + dimensions.width - wallThickness &&
+    point.y >= position.y &&
+    point.y <= position.y + dimensions.height - wallThickness &&
+    point.z >= position.z + wallThickness &&
+    point.z <= position.z + dimensions.depth - wallThickness
+  );
+}
+
+/**
+ * Snap position to container surface (wall, floor, or roof)
+ */
+export function snapToContainerSurface(
+  position: Vector3D,
+  container: Object3D,
+  surface: MineSurface,
+  placement: MinePlacement,
+  wallSide?: 'north' | 'south' | 'east' | 'west'
+): Vector3D {
+  const { position: containerPos, dimensions } = container;
+  const wallThickness = (container as OBTruckMesh).wallThickness ||
+                        (container as RoomMesh).wallThickness || 100;
+  const wheelwellHeight = (container as OBTruckMesh).wheelwellHeight || 0;
+
+  const result = { ...position };
+
+  if (surface === 'floor') {
+    result.y = placement === 'inside'
+      ? containerPos.y + wheelwellHeight + wallThickness
+      : containerPos.y;
+  } else if (surface === 'roof') {
+    result.y = placement === 'inside'
+      ? containerPos.y + wheelwellHeight + dimensions.height - wallThickness
+      : containerPos.y + wheelwellHeight + dimensions.height;
+  } else if (surface === 'wall') {
+    if (wallSide === 'north') {
+      result.z = placement === 'inside'
+        ? containerPos.z + wallThickness
+        : containerPos.z;
+    } else if (wallSide === 'south') {
+      result.z = placement === 'inside'
+        ? containerPos.z + dimensions.depth - wallThickness
+        : containerPos.z + dimensions.depth;
+    } else if (wallSide === 'east') {
+      result.x = placement === 'inside'
+        ? containerPos.x + dimensions.width - wallThickness
+        : containerPos.x + dimensions.width;
+    } else if (wallSide === 'west') {
+      result.x = placement === 'inside'
+        ? containerPos.x + wallThickness
+        : containerPos.x;
+    }
+  }
+
+  return result;
+}
+
+/**
+ * Constrain position to stay within container bounds
+ */
+export function constrainToContainer(
+  position: Vector3D,
+  objectDimensions: Dimensions3D,
+  container: Object3D,
+  placement: MinePlacement
+): Vector3D {
+  const { position: containerPos, dimensions: containerDims } = container;
+  const wallThickness = (container as OBTruckMesh).wallThickness ||
+                        (container as RoomMesh).wallThickness || 100;
+  const wheelwellHeight = (container as OBTruckMesh).wheelwellHeight || 0;
+
+  const result = { ...position };
+
+  if (placement === 'inside') {
+    // Constrain to inside bounds
+    result.x = Math.max(containerPos.x + wallThickness,
+                        Math.min(result.x, containerPos.x + containerDims.width - wallThickness - objectDimensions.width));
+    result.y = Math.max(containerPos.y + wheelwellHeight + wallThickness,
+                        Math.min(result.y, containerPos.y + wheelwellHeight + containerDims.height - wallThickness - objectDimensions.height));
+    result.z = Math.max(containerPos.z + wallThickness,
+                        Math.min(result.z, containerPos.z + containerDims.depth - wallThickness - objectDimensions.depth));
+  } else {
+    // Constrain to outside bounds (on the surface)
+    result.x = Math.max(containerPos.x,
+                        Math.min(result.x, containerPos.x + containerDims.width - objectDimensions.width));
+    result.y = Math.max(containerPos.y + wheelwellHeight,
+                        Math.min(result.y, containerPos.y + wheelwellHeight + containerDims.height - objectDimensions.height));
+    result.z = Math.max(containerPos.z,
+                        Math.min(result.z, containerPos.z + containerDims.depth - objectDimensions.depth));
+  }
+
+  return result;
 }
