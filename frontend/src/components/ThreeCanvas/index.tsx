@@ -23,6 +23,8 @@ import {
   Cable3DRoute,
   Vector3D,
   Tool3DType,
+  ViewMode,
+  CAMERA_PRESETS,
   createEmpty3DCanvas,
   generate3DId,
   createRoomMesh,
@@ -66,12 +68,11 @@ function RoomMeshComponent({ mesh, selected, onClick }: RoomMeshComponentProps) 
   return (
     <group
       position={[position.x / 1000, position.y / 1000, position.z / 1000]}
-      onClick={(e) => { e.stopPropagation(); onClick(); }}
     >
       {/* Invisible clickable bounding box for easier selection */}
-      <mesh position={[w / 2, h / 2, d / 2]} onClick={(e) => { e.stopPropagation(); onClick(); }}>
+      <mesh position={[w / 2, h / 2, d / 2]}>
         <boxGeometry args={[w, h, d]} />
-        <meshBasicMaterial visible={false} />
+        <meshBasicMaterial visible={false} transparent opacity={0} />
       </mesh>
       {/* Floor - sketch style with edges */}
       {mesh.hasFloor && (
@@ -205,12 +206,11 @@ function RackMeshComponent({ mesh, selected, onClick, linkedRack, projectDevices
   return (
     <group
       position={[position.x / 1000, position.y / 1000, position.z / 1000]}
-      onClick={(e) => { e.stopPropagation(); onClick(); }}
     >
       {/* Invisible clickable bounding box for easier selection */}
-      <mesh position={[w / 2, h / 2, d / 2]} onClick={(e) => { e.stopPropagation(); onClick(); }}>
+      <mesh position={[w / 2, h / 2, d / 2]}>
         <boxGeometry args={[w, h, d]} />
-        <meshBasicMaterial visible={false} />
+        <meshBasicMaterial visible={false} transparent opacity={0} />
       </mesh>
 
       {/* Main outline box - sketch style */}
@@ -328,12 +328,11 @@ function OBTruckMeshComponent({ mesh, selected, onClick }: OBTruckMeshComponentP
   return (
     <group
       position={[position.x / 1000, position.y / 1000, position.z / 1000]}
-      onClick={(e) => { e.stopPropagation(); onClick(); }}
     >
       {/* Invisible clickable bounding box for easier selection */}
-      <mesh position={[w / 2, wheelH + h / 2, totalLength / 2]} onClick={(e) => { e.stopPropagation(); onClick(); }}>
+      <mesh position={[w / 2, wheelH + h / 2, totalLength / 2]}>
         <boxGeometry args={[w, h + wheelH, totalLength]} />
-        <meshBasicMaterial visible={false} />
+        <meshBasicMaterial visible={false} transparent opacity={0} />
       </mesh>
 
       {/* Truck body - main box outline sketch style */}
@@ -417,9 +416,9 @@ function CableTrayMeshComponent({ mesh, selected, onClick }: CableTrayMeshCompon
 
   // Invisible clickable bounding box for all types
   const invisibleClickBox = (
-    <mesh position={[w / 2, h / 2, d / 2]} onClick={(e) => { e.stopPropagation(); onClick(); }}>
+    <mesh position={[w / 2, h / 2, d / 2]}>
       <boxGeometry args={[Math.max(w, 0.1), Math.max(h, 0.1), d]} />
-      <meshBasicMaterial visible={false} />
+      <meshBasicMaterial visible={false} transparent opacity={0} />
     </mesh>
   );
 
@@ -430,7 +429,6 @@ function CableTrayMeshComponent({ mesh, selected, onClick }: CableTrayMeshCompon
     return (
       <group
         position={[position.x / 1000, position.y / 1000, position.z / 1000]}
-        onClick={(e) => { e.stopPropagation(); onClick(); }}
       >
         {/* Invisible clickable bounding box */}
         {invisibleClickBox}
@@ -490,7 +488,6 @@ function CableTrayMeshComponent({ mesh, selected, onClick }: CableTrayMeshCompon
   return (
     <group
       position={[position.x / 1000, position.y / 1000, position.z / 1000]}
-      onClick={(e) => { e.stopPropagation(); onClick(); }}
     >
       {/* Invisible clickable bounding box */}
       {invisibleClickBox}
@@ -953,6 +950,10 @@ interface Scene3DProps {
   drawingStart: Vector3D | null;
   drawingCurrentPoint: Vector3D | null;
   onDrawingClick: (point: Vector3D) => void;
+  // Camera override for view modes
+  cameraOverride?: { position: Vector3D; target: Vector3D };
+  // Disable controls for quad view sub-panels
+  disableControls?: boolean;
 }
 
 function Scene3D({
@@ -974,10 +975,16 @@ function Scene3D({
   drawingStart,
   drawingCurrentPoint,
   onDrawingClick,
+  cameraOverride,
+  disableControls = false,
 }: Scene3DProps) {
   const { camera, raycaster, gl, scene } = useThree();
   const controlsRef = useRef<any>(null);
   const transformRef = useRef<any>(null);
+
+  // Use camera override if provided
+  const cameraPos = cameraOverride?.position || state.camera.position;
+  const cameraTarget = cameraOverride?.target || state.camera.target;
 
   // Get selected object for transform controls
   const selectedObject = useMemo(() => {
@@ -1052,8 +1059,12 @@ function Scene3D({
         }
         onMeasureClick(nearestCorner, objectId);
       }
-    } else if (state.activeTool === 'select' || state.activeTool === 'move' || state.activeTool === 'rotate' || state.activeTool === 'assign-rack') {
-      onObjectSelect(objectId);
+    } else {
+      // Allow selection with most tools (except pure navigation tools and drawing tools)
+      const nonSelectableTools = ['orbit', 'pan', 'zoom', 'draw-room', 'draw-truck', 'draw-tray', 'draw-ladder', 'draw-conduit'];
+      if (!nonSelectableTools.includes(state.activeTool)) {
+        onObjectSelect(objectId);
+      }
     }
   }, [state.activeTool, state.objects, onMeasureClick, onObjectSelect]);
 
@@ -1126,30 +1137,32 @@ function Scene3D({
       <PerspectiveCamera
         makeDefault
         position={[
-          state.camera.position.x / 1000,
-          state.camera.position.y / 1000,
-          state.camera.position.z / 1000,
+          cameraPos.x / 1000,
+          cameraPos.y / 1000,
+          cameraPos.z / 1000,
         ]}
         fov={state.camera.fov}
         near={state.camera.near / 1000}
         far={state.camera.far / 1000}
       />
 
-      {/* Controls - improved with mouse button configuration */}
+      {/* Controls - only active when specific tools are selected and not disabled */}
       <OrbitControls
         ref={controlsRef}
         target={[
-          state.camera.target.x / 1000,
-          state.camera.target.y / 1000,
-          state.camera.target.z / 1000,
+          cameraTarget.x / 1000,
+          cameraTarget.y / 1000,
+          cameraTarget.z / 1000,
         ]}
-        enablePan={true}
-        enableRotate={state.activeTool !== 'pan'}
-        enableZoom={true}
+        enablePan={!disableControls && state.activeTool === 'pan'}
+        enableRotate={!disableControls && state.activeTool === 'orbit'}
+        enableZoom={!disableControls && state.activeTool === 'zoom'}
         mouseButtons={{
-          LEFT: state.activeTool === 'pan' ? THREE.MOUSE.PAN : THREE.MOUSE.ROTATE,
-          MIDDLE: THREE.MOUSE.PAN,
-          RIGHT: THREE.MOUSE.PAN,
+          LEFT: disableControls ? undefined :
+                state.activeTool === 'pan' ? THREE.MOUSE.PAN :
+                state.activeTool === 'orbit' ? THREE.MOUSE.ROTATE : undefined,
+          MIDDLE: disableControls || state.activeTool !== 'pan' ? undefined : THREE.MOUSE.PAN,
+          RIGHT: disableControls || state.activeTool !== 'pan' ? undefined : THREE.MOUSE.PAN,
         }}
         maxPolarAngle={Math.PI * 0.95}
         minPolarAngle={0.05}
@@ -1332,6 +1345,9 @@ export interface ThreeCanvasProps {
   onStateChange: (state: Canvas3DState) => void;
   rackLayout: RackLayoutState;
   projectDevices: Device[];
+  viewMode?: ViewMode;
+  onViewModeChange?: (mode: ViewMode) => void;
+  onDeleteObjects?: () => void;
 }
 
 export function ThreeCanvas({
@@ -1339,6 +1355,9 @@ export function ThreeCanvas({
   onStateChange,
   rackLayout,
   projectDevices,
+  viewMode = 'perspective',
+  onViewModeChange,
+  onDeleteObjects,
 }: ThreeCanvasProps) {
   // Measurement state
   const [measureStart, setMeasureStart] = useState<Vector3D | null>(null);
@@ -1352,6 +1371,73 @@ export function ThreeCanvas({
 
   // Check if current tool is a drawing tool
   const isDrawingTool = ['draw-tray', 'draw-ladder', 'draw-conduit'].includes(state.activeTool);
+
+  // Handle Escape key - cancel drawing or deselect
+  const handleEscape = useCallback(() => {
+    // If drawing, cancel drawing
+    if (isDrawingTool && drawingStart) {
+      setDrawingStart(null);
+      setDrawingCurrentPoint(null);
+      return;
+    }
+    // If measuring, cancel measurement
+    if (state.activeTool === 'measure' && measureStart) {
+      setMeasureStart(null);
+      setMeasureEnd(null);
+      setMeasureCurrentPoint(null);
+      setMeasureComplete(false);
+      return;
+    }
+    // Otherwise, deselect all and return to select tool
+    onStateChange({
+      ...state,
+      selectedObjectIds: [],
+      selectedRouteIds: [],
+      activeTool: 'select',
+    });
+  }, [isDrawingTool, drawingStart, state, measureStart, onStateChange]);
+
+  // Handle Delete key - delete selected objects
+  const handleDelete = useCallback(() => {
+    if (state.selectedObjectIds.length === 0 && state.selectedRouteIds.length === 0) return;
+
+    if (onDeleteObjects) {
+      onDeleteObjects();
+    } else {
+      onStateChange({
+        ...state,
+        objects: state.objects.filter(o => !state.selectedObjectIds.includes(o.id)),
+        cableRoutes: state.cableRoutes.filter(r => !state.selectedRouteIds.includes(r.id)),
+        selectedObjectIds: [],
+        selectedRouteIds: [],
+      });
+    }
+  }, [state, onStateChange, onDeleteObjects]);
+
+  // Keyboard event handler
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      // Don't handle if typing in an input
+      if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) {
+        return;
+      }
+
+      switch (e.key) {
+        case 'Escape':
+          e.preventDefault();
+          handleEscape();
+          break;
+        case 'Delete':
+        case 'Backspace':
+          e.preventDefault();
+          handleDelete();
+          break;
+      }
+    };
+
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [handleEscape, handleDelete]);
 
   // Handle object selection - now works for all applicable tools
   const handleObjectSelect = useCallback((id: string | null) => {
@@ -1515,8 +1601,19 @@ export function ThreeCanvas({
   // Show dimensions when ruler is selected and an object is selected
   const showDimensions = state.activeTool === 'measure' && state.selectedObjectIds.length === 1;
 
-  return (
-    <div className="w-full h-full bg-slate-900">
+  // Get camera override based on view mode
+  const getCameraOverride = (mode: ViewMode) => {
+    if (mode === 'perspective' || mode === 'quad') return undefined;
+    return CAMERA_PRESETS[mode];
+  };
+
+  // Render a single canvas view
+  const renderCanvasView = (
+    cameraOverride?: { position: Vector3D; target: Vector3D },
+    disableControls?: boolean,
+    label?: string
+  ) => (
+    <div className="relative w-full h-full">
       <Canvas
         shadows
         gl={{ antialias: true, alpha: false }}
@@ -1541,8 +1638,42 @@ export function ThreeCanvas({
           drawingStart={drawingStart}
           drawingCurrentPoint={drawingCurrentPoint}
           onDrawingClick={handleDrawingClick}
+          cameraOverride={cameraOverride}
+          disableControls={disableControls}
         />
       </Canvas>
+      {label && (
+        <div className="absolute top-2 left-2 bg-black/70 text-white px-2 py-1 rounded text-xs font-semibold">
+          {label}
+        </div>
+      )}
+    </div>
+  );
+
+  // Quad view - 4 panels showing different angles
+  if (viewMode === 'quad') {
+    return (
+      <div className="w-full h-full bg-slate-900 grid grid-cols-2 grid-rows-2 gap-1">
+        <div className="bg-slate-800 border border-slate-700">
+          {renderCanvasView(undefined, false, '3D Perspective')}
+        </div>
+        <div className="bg-slate-800 border border-slate-700">
+          {renderCanvasView(CAMERA_PRESETS.top, true, 'Top (Y)')}
+        </div>
+        <div className="bg-slate-800 border border-slate-700">
+          {renderCanvasView(CAMERA_PRESETS.front, true, 'Front (Z)')}
+        </div>
+        <div className="bg-slate-800 border border-slate-700">
+          {renderCanvasView(CAMERA_PRESETS.right, true, 'Right (X)')}
+        </div>
+      </div>
+    );
+  }
+
+  // Single view mode
+  return (
+    <div className="w-full h-full bg-slate-900">
+      {renderCanvasView(getCameraOverride(viewMode))}
     </div>
   );
 }

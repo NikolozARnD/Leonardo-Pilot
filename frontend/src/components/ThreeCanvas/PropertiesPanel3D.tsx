@@ -1,7 +1,9 @@
 // frontend/src/components/ThreeCanvas/PropertiesPanel3D.tsx
 // Properties panel for selected 3D objects
 
-import React, { useCallback, useMemo } from 'react';
+import React, { useCallback, useMemo, useState } from 'react';
+import { LuBox, LuServer, LuTruck, LuSquare, LuTrash2, LuEye, LuEyeOff, LuChevronDown, LuChevronRight } from 'react-icons/lu';
+import { GiPipes, GiStairs } from 'react-icons/gi';
 import {
   Canvas3DState,
   Object3D,
@@ -23,6 +25,8 @@ interface PropertiesPanel3DProps {
   onStateChange: (state: Canvas3DState) => void;
   rackLayout: RackLayoutState;
   projectDevices: Device[];
+  onSelectObject?: (id: string) => void;
+  onDeleteObject?: (id: string) => void;
 }
 
 export function PropertiesPanel3D({
@@ -30,6 +34,8 @@ export function PropertiesPanel3D({
   onStateChange,
   rackLayout,
   projectDevices,
+  onSelectObject,
+  onDeleteObject,
 }: PropertiesPanel3DProps) {
   const selectedObject = useMemo(() => {
     if (state.selectedObjectIds.length !== 1) return null;
@@ -72,20 +78,194 @@ export function PropertiesPanel3D({
     onStateChange({ ...state, cableRoutes: updatedRoutes });
   }, [state, onStateChange, selectedRoute]);
 
-  // Render nothing selected state
+  // Handle object selection from list
+  const handleSelectFromList = useCallback((id: string) => {
+    if (onSelectObject) {
+      onSelectObject(id);
+    } else {
+      onStateChange({
+        ...state,
+        selectedObjectIds: [id],
+        selectedRouteIds: [],
+      });
+    }
+  }, [state, onStateChange, onSelectObject]);
+
+  // Handle delete from list
+  const handleDeleteFromList = useCallback((id: string, e: React.MouseEvent) => {
+    e.stopPropagation();
+    if (onDeleteObject) {
+      onDeleteObject(id);
+    } else {
+      onStateChange({
+        ...state,
+        objects: state.objects.filter(o => o.id !== id),
+        selectedObjectIds: state.selectedObjectIds.filter(i => i !== id),
+      });
+    }
+  }, [state, onStateChange, onDeleteObject]);
+
+  // Handle visibility toggle
+  const handleToggleVisibility = useCallback((id: string, e: React.MouseEvent) => {
+    e.stopPropagation();
+    const updatedObjects = state.objects.map(o => {
+      if (o.id === id) {
+        return { ...o, visible: o.visible === false ? true : false };
+      }
+      return o;
+    });
+    onStateChange({ ...state, objects: updatedObjects });
+  }, [state, onStateChange]);
+
+  // Get icon for object type
+  const getObjectIcon = (type: string) => {
+    switch (type) {
+      case 'room': return <LuBox size={14} className="text-blue-400" />;
+      case 'rack': return <LuServer size={14} className="text-green-400" />;
+      case 'ob-truck': return <LuTruck size={14} className="text-purple-400" />;
+      case 'cable-tray': return <GiStairs size={14} className="text-yellow-400" />;
+      case 'cable-ladder': return <LuSquare size={14} className="text-orange-400" />;
+      case 'conduit': return <GiPipes size={14} className="text-cyan-400" />;
+      default: return <LuBox size={14} className="text-slate-400" />;
+    }
+  };
+
+  // Group objects by type
+  const objectsByType = useMemo(() => {
+    const groups: Record<string, Object3D[]> = {};
+    for (const obj of state.objects) {
+      if (!groups[obj.type]) groups[obj.type] = [];
+      groups[obj.type].push(obj);
+    }
+    return groups;
+  }, [state.objects]);
+
+  // Collapsed state for groups
+  const [collapsedGroups, setCollapsedGroups] = useState<Set<string>>(new Set());
+
+  const toggleGroup = (type: string) => {
+    setCollapsedGroups(prev => {
+      const next = new Set(prev);
+      if (next.has(type)) next.delete(type);
+      else next.add(type);
+      return next;
+    });
+  };
+
+  // Render nothing selected state - show object list
   if (!selectedObject && !selectedRoute) {
     return (
-      <div className="p-4 text-slate-500 text-sm">
-        <p>Select an object or cable route to view its properties.</p>
-        <div className="mt-4 space-y-2 text-xs">
-          <p><strong>Scene Summary:</strong></p>
-          <p>Objects: {state.objects.length}</p>
-          <p>Cable Routes: {state.cableRoutes.length}</p>
-          <p>
-            Racks: {state.objects.filter(o => o.type === 'rack').length}
-            {' '}
-            ({state.objects.filter(o => o.type === 'rack' && (o as RackMesh).linkedRackId).length} linked)
-          </p>
+      <div className="p-4 text-sm flex flex-col h-full">
+        <h3 className="font-semibold text-lg mb-3">Scene Objects</h3>
+
+        {/* Scene Summary */}
+        <div className="bg-slate-700/50 rounded p-3 mb-4">
+          <div className="grid grid-cols-2 gap-2 text-xs">
+            <div>
+              <span className="text-slate-400">Objects:</span>
+              <span className="ml-2 text-white font-medium">{state.objects.length}</span>
+            </div>
+            <div>
+              <span className="text-slate-400">Routes:</span>
+              <span className="ml-2 text-white font-medium">{state.cableRoutes.length}</span>
+            </div>
+            <div>
+              <span className="text-slate-400">Racks:</span>
+              <span className="ml-2 text-white font-medium">
+                {state.objects.filter(o => o.type === 'rack').length}
+              </span>
+            </div>
+            <div>
+              <span className="text-slate-400">Linked:</span>
+              <span className="ml-2 text-green-400 font-medium">
+                {state.objects.filter(o => o.type === 'rack' && (o as RackMesh).linkedRackId).length}
+              </span>
+            </div>
+          </div>
+        </div>
+
+        {/* Object List */}
+        <div className="flex-1 overflow-y-auto">
+          {state.objects.length === 0 ? (
+            <div className="text-slate-500 text-center py-8">
+              <p>No objects in scene.</p>
+              <p className="text-xs mt-2">Use the toolbar to add rooms, racks, or cable pathways.</p>
+            </div>
+          ) : (
+            <div className="space-y-2">
+              {Object.entries(objectsByType).map(([type, objects]) => (
+                <div key={type} className="bg-slate-800/50 rounded overflow-hidden">
+                  {/* Group header */}
+                  <button
+                    onClick={() => toggleGroup(type)}
+                    className="w-full flex items-center gap-2 px-3 py-2 hover:bg-slate-700/50 transition-colors"
+                  >
+                    {collapsedGroups.has(type) ? (
+                      <LuChevronRight size={14} />
+                    ) : (
+                      <LuChevronDown size={14} />
+                    )}
+                    {getObjectIcon(type)}
+                    <span className="capitalize flex-1 text-left">
+                      {type.replace('-', ' ')}s
+                    </span>
+                    <span className="text-xs text-slate-400 bg-slate-700 px-2 py-0.5 rounded">
+                      {objects.length}
+                    </span>
+                  </button>
+
+                  {/* Object items */}
+                  {!collapsedGroups.has(type) && (
+                    <div className="border-t border-slate-700">
+                      {objects.map(obj => {
+                        const isSelected = state.selectedObjectIds.includes(obj.id);
+                        return (
+                          <div
+                            key={obj.id}
+                            onClick={() => handleSelectFromList(obj.id)}
+                            className={`flex items-center gap-2 px-3 py-1.5 cursor-pointer transition-colors ${
+                              isSelected
+                                ? 'bg-sky-600/30 border-l-2 border-sky-500'
+                                : 'hover:bg-slate-700/50 border-l-2 border-transparent'
+                            }`}
+                          >
+                            <span className="flex-1 truncate text-xs">{obj.name}</span>
+
+                            {/* Visibility toggle */}
+                            <button
+                              onClick={(e) => handleToggleVisibility(obj.id, e)}
+                              className={`p-1 rounded hover:bg-slate-600 ${
+                                obj.visible === false ? 'text-slate-500' : 'text-slate-300'
+                              }`}
+                              title={obj.visible === false ? 'Show' : 'Hide'}
+                            >
+                              {obj.visible === false ? <LuEyeOff size={12} /> : <LuEye size={12} />}
+                            </button>
+
+                            {/* Delete button */}
+                            <button
+                              onClick={(e) => handleDeleteFromList(obj.id, e)}
+                              className="p-1 rounded hover:bg-red-600/50 text-slate-400 hover:text-red-300"
+                              title="Delete"
+                            >
+                              <LuTrash2 size={12} />
+                            </button>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+
+        {/* Help text */}
+        <div className="mt-4 pt-4 border-t border-slate-700 text-xs text-slate-500">
+          <p>Click an object to select and edit its properties.</p>
+          <p className="mt-1">Press <kbd className="bg-slate-700 px-1 rounded">Delete</kbd> to remove selected objects.</p>
+          <p className="mt-1">Press <kbd className="bg-slate-700 px-1 rounded">Esc</kbd> to deselect.</p>
         </div>
       </div>
     );

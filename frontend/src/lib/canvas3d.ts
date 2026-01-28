@@ -215,6 +215,33 @@ export type Tool3DType =
   | 'route-cable'   // Route cables through pathways
   | 'assign-rack';  // Assign Leonardo rack to 3D rack
 
+/**
+ * Camera view presets
+ */
+export type ViewMode = 'perspective' | 'top' | 'front' | 'right' | 'quad';
+
+/**
+ * Camera preset positions for standard views
+ */
+export const CAMERA_PRESETS: Record<Exclude<ViewMode, 'quad'>, { position: Vector3D; target: Vector3D }> = {
+  perspective: {
+    position: { x: 5000, y: 3000, z: 5000 },
+    target: { x: 0, y: 0, z: 0 },
+  },
+  top: { // Y view - looking down
+    position: { x: 0, y: 8000, z: 0 },
+    target: { x: 0, y: 0, z: 0 },
+  },
+  front: { // Z view - looking at front
+    position: { x: 0, y: 1500, z: 8000 },
+    target: { x: 0, y: 1500, z: 0 },
+  },
+  right: { // X view - looking from right
+    position: { x: 8000, y: 1500, z: 0 },
+    target: { x: 0, y: 1500, z: 0 },
+  },
+};
+
 // ============ Utility Functions ============
 
 /**

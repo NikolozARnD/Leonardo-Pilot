@@ -23,12 +23,18 @@ import {
   LuUpload,
   LuMaximize,
   LuRotate3D,
+  LuEye,
+  LuLayoutGrid,
 } from 'react-icons/lu';
+import { TbAxisX, TbAxisY, TbPerspective } from 'react-icons/tb';
+import { MdOutlineZoomOutMap } from 'react-icons/md';
 import { TbCube, TbWall, TbArrowAutofitWidth } from 'react-icons/tb';
 import { GiPipes, GiStairs } from 'react-icons/gi';
 import {
   Canvas3DState,
   Tool3DType,
+  ViewMode,
+  CAMERA_PRESETS,
   Object3D,
   RoomMesh,
   RackMesh,
@@ -81,6 +87,8 @@ interface Toolbar3DProps {
   onStateChange: (state: Canvas3DState) => void;
   rackLayout: RackLayoutState;
   onBack: () => void;
+  viewMode: ViewMode;
+  onViewModeChange: (mode: ViewMode) => void;
 }
 
 export function Toolbar3D({
@@ -88,6 +96,8 @@ export function Toolbar3D({
   onStateChange,
   rackLayout,
   onBack,
+  viewMode,
+  onViewModeChange,
 }: Toolbar3DProps) {
   // Modal states
   const [showAddRoom, setShowAddRoom] = useState(false);
@@ -367,6 +377,48 @@ export function Toolbar3D({
             active={state.activeTool === 'measure'}
             onClick={() => setTool('measure')}
             title="Measure (M) - Click to start, move to preview, click to finish. Snaps to object vertices."
+          />
+        </div>
+      </div>
+
+      {/* View Modes */}
+      <div className="flex flex-col gap-2">
+        <div className="text-[10px] text-slate-400 uppercase tracking-wider">Camera Views</div>
+        <div className="flex flex-wrap gap-1">
+          <ToolButton
+            icon={<TbPerspective size={16} />}
+            label="3D"
+            active={viewMode === 'perspective'}
+            onClick={() => onViewModeChange('perspective')}
+            title="Perspective View (3D)"
+          />
+          <ToolButton
+            icon={<TbAxisY size={16} />}
+            label="Top"
+            active={viewMode === 'top'}
+            onClick={() => onViewModeChange('top')}
+            title="Top View (Y-axis) - Look from above"
+          />
+          <ToolButton
+            icon={<MdOutlineZoomOutMap size={16} />}
+            label="Front"
+            active={viewMode === 'front'}
+            onClick={() => onViewModeChange('front')}
+            title="Front View (Z-axis) - Look from front"
+          />
+          <ToolButton
+            icon={<TbAxisX size={16} />}
+            label="Right"
+            active={viewMode === 'right'}
+            onClick={() => onViewModeChange('right')}
+            title="Right View (X-axis) - Look from right"
+          />
+          <ToolButton
+            icon={<LuLayoutGrid size={16} />}
+            label="Quad"
+            active={viewMode === 'quad'}
+            onClick={() => onViewModeChange('quad')}
+            title="Quad View - Show all views at once"
           />
         </div>
       </div>
