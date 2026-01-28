@@ -251,7 +251,7 @@ export interface SerializedGraph {
   policy?: string;
 }
 
-export type CanvasKind = "master" | "layer";
+export type CanvasKind = "master" | "layer" | "3d";
 
 export interface MultiCanvasState {
   master: GraphState;

@@ -21,7 +21,7 @@ import {
   LuActivity,
   LuNetwork,
 } from "react-icons/lu";
-import { TbGridDots } from "react-icons/tb";
+import { TbGridDots, TbCube } from "react-icons/tb";
 import { useStore } from "./store/useStore";
 import { SearchableSelect } from "./components/common/SearchableSelect";
 import { LAYER_META, type LayerId } from "./state/editorSlice";
@@ -126,6 +126,12 @@ import { loadUiView, saveUiView } from "./lib/uiPersistence";
 import { NetboxRegistryProvider, useNetboxRegistry } from "./hooks/useNetboxRegistry";
 import { loadLastProject, saveLastProject } from "./lib/lastProject";
 import { useProjectPresence } from "./hooks/useProjectPresence";
+
+// 3D Canvas imports
+import { ThreeCanvas } from "./components/ThreeCanvas";
+import { Toolbar3D } from "./components/ThreeCanvas/Toolbar3D";
+import { PropertiesPanel3D } from "./components/ThreeCanvas/PropertiesPanel3D";
+import { Canvas3DState, createEmpty3DCanvas } from "./lib/canvas3d";
 
 type Mode =
   | "selectAll"
@@ -274,6 +280,7 @@ function LeonardoApp({
   const lastAutosaveErrorRef = useRef(0);
   const currentProjectRef = useRef<any>(null);
   const [rackLayout, setRackLayout] = useState<RackLayoutState>(() => createEmptyRackLayout());
+  const [canvas3D, setCanvas3D] = useState<Canvas3DState>(() => createEmpty3DCanvas());
   const [focusedRack, setFocusedRack] = useState<{ rackId: string | null; deviceId: string | null }>({
     rackId: null,
     deviceId: null,
@@ -404,6 +411,14 @@ function LeonardoApp({
   const handleOpenMasterCanvas = useCallback(() => {
     setCanvasView("master", activeLayerRef.current ?? activeLayer);
   }, [activeLayer, setCanvasView]);
+
+  const handleOpen3DCanvas = useCallback(() => {
+    setCanvasKind("3d");
+  }, []);
+
+  const handleBack2DFromCanvas = useCallback(() => {
+    setCanvasKind("layer");
+  }, []);
 
   const handleRackFocusConsumed = useCallback(() => {
     setFocusedRack({ rackId: null, deviceId: null });
@@ -1332,6 +1347,7 @@ function LeonardoApp({
   function buildProjectStatePayload(): GraphState & {
     graphsByCanvas: MultiCanvasState;
     rackLayout: RackLayoutState;
+    canvas3D?: Canvas3DState;
   } {
     const masterGraph = prepareGraphForSave(graphs.master);
     const graphsByCanvas = {
@@ -1350,7 +1366,8 @@ function LeonardoApp({
       policy: masterGraph.policy || "mixed-allowed",
       graphsByCanvas,
       rackLayout: sanitizeRackLayoutForSave(rackLayout),
-    } as GraphState & { graphsByCanvas: MultiCanvasState; rackLayout: RackLayoutState };
+      canvas3D: canvas3D,  // Include 3D canvas state in project save
+    } as GraphState & { graphsByCanvas: MultiCanvasState; rackLayout: RackLayoutState; canvas3D?: Canvas3DState };
 
     return stripNonSerializable(baseState);
   }
@@ -1363,6 +1380,12 @@ function LeonardoApp({
     applyGraphsState(buildGraphsFromState(state), { source: "remote" });
     const nextRackLayout = buildRackLayoutFromState(state);
     setRackLayout(nextRackLayout);
+    // Restore 3D canvas state if present
+    if (state?.canvas3D) {
+      setCanvas3D(state.canvas3D);
+    } else {
+      setCanvas3D(createEmpty3DCanvas());
+    }
     const persistedView = proj.id ? loadUiView(proj.id) : null;
     if (persistedView) {
       setCanvasView(persistedView.canvasKind, normalizeLayerId(persistedView.activeLayer));
@@ -3157,6 +3180,7 @@ function LeonardoApp({
               updateRouteStyle(DEFAULT_ROUTE_STYLE, { skipHistory: true });
               setSelectedIds(new Set());
               setRackLayout(createEmptyRackLayout());
+              setCanvas3D(createEmpty3DCanvas());  // Clear 3D canvas
               setProjectName("Untitled Project");
               setCurrentProjectId(null);
               setCurrentProjectVersion(null);
@@ -3226,6 +3250,16 @@ function LeonardoApp({
             width="18rem"
           >
             <aside className="relative pl-12 p-4 overflow-y-auto h-full">
+          {canvasKind === "3d" ? (
+            /* 3D Canvas Toolbar */
+            <Toolbar3D
+              state={canvas3D}
+              onStateChange={setCanvas3D}
+              rackLayout={rackLayout}
+              onBack={handleBack2DFromCanvas}
+            />
+          ) : (
+            <>
           <h3 className="text-sm font-semibold text-slate-200 mb-3">Equipment</h3>
 
           {/* Thin vertical rail inside the left sidebar */}
@@ -3343,6 +3377,19 @@ function LeonardoApp({
               title="Network Switch Configuration (N)"
             >
               <LuNetwork />
+            </button>
+
+            {/* Separator */}
+            <div className="w-6 border-t border-slate-600 my-1" />
+
+            {/* 3D Canvas button */}
+            <button
+              type="button"
+              className={`w-8 h-8 grid place-items-center rounded-md border ${canvasKind === "3d" ? "bg-orange-600 border-orange-400" : "bg-slate-900 border-slate-700"} text-slate-200`}
+              onClick={handleOpen3DCanvas}
+              title="3D Canvas - Cable Length Calculator"
+            >
+              <TbCube />
             </button>
           </div>
 
@@ -3735,13 +3782,22 @@ function LeonardoApp({
               Assign Site / Location (selected)
             </button>
           </div>
+            </>
+          )}
             </aside>
           </CollapsiblePanel>
 
           {/* Canvas + device ID overlay */}
           <main className="flex flex-col flex-1 min-w-0 min-h-0 p-4 overflow-hidden bg-slate-900">
           <div className="relative flex-1 min-w-0 min-h-0 overflow-hidden">
-            {canvasKind === "master" ? (
+            {canvasKind === "3d" ? (
+              <ThreeCanvas
+                state={canvas3D}
+                onStateChange={setCanvas3D}
+                rackLayout={rackLayout}
+                projectDevices={projectDevices}
+              />
+            ) : canvasKind === "master" ? (
               <MasterCanvas
                 graphs={graphs}
                 setGraphs={(updater) => updateGraphsWithHistory((prev) => updater(prev))}
@@ -3945,6 +4001,16 @@ function LeonardoApp({
           >
             <div className="h-full overflow-y-auto">
             <aside className="p-4 h-full">
+          {canvasKind === "3d" ? (
+            /* 3D Properties Panel */
+            <PropertiesPanel3D
+              state={canvas3D}
+              onStateChange={setCanvas3D}
+              rackLayout={rackLayout}
+              projectDevices={projectDevices}
+            />
+          ) : (
+            <>
           <div className="flex items-center justify-between mb-2">
             <div className="flex items-center gap-2">
               <button
@@ -5482,6 +5548,8 @@ function LeonardoApp({
                   })()}
                 </div>
               </div>
+            </>
+          )}
             </>
           )}
             </aside>
