@@ -1,10 +1,11 @@
 // frontend/src/components/ThreeCanvas/Toolbar3D.tsx
 // Toolbar component for 3D Canvas tools
 
-import React, { useState, useCallback } from 'react';
+import React, { useState, useCallback, useMemo } from 'react';
 import {
   LuMousePointer,
   LuMove3D,
+  LuMove,
   LuHand,
   LuZoomIn,
   LuRuler,
@@ -114,7 +115,16 @@ export function Toolbar3D({
     name: 'Rack 1',
     uHeight: '42',
     depth: '1000',
+    linkedRackId: '',  // Optional link to Leonardo rack
   });
+
+  // Get available Leonardo racks that aren't already linked
+  const availableLeonardoRacks = useMemo(() => {
+    const linkedRackIds = state.objects
+      .filter(o => o.type === 'rack' && (o as RackMesh).linkedRackId)
+      .map(o => (o as RackMesh).linkedRackId);
+    return rackLayout.racks.filter(r => !linkedRackIds.includes(r.id));
+  }, [state.objects, rackLayout.racks]);
   const [trayForm, setTrayForm] = useState({
     name: 'Cable Tray 1',
     type: 'cable-tray' as 'cable-tray' | 'cable-ladder' | 'conduit',
@@ -162,18 +172,40 @@ export function Toolbar3D({
 
   // Add rack
   const handleAddRack = useCallback(() => {
-    const uHeight = parseInt(rackForm.uHeight, 10);
-    const depth = parseDimension(rackForm.depth);
+    let uHeight = parseInt(rackForm.uHeight, 10);
+    let depth = parseDimension(rackForm.depth);
+    let name = rackForm.name;
+    let linkedRackId: string | undefined;
+    let linkedRackName: string | undefined;
+
+    // If linking to Leonardo rack, use its properties
+    if (rackForm.linkedRackId) {
+      const leonardoRack = rackLayout.racks.find(r => r.id === rackForm.linkedRackId);
+      if (leonardoRack) {
+        uHeight = leonardoRack.uHeight;
+        name = leonardoRack.name;
+        linkedRackId = leonardoRack.id;
+        linkedRackName = leonardoRack.name;
+      }
+    }
+
     if (!uHeight || !depth) return;
 
-    const rack = createRackMesh(rackForm.name, uHeight, depth);
+    const rack = createRackMesh(name, uHeight, depth);
+    if (linkedRackId) {
+      (rack as RackMesh).linkedRackId = linkedRackId;
+      (rack as RackMesh).linkedRackName = linkedRackName;
+    }
+
     onStateChange({
       ...state,
       objects: [...state.objects, rack],
       selectedObjectIds: [rack.id],
     });
     setShowAddRack(false);
-  }, [state, onStateChange, rackForm]);
+    // Reset form
+    setRackForm({ name: 'Rack 1', uHeight: '42', depth: '1000', linkedRackId: '' });
+  }, [state, onStateChange, rackForm, rackLayout.racks]);
 
   // Add cable tray
   const handleAddTray = useCallback(() => {
@@ -292,35 +324,42 @@ export function Toolbar3D({
             label="Select"
             active={state.activeTool === 'select'}
             onClick={() => setTool('select')}
-            title="Select (V)"
+            title="Select (V) - Click to select, drag gizmo to move"
+          />
+          <ToolButton
+            icon={<LuMove size={16} />}
+            label="Move"
+            active={state.activeTool === 'move'}
+            onClick={() => setTool('move')}
+            title="Move Tool (G) - Drag XYZ arrows to move objects"
           />
           <ToolButton
             icon={<LuRotate3D size={16} />}
             label="Orbit"
             active={state.activeTool === 'orbit'}
             onClick={() => setTool('orbit')}
-            title="Orbit Camera (O)"
+            title="Orbit Camera (O) - Left mouse to orbit"
           />
           <ToolButton
             icon={<LuHand size={16} />}
             label="Pan"
             active={state.activeTool === 'pan'}
             onClick={() => setTool('pan')}
-            title="Pan (Z)"
+            title="Pan (H) - Left mouse to pan, or use Middle/Right mouse anywhere"
           />
           <ToolButton
             icon={<LuZoomIn size={16} />}
             label="Zoom"
             active={state.activeTool === 'zoom'}
             onClick={() => setTool('zoom')}
-            title="Zoom (Scroll)"
+            title="Zoom (Z) - Use scroll wheel"
           />
           <ToolButton
             icon={<LuRuler size={16} />}
             label="Measure"
             active={state.activeTool === 'measure'}
             onClick={() => setTool('measure')}
-            title="Measure Distance (M)"
+            title="Measure (M) - Click to start, move to preview, click to finish. Snaps to object vertices."
           />
         </div>
       </div>
@@ -618,9 +657,56 @@ export function Toolbar3D({
       {/* Add Rack Modal */}
       {showAddRack && (
         <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50">
-          <div className="bg-slate-800 rounded-lg p-4 w-80 max-w-[90vw]">
+          <div className="bg-slate-800 rounded-lg p-4 w-96 max-w-[90vw]">
             <h3 className="text-lg font-semibold mb-4">Add Equipment Rack</h3>
             <div className="space-y-3">
+              {/* Option to link to existing Leonardo rack */}
+              {availableLeonardoRacks.length > 0 && (
+                <div className="bg-slate-700/50 rounded p-3 mb-3">
+                  <label className="block text-xs text-slate-400 mb-2">
+                    Link to Leonardo Rack (Recommended)
+                  </label>
+                  <select
+                    value={rackForm.linkedRackId}
+                    onChange={e => {
+                      const rackId = e.target.value;
+                      if (rackId) {
+                        const rack = rackLayout.racks.find(r => r.id === rackId);
+                        if (rack) {
+                          setRackForm(f => ({
+                            ...f,
+                            linkedRackId: rackId,
+                            name: rack.name,
+                            uHeight: rack.uHeight.toString(),
+                          }));
+                        }
+                      } else {
+                        setRackForm(f => ({ ...f, linkedRackId: '' }));
+                      }
+                    }}
+                    className="w-full bg-slate-700 border border-slate-600 rounded px-2 py-1 text-sm"
+                  >
+                    <option value="">-- Create New (No Link) --</option>
+                    {availableLeonardoRacks.map(rack => (
+                      <option key={rack.id} value={rack.id}>
+                        {rack.name} ({rack.uHeight}U, {rack.devices?.length || 0} devices)
+                      </option>
+                    ))}
+                  </select>
+                  {rackForm.linkedRackId && (
+                    <p className="text-[10px] text-green-400 mt-1">
+                      ✓ Will show devices from linked rack in 3D view
+                    </p>
+                  )}
+                </div>
+              )}
+
+              {availableLeonardoRacks.length === 0 && rackLayout.racks.length > 0 && (
+                <div className="bg-slate-700/50 rounded p-3 mb-3 text-xs text-slate-400">
+                  All Leonardo racks are already linked to 3D racks.
+                </div>
+              )}
+
               <div>
                 <label className="block text-xs text-slate-400 mb-1">Name</label>
                 <input
@@ -628,6 +714,7 @@ export function Toolbar3D({
                   value={rackForm.name}
                   onChange={e => setRackForm(f => ({ ...f, name: e.target.value }))}
                   className="w-full bg-slate-700 border border-slate-600 rounded px-2 py-1 text-sm"
+                  disabled={!!rackForm.linkedRackId}
                 />
               </div>
               <div className="grid grid-cols-2 gap-2">
@@ -637,6 +724,7 @@ export function Toolbar3D({
                     value={rackForm.uHeight}
                     onChange={e => setRackForm(f => ({ ...f, uHeight: e.target.value }))}
                     className="w-full bg-slate-700 border border-slate-600 rounded px-2 py-1 text-sm"
+                    disabled={!!rackForm.linkedRackId}
                   >
                     {[12, 16, 20, 22, 24, 28, 32, 36, 42, 45, 47, 48].map(u => (
                       <option key={u} value={u}>{u}U</option>
@@ -659,7 +747,10 @@ export function Toolbar3D({
             </div>
             <div className="flex gap-2 mt-4">
               <button
-                onClick={() => setShowAddRack(false)}
+                onClick={() => {
+                  setShowAddRack(false);
+                  setRackForm({ name: 'Rack 1', uHeight: '42', depth: '1000', linkedRackId: '' });
+                }}
                 className="flex-1 bg-slate-700 hover:bg-slate-600 px-3 py-2 rounded"
               >
                 Cancel
@@ -668,7 +759,7 @@ export function Toolbar3D({
                 onClick={handleAddRack}
                 className="flex-1 bg-blue-600 hover:bg-blue-700 px-3 py-2 rounded"
               >
-                Add
+                {rackForm.linkedRackId ? 'Add Linked Rack' : 'Add Rack'}
               </button>
             </div>
           </div>
