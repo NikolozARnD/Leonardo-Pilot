@@ -2,14 +2,13 @@
 // Main 3D Canvas component for cable length calculation
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Canvas, useThree, useFrame } from '@react-three/fiber';
+import { Canvas, useThree, useFrame, ThreeEvent } from '@react-three/fiber';
 import {
   OrbitControls,
-  Grid,
   PerspectiveCamera,
   Html,
   Line,
-  Text,
+  TransformControls,
   GizmoHelper,
   GizmoViewport,
 } from '@react-three/drei';
@@ -38,7 +37,7 @@ import {
   RACK_CONSTANTS,
   generateCableLengthReport,
 } from '../../lib/canvas3d';
-import type { RackLayoutState, Rack } from '../../lib/racks';
+import type { RackLayoutState, Rack, RackSlotDevice } from '../../lib/racks';
 import type { Device } from '../../lib/editor';
 
 // ============ Sub-components for 3D objects ============
@@ -56,77 +55,109 @@ function RoomMeshComponent({ mesh, selected, onClick }: RoomMeshComponentProps) 
   const d = dimensions.depth / 1000;
   const wt = wallThickness / 1000;
 
+  // Create edge geometries for sketch-style rendering
+  const floorGeom = useMemo(() => new THREE.BoxGeometry(w, wt, d), [w, wt, d]);
+  const wallNSGeom = useMemo(() => new THREE.BoxGeometry(w, h, wt), [w, h, wt]);
+  const wallEWGeom = useMemo(() => new THREE.BoxGeometry(wt, h, d), [wt, h, d]);
+
+  const edgeColor = selected ? '#00ff00' : (color || '#888888');
+  const lineWidth = selected ? 2 : 1;
+
   return (
     <group
       position={[position.x / 1000, position.y / 1000, position.z / 1000]}
       onClick={(e) => { e.stopPropagation(); onClick(); }}
     >
-      {/* Floor */}
+      {/* Floor - sketch style with edges */}
       {mesh.hasFloor && (
-        <mesh position={[w / 2, wt / 2, d / 2]}>
-          <boxGeometry args={[w, wt, d]} />
-          <meshStandardMaterial
+        <group position={[w / 2, wt / 2, d / 2]}>
+          <mesh>
+            <boxGeometry args={[w, wt, d]} />
+            <meshBasicMaterial
+              color={color || '#404040'}
+              transparent
+              opacity={selected ? 0.15 : 0.08}
+              side={THREE.DoubleSide}
+            />
+          </mesh>
+          <lineSegments>
+            <edgesGeometry args={[floorGeom]} />
+            <lineBasicMaterial color={edgeColor} linewidth={lineWidth} />
+          </lineSegments>
+        </group>
+      )}
+
+      {/* North wall - sketch style */}
+      <group position={[w / 2, h / 2, 0]}>
+        <mesh>
+          <boxGeometry args={[w, h, wt]} />
+          <meshBasicMaterial
             color={color || '#404040'}
             transparent
-            opacity={opacity || 0.5}
+            opacity={selected ? 0.12 : 0.05}
             side={THREE.DoubleSide}
           />
         </mesh>
-      )}
-
-      {/* Walls */}
-      {/* North wall */}
-      <mesh position={[w / 2, h / 2, 0]}>
-        <boxGeometry args={[w, h, wt]} />
-        <meshStandardMaterial
-          color={color || '#404040'}
-          transparent
-          opacity={opacity || 0.3}
-          side={THREE.DoubleSide}
-        />
-      </mesh>
-      {/* South wall */}
-      <mesh position={[w / 2, h / 2, d]}>
-        <boxGeometry args={[w, h, wt]} />
-        <meshStandardMaterial
-          color={color || '#404040'}
-          transparent
-          opacity={opacity || 0.3}
-          side={THREE.DoubleSide}
-        />
-      </mesh>
-      {/* West wall */}
-      <mesh position={[0, h / 2, d / 2]}>
-        <boxGeometry args={[wt, h, d]} />
-        <meshStandardMaterial
-          color={color || '#404040'}
-          transparent
-          opacity={opacity || 0.3}
-          side={THREE.DoubleSide}
-        />
-      </mesh>
-      {/* East wall */}
-      <mesh position={[w, h / 2, d / 2]}>
-        <boxGeometry args={[wt, h, d]} />
-        <meshStandardMaterial
-          color={color || '#404040'}
-          transparent
-          opacity={opacity || 0.3}
-          side={THREE.DoubleSide}
-        />
-      </mesh>
-
-      {/* Selection outline */}
-      {selected && (
         <lineSegments>
-          <edgesGeometry args={[new THREE.BoxGeometry(w + 0.05, h + 0.05, d + 0.05)]} />
-          <lineBasicMaterial color="#00ff00" linewidth={2} />
+          <edgesGeometry args={[wallNSGeom]} />
+          <lineBasicMaterial color={edgeColor} linewidth={lineWidth} />
         </lineSegments>
-      )}
+      </group>
+
+      {/* South wall */}
+      <group position={[w / 2, h / 2, d]}>
+        <mesh>
+          <boxGeometry args={[w, h, wt]} />
+          <meshBasicMaterial
+            color={color || '#404040'}
+            transparent
+            opacity={selected ? 0.12 : 0.05}
+            side={THREE.DoubleSide}
+          />
+        </mesh>
+        <lineSegments>
+          <edgesGeometry args={[wallNSGeom]} />
+          <lineBasicMaterial color={edgeColor} linewidth={lineWidth} />
+        </lineSegments>
+      </group>
+
+      {/* West wall */}
+      <group position={[0, h / 2, d / 2]}>
+        <mesh>
+          <boxGeometry args={[wt, h, d]} />
+          <meshBasicMaterial
+            color={color || '#404040'}
+            transparent
+            opacity={selected ? 0.12 : 0.05}
+            side={THREE.DoubleSide}
+          />
+        </mesh>
+        <lineSegments>
+          <edgesGeometry args={[wallEWGeom]} />
+          <lineBasicMaterial color={edgeColor} linewidth={lineWidth} />
+        </lineSegments>
+      </group>
+
+      {/* East wall */}
+      <group position={[w, h / 2, d / 2]}>
+        <mesh>
+          <boxGeometry args={[wt, h, d]} />
+          <meshBasicMaterial
+            color={color || '#404040'}
+            transparent
+            opacity={selected ? 0.12 : 0.05}
+            side={THREE.DoubleSide}
+          />
+        </mesh>
+        <lineSegments>
+          <edgesGeometry args={[wallEWGeom]} />
+          <lineBasicMaterial color={edgeColor} linewidth={lineWidth} />
+        </lineSegments>
+      </group>
 
       {/* Label */}
       <Html position={[w / 2, h + 0.2, d / 2]} center>
-        <div className="bg-black/70 text-white px-2 py-1 rounded text-xs whitespace-nowrap">
+        <div className={`bg-black/70 text-white px-2 py-1 rounded text-xs whitespace-nowrap ${selected ? 'ring-2 ring-green-400' : ''}`}>
           {mesh.name}
         </div>
       </Html>
@@ -139,9 +170,10 @@ interface RackMeshComponentProps {
   selected: boolean;
   onClick: () => void;
   linkedRack?: Rack;
+  projectDevices: Device[];
 }
 
-function RackMeshComponent({ mesh, selected, onClick, linkedRack }: RackMeshComponentProps) {
+function RackMeshComponent({ mesh, selected, onClick, linkedRack, projectDevices }: RackMeshComponentProps) {
   const { dimensions, position, uHeight, color } = mesh;
   const w = dimensions.width / 1000;
   const h = dimensions.height / 1000;
@@ -149,69 +181,107 @@ function RackMeshComponent({ mesh, selected, onClick, linkedRack }: RackMeshComp
 
   // Frame thickness
   const ft = 0.03;  // 30mm frame
+  const edgeColor = selected ? '#00ff00' : (color || '#666666');
+  const lineWidth = selected ? 2 : 1;
+
+  // Create geometry for edge rendering
+  const boxGeom = useMemo(() => new THREE.BoxGeometry(w, h, d), [w, h, d]);
+
+  // Get devices from linked rack
+  const rackDevices = useMemo(() => {
+    if (!linkedRack?.devices) return [];
+    return linkedRack.devices.map(slot => {
+      const device = projectDevices.find(dev => dev.id === slot.deviceId);
+      return { ...slot, device };
+    }).filter(d => d.device);
+  }, [linkedRack, projectDevices]);
 
   return (
     <group
       position={[position.x / 1000, position.y / 1000, position.z / 1000]}
       onClick={(e) => { e.stopPropagation(); onClick(); }}
     >
-      {/* Rack frame - 4 vertical posts */}
-      {[[0, 0], [w, 0], [0, d], [w, d]].map(([x, z], i) => (
-        <mesh key={i} position={[x, h / 2, z]}>
-          <boxGeometry args={[ft, h, ft]} />
-          <meshStandardMaterial color={color || '#1a1a1a'} />
+      {/* Main outline box - sketch style */}
+      <group position={[w / 2, h / 2, d / 2]}>
+        <mesh>
+          <boxGeometry args={[w, h, d]} />
+          <meshBasicMaterial
+            color={color || '#2a2a2a'}
+            transparent
+            opacity={selected ? 0.15 : 0.08}
+          />
         </mesh>
+        <lineSegments>
+          <edgesGeometry args={[boxGeom]} />
+          <lineBasicMaterial color={edgeColor} linewidth={lineWidth} />
+        </lineSegments>
+      </group>
+
+      {/* Rack frame - 4 vertical posts as lines for sketch effect */}
+      {[[0, 0], [w, 0], [0, d], [w, d]].map(([x, z], i) => (
+        <Line
+          key={`post-${i}`}
+          points={[[x, 0, z], [x, h, z]]}
+          color={edgeColor}
+          lineWidth={selected ? 3 : 2}
+        />
       ))}
 
-      {/* Top and bottom frames */}
-      {[0, h].map((y, i) => (
-        <group key={i} position={[0, y, 0]}>
-          <mesh position={[w / 2, 0, 0]}>
-            <boxGeometry args={[w, ft, ft]} />
-            <meshStandardMaterial color={color || '#1a1a1a'} />
-          </mesh>
-          <mesh position={[w / 2, 0, d]}>
-            <boxGeometry args={[w, ft, ft]} />
-            <meshStandardMaterial color={color || '#1a1a1a'} />
-          </mesh>
-          <mesh position={[0, 0, d / 2]}>
-            <boxGeometry args={[ft, ft, d]} />
-            <meshStandardMaterial color={color || '#1a1a1a'} />
-          </mesh>
-          <mesh position={[w, 0, d / 2]}>
-            <boxGeometry args={[ft, ft, d]} />
-            <meshStandardMaterial color={color || '#1a1a1a'} />
-          </mesh>
-        </group>
-      ))}
-
-      {/* U markers on the side */}
-      {Array.from({ length: Math.min(uHeight, 42) }, (_, i) => {
+      {/* U markers on the side - horizontal lines */}
+      {Array.from({ length: Math.min(uHeight + 1, 43) }, (_, i) => {
         const uPos = (i * RACK_CONSTANTS.U_HEIGHT) / 1000;
         return (
-          <mesh key={i} position={[-0.01, uPos + 0.022, d / 2]}>
-            <boxGeometry args={[0.005, 0.002, 0.02]} />
-            <meshStandardMaterial color="#666" />
-          </mesh>
+          <Line
+            key={`u-${i}`}
+            points={[[-0.02, uPos, d / 2 - 0.02], [-0.02, uPos, d / 2 + 0.02]]}
+            color={i % 5 === 0 ? '#aaa' : '#555'}
+            lineWidth={1}
+          />
         );
       })}
 
-      {/* Selection outline */}
-      {selected && (
-        <mesh position={[w / 2, h / 2, d / 2]}>
-          <boxGeometry args={[w + 0.02, h + 0.02, d + 0.02]} />
-          <meshBasicMaterial color="#00ff00" wireframe />
-        </mesh>
-      )}
+      {/* Render devices inside rack when linked */}
+      {rackDevices.map(({ uStart, uHeight: deviceU, device, face }) => {
+        if (!device) return null;
+        const deviceH = ((deviceU || 1) * RACK_CONSTANTS.U_HEIGHT) / 1000;
+        const deviceY = ((uStart - 1) * RACK_CONSTANTS.U_HEIGHT) / 1000 + deviceH / 2;
+        const deviceW = w * 0.85;
+        const deviceD = d * 0.4;
+        const deviceZ = face === 'rear' ? d * 0.7 : d * 0.3;
+        const deviceGeom = new THREE.BoxGeometry(deviceW, deviceH - 0.002, deviceD);
+
+        return (
+          <group key={device.id} position={[w / 2, deviceY, deviceZ]}>
+            <mesh>
+              <boxGeometry args={[deviceW, deviceH - 0.002, deviceD]} />
+              <meshBasicMaterial
+                color={device.color || '#3366aa'}
+                transparent
+                opacity={0.4}
+              />
+            </mesh>
+            <lineSegments>
+              <edgesGeometry args={[deviceGeom]} />
+              <lineBasicMaterial color={device.color || '#5588cc'} />
+            </lineSegments>
+            {/* Device label */}
+            <Html position={[0, 0, deviceD / 2 + 0.01]} center>
+              <div className="text-[8px] text-white bg-black/60 px-1 rounded whitespace-nowrap">
+                {device.customName || device.type}
+              </div>
+            </Html>
+          </group>
+        );
+      })}
 
       {/* Label */}
       <Html position={[w / 2, h + 0.15, d / 2]} center>
-        <div className="bg-black/80 text-white px-2 py-1 rounded text-xs whitespace-nowrap">
+        <div className={`bg-black/80 text-white px-2 py-1 rounded text-xs whitespace-nowrap ${selected ? 'ring-2 ring-green-400' : ''}`}>
           <div className="font-bold">{mesh.name}</div>
           <div className="text-[10px] text-slate-300">{uHeight}U</div>
           {linkedRack && (
             <div className="text-[10px] text-green-400">
-              Linked: {linkedRack.name}
+              ✓ {linkedRack.name} ({rackDevices.length} devices)
             </div>
           )}
         </div>
@@ -236,67 +306,75 @@ function OBTruckMeshComponent({ mesh, selected, onClick }: OBTruckMeshComponentP
   const wheelH = wheelwellHeight / 1000;
   const wt = wallThickness / 1000;
 
+  const edgeColor = selected ? '#00ff00' : (color || '#4488aa');
+  const lineWidth = selected ? 2 : 1;
+
+  // Geometries for sketch style
+  const bodyGeom = useMemo(() => new THREE.BoxGeometry(w, h, bodyL), [w, h, bodyL]);
+  const cabinGeom = useMemo(() => new THREE.BoxGeometry(w, h * 0.7, cabinL), [w, h, cabinL]);
+
   return (
     <group
       position={[position.x / 1000, position.y / 1000, position.z / 1000]}
       onClick={(e) => { e.stopPropagation(); onClick(); }}
     >
-      {/* Truck body - main equipment area */}
-      <group position={[0, wheelH, 0]}>
-        {/* Floor */}
-        <mesh position={[w / 2, wt / 2, bodyL / 2]}>
-          <boxGeometry args={[w, wt, bodyL]} />
-          <meshStandardMaterial color={color || '#1e3a5f'} transparent opacity={opacity || 0.8} />
+      {/* Truck body - main box outline sketch style */}
+      <group position={[w / 2, wheelH + h / 2, bodyL / 2]}>
+        <mesh>
+          <boxGeometry args={[w, h, bodyL]} />
+          <meshBasicMaterial
+            color={color || '#1e3a5f'}
+            transparent
+            opacity={selected ? 0.15 : 0.08}
+          />
         </mesh>
-
-        {/* Walls */}
-        <mesh position={[0, h / 2, bodyL / 2]}>
-          <boxGeometry args={[wt, h, bodyL]} />
-          <meshStandardMaterial color={color || '#1e3a5f'} transparent opacity={opacity || 0.4} />
-        </mesh>
-        <mesh position={[w, h / 2, bodyL / 2]}>
-          <boxGeometry args={[wt, h, bodyL]} />
-          <meshStandardMaterial color={color || '#1e3a5f'} transparent opacity={opacity || 0.4} />
-        </mesh>
-        <mesh position={[w / 2, h / 2, 0]}>
-          <boxGeometry args={[w, h, wt]} />
-          <meshStandardMaterial color={color || '#1e3a5f'} transparent opacity={opacity || 0.4} />
-        </mesh>
-
-        {/* Ceiling */}
-        <mesh position={[w / 2, h - wt / 2, bodyL / 2]}>
-          <boxGeometry args={[w, wt, bodyL]} />
-          <meshStandardMaterial color={color || '#1e3a5f'} transparent opacity={opacity || 0.6} />
-        </mesh>
+        <lineSegments>
+          <edgesGeometry args={[bodyGeom]} />
+          <lineBasicMaterial color={edgeColor} linewidth={lineWidth} />
+        </lineSegments>
       </group>
 
-      {/* Cabin area (simplified) */}
-      <group position={[0, wheelH * 0.8, bodyL]}>
-        <mesh position={[w / 2, (h * 0.7) / 2, cabinL / 2]}>
+      {/* Cabin area - sketch style */}
+      <group position={[w / 2, wheelH * 0.8 + (h * 0.7) / 2, bodyL + cabinL / 2]}>
+        <mesh>
           <boxGeometry args={[w, h * 0.7, cabinL]} />
-          <meshStandardMaterial color="#2a4a6f" transparent opacity={0.5} />
+          <meshBasicMaterial
+            color="#2a4a6f"
+            transparent
+            opacity={selected ? 0.12 : 0.06}
+          />
         </mesh>
+        <lineSegments>
+          <edgesGeometry args={[cabinGeom]} />
+          <lineBasicMaterial color={edgeColor} linewidth={lineWidth} />
+        </lineSegments>
       </group>
 
-      {/* Wheels (simplified as cylinders) */}
-      {[[w * 0.15, 0.15], [w * 0.85, 0.15], [w * 0.15, bodyL - 0.3], [w * 0.85, bodyL - 0.3]].map(([x, z], i) => (
-        <mesh key={i} position={[x, 0.15, z]} rotation={[0, 0, Math.PI / 2]}>
-          <cylinderGeometry args={[0.15, 0.15, 0.1, 16]} />
-          <meshStandardMaterial color="#111" />
-        </mesh>
+      {/* Wheels as circles/rings for sketch style */}
+      {[[w * 0.15, 0.3], [w * 0.85, 0.3], [w * 0.15, bodyL - 0.3], [w * 0.85, bodyL - 0.3]].map(([x, z], i) => (
+        <group key={i} position={[x, 0.15, z]} rotation={[0, 0, Math.PI / 2]}>
+          <mesh>
+            <torusGeometry args={[0.12, 0.03, 8, 16]} />
+            <meshBasicMaterial color="#333" />
+          </mesh>
+        </group>
       ))}
 
-      {/* Selection outline */}
-      {selected && (
-        <mesh position={[w / 2, (wheelH + h) / 2, totalLength / 2]}>
-          <boxGeometry args={[w + 0.05, wheelH + h + 0.05, totalLength + 0.05]} />
-          <meshBasicMaterial color="#00ff00" wireframe />
-        </mesh>
-      )}
+      {/* Wheel base line */}
+      <Line
+        points={[[w * 0.15, 0.03, 0.3], [w * 0.15, 0.03, bodyL - 0.3]]}
+        color="#555"
+        lineWidth={1}
+      />
+      <Line
+        points={[[w * 0.85, 0.03, 0.3], [w * 0.85, 0.03, bodyL - 0.3]]}
+        color="#555"
+        lineWidth={1}
+      />
 
       {/* Label */}
       <Html position={[w / 2, wheelH + h + 0.2, bodyL / 2]} center>
-        <div className="bg-black/70 text-white px-2 py-1 rounded text-xs whitespace-nowrap">
+        <div className={`bg-black/70 text-white px-2 py-1 rounded text-xs whitespace-nowrap ${selected ? 'ring-2 ring-green-400' : ''}`}>
           {mesh.name}
         </div>
       </Html>
@@ -316,34 +394,68 @@ function CableTrayMeshComponent({ mesh, selected, onClick }: CableTrayMeshCompon
   const h = dimensions.height / 1000;
   const d = dimensions.depth / 1000;
 
+  const edgeColor = selected ? '#00ff00' : (color || '#888888');
+  const lineWidth = selected ? 2 : 1;
+
   if (type === 'conduit') {
-    // Render as tube
+    // Render as tube - sketch style with rings
     const radius = w / 2;
+    const numRings = Math.ceil(d / 0.2);
     return (
       <group
         position={[position.x / 1000, position.y / 1000, position.z / 1000]}
         onClick={(e) => { e.stopPropagation(); onClick(); }}
       >
+        {/* Main tube as wireframe */}
         <mesh rotation={[Math.PI / 2, 0, 0]} position={[0, 0, d / 2]}>
-          <cylinderGeometry args={[radius, radius, d, 16, 1, true]} />
-          <meshStandardMaterial
+          <cylinderGeometry args={[radius, radius, d, 12, 1, true]} />
+          <meshBasicMaterial
             color={color || '#888'}
             transparent
-            opacity={opacity || 0.7}
+            opacity={selected ? 0.15 : 0.08}
             side={THREE.DoubleSide}
           />
         </mesh>
-        {selected && (
-          <mesh rotation={[Math.PI / 2, 0, 0]} position={[0, 0, d / 2]}>
-            <cylinderGeometry args={[radius + 0.01, radius + 0.01, d + 0.02, 16]} />
-            <meshBasicMaterial color="#00ff00" wireframe />
+        {/* Ring outlines for sketch effect */}
+        {Array.from({ length: numRings + 1 }, (_, i) => (
+          <group key={i} position={[0, 0, (i / numRings) * d]} rotation={[Math.PI / 2, 0, 0]}>
+            <mesh>
+              <torusGeometry args={[radius, 0.003, 4, 24]} />
+              <meshBasicMaterial color={edgeColor} />
+            </mesh>
+          </group>
+        ))}
+        {/* Length lines */}
+        <Line points={[[0, radius, 0], [0, radius, d]]} color={edgeColor} lineWidth={lineWidth} />
+        <Line points={[[0, -radius, 0], [0, -radius, d]]} color={edgeColor} lineWidth={lineWidth} />
+        <Line points={[[radius, 0, 0], [radius, 0, d]]} color={edgeColor} lineWidth={lineWidth} />
+        <Line points={[[-radius, 0, 0], [-radius, 0, d]]} color={edgeColor} lineWidth={lineWidth} />
+
+        {/* Connection points */}
+        {mesh.connectionPoints?.map((cp, i) => (
+          <mesh
+            key={i}
+            position={[
+              cp.localPosition.x / 1000,
+              cp.localPosition.y / 1000,
+              cp.localPosition.z / 1000,
+            ]}
+          >
+            <sphereGeometry args={[0.015, 8, 8]} />
+            <meshBasicMaterial color={cp.connectedToId ? '#00ff00' : '#ffaa00'} />
           </mesh>
-        )}
+        ))}
+
+        <Html position={[0, radius + 0.05, d / 2]} center>
+          <div className={`bg-black/70 text-white px-1 py-0.5 rounded text-[10px] whitespace-nowrap ${selected ? 'ring-1 ring-green-400' : ''}`}>
+            {mesh.name}
+          </div>
+        </Html>
       </group>
     );
   }
 
-  // Cable tray / ladder - U-shaped channel
+  // Cable tray / ladder - U-shaped channel sketch style
   const thickness = 0.005;  // 5mm material thickness
 
   return (
@@ -351,28 +463,37 @@ function CableTrayMeshComponent({ mesh, selected, onClick }: CableTrayMeshCompon
       position={[position.x / 1000, position.y / 1000, position.z / 1000]}
       onClick={(e) => { e.stopPropagation(); onClick(); }}
     >
-      {/* Bottom */}
+      {/* U-shape outline using lines */}
+      {/* Bottom edges */}
+      <Line points={[[0, 0, 0], [w, 0, 0]]} color={edgeColor} lineWidth={lineWidth} />
+      <Line points={[[0, 0, d], [w, 0, d]]} color={edgeColor} lineWidth={lineWidth} />
+      <Line points={[[0, 0, 0], [0, 0, d]]} color={edgeColor} lineWidth={lineWidth} />
+      <Line points={[[w, 0, 0], [w, 0, d]]} color={edgeColor} lineWidth={lineWidth} />
+
+      {/* Left side edges */}
+      <Line points={[[0, 0, 0], [0, h, 0]]} color={edgeColor} lineWidth={lineWidth} />
+      <Line points={[[0, 0, d], [0, h, d]]} color={edgeColor} lineWidth={lineWidth} />
+      <Line points={[[0, h, 0], [0, h, d]]} color={edgeColor} lineWidth={lineWidth} />
+
+      {/* Right side edges */}
+      <Line points={[[w, 0, 0], [w, h, 0]]} color={edgeColor} lineWidth={lineWidth} />
+      <Line points={[[w, 0, d], [w, h, d]]} color={edgeColor} lineWidth={lineWidth} />
+      <Line points={[[w, h, 0], [w, h, d]]} color={edgeColor} lineWidth={lineWidth} />
+
+      {/* Bottom fill */}
       <mesh position={[w / 2, thickness / 2, d / 2]}>
         <boxGeometry args={[w, thickness, d]} />
-        <meshStandardMaterial color={color || '#666'} />
-      </mesh>
-      {/* Left side */}
-      <mesh position={[thickness / 2, h / 2, d / 2]}>
-        <boxGeometry args={[thickness, h, d]} />
-        <meshStandardMaterial color={color || '#666'} />
-      </mesh>
-      {/* Right side */}
-      <mesh position={[w - thickness / 2, h / 2, d / 2]}>
-        <boxGeometry args={[thickness, h, d]} />
-        <meshStandardMaterial color={color || '#666'} />
+        <meshBasicMaterial color={color || '#666'} transparent opacity={selected ? 0.2 : 0.1} />
       </mesh>
 
       {/* Cross rungs for ladder type */}
       {type === 'cable-ladder' && Array.from({ length: Math.floor(d / 0.3) }, (_, i) => (
-        <mesh key={i} position={[w / 2, thickness / 2, i * 0.3 + 0.15]}>
-          <boxGeometry args={[w - thickness * 2, thickness, 0.02]} />
-          <meshStandardMaterial color={color || '#666'} />
-        </mesh>
+        <Line
+          key={i}
+          points={[[0, thickness, i * 0.3 + 0.15], [w, thickness, i * 0.3 + 0.15]]}
+          color={edgeColor}
+          lineWidth={1}
+        />
       ))}
 
       {/* Connection points visualization */}
@@ -385,20 +506,13 @@ function CableTrayMeshComponent({ mesh, selected, onClick }: CableTrayMeshCompon
             cp.localPosition.z / 1000,
           ]}
         >
-          <sphereGeometry args={[0.02, 8, 8]} />
-          <meshStandardMaterial color={cp.connectedToId ? '#00ff00' : '#ffff00'} />
+          <sphereGeometry args={[0.015, 8, 8]} />
+          <meshBasicMaterial color={cp.connectedToId ? '#00ff00' : '#ffaa00'} />
         </mesh>
       ))}
 
-      {selected && (
-        <mesh position={[w / 2, h / 2, d / 2]}>
-          <boxGeometry args={[w + 0.02, h + 0.02, d + 0.02]} />
-          <meshBasicMaterial color="#00ff00" wireframe />
-        </mesh>
-      )}
-
       <Html position={[w / 2, h + 0.1, d / 2]} center>
-        <div className="bg-black/70 text-white px-1 py-0.5 rounded text-[10px] whitespace-nowrap">
+        <div className={`bg-black/70 text-white px-1 py-0.5 rounded text-[10px] whitespace-nowrap ${selected ? 'ring-1 ring-green-400' : ''}`}>
           {mesh.name}
         </div>
       </Html>
@@ -488,24 +602,111 @@ function CableRouteComponent({ route, selected, onClick, unit }: CableRouteCompo
   );
 }
 
+// ============ Checkerboard Floor Grid Component ============
+
+interface CheckerboardFloorProps {
+  size: number;
+  divisions: number;
+}
+
+function CheckerboardFloor({ size, divisions }: CheckerboardFloorProps) {
+  const gridSize = size / 1000; // Convert mm to meters
+  const cellSize = gridSize / divisions;
+
+  // Create checkerboard pattern with smaller cells
+  const cells = useMemo(() => {
+    const items: { x: number; z: number; isWhite: boolean }[] = [];
+    for (let i = 0; i < divisions; i++) {
+      for (let j = 0; j < divisions; j++) {
+        const x = (i - divisions / 2 + 0.5) * cellSize;
+        const z = (j - divisions / 2 + 0.5) * cellSize;
+        const isWhite = (i + j) % 2 === 0;
+        items.push({ x, z, isWhite });
+      }
+    }
+    return items;
+  }, [divisions, cellSize]);
+
+  return (
+    <group position={[0, -0.001, 0]}>
+      {cells.map((cell, i) => (
+        <mesh key={i} position={[cell.x, 0, cell.z]} rotation={[-Math.PI / 2, 0, 0]}>
+          <planeGeometry args={[cellSize, cellSize]} />
+          <meshBasicMaterial
+            color={cell.isWhite ? '#3a3a3a' : '#2a2a2a'}
+            transparent
+            opacity={0.8}
+          />
+        </mesh>
+      ))}
+      {/* Grid lines */}
+      {Array.from({ length: divisions + 1 }, (_, i) => {
+        const pos = (i - divisions / 2) * cellSize;
+        const isMajor = i % 5 === 0;
+        return (
+          <group key={`grid-${i}`}>
+            <Line
+              points={[[-gridSize / 2, 0.001, pos], [gridSize / 2, 0.001, pos]]}
+              color={isMajor ? '#555' : '#444'}
+              lineWidth={isMajor ? 1 : 0.5}
+            />
+            <Line
+              points={[[pos, 0.001, -gridSize / 2], [pos, 0.001, gridSize / 2]]}
+              color={isMajor ? '#555' : '#444'}
+              lineWidth={isMajor ? 1 : 0.5}
+            />
+          </group>
+        );
+      })}
+    </group>
+  );
+}
+
 // ============ Measurement Tool Component ============
 
 interface MeasurementLineProps {
   start: Vector3D | null;
   end: Vector3D | null;
+  currentPoint: Vector3D | null;
   unit: Canvas3DState['measurements']['unit'];
+  isComplete: boolean;
 }
 
-function MeasurementLine({ start, end, unit }: MeasurementLineProps) {
-  if (!start || !end) return null;
+function MeasurementLine({ start, end, currentPoint, unit, isComplete }: MeasurementLineProps) {
+  if (!start) return null;
 
   const startV = new THREE.Vector3(start.x / 1000, start.y / 1000, start.z / 1000);
-  const endV = new THREE.Vector3(end.x / 1000, end.y / 1000, end.z / 1000);
-  const length = distance3D(start, end);
+  const endPoint = isComplete && end ? end : currentPoint;
+
+  if (!endPoint) {
+    // Just show start point
+    return (
+      <group>
+        <mesh position={startV}>
+          <sphereGeometry args={[0.025, 12, 12]} />
+          <meshBasicMaterial color="#ffff00" />
+        </mesh>
+        <Html position={startV} center>
+          <div className="bg-yellow-500 text-black px-2 py-1 rounded text-[10px] font-bold whitespace-nowrap -translate-y-6">
+            Start
+          </div>
+        </Html>
+      </group>
+    );
+  }
+
+  const endV = new THREE.Vector3(endPoint.x / 1000, endPoint.y / 1000, endPoint.z / 1000);
+  const length = distance3D(start, endPoint);
   const midPoint = startV.clone().add(endV).multiplyScalar(0.5);
+
+  // Calculate X, Y, Z distances
+  const dx = Math.abs(endPoint.x - start.x);
+  const dy = Math.abs(endPoint.y - start.y);
+  const dz = Math.abs(endPoint.z - start.z);
 
   return (
     <group>
+      {/* Main measurement line */}
       <Line
         points={[startV, endV]}
         color="#ffff00"
@@ -514,19 +715,114 @@ function MeasurementLine({ start, end, unit }: MeasurementLineProps) {
         dashSize={0.05}
         gapSize={0.02}
       />
+
+      {/* Helper lines for X, Y, Z components */}
+      <Line
+        points={[startV, new THREE.Vector3(endV.x, startV.y, startV.z)]}
+        color="#ff4444"
+        lineWidth={1}
+        dashed
+        dashSize={0.03}
+        gapSize={0.02}
+      />
+      <Line
+        points={[new THREE.Vector3(endV.x, startV.y, startV.z), new THREE.Vector3(endV.x, startV.y, endV.z)]}
+        color="#4444ff"
+        lineWidth={1}
+        dashed
+        dashSize={0.03}
+        gapSize={0.02}
+      />
+      <Line
+        points={[new THREE.Vector3(endV.x, startV.y, endV.z), endV]}
+        color="#44ff44"
+        lineWidth={1}
+        dashed
+        dashSize={0.03}
+        gapSize={0.02}
+      />
+
+      {/* Start point */}
       <mesh position={startV}>
-        <sphereGeometry args={[0.02, 8, 8]} />
-        <meshStandardMaterial color="#ffff00" />
+        <sphereGeometry args={[0.025, 12, 12]} />
+        <meshBasicMaterial color="#ffff00" />
       </mesh>
+
+      {/* End point */}
       <mesh position={endV}>
-        <sphereGeometry args={[0.02, 8, 8]} />
-        <meshStandardMaterial color="#ffff00" />
+        <sphereGeometry args={[0.025, 12, 12]} />
+        <meshBasicMaterial color={isComplete ? '#ffff00' : '#ffaa00'} />
       </mesh>
+
+      {/* Distance label */}
       <Html position={midPoint} center>
-        <div className="bg-yellow-500 text-black px-2 py-1 rounded text-xs font-bold whitespace-nowrap">
-          {formatMeasurement(length, unit)}
+        <div className="bg-yellow-500 text-black px-3 py-2 rounded text-sm font-bold whitespace-nowrap shadow-lg">
+          <div className="text-lg">{formatMeasurement(length, unit)}</div>
+          <div className="text-[10px] opacity-75 flex gap-2 mt-1">
+            <span className="text-red-700">X: {formatMeasurement(dx, unit)}</span>
+            <span className="text-green-700">Y: {formatMeasurement(dy, unit)}</span>
+            <span className="text-blue-700">Z: {formatMeasurement(dz, unit)}</span>
+          </div>
         </div>
       </Html>
+    </group>
+  );
+}
+
+// ============ Object Dimensions Display ============
+
+interface ObjectDimensionsProps {
+  object: Object3D;
+  unit: Canvas3DState['measurements']['unit'];
+}
+
+function ObjectDimensions({ object, unit }: ObjectDimensionsProps) {
+  const { dimensions, position } = object;
+  const w = dimensions.width / 1000;
+  const h = dimensions.height / 1000;
+  const d = dimensions.depth / 1000;
+  const px = position.x / 1000;
+  const py = position.y / 1000;
+  const pz = position.z / 1000;
+
+  return (
+    <group position={[px, py, pz]}>
+      {/* Width dimension (X) */}
+      <group position={[w / 2, -0.1, 0]}>
+        <Line points={[[0, 0, 0], [0, 0, -0.1]]} color="#ff4444" lineWidth={1} />
+        <Line points={[[-w / 2, 0, -0.1], [w / 2, 0, -0.1]]} color="#ff4444" lineWidth={1} />
+        <Line points={[[-w / 2, 0, -0.05], [-w / 2, 0, -0.15]]} color="#ff4444" lineWidth={1} />
+        <Line points={[[w / 2, 0, -0.05], [w / 2, 0, -0.15]]} color="#ff4444" lineWidth={1} />
+        <Html position={[0, 0, -0.15]} center>
+          <div className="text-[9px] text-red-400 bg-black/60 px-1 rounded">
+            W: {formatMeasurement(dimensions.width, unit)}
+          </div>
+        </Html>
+      </group>
+
+      {/* Height dimension (Y) */}
+      <group position={[-0.1, h / 2, 0]}>
+        <Line points={[[0, -h / 2, 0], [0, h / 2, 0]]} color="#44ff44" lineWidth={1} />
+        <Line points={[[-0.05, -h / 2, 0], [0.05, -h / 2, 0]]} color="#44ff44" lineWidth={1} />
+        <Line points={[[-0.05, h / 2, 0], [0.05, h / 2, 0]]} color="#44ff44" lineWidth={1} />
+        <Html position={[-0.05, 0, 0]} center>
+          <div className="text-[9px] text-green-400 bg-black/60 px-1 rounded">
+            H: {formatMeasurement(dimensions.height, unit)}
+          </div>
+        </Html>
+      </group>
+
+      {/* Depth dimension (Z) */}
+      <group position={[0, -0.1, d / 2]}>
+        <Line points={[[0, 0, -d / 2], [0, 0, d / 2]]} color="#4444ff" lineWidth={1} />
+        <Line points={[[-0.05, 0, -d / 2], [0.05, 0, -d / 2]]} color="#4444ff" lineWidth={1} />
+        <Line points={[[-0.05, 0, d / 2], [0.05, 0, d / 2]]} color="#4444ff" lineWidth={1} />
+        <Html position={[0, 0, d / 2 + 0.05]} center>
+          <div className="text-[9px] text-blue-400 bg-black/60 px-1 rounded">
+            D: {formatMeasurement(dimensions.depth, unit)}
+          </div>
+        </Html>
+      </group>
     </group>
   );
 }
@@ -536,44 +832,150 @@ function MeasurementLine({ start, end, unit }: MeasurementLineProps) {
 interface Scene3DProps {
   state: Canvas3DState;
   rackLayout: RackLayoutState;
+  projectDevices: Device[];
   onStateChange: (state: Canvas3DState) => void;
   onObjectSelect: (id: string | null) => void;
   onRouteSelect: (id: string | null) => void;
+  onObjectMove: (id: string, position: Vector3D) => void;
   measureStart: Vector3D | null;
   measureEnd: Vector3D | null;
-  onMeasureClick: (point: Vector3D) => void;
+  measureCurrentPoint: Vector3D | null;
+  measureComplete: boolean;
+  onMeasureClick: (point: Vector3D, objectId?: string) => void;
+  onMouseMove: (point: Vector3D) => void;
+  showDimensions: boolean;
 }
 
 function Scene3D({
   state,
   rackLayout,
+  projectDevices,
   onStateChange,
   onObjectSelect,
   onRouteSelect,
+  onObjectMove,
   measureStart,
   measureEnd,
+  measureCurrentPoint,
+  measureComplete,
   onMeasureClick,
+  onMouseMove,
+  showDimensions,
 }: Scene3DProps) {
-  const { camera, raycaster, gl } = useThree();
+  const { camera, raycaster, gl, scene } = useThree();
   const controlsRef = useRef<any>(null);
+  const transformRef = useRef<any>(null);
 
-  // Handle click on ground plane for measurements
-  const handleGroundClick = useCallback((e: THREE.Event) => {
+  // Get selected object for transform controls
+  const selectedObject = useMemo(() => {
+    if (state.selectedObjectIds.length !== 1) return null;
+    return state.objects.find(o => o.id === state.selectedObjectIds[0]) || null;
+  }, [state.objects, state.selectedObjectIds]);
+
+  // Handle pointer move for measurement preview
+  const handlePointerMove = useCallback((e: ThreeEvent<PointerEvent>) => {
     if (state.activeTool !== 'measure') return;
-    e.stopPropagation();
-    const point = (e as any).point;
-    onMeasureClick({
+    const point = e.point;
+    let measuredPoint = {
       x: point.x * 1000,
       y: point.y * 1000,
       z: point.z * 1000,
-    });
-  }, [state.activeTool, onMeasureClick]);
+    };
+    if (state.grid.snapEnabled) {
+      measuredPoint = snapVector3D(measuredPoint, state.grid.snapSize);
+    }
+    onMouseMove(measuredPoint);
+  }, [state.activeTool, state.grid.snapEnabled, state.grid.snapSize, onMouseMove]);
+
+  // Handle click on ground plane for measurements
+  const handleGroundClick = useCallback((e: ThreeEvent<MouseEvent>) => {
+    e.stopPropagation();
+    const point = e.point;
+    let clickPoint = {
+      x: point.x * 1000,
+      y: point.y * 1000,
+      z: point.z * 1000,
+    };
+    if (state.grid.snapEnabled) {
+      clickPoint = snapVector3D(clickPoint, state.grid.snapSize);
+    }
+
+    if (state.activeTool === 'measure') {
+      onMeasureClick(clickPoint);
+    } else if (state.activeTool === 'select') {
+      onObjectSelect(null); // Deselect on ground click
+    }
+  }, [state.activeTool, state.grid.snapEnabled, state.grid.snapSize, onMeasureClick, onObjectSelect]);
+
+  // Handle object click for measurement or selection
+  const handleObjectClick = useCallback((e: ThreeEvent<MouseEvent>, objectId: string) => {
+    e.stopPropagation();
+    const point = e.point;
+
+    if (state.activeTool === 'measure') {
+      // Snap to object vertex
+      const obj = state.objects.find(o => o.id === objectId);
+      if (obj) {
+        // Get nearest vertex/corner of the object
+        const corners = getObjectCorners(obj);
+        const clickPos = { x: point.x * 1000, y: point.y * 1000, z: point.z * 1000 };
+        let nearestCorner = corners[0];
+        let minDist = distance3D(clickPos, nearestCorner);
+        for (const corner of corners) {
+          const dist = distance3D(clickPos, corner);
+          if (dist < minDist) {
+            minDist = dist;
+            nearestCorner = corner;
+          }
+        }
+        onMeasureClick(nearestCorner, objectId);
+      }
+    } else if (state.activeTool === 'select' || state.activeTool === 'move' || state.activeTool === 'assign-rack') {
+      onObjectSelect(objectId);
+    }
+  }, [state.activeTool, state.objects, onMeasureClick, onObjectSelect]);
+
+  // Handle transform controls change
+  const handleTransformChange = useCallback(() => {
+    if (!transformRef.current || !selectedObject) return;
+    const obj = transformRef.current.object;
+    if (obj) {
+      const newPos: Vector3D = {
+        x: obj.position.x * 1000,
+        y: obj.position.y * 1000,
+        z: obj.position.z * 1000,
+      };
+      // Snap if enabled
+      if (state.grid.snapEnabled) {
+        const snapped = snapVector3D(newPos, state.grid.snapSize);
+        onObjectMove(selectedObject.id, snapped);
+      } else {
+        onObjectMove(selectedObject.id, newPos);
+      }
+    }
+  }, [selectedObject, state.grid.snapEnabled, state.grid.snapSize, onObjectMove]);
 
   // Find linked rack for each rack mesh
   const getLinkedRack = useCallback((mesh: RackMesh): Rack | undefined => {
     if (!mesh.linkedRackId) return undefined;
     return rackLayout.racks.find(r => r.id === mesh.linkedRackId);
   }, [rackLayout.racks]);
+
+  // Disable orbit controls when using transform controls
+  useEffect(() => {
+    if (controlsRef.current && transformRef.current) {
+      const controls = controlsRef.current;
+      const transform = transformRef.current;
+      const onDragStart = () => { controls.enabled = false; };
+      const onDragEnd = () => { controls.enabled = true; };
+      transform.addEventListener('dragging-changed', (e: any) => {
+        controls.enabled = !e.value;
+      });
+      return () => {
+        transform.removeEventListener('dragging-changed', onDragStart);
+      };
+    }
+  }, []);
 
   return (
     <>
@@ -590,7 +992,7 @@ function Scene3D({
         far={state.camera.far / 1000}
       />
 
-      {/* Controls */}
+      {/* Controls - improved with mouse button configuration */}
       <OrbitControls
         ref={controlsRef}
         target={[
@@ -598,91 +1000,123 @@ function Scene3D({
           state.camera.target.y / 1000,
           state.camera.target.z / 1000,
         ]}
-        enablePan={state.activeTool === 'pan' || state.activeTool === 'orbit' || state.activeTool === 'select'}
+        enablePan={true}
         enableRotate={state.activeTool !== 'pan'}
-        enableZoom
-        maxPolarAngle={Math.PI * 0.9}
+        enableZoom={true}
+        mouseButtons={{
+          LEFT: state.activeTool === 'pan' ? THREE.MOUSE.PAN : THREE.MOUSE.ROTATE,
+          MIDDLE: THREE.MOUSE.PAN,
+          RIGHT: THREE.MOUSE.PAN,
+        }}
+        maxPolarAngle={Math.PI * 0.95}
+        minPolarAngle={0.05}
+        panSpeed={1.5}
+        rotateSpeed={0.8}
+        zoomSpeed={1.2}
       />
 
       {/* Lighting */}
-      <ambientLight intensity={0.5} />
-      <directionalLight position={[10, 10, 5]} intensity={0.8} castShadow />
-      <directionalLight position={[-5, 5, -5]} intensity={0.3} />
+      <ambientLight intensity={0.6} />
+      <directionalLight position={[10, 15, 5]} intensity={0.7} />
+      <directionalLight position={[-5, 10, -5]} intensity={0.3} />
+      <hemisphereLight args={['#666', '#222', 0.3]} />
 
-      {/* Grid */}
+      {/* Checkerboard Floor Grid */}
       {state.grid.visible && (
-        <Grid
-          args={[state.grid.size / 1000, state.grid.divisions]}
-          cellColor="#333"
-          sectionColor="#555"
-          fadeDistance={50}
-          fadeStrength={1}
-          infiniteGrid
-        />
+        <CheckerboardFloor size={state.grid.size} divisions={50} />
       )}
 
       {/* Ground plane for raycasting */}
       <mesh
         rotation={[-Math.PI / 2, 0, 0]}
         position={[0, 0, 0]}
-        visible={false}
         onClick={handleGroundClick}
+        onPointerMove={handlePointerMove}
       >
         <planeGeometry args={[100, 100]} />
-        <meshBasicMaterial visible={false} />
+        <meshBasicMaterial visible={false} transparent opacity={0} />
       </mesh>
+
+      {/* Transform Controls for Move Tool */}
+      {selectedObject && (state.activeTool === 'move' || state.activeTool === 'select') && (
+        <TransformControls
+          ref={transformRef}
+          mode="translate"
+          position={[
+            selectedObject.position.x / 1000,
+            selectedObject.position.y / 1000,
+            selectedObject.position.z / 1000,
+          ]}
+          size={0.8}
+          onObjectChange={handleTransformChange}
+          translationSnap={state.grid.snapEnabled ? state.grid.snapSize / 1000 : undefined}
+        />
+      )}
 
       {/* Render objects */}
       {state.objects.map(obj => {
-        if (!obj.visible) return null;
+        if (obj.visible === false) return null;
 
         const isSelected = state.selectedObjectIds.includes(obj.id);
-        const handleClick = () => onObjectSelect(obj.id);
+        const handleClick = (e: ThreeEvent<MouseEvent>) => handleObjectClick(e, obj.id);
 
         switch (obj.type) {
           case 'room':
             return (
-              <RoomMeshComponent
-                key={obj.id}
-                mesh={obj as RoomMesh}
-                selected={isSelected}
-                onClick={handleClick}
-              />
+              <group key={obj.id} onClick={handleClick}>
+                <RoomMeshComponent
+                  mesh={obj as RoomMesh}
+                  selected={isSelected}
+                  onClick={() => {}}
+                />
+              </group>
             );
           case 'rack':
             return (
-              <RackMeshComponent
-                key={obj.id}
-                mesh={obj as RackMesh}
-                selected={isSelected}
-                onClick={handleClick}
-                linkedRack={getLinkedRack(obj as RackMesh)}
-              />
+              <group key={obj.id} onClick={handleClick}>
+                <RackMeshComponent
+                  mesh={obj as RackMesh}
+                  selected={isSelected}
+                  onClick={() => {}}
+                  linkedRack={getLinkedRack(obj as RackMesh)}
+                  projectDevices={projectDevices}
+                />
+              </group>
             );
           case 'ob-truck':
             return (
-              <OBTruckMeshComponent
-                key={obj.id}
-                mesh={obj as OBTruckMesh}
-                selected={isSelected}
-                onClick={handleClick}
-              />
+              <group key={obj.id} onClick={handleClick}>
+                <OBTruckMeshComponent
+                  mesh={obj as OBTruckMesh}
+                  selected={isSelected}
+                  onClick={() => {}}
+                />
+              </group>
             );
           case 'cable-tray':
           case 'cable-ladder':
           case 'conduit':
             return (
-              <CableTrayMeshComponent
-                key={obj.id}
-                mesh={obj as CablePathwayMesh}
-                selected={isSelected}
-                onClick={handleClick}
-              />
+              <group key={obj.id} onClick={handleClick}>
+                <CableTrayMeshComponent
+                  mesh={obj as CablePathwayMesh}
+                  selected={isSelected}
+                  onClick={() => {}}
+                />
+              </group>
             );
           default:
             return null;
         }
       })}
+
+      {/* Show dimensions for selected object when ruler is active */}
+      {showDimensions && selectedObject && (
+        <ObjectDimensions
+          object={selectedObject}
+          unit={state.measurements.unit}
+        />
+      )}
 
       {/* Render cable routes */}
       {state.cableRoutes.map(route => (
@@ -695,11 +1129,13 @@ function Scene3D({
         />
       ))}
 
-      {/* Measurement line */}
+      {/* Measurement line with live preview */}
       <MeasurementLine
         start={measureStart}
         end={measureEnd}
+        currentPoint={measureCurrentPoint}
         unit={state.measurements.unit}
+        isComplete={measureComplete}
       />
 
       {/* Gizmo helper */}
@@ -708,6 +1144,26 @@ function Scene3D({
       </GizmoHelper>
     </>
   );
+}
+
+// Helper function to get object corner vertices for snapping
+function getObjectCorners(obj: Object3D): Vector3D[] {
+  const { position, dimensions } = obj;
+  const corners: Vector3D[] = [];
+  const offsets = [
+    [0, 0, 0], [dimensions.width, 0, 0],
+    [0, dimensions.height, 0], [dimensions.width, dimensions.height, 0],
+    [0, 0, dimensions.depth], [dimensions.width, 0, dimensions.depth],
+    [0, dimensions.height, dimensions.depth], [dimensions.width, dimensions.height, dimensions.depth],
+  ];
+  for (const [dx, dy, dz] of offsets) {
+    corners.push({
+      x: position.x + dx,
+      y: position.y + dy,
+      z: position.z + dz,
+    });
+  }
+  return corners;
 }
 
 // ============ Main ThreeCanvas Component ============
@@ -728,10 +1184,13 @@ export function ThreeCanvas({
   // Measurement state
   const [measureStart, setMeasureStart] = useState<Vector3D | null>(null);
   const [measureEnd, setMeasureEnd] = useState<Vector3D | null>(null);
+  const [measureCurrentPoint, setMeasureCurrentPoint] = useState<Vector3D | null>(null);
+  const [measureComplete, setMeasureComplete] = useState(false);
 
-  // Handle object selection
+  // Handle object selection - now works for all applicable tools
   const handleObjectSelect = useCallback((id: string | null) => {
-    if (state.activeTool !== 'select' && state.activeTool !== 'assign-rack') return;
+    const selectableTools = ['select', 'move', 'assign-rack', 'measure'];
+    if (!selectableTools.includes(state.activeTool)) return;
 
     onStateChange({
       ...state,
@@ -751,32 +1210,62 @@ export function ThreeCanvas({
     });
   }, [state, onStateChange]);
 
-  // Handle measurement click
-  const handleMeasureClick = useCallback((point: Vector3D) => {
+  // Handle object move via transform controls
+  const handleObjectMove = useCallback((id: string, newPosition: Vector3D) => {
+    const updatedObjects = state.objects.map(obj => {
+      if (obj.id === id) {
+        return { ...obj, position: newPosition };
+      }
+      return obj;
+    });
+    onStateChange({
+      ...state,
+      objects: updatedObjects,
+    });
+  }, [state, onStateChange]);
+
+  // Handle measurement click with continuous measurement support
+  const handleMeasureClick = useCallback((point: Vector3D, objectId?: string) => {
     if (state.activeTool !== 'measure') return;
 
-    if (state.grid.snapEnabled) {
-      point = snapVector3D(point, state.grid.snapSize);
+    // If we have a completed measurement, start a new one
+    if (measureComplete) {
+      setMeasureStart(point);
+      setMeasureEnd(null);
+      setMeasureComplete(false);
+      return;
     }
 
     if (!measureStart) {
       setMeasureStart(point);
       setMeasureEnd(null);
+      setMeasureComplete(false);
     } else {
       setMeasureEnd(point);
+      setMeasureComplete(true);
     }
-  }, [state.activeTool, state.grid.snapEnabled, state.grid.snapSize, measureStart]);
+  }, [state.activeTool, measureStart, measureComplete]);
+
+  // Handle mouse move for live measurement preview
+  const handleMouseMove = useCallback((point: Vector3D) => {
+    if (state.activeTool === 'measure' && measureStart && !measureComplete) {
+      setMeasureCurrentPoint(point);
+    }
+  }, [state.activeTool, measureStart, measureComplete]);
 
   // Clear measurement when tool changes
   useEffect(() => {
     if (state.activeTool !== 'measure') {
       setMeasureStart(null);
       setMeasureEnd(null);
+      setMeasureCurrentPoint(null);
+      setMeasureComplete(false);
     }
   }, [state.activeTool]);
 
   // Handle canvas click to deselect
   const handleCanvasClick = useCallback(() => {
+    if (state.activeTool === 'measure') return; // Don't deselect during measurement
     if (state.selectedObjectIds.length || state.selectedRouteIds.length) {
       onStateChange({
         ...state,
@@ -785,6 +1274,9 @@ export function ThreeCanvas({
       });
     }
   }, [state, onStateChange]);
+
+  // Show dimensions when ruler is selected and an object is selected
+  const showDimensions = state.activeTool === 'measure' && state.selectedObjectIds.length === 1;
 
   return (
     <div className="w-full h-full bg-slate-900">
@@ -796,12 +1288,18 @@ export function ThreeCanvas({
         <Scene3D
           state={state}
           rackLayout={rackLayout}
+          projectDevices={projectDevices}
           onStateChange={onStateChange}
           onObjectSelect={handleObjectSelect}
           onRouteSelect={handleRouteSelect}
+          onObjectMove={handleObjectMove}
           measureStart={measureStart}
           measureEnd={measureEnd}
+          measureCurrentPoint={measureCurrentPoint}
+          measureComplete={measureComplete}
           onMeasureClick={handleMeasureClick}
+          onMouseMove={handleMouseMove}
+          showDimensions={showDimensions}
         />
       </Canvas>
     </div>
