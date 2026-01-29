@@ -598,46 +598,12 @@ function SimpleGridFloor({ size, divisions }: SimpleGridFloorProps) {
   const effectiveDivisions = Math.min(divisions * 4, 80); // Scale with grid size
   const effectiveCellSize = gridSize / effectiveDivisions;
 
-  // Create checkerboard pattern using shader material
-  const checkerShader = useMemo(() => ({
-    uniforms: {
-      uColor1: { value: new THREE.Color('#e8e8e8') },
-      uColor2: { value: new THREE.Color('#f5f5f5') },
-      uScale: { value: effectiveCellSize },
-    },
-    vertexShader: `
-      varying vec2 vUv;
-      varying vec3 vPosition;
-      void main() {
-        vUv = uv;
-        vPosition = position;
-        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-      }
-    `,
-    fragmentShader: `
-      uniform vec3 uColor1;
-      uniform vec3 uColor2;
-      uniform float uScale;
-      varying vec3 vPosition;
-      void main() {
-        float checker = mod(floor(vPosition.x / uScale) + floor(vPosition.z / uScale), 2.0);
-        vec3 color = mix(uColor1, uColor2, checker);
-        gl_FragColor = vec4(color, 1.0);
-      }
-    `,
-  }), [effectiveCellSize]);
-
   return (
     <group position={[0, -0.001, 0]}>
-      {/* Checker pattern floor - covers entire visible area */}
+      {/* Solid white floor - covers entire visible area */}
       <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0, 0]}>
         <planeGeometry args={[gridSize, gridSize]} />
-        <shaderMaterial
-          vertexShader={checkerShader.vertexShader}
-          fragmentShader={checkerShader.fragmentShader}
-          uniforms={checkerShader.uniforms}
-          side={THREE.DoubleSide}
-        />
+        <meshBasicMaterial color="#ffffff" side={THREE.DoubleSide} />
       </mesh>
 
       {/* Grid lines - simple black lines */}
@@ -970,6 +936,10 @@ function Scene3D({
   const { camera, raycaster, gl, scene } = useThree();
   const controlsRef = useRef<any>(null);
   const transformRef = useRef<any>(null);
+  const transformTargetRef = useRef<THREE.Mesh>(null);
+  const isDraggingRef = useRef(false);
+  const lastSelectedIdRef = useRef<string | null>(null);
+  const [transformTargetReady, setTransformTargetReady] = useState(false);
 
   // Use camera override if provided
   const cameraPos = cameraOverride?.position || state.camera.position;
@@ -983,6 +953,36 @@ function Scene3D({
 
   // Check if current tool is mine drawing tool
   const isDrawingMine = state.activeTool === 'draw-mine';
+
+  // Reset transform target ready state when selection changes
+  useEffect(() => {
+    setTransformTargetReady(false);
+  }, [selectedObject?.id]);
+
+  // Sync transform target mesh position/rotation with selected object state
+  // Only update when not dragging and when selection or object position changes
+  useEffect(() => {
+    if (!transformTargetRef.current || !selectedObject || isDraggingRef.current) return;
+
+    // Update mesh position from state
+    transformTargetRef.current.position.set(
+      selectedObject.position.x / 1000,
+      selectedObject.position.y / 1000,
+      selectedObject.position.z / 1000
+    );
+    transformTargetRef.current.rotation.set(
+      THREE.MathUtils.degToRad(selectedObject.rotation.x),
+      THREE.MathUtils.degToRad(selectedObject.rotation.y),
+      THREE.MathUtils.degToRad(selectedObject.rotation.z)
+    );
+    lastSelectedIdRef.current = selectedObject.id;
+
+    // Mark transform target as ready after position is set
+    if (!transformTargetReady) {
+      setTransformTargetReady(true);
+    }
+  }, [selectedObject?.id, selectedObject?.position.x, selectedObject?.position.y, selectedObject?.position.z,
+      selectedObject?.rotation.x, selectedObject?.rotation.y, selectedObject?.rotation.z, transformTargetReady]);
 
   // Handle pointer move for measurement or drawing preview
   const handlePointerMove = useCallback((e: ThreeEvent<PointerEvent>) => {
@@ -1071,48 +1071,57 @@ function Scene3D({
     ];
   };
 
-  // Handle transform controls change (position or rotation)
+  // Store selected object ID in a ref to avoid stale closures
+  const selectedObjectIdRef = useRef<string | null>(null);
+  useEffect(() => {
+    selectedObjectIdRef.current = selectedObject?.id || null;
+  }, [selectedObject?.id]);
+
+  // Handle transform controls change (position or rotation) - called during drag
   const handleTransformChange = useCallback(() => {
-    if (!transformRef.current || !selectedObject) return;
-    const obj = transformRef.current.object;
-    if (obj) {
-      if (state.activeTool === 'rotate') {
-        // Handle rotation change
-        const euler = obj.rotation;
-        const newRotation = {
-          x: THREE.MathUtils.radToDeg(euler.x),
-          y: THREE.MathUtils.radToDeg(euler.y),
-          z: THREE.MathUtils.radToDeg(euler.z),
-        };
-        onObjectRotate(selectedObject.id, newRotation);
-      } else {
-        // Handle position change
-        let newPos: Vector3D = {
-          x: obj.position.x * 1000,
-          y: obj.position.y * 1000,
-          z: obj.position.z * 1000,
-        };
+    if (!transformTargetRef.current || !selectedObjectIdRef.current) return;
+    const obj = transformTargetRef.current;
 
-        // Snap if enabled
-        if (state.grid.snapEnabled) {
-          newPos = snapVector3D(newPos, state.grid.snapSize);
-        }
+    if (state.activeTool === 'rotate') {
+      // Handle rotation change
+      const euler = obj.rotation;
+      const newRotation = {
+        x: THREE.MathUtils.radToDeg(euler.x),
+        y: THREE.MathUtils.radToDeg(euler.y),
+        z: THREE.MathUtils.radToDeg(euler.z),
+      };
+      onObjectRotate(selectedObjectIdRef.current, newRotation);
+    } else {
+      // Handle position change
+      let newPos: Vector3D = {
+        x: obj.position.x * 1000,
+        y: obj.position.y * 1000,
+        z: obj.position.z * 1000,
+      };
 
-        // Check if this object is a mine and should be constrained to a container
-        if (selectedObject.type === 'mine') {
-          const mine = selectedObject as MineMesh;
-          if (mine.containerId) {
-            const container = state.objects.find(o => o.id === mine.containerId);
-            if (container) {
-              newPos = constrainToContainer(newPos, mine.dimensions, container, mine.placement);
-            }
+      // Snap if enabled
+      if (state.grid.snapEnabled) {
+        newPos = snapVector3D(newPos, state.grid.snapSize);
+        // Also update the mesh position to show snapped position visually
+        obj.position.set(newPos.x / 1000, newPos.y / 1000, newPos.z / 1000);
+      }
+
+      // Check if this object is a mine and should be constrained to a container
+      const currentObject = state.objects.find(o => o.id === selectedObjectIdRef.current);
+      if (currentObject?.type === 'mine') {
+        const mine = currentObject as MineMesh;
+        if (mine.containerId) {
+          const container = state.objects.find(o => o.id === mine.containerId);
+          if (container) {
+            newPos = constrainToContainer(newPos, mine.dimensions, container, mine.placement);
+            obj.position.set(newPos.x / 1000, newPos.y / 1000, newPos.z / 1000);
           }
         }
-
-        onObjectMove(selectedObject.id, newPos);
       }
+
+      onObjectMove(selectedObjectIdRef.current, newPos);
     }
-  }, [selectedObject, state.activeTool, state.grid.snapEnabled, state.grid.snapSize, state.objects, onObjectMove, onObjectRotate]);
+  }, [state.activeTool, state.grid.snapEnabled, state.grid.snapSize, state.objects, onObjectMove, onObjectRotate]);
 
   // Find linked rack for each rack mesh
   const getLinkedRack = useCallback((mesh: RackMesh): Rack | undefined => {
@@ -1120,7 +1129,7 @@ function Scene3D({
     return rackLayout.racks.find(r => r.id === mesh.linkedRackId);
   }, [rackLayout.racks]);
 
-  // State to track if transform control is being dragged
+  // State to track if transform control is being dragged (for UI purposes)
   const [isDragging, setIsDragging] = useState(false);
 
   // Disable orbit controls when using transform controls
@@ -1131,6 +1140,7 @@ function Scene3D({
     const transform = transformRef.current;
 
     const handleDraggingChanged = (event: { value: boolean }) => {
+      isDraggingRef.current = event.value;
       setIsDragging(event.value);
       controls.enabled = !event.value;
     };
@@ -1140,7 +1150,7 @@ function Scene3D({
     return () => {
       transform.removeEventListener('dragging-changed', handleDraggingChanged);
     };
-  }, [selectedObject]); // Re-attach when selected object changes
+  }, [selectedObject?.id]); // Re-attach when selected object changes
 
   // Update cursor style on canvas
   useEffect(() => {
@@ -1202,7 +1212,7 @@ function Scene3D({
         <SimpleGridFloor size={state.grid.size} divisions={20} />
       )}
 
-      {/* Ground plane for raycasting */}
+      {/* Ground plane for raycasting (floor/roof drawing) */}
       <mesh
         rotation={[-Math.PI / 2, 0, 0]}
         position={[0, 0, 0]}
@@ -1213,36 +1223,158 @@ function Scene3D({
         <meshBasicMaterial visible={false} transparent opacity={0} />
       </mesh>
 
+      {/* Floor raycast planes inside containers when drawing mines on floor */}
+      {isDrawingMine && mineSurface === 'floor' && state.objects
+        .filter(obj => obj.type === 'ob-truck' || obj.type === 'room')
+        .map(container => {
+          const pos = container.position;
+          const dim = container.dimensions;
+          const wheelH = container.type === 'ob-truck' ? (container as OBTruckMesh).wheelwellHeight : 0;
+          const bodyL = container.type === 'ob-truck' ? (container as OBTruckMesh).bodyLength : dim.depth;
+
+          // Calculate floor position in meters
+          const px = pos.x / 1000;
+          const py = (pos.y + wheelH) / 1000 + 0.01; // Slightly above the actual floor
+          const pz = pos.z / 1000;
+          const w = dim.width / 1000;
+          const d = bodyL / 1000;
+
+          return (
+            <mesh
+              key={`floor-plane-${container.id}`}
+              position={[px + w / 2, py, pz + d / 2]}
+              rotation={[-Math.PI / 2, 0, 0]}
+              onClick={handleGroundClick}
+              onPointerMove={handlePointerMove}
+            >
+              <planeGeometry args={[w - 0.02, d - 0.02]} />
+              <meshBasicMaterial
+                visible={true}
+                color="#ffaa00"
+                transparent
+                opacity={mineDrawingStart ? 0.35 : 0.2}
+                side={THREE.DoubleSide}
+              />
+            </mesh>
+          );
+        })
+      }
+
+      {/* Wall raycast planes for containers when drawing mines on walls */}
+      {isDrawingMine && mineSurface === 'wall' && state.objects
+        .filter(obj => obj.type === 'ob-truck' || obj.type === 'room')
+        .map(container => {
+          const pos = container.position;
+          const dim = container.dimensions;
+          const wheelH = container.type === 'ob-truck' ? (container as OBTruckMesh).wheelwellHeight : 0;
+          const bodyL = container.type === 'ob-truck' ? (container as OBTruckMesh).bodyLength : dim.depth;
+
+          // Calculate wall positions in meters
+          const px = pos.x / 1000;
+          const py = (pos.y + wheelH) / 1000;
+          const pz = pos.z / 1000;
+          const w = dim.width / 1000;
+          const h = dim.height / 1000;
+          const d = bodyL / 1000;
+
+          const wallHeight = h;
+          const wallWidth = w;
+          const wallDepth = d;
+
+          return (
+            <group key={`wall-planes-${container.id}`}>
+              {/* Left wall (X = 0) */}
+              <mesh
+                position={[px + 0.01, py + wallHeight / 2, pz + wallDepth / 2]}
+                rotation={[0, Math.PI / 2, 0]}
+                onClick={handleGroundClick}
+                onPointerMove={handlePointerMove}
+              >
+                <planeGeometry args={[wallDepth, wallHeight]} />
+                <meshBasicMaterial
+                  visible={true}
+                  color="#ff6600"
+                  transparent
+                  opacity={mineDrawingStart ? 0.3 : 0.15}
+                  side={THREE.DoubleSide}
+                />
+              </mesh>
+              {/* Right wall (X = width) */}
+              <mesh
+                position={[px + wallWidth - 0.01, py + wallHeight / 2, pz + wallDepth / 2]}
+                rotation={[0, -Math.PI / 2, 0]}
+                onClick={handleGroundClick}
+                onPointerMove={handlePointerMove}
+              >
+                <planeGeometry args={[wallDepth, wallHeight]} />
+                <meshBasicMaterial
+                  visible={true}
+                  color="#ff6600"
+                  transparent
+                  opacity={mineDrawingStart ? 0.3 : 0.15}
+                  side={THREE.DoubleSide}
+                />
+              </mesh>
+              {/* Front wall (Z = 0) */}
+              <mesh
+                position={[px + wallWidth / 2, py + wallHeight / 2, pz + 0.01]}
+                onClick={handleGroundClick}
+                onPointerMove={handlePointerMove}
+              >
+                <planeGeometry args={[wallWidth, wallHeight]} />
+                <meshBasicMaterial
+                  visible={true}
+                  color="#ff6600"
+                  transparent
+                  opacity={mineDrawingStart ? 0.3 : 0.15}
+                  side={THREE.DoubleSide}
+                />
+              </mesh>
+              {/* Back wall (Z = depth) */}
+              <mesh
+                position={[px + wallWidth / 2, py + wallHeight / 2, pz + wallDepth - 0.01]}
+                rotation={[0, Math.PI, 0]}
+                onClick={handleGroundClick}
+                onPointerMove={handlePointerMove}
+              >
+                <planeGeometry args={[wallWidth, wallHeight]} />
+                <meshBasicMaterial
+                  visible={true}
+                  color="#ff6600"
+                  transparent
+                  opacity={mineDrawingStart ? 0.3 : 0.15}
+                  side={THREE.DoubleSide}
+                />
+              </mesh>
+            </group>
+          );
+        })
+      }
+
       {/* Transform Controls for Move/Rotate Tool */}
       {selectedObject && (state.activeTool === 'move' || state.activeTool === 'rotate') && (
-        <TransformControls
-          ref={transformRef}
-          mode={transformMode}
-          size={0.8}
-          onObjectChange={handleTransformChange}
-          translationSnap={state.grid.snapEnabled ? state.grid.snapSize / 1000 : undefined}
-          rotationSnap={THREE.MathUtils.degToRad(15)} // Snap to 15 degree increments
-          showX={movementAxis === 'free' || movementAxis === 'x'}
-          showY={movementAxis === 'free' || movementAxis === 'y'}
-          showZ={movementAxis === 'free' || movementAxis === 'z'}
-        >
-          <mesh
-            position={[
-              selectedObject.position.x / 1000,
-              selectedObject.position.y / 1000,
-              selectedObject.position.z / 1000,
-            ]}
-            rotation={[
-              THREE.MathUtils.degToRad(selectedObject.rotation.x),
-              THREE.MathUtils.degToRad(selectedObject.rotation.y),
-              THREE.MathUtils.degToRad(selectedObject.rotation.z),
-            ]}
-          >
-            {/* Invisible pivot point for transforms */}
+        <>
+          {/* Transform target mesh - position controlled via ref, not props */}
+          <mesh ref={transformTargetRef}>
             <boxGeometry args={[0.01, 0.01, 0.01]} />
             <meshBasicMaterial visible={false} transparent opacity={0} />
           </mesh>
-        </TransformControls>
+          {/* Only render TransformControls after the mesh ref is ready */}
+          {transformTargetReady && transformTargetRef.current && (
+            <TransformControls
+              ref={transformRef}
+              object={transformTargetRef.current}
+              mode={transformMode}
+              size={0.8}
+              onObjectChange={handleTransformChange}
+              translationSnap={state.grid.snapEnabled ? state.grid.snapSize / 1000 : undefined}
+              rotationSnap={THREE.MathUtils.degToRad(15)} // Snap to 15 degree increments
+              showX={movementAxis === 'free' || movementAxis === 'x'}
+              showY={movementAxis === 'free' || movementAxis === 'y'}
+              showZ={movementAxis === 'free' || movementAxis === 'z'}
+            />
+          )}
+        </>
       )}
 
       {/* Render objects */}
