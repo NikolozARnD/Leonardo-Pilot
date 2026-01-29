@@ -961,6 +961,7 @@ function Scene3D({
 
   // Sync transform target mesh position/rotation with selected object state
   // Only update when not dragging and when selection or object position changes
+  // Also triggers when activeTool changes (to 'move' or 'rotate') so mesh ref becomes available
   useEffect(() => {
     if (!transformTargetRef.current || !selectedObject || isDraggingRef.current) return;
 
@@ -982,7 +983,8 @@ function Scene3D({
       setTransformTargetReady(true);
     }
   }, [selectedObject?.id, selectedObject?.position.x, selectedObject?.position.y, selectedObject?.position.z,
-      selectedObject?.rotation.x, selectedObject?.rotation.y, selectedObject?.rotation.z, transformTargetReady]);
+      selectedObject?.rotation.x, selectedObject?.rotation.y, selectedObject?.rotation.z, transformTargetReady,
+      state.activeTool]); // Added state.activeTool to trigger when switching to move/rotate
 
   // Handle pointer move for measurement or drawing preview
   const handlePointerMove = useCallback((e: ThreeEvent<PointerEvent>) => {
@@ -1047,16 +1049,14 @@ function Scene3D({
         }
         onMeasureClick(nearestCorner, objectId);
       }
-    } else if (state.selectedObjectIds.length === 0) {
-      // Only allow selection if nothing is currently selected
-      // User must press ESC to deselect first
+    } else {
+      // Allow selecting any object by clicking on it
       const selectableTools = ['select', 'move', 'rotate', 'assign-rack'];
       if (selectableTools.includes(state.activeTool)) {
         onObjectSelect(objectId);
       }
     }
-    // If something is already selected, ignore clicks on other objects
-  }, [state.activeTool, state.objects, state.selectedObjectIds, onMeasureClick, onObjectSelect]);
+  }, [state.activeTool, state.objects, onMeasureClick, onObjectSelect]);
 
   // Determine transform mode based on active tool
   const transformMode = state.activeTool === 'rotate' ? 'rotate' : 'translate';

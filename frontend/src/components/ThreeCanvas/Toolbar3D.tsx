@@ -88,6 +88,10 @@ interface Toolbar3DProps {
   onViewModeChange: (mode: ViewMode) => void;
   movementAxis: MovementAxis;
   onMovementAxisChange: (axis: MovementAxis) => void;
+  mineSurface: MineSurface;
+  onMineSurfaceChange: (surface: MineSurface) => void;
+  minePlacement: MinePlacement;
+  onMinePlacementChange: (placement: MinePlacement) => void;
 }
 
 export function Toolbar3D({
@@ -99,6 +103,10 @@ export function Toolbar3D({
   onViewModeChange,
   movementAxis,
   onMovementAxisChange,
+  mineSurface,
+  onMineSurfaceChange,
+  minePlacement,
+  onMinePlacementChange,
 }: Toolbar3DProps) {
   // Modal states
   const [showAddRoom, setShowAddRoom] = useState(false);
@@ -108,10 +116,6 @@ export function Toolbar3D({
   const [showReport, setShowReport] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
   const [showMineSettings, setShowMineSettings] = useState(false);
-
-  // Mine tool settings
-  const [mineSurface, setMineSurface] = useState<MineSurface>('floor');
-  const [minePlacement, setMinePlacement] = useState<MinePlacement>('inside');
 
   // Form states for adding objects
   const [roomForm, setRoomForm] = useState({
@@ -581,7 +585,7 @@ export function Toolbar3D({
               <label className="block text-slate-400 mb-1">Surface</label>
               <select
                 value={mineSurface}
-                onChange={(e) => setMineSurface(e.target.value as MineSurface)}
+                onChange={(e) => onMineSurfaceChange(e.target.value as MineSurface)}
                 className="w-full bg-slate-700 border border-slate-600 rounded px-2 py-1"
               >
                 <option value="floor">Floor</option>
@@ -593,7 +597,7 @@ export function Toolbar3D({
               <label className="block text-slate-400 mb-1">Placement</label>
               <select
                 value={minePlacement}
-                onChange={(e) => setMinePlacement(e.target.value as MinePlacement)}
+                onChange={(e) => onMinePlacementChange(e.target.value as MinePlacement)}
                 className="w-full bg-slate-700 border border-slate-600 rounded px-2 py-1"
               >
                 <option value="inside">Inside Truck/Room</option>
@@ -941,7 +945,7 @@ export function Toolbar3D({
                 <label className="block text-xs text-slate-400 mb-1">Surface</label>
                 <select
                   value={mineSurface}
-                  onChange={(e) => setMineSurface(e.target.value as MineSurface)}
+                  onChange={(e) => onMineSurfaceChange(e.target.value as MineSurface)}
                   className="w-full bg-slate-700 border border-slate-600 rounded px-2 py-1 text-sm"
                 >
                   <option value="floor">Floor</option>
@@ -953,7 +957,7 @@ export function Toolbar3D({
                 <label className="block text-xs text-slate-400 mb-1">Placement</label>
                 <select
                   value={minePlacement}
-                  onChange={(e) => setMinePlacement(e.target.value as MinePlacement)}
+                  onChange={(e) => onMinePlacementChange(e.target.value as MinePlacement)}
                   className="w-full bg-slate-700 border border-slate-600 rounded px-2 py-1 text-sm"
                 >
                   <option value="inside">Inside Truck/Room</option>
