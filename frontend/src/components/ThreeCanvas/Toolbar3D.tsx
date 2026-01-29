@@ -115,7 +115,6 @@ export function Toolbar3D({
   const [showAssignRack, setShowAssignRack] = useState(false);
   const [showReport, setShowReport] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
-  const [showMineSettings, setShowMineSettings] = useState(false);
 
   // Form states for adding objects
   const [roomForm, setRoomForm] = useState({
@@ -169,8 +168,12 @@ export function Toolbar3D({
           setTool('move');
           break;
         case 'r':
-          e.preventDefault();
-          setTool('rotate');
+          // R is used for mine rotation when draw-mine is active
+          // Only activate rotate tool when NOT in draw-mine mode
+          if (state.activeTool !== 'draw-mine') {
+            e.preventDefault();
+            setTool('rotate');
+          }
           break;
         case 'o':
           e.preventDefault();
@@ -574,37 +577,19 @@ export function Toolbar3D({
             active={state.activeTool === 'draw-mine'}
             onClick={() => {
               setTool('draw-mine');
-              setShowMineSettings(true);
             }}
-            title="Draw Mine Rectangle - Click to start drawing, click again to finish"
+            title="Place Mine Rectangle - Snaps to walls, floor, roof. Click to place, R to rotate"
           />
         </div>
         {state.activeTool === 'draw-mine' && (
           <div className="bg-slate-800 p-2 rounded text-xs space-y-2">
-            <div>
-              <label className="block text-slate-400 mb-1">Surface</label>
-              <select
-                value={mineSurface}
-                onChange={(e) => onMineSurfaceChange(e.target.value as MineSurface)}
-                className="w-full bg-slate-700 border border-slate-600 rounded px-2 py-1"
-              >
-                <option value="floor">Floor</option>
-                <option value="wall">Wall</option>
-                <option value="roof">Roof</option>
-              </select>
+            <p className="text-orange-400 font-medium">Move mouse near truck/room to snap</p>
+            <p className="text-slate-400">Auto-detects surface & inside/outside</p>
+            <div className="flex gap-2 mt-2">
+              <span className="bg-slate-700 px-2 py-1 rounded">Click to place</span>
+              <span className="bg-slate-700 px-2 py-1 rounded">R = Rotate</span>
             </div>
-            <div>
-              <label className="block text-slate-400 mb-1">Placement</label>
-              <select
-                value={minePlacement}
-                onChange={(e) => onMinePlacementChange(e.target.value as MinePlacement)}
-                className="w-full bg-slate-700 border border-slate-600 rounded px-2 py-1"
-              >
-                <option value="inside">Inside Truck/Room</option>
-                <option value="outside">Outside Truck/Room</option>
-              </select>
-            </div>
-            <p className="text-slate-500">Click inside/outside truck to start drawing, click again to finish</p>
+            <p className="text-slate-500 text-[10px] mt-1">ESC to cancel</p>
           </div>
         )}
       </div>
@@ -935,60 +920,6 @@ export function Toolbar3D({
         </div>
       )}
 
-      {/* Mine Settings Modal */}
-      {showMineSettings && (
-        <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50">
-          <div className="bg-slate-800 rounded-lg p-4 w-80 max-w-[90vw]">
-            <h3 className="text-lg font-semibold mb-4">Mine Rectangle Settings</h3>
-            <div className="space-y-3">
-              <div>
-                <label className="block text-xs text-slate-400 mb-1">Surface</label>
-                <select
-                  value={mineSurface}
-                  onChange={(e) => onMineSurfaceChange(e.target.value as MineSurface)}
-                  className="w-full bg-slate-700 border border-slate-600 rounded px-2 py-1 text-sm"
-                >
-                  <option value="floor">Floor</option>
-                  <option value="wall">Wall</option>
-                  <option value="roof">Roof</option>
-                </select>
-              </div>
-              <div>
-                <label className="block text-xs text-slate-400 mb-1">Placement</label>
-                <select
-                  value={minePlacement}
-                  onChange={(e) => onMinePlacementChange(e.target.value as MinePlacement)}
-                  className="w-full bg-slate-700 border border-slate-600 rounded px-2 py-1 text-sm"
-                >
-                  <option value="inside">Inside Truck/Room</option>
-                  <option value="outside">Outside Truck/Room</option>
-                </select>
-              </div>
-              <div className="text-[10px] text-slate-500">
-                Click inside the truck/room to start drawing, then click again to complete.
-                The rectangle will snap to the selected surface.
-              </div>
-            </div>
-            <div className="flex gap-2 mt-4">
-              <button
-                onClick={() => {
-                  setShowMineSettings(false);
-                  setTool('select');
-                }}
-                className="flex-1 bg-slate-700 hover:bg-slate-600 px-3 py-2 rounded"
-              >
-                Cancel
-              </button>
-              <button
-                onClick={() => setShowMineSettings(false)}
-                className="flex-1 bg-blue-600 hover:bg-blue-700 px-3 py-2 rounded"
-              >
-                Start Drawing
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
 
       {/* Assign Rack Modal */}
       {showAssignRack && selectedRack && (

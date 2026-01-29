@@ -43,6 +43,8 @@ import {
   constrainToContainer,
   isPointInsideContainer,
   snapToContainerSurface,
+  findNearestSurface,
+  SurfaceSnapResult,
 } from '../../lib/canvas3d';
 import type { RackLayoutState, Rack, RackSlotDevice } from '../../lib/racks';
 import type { Device } from '../../lib/editor';
@@ -800,75 +802,74 @@ function ObjectDimensions({ object, unit }: ObjectDimensionsProps) {
   );
 }
 
-// ============ Mine Drawing Preview Component ============
+// ============ Mine Placement Preview Component (Single-click to place) ============
 
-interface MineDrawingPreviewProps {
-  start: Vector3D | null;
-  currentPoint: Vector3D | null;
-  surface: MineSurface;
-  placement: MinePlacement;
+// Default mine dimensions (mm)
+const DEFAULT_MINE_WIDTH = 400;
+const DEFAULT_MINE_HEIGHT = 50;
+const DEFAULT_MINE_DEPTH = 400;
+
+interface MinePlacementPreviewProps {
+  snapResult: SurfaceSnapResult | null;
+  rotationY: number; // Rotation in degrees (0, 90, 180, 270)
   unit: Canvas3DState['measurements']['unit'];
 }
 
-function MineDrawingPreview({ start, currentPoint, surface, placement, unit }: MineDrawingPreviewProps) {
-  if (!start || !currentPoint) return null;
+function MinePlacementPreview({ snapResult, rotationY, unit }: MinePlacementPreviewProps) {
+  if (!snapResult) return null;
 
-  const startV = new THREE.Vector3(start.x / 1000, start.y / 1000, start.z / 1000);
-  const endV = new THREE.Vector3(currentPoint.x / 1000, currentPoint.y / 1000, currentPoint.z / 1000);
+  const { position, surface, placement, wallSide } = snapResult;
 
-  // Calculate dimensions based on surface
-  let width = Math.abs(currentPoint.x - start.x);
-  let height = 50; // Default height 50mm
-  let depth = Math.abs(currentPoint.z - start.z);
+  // Calculate dimensions based on rotation
+  const isRotated = rotationY === 90 || rotationY === 270;
+  let width = isRotated ? DEFAULT_MINE_DEPTH : DEFAULT_MINE_WIDTH;
+  let height = DEFAULT_MINE_HEIGHT;
+  let depth = isRotated ? DEFAULT_MINE_WIDTH : DEFAULT_MINE_DEPTH;
 
+  // For walls, height is vertical, depth is thin
   if (surface === 'wall') {
-    // For walls, height is the vertical dimension
-    height = Math.abs(currentPoint.y - start.y);
-    depth = 50; // Wall depth is thin
+    width = isRotated ? DEFAULT_MINE_HEIGHT : DEFAULT_MINE_WIDTH;
+    height = isRotated ? DEFAULT_MINE_WIDTH : DEFAULT_MINE_HEIGHT;
+    depth = 50;
   }
 
   const w = width / 1000;
   const h = height / 1000;
   const d = depth / 1000;
 
-  // Calculate position (bottom-left corner)
-  const minX = Math.min(start.x, currentPoint.x);
-  const minY = surface === 'wall' ? Math.min(start.y, currentPoint.y) : start.y;
-  const minZ = Math.min(start.z, currentPoint.z);
-
+  // Surface-specific colors
   const color = surface === 'floor' ? '#ffaa00' : surface === 'roof' ? '#00aaff' : '#ff6600';
+
+  // Box geometry for edges
+  const boxGeom = useMemo(() => new THREE.BoxGeometry(w, h, d), [w, h, d]);
 
   return (
     <group>
-      {/* Preview rectangle */}
-      <group position={[minX / 1000 + w / 2, minY / 1000 + h / 2, minZ / 1000 + d / 2]}>
+      {/* Preview rectangle at snapped position */}
+      <group
+        position={[position.x / 1000 + w / 2, position.y / 1000 + h / 2, position.z / 1000 + d / 2]}
+        rotation={[0, THREE.MathUtils.degToRad(rotationY), 0]}
+      >
         <mesh>
-          <boxGeometry args={[Math.max(w, 0.01), Math.max(h, 0.01), Math.max(d, 0.01)]} />
-          <meshBasicMaterial color={color} transparent opacity={0.3} />
+          <boxGeometry args={[w, h, d]} />
+          <meshBasicMaterial color={color} transparent opacity={0.4} />
         </mesh>
         <lineSegments>
-          <edgesGeometry args={[new THREE.BoxGeometry(Math.max(w, 0.01), Math.max(h, 0.01), Math.max(d, 0.01))]} />
-          <lineBasicMaterial color={color} linewidth={2} />
+          <edgesGeometry args={[boxGeom]} />
+          <lineBasicMaterial color={color} linewidth={3} />
         </lineSegments>
       </group>
 
-      {/* Start point marker */}
-      <mesh position={startV}>
-        <sphereGeometry args={[0.03, 12, 12]} />
-        <meshBasicMaterial color="#00ff00" />
-      </mesh>
-
-      {/* End point marker */}
-      <mesh position={endV}>
-        <sphereGeometry args={[0.03, 12, 12]} />
-        <meshBasicMaterial color="#ff0000" />
-      </mesh>
-
-      {/* Dimension label */}
-      <Html position={[(minX + width / 2) / 1000, (minY + height / 2 + 200) / 1000, (minZ + depth / 2) / 1000]} center>
-        <div className="bg-orange-600 text-white px-2 py-1 rounded text-xs whitespace-nowrap shadow-lg">
-          <div>{formatMeasurement(width, unit)} x {formatMeasurement(surface === 'wall' ? height : depth, unit)}</div>
-          <div className="text-[10px] opacity-80">{surface} • {placement}</div>
+      {/* Info label */}
+      <Html position={[position.x / 1000 + w / 2, position.y / 1000 + h + 0.15, position.z / 1000 + d / 2]} center>
+        <div className="bg-orange-600 text-white px-3 py-2 rounded text-xs whitespace-nowrap shadow-lg pointer-events-none">
+          <div className="font-bold">{formatMeasurement(width, unit)} x {formatMeasurement(surface === 'wall' ? height : depth, unit)}</div>
+          <div className="text-[10px] opacity-80 mt-1">
+            {surface}{wallSide ? ` (${wallSide})` : ''} • {placement}
+          </div>
+          <div className="text-[10px] text-yellow-300 mt-1">
+            Click to place • R to rotate
+          </div>
         </div>
       </Html>
     </group>
@@ -892,12 +893,10 @@ interface Scene3DProps {
   onMeasureClick: (point: Vector3D, objectId?: string) => void;
   onMouseMove: (point: Vector3D) => void;
   showDimensions: boolean;
-  // Drawing state for mines
-  mineDrawingStart: Vector3D | null;
-  mineDrawingCurrentPoint: Vector3D | null;
-  mineSurface: MineSurface;
-  minePlacement: MinePlacement;
-  onMineDrawingClick: (point: Vector3D) => void;
+  // Mine placement state (snap-based, single click)
+  mineSnapResult: SurfaceSnapResult | null;
+  mineRotationY: number;
+  onMinePlaceClick: () => void;
   // Movement axis constraint
   movementAxis: MovementAxis;
   // Camera override for view modes
@@ -923,11 +922,9 @@ function Scene3D({
   onMeasureClick,
   onMouseMove,
   showDimensions,
-  mineDrawingStart,
-  mineDrawingCurrentPoint,
-  mineSurface,
-  minePlacement,
-  onMineDrawingClick,
+  mineSnapResult,
+  mineRotationY,
+  onMinePlaceClick,
   movementAxis,
   cameraOverride,
   disableControls = false,
@@ -986,7 +983,7 @@ function Scene3D({
       selectedObject?.rotation.x, selectedObject?.rotation.y, selectedObject?.rotation.z, transformTargetReady,
       state.activeTool]); // Added state.activeTool to trigger when switching to move/rotate
 
-  // Handle pointer move for measurement or drawing preview
+  // Handle pointer move for measurement or mine placement preview
   const handlePointerMove = useCallback((e: ThreeEvent<PointerEvent>) => {
     const point = e.point;
     let worldPoint = {
@@ -1000,12 +997,13 @@ function Scene3D({
 
     if (state.activeTool === 'measure') {
       onMouseMove(worldPoint);
-    } else if (isDrawingMine && mineDrawingStart) {
+    } else if (isDrawingMine) {
+      // Always track mouse for mine snap preview
       onMouseMove(worldPoint);
     }
-  }, [state.activeTool, state.grid.snapEnabled, state.grid.snapSize, onMouseMove, isDrawingMine, mineDrawingStart]);
+  }, [state.activeTool, state.grid.snapEnabled, state.grid.snapSize, onMouseMove, isDrawingMine]);
 
-  // Handle click on ground plane for measurements or drawing
+  // Handle click on ground plane for measurements or mine placement
   const handleGroundClick = useCallback((e: ThreeEvent<MouseEvent>) => {
     e.stopPropagation();
     const point = e.point;
@@ -1020,11 +1018,12 @@ function Scene3D({
 
     if (state.activeTool === 'measure') {
       onMeasureClick(clickPoint);
-    } else if (isDrawingMine) {
-      onMineDrawingClick(clickPoint);
+    } else if (isDrawingMine && mineSnapResult) {
+      // Single click to place mine at snapped position
+      onMinePlaceClick();
     }
     // Note: We don't deselect on ground click anymore - user must press ESC
-  }, [state.activeTool, state.grid.snapEnabled, state.grid.snapSize, onMeasureClick, isDrawingMine, onMineDrawingClick]);
+  }, [state.activeTool, state.grid.snapEnabled, state.grid.snapSize, onMeasureClick, isDrawingMine, mineSnapResult, onMinePlaceClick]);
 
   // Handle object click for measurement or selection
   const handleObjectClick = useCallback((e: ThreeEvent<MouseEvent>, objectId: string) => {
@@ -1223,8 +1222,8 @@ function Scene3D({
         <meshBasicMaterial visible={false} transparent opacity={0} />
       </mesh>
 
-      {/* Floor raycast planes inside containers when drawing mines on floor */}
-      {isDrawingMine && mineSurface === 'floor' && state.objects
+      {/* Raycast planes for mine placement - highlighted surfaces near containers */}
+      {isDrawingMine && state.objects
         .filter(obj => obj.type === 'ob-truck' || obj.type === 'room')
         .map(container => {
           const pos = container.position;
@@ -1232,44 +1231,7 @@ function Scene3D({
           const wheelH = container.type === 'ob-truck' ? (container as OBTruckMesh).wheelwellHeight : 0;
           const bodyL = container.type === 'ob-truck' ? (container as OBTruckMesh).bodyLength : dim.depth;
 
-          // Calculate floor position in meters
-          const px = pos.x / 1000;
-          const py = (pos.y + wheelH) / 1000 + 0.01; // Slightly above the actual floor
-          const pz = pos.z / 1000;
-          const w = dim.width / 1000;
-          const d = bodyL / 1000;
-
-          return (
-            <mesh
-              key={`floor-plane-${container.id}`}
-              position={[px + w / 2, py, pz + d / 2]}
-              rotation={[-Math.PI / 2, 0, 0]}
-              onClick={handleGroundClick}
-              onPointerMove={handlePointerMove}
-            >
-              <planeGeometry args={[w - 0.02, d - 0.02]} />
-              <meshBasicMaterial
-                visible={true}
-                color="#ffaa00"
-                transparent
-                opacity={mineDrawingStart ? 0.35 : 0.2}
-                side={THREE.DoubleSide}
-              />
-            </mesh>
-          );
-        })
-      }
-
-      {/* Wall raycast planes for containers when drawing mines on walls */}
-      {isDrawingMine && mineSurface === 'wall' && state.objects
-        .filter(obj => obj.type === 'ob-truck' || obj.type === 'room')
-        .map(container => {
-          const pos = container.position;
-          const dim = container.dimensions;
-          const wheelH = container.type === 'ob-truck' ? (container as OBTruckMesh).wheelwellHeight : 0;
-          const bodyL = container.type === 'ob-truck' ? (container as OBTruckMesh).bodyLength : dim.depth;
-
-          // Calculate wall positions in meters
+          // Calculate positions in meters
           const px = pos.x / 1000;
           const py = (pos.y + wheelH) / 1000;
           const pz = pos.z / 1000;
@@ -1277,72 +1239,104 @@ function Scene3D({
           const h = dim.height / 1000;
           const d = bodyL / 1000;
 
-          const wallHeight = h;
-          const wallWidth = w;
-          const wallDepth = d;
+          // Check if this container has the active snap
+          const isActiveContainer = mineSnapResult?.containerId === container.id;
+          const activeSurface = mineSnapResult?.surface;
 
           return (
-            <group key={`wall-planes-${container.id}`}>
-              {/* Left wall (X = 0) */}
+            <group key={`surface-planes-${container.id}`}>
+              {/* Floor plane */}
               <mesh
-                position={[px + 0.01, py + wallHeight / 2, pz + wallDepth / 2]}
+                position={[px + w / 2, py + 0.01, pz + d / 2]}
+                rotation={[-Math.PI / 2, 0, 0]}
+                onClick={handleGroundClick}
+                onPointerMove={handlePointerMove}
+              >
+                <planeGeometry args={[w, d]} />
+                <meshBasicMaterial
+                  visible={true}
+                  color="#ffaa00"
+                  transparent
+                  opacity={isActiveContainer && activeSurface === 'floor' ? 0.25 : 0.08}
+                  side={THREE.DoubleSide}
+                />
+              </mesh>
+              {/* Left wall */}
+              <mesh
+                position={[px + 0.01, py + h / 2, pz + d / 2]}
                 rotation={[0, Math.PI / 2, 0]}
                 onClick={handleGroundClick}
                 onPointerMove={handlePointerMove}
               >
-                <planeGeometry args={[wallDepth, wallHeight]} />
+                <planeGeometry args={[d, h]} />
                 <meshBasicMaterial
                   visible={true}
                   color="#ff6600"
                   transparent
-                  opacity={mineDrawingStart ? 0.3 : 0.15}
+                  opacity={isActiveContainer && activeSurface === 'wall' ? 0.2 : 0.05}
                   side={THREE.DoubleSide}
                 />
               </mesh>
-              {/* Right wall (X = width) */}
+              {/* Right wall */}
               <mesh
-                position={[px + wallWidth - 0.01, py + wallHeight / 2, pz + wallDepth / 2]}
+                position={[px + w - 0.01, py + h / 2, pz + d / 2]}
                 rotation={[0, -Math.PI / 2, 0]}
                 onClick={handleGroundClick}
                 onPointerMove={handlePointerMove}
               >
-                <planeGeometry args={[wallDepth, wallHeight]} />
+                <planeGeometry args={[d, h]} />
                 <meshBasicMaterial
                   visible={true}
                   color="#ff6600"
                   transparent
-                  opacity={mineDrawingStart ? 0.3 : 0.15}
+                  opacity={isActiveContainer && activeSurface === 'wall' ? 0.2 : 0.05}
                   side={THREE.DoubleSide}
                 />
               </mesh>
-              {/* Front wall (Z = 0) */}
+              {/* Front wall */}
               <mesh
-                position={[px + wallWidth / 2, py + wallHeight / 2, pz + 0.01]}
+                position={[px + w / 2, py + h / 2, pz + 0.01]}
                 onClick={handleGroundClick}
                 onPointerMove={handlePointerMove}
               >
-                <planeGeometry args={[wallWidth, wallHeight]} />
+                <planeGeometry args={[w, h]} />
                 <meshBasicMaterial
                   visible={true}
                   color="#ff6600"
                   transparent
-                  opacity={mineDrawingStart ? 0.3 : 0.15}
+                  opacity={isActiveContainer && activeSurface === 'wall' ? 0.2 : 0.05}
                   side={THREE.DoubleSide}
                 />
               </mesh>
-              {/* Back wall (Z = depth) */}
+              {/* Back wall */}
               <mesh
-                position={[px + wallWidth / 2, py + wallHeight / 2, pz + wallDepth - 0.01]}
+                position={[px + w / 2, py + h / 2, pz + d - 0.01]}
                 rotation={[0, Math.PI, 0]}
                 onClick={handleGroundClick}
                 onPointerMove={handlePointerMove}
               >
-                <planeGeometry args={[wallWidth, wallHeight]} />
+                <planeGeometry args={[w, h]} />
                 <meshBasicMaterial
                   visible={true}
                   color="#ff6600"
                   transparent
-                  opacity={mineDrawingStart ? 0.3 : 0.15}
+                  opacity={isActiveContainer && activeSurface === 'wall' ? 0.2 : 0.05}
+                  side={THREE.DoubleSide}
+                />
+              </mesh>
+              {/* Roof plane */}
+              <mesh
+                position={[px + w / 2, py + h - 0.01, pz + d / 2]}
+                rotation={[-Math.PI / 2, 0, 0]}
+                onClick={handleGroundClick}
+                onPointerMove={handlePointerMove}
+              >
+                <planeGeometry args={[w, d]} />
+                <meshBasicMaterial
+                  visible={true}
+                  color="#00aaff"
+                  transparent
+                  opacity={isActiveContainer && activeSurface === 'roof' ? 0.25 : 0.08}
                   side={THREE.DoubleSide}
                 />
               </mesh>
@@ -1449,13 +1443,11 @@ function Scene3D({
         isComplete={measureComplete}
       />
 
-      {/* Mine drawing preview */}
+      {/* Mine placement preview (snap-based) */}
       {isDrawingMine && (
-        <MineDrawingPreview
-          start={mineDrawingStart}
-          currentPoint={mineDrawingCurrentPoint}
-          surface={mineSurface}
-          placement={minePlacement}
+        <MinePlacementPreview
+          snapResult={mineSnapResult}
+          rotationY={mineRotationY}
           unit={state.measurements.unit}
         />
       )}
@@ -1526,9 +1518,9 @@ export function ThreeCanvas({
   const [measureCurrentPoint, setMeasureCurrentPoint] = useState<Vector3D | null>(null);
   const [measureComplete, setMeasureComplete] = useState(false);
 
-  // Mine drawing state
-  const [mineDrawingStart, setMineDrawingStart] = useState<Vector3D | null>(null);
-  const [mineDrawingCurrentPoint, setMineDrawingCurrentPoint] = useState<Vector3D | null>(null);
+  // Mine placement state (snap-based, single click)
+  const [mineSnapResult, setMineSnapResult] = useState<SurfaceSnapResult | null>(null);
+  const [mineRotationY, setMineRotationY] = useState(0); // 0, 90, 180, 270
 
   // Cursor style state
   const [cursorStyle, setCursorStyle] = useState('default');
@@ -1633,12 +1625,16 @@ export function ThreeCanvas({
     }
   }, [state.activeTool, state.selectedObjectIds, isDrawingMine]);
 
-  // Handle Escape key - cancel drawing or deselect
+  // Handle Escape key - cancel placement or deselect
   const handleEscape = useCallback(() => {
-    // If drawing mine, cancel drawing
-    if (isDrawingMine && mineDrawingStart) {
-      setMineDrawingStart(null);
-      setMineDrawingCurrentPoint(null);
+    // If placing mine, cancel and return to select tool
+    if (isDrawingMine) {
+      setMineSnapResult(null);
+      setMineRotationY(0);
+      onStateChange({
+        ...state,
+        activeTool: 'select',
+      });
       return;
     }
     // If measuring, cancel measurement
@@ -1656,7 +1652,7 @@ export function ThreeCanvas({
       selectedRouteIds: [],
       activeTool: 'select',
     });
-  }, [isDrawingMine, mineDrawingStart, state, measureStart, onStateChange]);
+  }, [isDrawingMine, state, measureStart, onStateChange]);
 
   // Handle Delete key - delete selected objects
   const handleDelete = useCallback(() => {
@@ -1674,6 +1670,14 @@ export function ThreeCanvas({
       });
     }
   }, [state, onStateChange, onDeleteObjects]);
+
+  // Handle R key for mine rotation
+  const handleMineRotate = useCallback(() => {
+    if (isDrawingMine) {
+      // Rotate by 90 degrees (0 -> 90 -> 180 -> 270 -> 0)
+      setMineRotationY((prev) => (prev + 90) % 360);
+    }
+  }, [isDrawingMine]);
 
   // Keyboard event handler
   useEffect(() => {
@@ -1711,6 +1715,14 @@ export function ThreeCanvas({
           e.preventDefault();
           handleDelete();
           break;
+        case 'r':
+        case 'R':
+          // Handle R for mine rotation when in draw-mine mode
+          if (isDrawingMine) {
+            e.preventDefault();
+            handleMineRotate();
+          }
+          break;
       }
     };
 
@@ -1718,7 +1730,7 @@ export function ThreeCanvas({
     return () => {
       window.removeEventListener('keydown', handleKeyDown);
     };
-  }, [handleEscape, handleDelete, handleUndo, handleRedo]);
+  }, [handleEscape, handleDelete, handleUndo, handleRedo, isDrawingMine, handleMineRotate]);
 
   // Handle object selection
   const handleObjectSelect = useCallback((id: string | null) => {
@@ -1779,81 +1791,70 @@ export function ThreeCanvas({
     }
   }, [state.activeTool, measureStart, measureComplete]);
 
-  // Handle mouse move for live measurement or mine drawing preview
+  // Handle mouse move for live measurement or mine placement preview
   const handleMouseMove = useCallback((point: Vector3D) => {
     if (state.activeTool === 'measure' && measureStart && !measureComplete) {
       setMeasureCurrentPoint(point);
-    } else if (isDrawingMine && mineDrawingStart) {
-      setMineDrawingCurrentPoint(point);
-    }
-  }, [state.activeTool, measureStart, measureComplete, isDrawingMine, mineDrawingStart]);
-
-  // Handle mine drawing click
-  const handleMineDrawingClick = useCallback((point: Vector3D) => {
-    if (!isDrawingMine) return;
-
-    if (!mineDrawingStart) {
-      // First click - start drawing
-      setMineDrawingStart(point);
-      setMineDrawingCurrentPoint(null);
-    } else {
-      // Second click - complete drawing and create the mine
-      const endPoint = mineDrawingCurrentPoint || point;
-
-      // Calculate dimensions
-      const width = Math.abs(endPoint.x - mineDrawingStart.x);
-      const height = mineSurface === 'wall' ? Math.abs(endPoint.y - mineDrawingStart.y) : 50;
-      const depth = mineSurface === 'wall' ? 50 : Math.abs(endPoint.z - mineDrawingStart.z);
-
-      if (width < 50 && depth < 50) {
-        // Too small, cancel
-        setMineDrawingStart(null);
-        setMineDrawingCurrentPoint(null);
-        return;
-      }
-
-      // Calculate position (bottom-left corner)
-      const position: Vector3D = {
-        x: Math.min(mineDrawingStart.x, endPoint.x),
-        y: mineSurface === 'wall' ? Math.min(mineDrawingStart.y, endPoint.y) : mineDrawingStart.y,
-        z: Math.min(mineDrawingStart.z, endPoint.z),
+    } else if (isDrawingMine) {
+      // Calculate mine dimensions based on rotation
+      const isRotated = mineRotationY === 90 || mineRotationY === 270;
+      const meshDims = {
+        width: isRotated ? DEFAULT_MINE_DEPTH : DEFAULT_MINE_WIDTH,
+        height: DEFAULT_MINE_HEIGHT,
+        depth: isRotated ? DEFAULT_MINE_WIDTH : DEFAULT_MINE_DEPTH,
       };
 
-      // Find container (truck or room) at this position
+      // Find nearest surface to snap to
       const containers = state.objects.filter(o => o.type === 'ob-truck' || o.type === 'room');
-      let containerId: string | undefined;
-      for (const container of containers) {
-        if (isPointInsideContainer(position, container)) {
-          containerId = container.id;
-          break;
-        }
-      }
-
-      // Generate mine name
-      const mineCount = state.objects.filter(o => o.type === 'mine').length;
-      const mineName = `CAB.${String(mineCount + 1).padStart(2, '0')}`;
-
-      // Create mine
-      const mine = createMineMesh(
-        mineName,
-        { width: Math.max(width, 100), height: Math.max(height, 50), depth: Math.max(depth, 100) },
-        mineSurface,
-        minePlacement,
-        position,
-        containerId
-      );
-
-      onStateChange({
-        ...state,
-        objects: [...state.objects, mine],
-        selectedObjectIds: [mine.id],
-      });
-
-      // Reset drawing state
-      setMineDrawingStart(null);
-      setMineDrawingCurrentPoint(null);
+      const snapResult = findNearestSurface(point, containers, meshDims);
+      setMineSnapResult(snapResult);
     }
-  }, [isDrawingMine, mineDrawingStart, mineDrawingCurrentPoint, mineSurface, minePlacement, state, onStateChange]);
+  }, [state.activeTool, state.objects, measureStart, measureComplete, isDrawingMine, mineRotationY]);
+
+  // Handle mine placement click (single click to place at snapped position)
+  const handleMinePlaceClick = useCallback(() => {
+    if (!isDrawingMine || !mineSnapResult) return;
+
+    const { position, surface, placement, wallSide, containerId } = mineSnapResult;
+
+    // Calculate dimensions based on rotation
+    const isRotated = mineRotationY === 90 || mineRotationY === 270;
+    let width = isRotated ? DEFAULT_MINE_DEPTH : DEFAULT_MINE_WIDTH;
+    let height = DEFAULT_MINE_HEIGHT;
+    let depth = isRotated ? DEFAULT_MINE_WIDTH : DEFAULT_MINE_DEPTH;
+
+    // For walls, height is vertical, depth is thin
+    if (surface === 'wall') {
+      width = isRotated ? DEFAULT_MINE_HEIGHT : DEFAULT_MINE_WIDTH;
+      height = isRotated ? DEFAULT_MINE_WIDTH : DEFAULT_MINE_HEIGHT;
+      depth = 50;
+    }
+
+    // Generate mine name
+    const mineCount = state.objects.filter(o => o.type === 'mine').length;
+    const mineName = `CAB.${String(mineCount + 1).padStart(2, '0')}`;
+
+    // Create mine
+    const mine = createMineMesh(
+      mineName,
+      { width, height, depth },
+      surface,
+      placement,
+      position,
+      containerId,
+      wallSide
+    );
+
+    onStateChange({
+      ...state,
+      objects: [...state.objects, mine],
+      selectedObjectIds: [mine.id],
+    });
+
+    // Reset rotation for next placement (keep in draw-mine mode for multiple placements)
+    setMineRotationY(0);
+    setMineSnapResult(null);
+  }, [isDrawingMine, mineSnapResult, mineRotationY, state, onStateChange]);
 
   // Clear measurement when tool changes
   useEffect(() => {
@@ -1865,11 +1866,11 @@ export function ThreeCanvas({
     }
   }, [state.activeTool]);
 
-  // Clear mine drawing when tool changes
+  // Clear mine placement state when tool changes
   useEffect(() => {
     if (!isDrawingMine) {
-      setMineDrawingStart(null);
-      setMineDrawingCurrentPoint(null);
+      setMineSnapResult(null);
+      setMineRotationY(0);
     }
   }, [isDrawingMine]);
 
@@ -1908,11 +1909,9 @@ export function ThreeCanvas({
           onMeasureClick={handleMeasureClick}
           onMouseMove={handleMouseMove}
           showDimensions={showDimensions}
-          mineDrawingStart={mineDrawingStart}
-          mineDrawingCurrentPoint={mineDrawingCurrentPoint}
-          mineSurface={mineSurface}
-          minePlacement={minePlacement}
-          onMineDrawingClick={handleMineDrawingClick}
+          mineSnapResult={mineSnapResult}
+          mineRotationY={mineRotationY}
+          onMinePlaceClick={handleMinePlaceClick}
           movementAxis={movementAxis}
           cameraOverride={cameraOverride}
           disableControls={disableControls}

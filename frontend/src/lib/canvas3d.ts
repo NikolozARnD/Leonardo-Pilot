@@ -840,3 +840,165 @@ export function constrainToContainer(
 
   return result;
 }
+
+/**
+ * Surface snap result with detected surface and placement
+ */
+export interface SurfaceSnapResult {
+  position: Vector3D;
+  surface: MineSurface;
+  placement: MinePlacement;
+  wallSide?: 'north' | 'south' | 'east' | 'west';
+  containerId?: string;
+  distance: number;
+}
+
+/**
+ * Find the nearest surface to snap to from all containers
+ * Returns the snapped position and detected surface info
+ */
+export function findNearestSurface(
+  point: Vector3D,
+  containers: Object3D[],
+  meshDimensions: Dimensions3D
+): SurfaceSnapResult | null {
+  let bestResult: SurfaceSnapResult | null = null;
+  let bestDistance = Infinity;
+
+  for (const container of containers) {
+    if (container.type !== 'ob-truck' && container.type !== 'room') continue;
+
+    const { position: containerPos, dimensions: containerDims } = container;
+    const wallThickness = (container as OBTruckMesh).wallThickness ||
+                          (container as RoomMesh).wallThickness || 100;
+    const wheelwellHeight = (container as OBTruckMesh).wheelwellHeight || 0;
+    const bodyLength = (container as OBTruckMesh).bodyLength || containerDims.depth;
+
+    // Calculate container bounds
+    const minX = containerPos.x;
+    const maxX = containerPos.x + containerDims.width;
+    const minY = containerPos.y + wheelwellHeight;
+    const maxY = containerPos.y + wheelwellHeight + containerDims.height;
+    const minZ = containerPos.z;
+    const maxZ = containerPos.z + bodyLength;
+
+    // Check if point is roughly within container area (with some margin)
+    const margin = 500; // 500mm margin for outside placement
+    const isNearContainer =
+      point.x >= minX - margin && point.x <= maxX + margin &&
+      point.y >= minY - margin && point.y <= maxY + margin &&
+      point.z >= minZ - margin && point.z <= maxZ + margin;
+
+    if (!isNearContainer) continue;
+
+    // Determine if inside or outside
+    const isInside =
+      point.x > minX + wallThickness && point.x < maxX - wallThickness &&
+      point.y > minY && point.y < maxY - wallThickness &&
+      point.z > minZ + wallThickness && point.z < maxZ - wallThickness;
+
+    const placement: MinePlacement = isInside ? 'inside' : 'outside';
+
+    // Calculate distances to each surface
+    const surfaces: { surface: MineSurface; wallSide?: 'north' | 'south' | 'east' | 'west'; dist: number; snapPos: Vector3D }[] = [];
+
+    // Floor distance
+    const floorY = isInside ? minY + wallThickness : minY;
+    const floorDist = Math.abs(point.y - floorY);
+    surfaces.push({
+      surface: 'floor',
+      dist: floorDist,
+      snapPos: {
+        x: Math.max(minX + (isInside ? wallThickness : 0), Math.min(point.x - meshDimensions.width / 2, maxX - (isInside ? wallThickness : 0) - meshDimensions.width)),
+        y: floorY,
+        z: Math.max(minZ + (isInside ? wallThickness : 0), Math.min(point.z - meshDimensions.depth / 2, maxZ - (isInside ? wallThickness : 0) - meshDimensions.depth)),
+      },
+    });
+
+    // Roof distance
+    const roofY = isInside ? maxY - wallThickness - meshDimensions.height : maxY;
+    const roofDist = Math.abs(point.y - roofY);
+    surfaces.push({
+      surface: 'roof',
+      dist: roofDist,
+      snapPos: {
+        x: Math.max(minX + (isInside ? wallThickness : 0), Math.min(point.x - meshDimensions.width / 2, maxX - (isInside ? wallThickness : 0) - meshDimensions.width)),
+        y: roofY,
+        z: Math.max(minZ + (isInside ? wallThickness : 0), Math.min(point.z - meshDimensions.depth / 2, maxZ - (isInside ? wallThickness : 0) - meshDimensions.depth)),
+      },
+    });
+
+    // West wall (X = minX)
+    const westX = isInside ? minX + wallThickness : minX - meshDimensions.width;
+    const westDist = Math.abs(point.x - minX);
+    surfaces.push({
+      surface: 'wall',
+      wallSide: 'west',
+      dist: westDist,
+      snapPos: {
+        x: westX,
+        y: Math.max(minY + (isInside ? 0 : 0), Math.min(point.y - meshDimensions.height / 2, maxY - meshDimensions.height)),
+        z: Math.max(minZ + (isInside ? wallThickness : 0), Math.min(point.z - meshDimensions.depth / 2, maxZ - (isInside ? wallThickness : 0) - meshDimensions.depth)),
+      },
+    });
+
+    // East wall (X = maxX)
+    const eastX = isInside ? maxX - wallThickness - meshDimensions.width : maxX;
+    const eastDist = Math.abs(point.x - maxX);
+    surfaces.push({
+      surface: 'wall',
+      wallSide: 'east',
+      dist: eastDist,
+      snapPos: {
+        x: eastX,
+        y: Math.max(minY + (isInside ? 0 : 0), Math.min(point.y - meshDimensions.height / 2, maxY - meshDimensions.height)),
+        z: Math.max(minZ + (isInside ? wallThickness : 0), Math.min(point.z - meshDimensions.depth / 2, maxZ - (isInside ? wallThickness : 0) - meshDimensions.depth)),
+      },
+    });
+
+    // North wall (Z = minZ)
+    const northZ = isInside ? minZ + wallThickness : minZ - meshDimensions.depth;
+    const northDist = Math.abs(point.z - minZ);
+    surfaces.push({
+      surface: 'wall',
+      wallSide: 'north',
+      dist: northDist,
+      snapPos: {
+        x: Math.max(minX + (isInside ? wallThickness : 0), Math.min(point.x - meshDimensions.width / 2, maxX - (isInside ? wallThickness : 0) - meshDimensions.width)),
+        y: Math.max(minY + (isInside ? 0 : 0), Math.min(point.y - meshDimensions.height / 2, maxY - meshDimensions.height)),
+        z: northZ,
+      },
+    });
+
+    // South wall (Z = maxZ)
+    const southZ = isInside ? maxZ - wallThickness - meshDimensions.depth : maxZ;
+    const southDist = Math.abs(point.z - maxZ);
+    surfaces.push({
+      surface: 'wall',
+      wallSide: 'south',
+      dist: southDist,
+      snapPos: {
+        x: Math.max(minX + (isInside ? wallThickness : 0), Math.min(point.x - meshDimensions.width / 2, maxX - (isInside ? wallThickness : 0) - meshDimensions.width)),
+        y: Math.max(minY + (isInside ? 0 : 0), Math.min(point.y - meshDimensions.height / 2, maxY - meshDimensions.height)),
+        z: southZ,
+      },
+    });
+
+    // Find closest surface for this container
+    for (const s of surfaces) {
+      if (s.dist < bestDistance) {
+        bestDistance = s.dist;
+        bestResult = {
+          position: s.snapPos,
+          surface: s.surface,
+          placement,
+          wallSide: s.wallSide,
+          containerId: container.id,
+          distance: s.dist,
+        };
+      }
+    }
+  }
+
+  return bestResult;
+}
