@@ -131,7 +131,7 @@ import { useProjectPresence } from "./hooks/useProjectPresence";
 import { ThreeCanvas } from "./components/ThreeCanvas";
 import { Toolbar3D } from "./components/ThreeCanvas/Toolbar3D";
 import { PropertiesPanel3D } from "./components/ThreeCanvas/PropertiesPanel3D";
-import { Canvas3DState, ViewMode, MovementAxis, createEmpty3DCanvas } from "./lib/canvas3d";
+import { Canvas3DState, ViewMode, MovementAxis, MineSurface, MinePlacement, createEmpty3DCanvas } from "./lib/canvas3d";
 
 type Mode =
   | "selectAll"
@@ -283,6 +283,8 @@ function LeonardoApp({
   const [canvas3D, setCanvas3D] = useState<Canvas3DState>(() => createEmpty3DCanvas());
   const [viewMode3D, setViewMode3D] = useState<ViewMode>('perspective');
   const [movementAxis3D, setMovementAxis3D] = useState<MovementAxis>('free');
+  const [mineSurface3D, setMineSurface3D] = useState<MineSurface>('floor');
+  const [minePlacement3D, setMinePlacement3D] = useState<MinePlacement>('inside');
   const [focusedRack, setFocusedRack] = useState<{ rackId: string | null; deviceId: string | null }>({
     rackId: null,
     deviceId: null,
@@ -3263,6 +3265,10 @@ function LeonardoApp({
               onViewModeChange={setViewMode3D}
               movementAxis={movementAxis3D}
               onMovementAxisChange={setMovementAxis3D}
+              mineSurface={mineSurface3D}
+              onMineSurfaceChange={setMineSurface3D}
+              minePlacement={minePlacement3D}
+              onMinePlacementChange={setMinePlacement3D}
             />
           ) : (
             <>
@@ -3806,6 +3812,8 @@ function LeonardoApp({
                 onViewModeChange={setViewMode3D}
                 movementAxis={movementAxis3D}
                 onMovementAxisChange={setMovementAxis3D}
+                mineSurface={mineSurface3D}
+                minePlacement={minePlacement3D}
               />
             ) : canvasKind === "master" ? (
               <MasterCanvas
