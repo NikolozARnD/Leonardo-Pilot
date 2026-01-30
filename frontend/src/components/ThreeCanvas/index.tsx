@@ -608,6 +608,7 @@ function SurfaceGridOverlay({
   onCellClick,
   onCellHover,
 }: SurfaceGridOverlayProps) {
+  const { camera } = useThree();
   const { position: containerPos, dimensions: containerDims } = container;
   const wallThickness = (container as OBTruckMesh).wallThickness ||
                         (container as RoomMesh).wallThickness || 100;
@@ -803,9 +804,55 @@ function SurfaceGridOverlay({
   });
   if (hoveredCell && hoveredCell.startsWith(container.id)) addHighlight(hoveredCell);
 
-  // Surface interaction handler
+  // Surface positions for camera-facing check (in meters)
+  const surfacePositions = useMemo(() => ({
+    floor: baseY + 0.002,
+    roof: baseY + interiorHeight / 1000 - 0.002,
+    north: containerPos.z / 1000 + wallThicknessM + 0.002,
+    south: containerPos.z / 1000 + bodyLength / 1000 - wallThicknessM - 0.002,
+    west: containerPos.x / 1000 + wallThicknessM + 0.002,
+    east: containerPos.x / 1000 + containerDims.width / 1000 - wallThicknessM - 0.002,
+  }), [baseY, interiorHeight, containerPos, bodyLength, wallThicknessM, containerDims.width]);
+
+  // Check if a surface is facing the camera (visible from camera's perspective)
+  // Only allow interaction with surfaces whose interior normal faces the camera
+  const isSurfaceFacingCamera = useCallback((surface: string): boolean => {
+    const camPos = camera.position;
+
+    switch (surface) {
+      case 'floor':
+        // Floor interior normal points up (+Y), visible when camera is above
+        return camPos.y > surfacePositions.floor;
+      case 'roof':
+        // Roof interior normal points down (-Y), visible when camera is below
+        return camPos.y < surfacePositions.roof;
+      case 'north':
+        // North wall interior normal points into room (+Z), visible when camera Z > wall Z
+        return camPos.z > surfacePositions.north;
+      case 'south':
+        // South wall interior normal points into room (-Z), visible when camera Z < wall Z
+        return camPos.z < surfacePositions.south;
+      case 'west':
+        // West wall interior normal points into room (+X), visible when camera X > wall X
+        return camPos.x > surfacePositions.west;
+      case 'east':
+        // East wall interior normal points into room (-X), visible when camera X < wall X
+        return camPos.x < surfacePositions.east;
+      default:
+        return true;
+    }
+  }, [camera, surfacePositions]);
+
+  // Surface interaction handler - only responds to surfaces facing the camera
   const handleSurfaceInteraction = useCallback((e: ThreeEvent<PointerEvent>, surface: string, isClick: boolean) => {
     e.stopPropagation();
+
+    // Only interact with surfaces that face the camera
+    // This prevents clicking "through" walls to surfaces on the opposite side
+    if (!isSurfaceFacingCamera(surface)) {
+      return;
+    }
+
     const cellId = getCellIdFromPoint(e.point, surface);
     if (cellId) {
       if (isClick) {
@@ -814,7 +861,7 @@ function SurfaceGridOverlay({
         onCellHover(cellId);
       }
     }
-  }, [getCellIdFromPoint, onCellClick, onCellHover]);
+  }, [getCellIdFromPoint, onCellClick, onCellHover, isSurfaceFacingCamera]);
 
   return (
     <group>
