@@ -156,6 +156,7 @@ import {
   queueDeviceVertexDelete,
   type OperationConflict,
 } from "./lib/operations";
+import { wsClient, type WebSocketMessage, type RemoteOperation } from "./lib/websocket";
 import { API_ROOT, AuthUser, authHeaders, loadAuthUser, setCurrentUser } from "./components/lib/auth";
 import { getSessionProjectId, setSessionProjectId } from "./lib/projectSession";
 import { viewportCssTransform } from "./lib/viewport";
@@ -1319,6 +1320,217 @@ function LeonardoApp({
     // Reset the flag when switching projects so initial rack layout sets the canvas
     initialRackLoadRef.current = false;
   }, [currentProjectId]);
+
+  // ---- Phase 3: WebSocket Real-Time Sync ----
+  // Connect to WebSocket for real-time updates when project and user are available
+  useEffect(() => {
+    if (!currentProjectId || !user || projectStorage !== "remote") {
+      wsClient.disconnect();
+      return;
+    }
+
+    // Connect to the project's WebSocket
+    wsClient.connect(currentProjectId, user.id);
+
+    // Subscribe to WebSocket messages
+    const unsubscribe = wsClient.subscribe((message: WebSocketMessage) => {
+      switch (message.type) {
+        case "connected":
+          console.log(`[WebSocket] Connected to project ${message.projectId}`);
+          break;
+
+        case "operation": {
+          // Apply remote operation to local state
+          const op = message.operation;
+          console.debug(`[WebSocket] Received remote operation: ${op.opType} on ${op.targetId}`);
+
+          // Update version from WebSocket message
+          if (message.newVersion > (currentProjectVersion ?? 0)) {
+            setCurrentProjectVersion(message.newVersion);
+            operationQueue.updateVersion(message.newVersion);
+          }
+
+          // Apply the operation to local state
+          applyRemoteOperationToState(op);
+          break;
+        }
+
+        case "user_joined":
+          console.log(`[WebSocket] User ${message.userId} joined the project`);
+          // Refresh presence list - the presence hook will handle this
+          break;
+
+        case "user_left":
+          console.log(`[WebSocket] User ${message.userId} left the project`);
+          // Refresh presence list
+          break;
+
+        case "cursor":
+          // Handle remote cursor position updates
+          // This could be used to show other users' cursors on the canvas
+          // For now, we just log it
+          console.debug(`[WebSocket] Cursor update from ${message.userId}:`, message.position);
+          break;
+
+        case "pong":
+          // Heartbeat response - connection is healthy
+          break;
+
+        default:
+          console.debug("[WebSocket] Unknown message type:", message);
+      }
+    });
+
+    return () => {
+      unsubscribe();
+      wsClient.disconnect();
+    };
+  }, [currentProjectId, user, projectStorage]);
+
+  /**
+   * Apply a remote operation received via WebSocket to the local state.
+   * This is similar to applyDeltaChanges but handles individual operations.
+   */
+  function applyRemoteOperationToState(op: RemoteOperation) {
+    const { opType, targetId, payload, canvas } = op;
+
+    // Determine which canvas/layer to update
+    const targetCanvas = canvas || "master";
+
+    setGraphs((prevGraphs) => {
+      const updatedGraphs: MultiCanvasState = {
+        master: { ...prevGraphs.master },
+        layers: { ...prevGraphs.layers },
+      };
+
+      // Get the appropriate graph based on canvas
+      let targetGraph: GraphState;
+      if (targetCanvas === "master") {
+        targetGraph = { ...updatedGraphs.master };
+      } else {
+        targetGraph = { ...(updatedGraphs.layers[targetCanvas] || { devices: [], connections: [], deviceVertices: [], routes: [] }) };
+      }
+
+      // Ensure arrays exist
+      targetGraph.devices = [...(targetGraph.devices || [])];
+      targetGraph.connections = [...(targetGraph.connections || [])];
+      targetGraph.deviceVertices = [...(targetGraph.deviceVertices || [])];
+      targetGraph.routes = [...(targetGraph.routes || [])];
+
+      switch (opType) {
+        case "device.move": {
+          const idx = targetGraph.devices.findIndex((d) => d.id === targetId);
+          if (idx >= 0 && payload.newPos) {
+            targetGraph.devices[idx] = {
+              ...targetGraph.devices[idx],
+              x: payload.newPos.x,
+              y: payload.newPos.y,
+            };
+          }
+          break;
+        }
+
+        case "device.add": {
+          if (payload.device && !targetGraph.devices.find((d) => d.id === targetId)) {
+            targetGraph.devices.push(payload.device);
+          }
+          break;
+        }
+
+        case "device.delete": {
+          targetGraph.devices = targetGraph.devices.filter((d) => d.id !== targetId);
+          // Also remove connections to/from this device
+          targetGraph.connections = targetGraph.connections.filter(
+            (c) => c.from?.deviceId !== targetId && c.to?.deviceId !== targetId
+          );
+          break;
+        }
+
+        case "device.update": {
+          const idx = targetGraph.devices.findIndex((d) => d.id === targetId);
+          if (idx >= 0 && payload.updates) {
+            targetGraph.devices[idx] = {
+              ...targetGraph.devices[idx],
+              ...payload.updates,
+            };
+          }
+          break;
+        }
+
+        case "connection.add": {
+          if (payload.connection && !targetGraph.connections.find((c) => c.id === targetId)) {
+            targetGraph.connections.push(payload.connection);
+          }
+          break;
+        }
+
+        case "connection.delete": {
+          targetGraph.connections = targetGraph.connections.filter((c) => c.id !== targetId);
+          break;
+        }
+
+        case "connection.update": {
+          const idx = targetGraph.connections.findIndex((c) => c.id === targetId);
+          if (idx >= 0 && payload.updates) {
+            targetGraph.connections[idx] = {
+              ...targetGraph.connections[idx],
+              ...payload.updates,
+            };
+          }
+          break;
+        }
+
+        case "deviceVertex.add": {
+          if (payload.vertex && !targetGraph.deviceVertices.find((v) => v.id === targetId)) {
+            targetGraph.deviceVertices.push(payload.vertex);
+          }
+          break;
+        }
+
+        case "deviceVertex.move": {
+          const idx = targetGraph.deviceVertices.findIndex((v) => v.id === targetId);
+          if (idx >= 0 && payload.newPos) {
+            targetGraph.deviceVertices[idx] = {
+              ...targetGraph.deviceVertices[idx],
+              x: payload.newPos.x,
+              y: payload.newPos.y,
+            };
+          }
+          break;
+        }
+
+        case "deviceVertex.delete": {
+          targetGraph.deviceVertices = targetGraph.deviceVertices.filter((v) => v.id !== targetId);
+          break;
+        }
+
+        case "route.add": {
+          if (payload.route && !targetGraph.routes.find((r) => r.id === targetId)) {
+            targetGraph.routes.push(payload.route);
+          }
+          break;
+        }
+
+        case "route.delete": {
+          targetGraph.routes = targetGraph.routes.filter((r) => r.id !== targetId);
+          break;
+        }
+
+        default:
+          console.warn(`[WebSocket] Unknown operation type: ${opType}`);
+          return prevGraphs; // Return unchanged state
+      }
+
+      // Update the graph in the appropriate location
+      if (targetCanvas === "master") {
+        updatedGraphs.master = targetGraph;
+      } else {
+        updatedGraphs.layers[targetCanvas] = targetGraph;
+      }
+
+      return updatedGraphs;
+    });
+  }
 
   function applyGraphsState(next: MultiCanvasState, opts?: { source?: "remote" | "local" }) {
     const source = opts?.source ?? "local";

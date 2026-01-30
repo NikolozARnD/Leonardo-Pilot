@@ -38,6 +38,7 @@ from backend.app.graph_engine import validate_graph
 from .metrics import CONTENT_TYPE_LATEST, VALIDATION_ERRORS, get_metrics, observe_graph
 from .observability import init_sentry
 from .users import User, get_user
+from .websocket_manager import manager as ws_manager
 
 
 setup_logging()
@@ -300,3 +301,29 @@ async def startup_diagnostics():  # pragma: no cover - startup hook
         "Startup diagnostics",
         extra={"event": "startup", **diagnostics},
     )
+
+
+@app.on_event("startup")
+async def startup_websocket_manager():  # pragma: no cover - startup hook
+    """Initialize WebSocket manager for real-time collaboration (Phase 3)."""
+    try:
+        await ws_manager.initialize()
+        logger.info("WebSocket manager initialized", extra={"event": "websocket_startup"})
+    except Exception as e:
+        logger.warning(
+            f"WebSocket manager initialization failed (will run without real-time sync): {e}",
+            extra={"event": "websocket_startup_failed"},
+        )
+
+
+@app.on_event("shutdown")
+async def shutdown_websocket_manager():  # pragma: no cover - shutdown hook
+    """Shutdown WebSocket manager and close all connections."""
+    try:
+        await ws_manager.shutdown()
+        logger.info("WebSocket manager shut down", extra={"event": "websocket_shutdown"})
+    except Exception as e:
+        logger.warning(
+            f"Error during WebSocket manager shutdown: {e}",
+            extra={"event": "websocket_shutdown_error"},
+        )
