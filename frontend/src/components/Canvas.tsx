@@ -132,6 +132,8 @@ type Props = {
   onUpdateDrawing?: (id: string, updater: (obj: DrawingObject) => DrawingObject) => void;
   onAddDrawing?: (obj: DrawingObject) => void;
   onDeleteDrawings?: (ids: Set<string>) => void;
+  /** Black & white filter mode - applies grayscale to devices, texts, drawings (wires remain colored) */
+  bwMode?: boolean;
 };
 
 const BOX_W = 160;
@@ -439,6 +441,7 @@ export function Canvas({
   onUpdateDrawing,
   onAddDrawing,
   onDeleteDrawings,
+  bwMode,
 }: Props) {
   const [connIdsSafe, setConnIdsSafe] = useState<Set<string>>(
     selectedConnIds ?? new Set<string>()
@@ -4731,6 +4734,7 @@ export function Canvas({
               onHistoryComplete={onHistoryComplete}
               disabled={!drawingMode || drawingTool !== "select"}
               filterAboveDevices={false}
+              bwMode={bwMode}
             />
           )}
 
@@ -4919,7 +4923,8 @@ export function Canvas({
                   boxShadow: selected
                     ? "0 0 0 2px rgba(56,189,248,0.35), 0 0 0 6px rgba(59,130,246,0.25)"
                     : "0 4px 12px rgba(0,0,0,0.25)",
-                  transition: "box-shadow 120ms ease, border-color 120ms ease",
+                  transition: "box-shadow 120ms ease, border-color 120ms ease, filter 200ms ease",
+                  filter: bwMode ? "grayscale(100%)" : undefined,
                 }}
                 onMouseDown={(e) => handleDeviceMouseDown(d, e)}
               >
@@ -5038,6 +5043,7 @@ export function Canvas({
               onHistoryComplete={onHistoryComplete}
               disabled={!drawingMode || drawingTool !== "select"}
               filterAboveDevices={true}
+              bwMode={bwMode}
             />
           </g>
         </svg>

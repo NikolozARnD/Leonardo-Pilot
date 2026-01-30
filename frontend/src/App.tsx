@@ -22,7 +22,7 @@ import {
   LuNetwork,
   LuPencil,
 } from "react-icons/lu";
-import { TbGridDots, TbCube } from "react-icons/tb";
+import { TbGridDots, TbCube, TbColorFilter } from "react-icons/tb";
 import { useStore } from "./store/useStore";
 import { SearchableSelect } from "./components/common/SearchableSelect";
 import { LAYER_META, type LayerId } from "./state/editorSlice";
@@ -316,6 +316,7 @@ function LeonardoApp({
   });
   const initialRackLoadRef = useRef(false);
   const [canvasKind, setCanvasKind] = useState<CanvasKind>("layer");
+  const [bwMode, setBwMode] = useState(false); // Black & white filter mode
   const activeLayer = useStore((s) => s.ui.activeLayer);
   const setActiveLayer = useStore((s) => s.setActiveLayer);
   const normalizedActiveLayer = useMemo(() => normalizeLayerId(activeLayer), [activeLayer]);
@@ -3559,6 +3560,16 @@ function LeonardoApp({
             >
               <TbCube />
             </button>
+
+            {/* Black & White Filter button */}
+            <button
+              type="button"
+              className={`w-8 h-8 grid place-items-center rounded-md border ${bwMode ? "bg-slate-200 border-slate-400 text-slate-900" : "bg-slate-900 border-slate-700 text-slate-200"}`}
+              onClick={() => setBwMode((prev) => !prev)}
+              title="Black & White Mode - Toggle grayscale filter (wires remain colored)"
+            >
+              <TbColorFilter />
+            </button>
           </div>
 
           {/* Leonardo Logo */}
@@ -4096,6 +4107,8 @@ function LeonardoApp({
                     updateDrawingsWithHistory((d) => removeDrawingObjects(d, ids));
                     setSelectedDrawingIds(new Set());
                   }}
+                  // Black & white filter mode
+                  bwMode={bwMode}
                 />
 
                 {/* Drawing Toolbar (only when drawing mode is active) */}
