@@ -18,6 +18,8 @@ services:
       POSTGRES_DB: ${POSTGRES_DB:-leonardo}
       # IMPORTANT: use the DB-only network alias, not "postgres"
       DATABASE_URL: postgresql+psycopg2://${POSTGRES_USER:-leonardo}:${POSTGRES_PASSWORD:-leonardo}@leonardo-postgres:5432/${POSTGRES_DB:-leonardo}
+      # Phase 3: Redis URL for WebSocket real-time sync
+      REDIS_URL: redis://leonardo-redis:6379
     ports:
       - "10001:10001"
     gpus: all
@@ -25,6 +27,8 @@ services:
       - /opt/Projects:/projects
     depends_on:
       postgres:
+        condition: service_healthy
+      redis:
         condition: service_healthy
     networks:
       - default
@@ -94,6 +98,24 @@ services:
       - mkcert-ca:/mkcert
     restart: "no"
 
+  # Phase 3: Redis for WebSocket pub/sub (multi-instance coordination)
+  redis:
+    image: redis:7-alpine
+    container_name: leonardo-redis
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis-data:/data
+    command: redis-server --appendonly yes
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 5s
+    networks:
+      - default
+
 networks:
   genai_local-genai-network:
     external: true
@@ -105,3 +127,4 @@ networks:
 volumes:
   leonardo-db:
   mkcert-ca:
+  redis-data:
