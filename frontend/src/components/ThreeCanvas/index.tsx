@@ -45,6 +45,11 @@ import {
   snapToContainerSurface,
   findNearestSurface,
   SurfaceSnapResult,
+  GridCellId,
+  gridCellIdToString,
+  parseGridCellId,
+  createMineFromGridCells,
+  SurfaceGridConfig,
 } from '../../lib/canvas3d';
 import type { RackLayoutState, Rack, RackSlotDevice } from '../../lib/racks';
 import type { Device } from '../../lib/editor';
@@ -583,6 +588,270 @@ function MineMeshComponent({ mesh, selected, onClick }: MineMeshComponentProps) 
   );
 }
 
+// ============ Surface Grid Overlay Component ============
+
+interface SurfaceGridOverlayProps {
+  container: Object3D;
+  cellSize: number;
+  selectedCells: Set<string>;
+  hoveredCell: string | null;
+  onCellClick: (cellId: string, shiftKey: boolean) => void;
+  onCellHover: (cellId: string | null) => void;
+}
+
+function SurfaceGridOverlay({
+  container,
+  cellSize,
+  selectedCells,
+  hoveredCell,
+  onCellClick,
+  onCellHover,
+}: SurfaceGridOverlayProps) {
+  const { position: containerPos, dimensions: containerDims } = container;
+  const wallThickness = (container as OBTruckMesh).wallThickness ||
+                        (container as RoomMesh).wallThickness || 100;
+  const wheelwellHeight = (container as OBTruckMesh).wheelwellHeight || 0;
+  const bodyLength = (container as OBTruckMesh).bodyLength || containerDims.depth;
+
+  // Convert to meters for Three.js
+  const cellSizeM = cellSize / 1000;
+  const wallThicknessM = wallThickness / 1000;
+  const wheelwellHeightM = wheelwellHeight / 1000;
+
+  // Interior dimensions
+  const interiorWidth = containerDims.width - 2 * wallThickness;
+  const interiorHeight = containerDims.height - 2 * wallThickness;
+  const interiorDepth = bodyLength - 2 * wallThickness;
+
+  // Number of cells per dimension
+  const floorColCount = Math.floor(interiorWidth / cellSize);
+  const floorRowCount = Math.floor(interiorDepth / cellSize);
+  const wallColCount = floorColCount;
+  const wallRowCount = Math.floor(interiorHeight / cellSize);
+  const wallDepthColCount = floorRowCount;
+
+  // Base position in meters
+  const baseX = containerPos.x / 1000 + wallThicknessM;
+  const baseY = containerPos.y / 1000 + wheelwellHeightM + wallThicknessM;
+  const baseZ = containerPos.z / 1000 + wallThicknessM;
+
+  // Helper to render a single cell
+  const renderCell = (cellId: string, position: [number, number, number], rotation: [number, number, number], size: [number, number]) => {
+    const isSelected = selectedCells.has(cellId);
+    const isHovered = hoveredCell === cellId;
+
+    let color = '#444444';  // Default
+    let opacity = 0.1;
+
+    if (isSelected) {
+      color = '#ff8800';  // Orange for selected
+      opacity = 0.5;
+    } else if (isHovered) {
+      color = '#88ff88';  // Green for hovered
+      opacity = 0.3;
+    }
+
+    return (
+      <mesh
+        key={cellId}
+        position={position}
+        rotation={rotation}
+        onClick={(e) => {
+          e.stopPropagation();
+          onCellClick(cellId, e.shiftKey);
+        }}
+        onPointerEnter={() => onCellHover(cellId)}
+        onPointerLeave={() => onCellHover(null)}
+      >
+        <planeGeometry args={size} />
+        <meshBasicMaterial
+          color={color}
+          transparent
+          opacity={opacity}
+          side={THREE.DoubleSide}
+        />
+      </mesh>
+    );
+  };
+
+  // Helper to render cell border (wireframe)
+  const renderCellBorder = (position: [number, number, number], rotation: [number, number, number], size: [number, number], color: string) => {
+    const halfW = size[0] / 2;
+    const halfH = size[1] / 2;
+    const points: THREE.Vector3[] = [
+      new THREE.Vector3(-halfW, -halfH, 0),
+      new THREE.Vector3(halfW, -halfH, 0),
+      new THREE.Vector3(halfW, halfH, 0),
+      new THREE.Vector3(-halfW, halfH, 0),
+      new THREE.Vector3(-halfW, -halfH, 0),
+    ];
+
+    return (
+      <group position={position} rotation={rotation}>
+        <Line points={points} color={color} lineWidth={1} />
+      </group>
+    );
+  };
+
+  const cells: JSX.Element[] = [];
+  const borders: JSX.Element[] = [];
+
+  // Floor cells
+  for (let row = 0; row < floorRowCount; row++) {
+    for (let col = 0; col < floorColCount; col++) {
+      const cellId = `${container.id}:floor:${row}:${col}`;
+      const x = baseX + col * cellSizeM + cellSizeM / 2;
+      const y = baseY + 0.002;  // Slightly above floor
+      const z = baseZ + row * cellSizeM + cellSizeM / 2;
+
+      cells.push(renderCell(
+        cellId,
+        [x, y, z],
+        [-Math.PI / 2, 0, 0],
+        [cellSizeM * 0.95, cellSizeM * 0.95]
+      ));
+
+      borders.push(
+        <group key={`border-${cellId}`}>
+          {renderCellBorder(
+            [x, y + 0.001, z],
+            [-Math.PI / 2, 0, 0],
+            [cellSizeM, cellSizeM],
+            '#666666'
+          )}
+        </group>
+      );
+    }
+  }
+
+  // Roof cells
+  const roofY = baseY + interiorHeight / 1000 - 0.002;
+  for (let row = 0; row < floorRowCount; row++) {
+    for (let col = 0; col < floorColCount; col++) {
+      const cellId = `${container.id}:roof:${row}:${col}`;
+      const x = baseX + col * cellSizeM + cellSizeM / 2;
+      const z = baseZ + row * cellSizeM + cellSizeM / 2;
+
+      cells.push(renderCell(
+        cellId,
+        [x, roofY, z],
+        [-Math.PI / 2, 0, 0],
+        [cellSizeM * 0.95, cellSizeM * 0.95]
+      ));
+
+      borders.push(
+        <group key={`border-${cellId}`}>
+          {renderCellBorder(
+            [x, roofY - 0.001, z],
+            [-Math.PI / 2, 0, 0],
+            [cellSizeM, cellSizeM],
+            '#666666'
+          )}
+        </group>
+      );
+    }
+  }
+
+  // North wall cells (Z = min, facing +Z)
+  for (let row = 0; row < wallRowCount; row++) {
+    for (let col = 0; col < wallColCount; col++) {
+      const cellId = `${container.id}:wall:north:${row}:${col}`;
+      const x = baseX + col * cellSizeM + cellSizeM / 2;
+      const y = baseY + row * cellSizeM + cellSizeM / 2;
+      const z = containerPos.z / 1000 + wallThicknessM + 0.002;
+
+      cells.push(renderCell(
+        cellId,
+        [x, y, z],
+        [0, 0, 0],
+        [cellSizeM * 0.95, cellSizeM * 0.95]
+      ));
+
+      borders.push(
+        <group key={`border-${cellId}`}>
+          {renderCellBorder([x, y, z + 0.001], [0, 0, 0], [cellSizeM, cellSizeM], '#666666')}
+        </group>
+      );
+    }
+  }
+
+  // South wall cells (Z = max, facing -Z)
+  const southZ = containerPos.z / 1000 + bodyLength / 1000 - wallThicknessM - 0.002;
+  for (let row = 0; row < wallRowCount; row++) {
+    for (let col = 0; col < wallColCount; col++) {
+      const cellId = `${container.id}:wall:south:${row}:${col}`;
+      const x = baseX + col * cellSizeM + cellSizeM / 2;
+      const y = baseY + row * cellSizeM + cellSizeM / 2;
+
+      cells.push(renderCell(
+        cellId,
+        [x, y, southZ],
+        [0, Math.PI, 0],
+        [cellSizeM * 0.95, cellSizeM * 0.95]
+      ));
+
+      borders.push(
+        <group key={`border-${cellId}`}>
+          {renderCellBorder([x, y, southZ - 0.001], [0, Math.PI, 0], [cellSizeM, cellSizeM], '#666666')}
+        </group>
+      );
+    }
+  }
+
+  // West wall cells (X = min, facing +X)
+  const westX = containerPos.x / 1000 + wallThicknessM + 0.002;
+  for (let row = 0; row < wallRowCount; row++) {
+    for (let col = 0; col < wallDepthColCount; col++) {
+      const cellId = `${container.id}:wall:west:${row}:${col}`;
+      const y = baseY + row * cellSizeM + cellSizeM / 2;
+      const z = baseZ + col * cellSizeM + cellSizeM / 2;
+
+      cells.push(renderCell(
+        cellId,
+        [westX, y, z],
+        [0, Math.PI / 2, 0],
+        [cellSizeM * 0.95, cellSizeM * 0.95]
+      ));
+
+      borders.push(
+        <group key={`border-${cellId}`}>
+          {renderCellBorder([westX + 0.001, y, z], [0, Math.PI / 2, 0], [cellSizeM, cellSizeM], '#666666')}
+        </group>
+      );
+    }
+  }
+
+  // East wall cells (X = max, facing -X)
+  const eastX = containerPos.x / 1000 + containerDims.width / 1000 - wallThicknessM - 0.002;
+  for (let row = 0; row < wallRowCount; row++) {
+    for (let col = 0; col < wallDepthColCount; col++) {
+      const cellId = `${container.id}:wall:east:${row}:${col}`;
+      const y = baseY + row * cellSizeM + cellSizeM / 2;
+      const z = baseZ + col * cellSizeM + cellSizeM / 2;
+
+      cells.push(renderCell(
+        cellId,
+        [eastX, y, z],
+        [0, -Math.PI / 2, 0],
+        [cellSizeM * 0.95, cellSizeM * 0.95]
+      ));
+
+      borders.push(
+        <group key={`border-${cellId}`}>
+          {renderCellBorder([eastX - 0.001, y, z], [0, -Math.PI / 2, 0], [cellSizeM, cellSizeM], '#666666')}
+        </group>
+      );
+    }
+  }
+
+  return (
+    <group>
+      {borders}
+      {cells}
+    </group>
+  );
+}
+
 // ============ Simple Grid Floor Component ============
 
 interface SimpleGridFloorProps {
@@ -905,6 +1174,11 @@ interface Scene3DProps {
   disableControls?: boolean;
   // Cursor style
   cursorStyle: string;
+  // Grid cell selection (for surface-grid tool)
+  selectedGridCells: Set<string>;
+  hoveredGridCell: string | null;
+  onGridCellClick: (cellId: string, shiftKey: boolean) => void;
+  onGridCellHover: (cellId: string | null) => void;
 }
 
 function Scene3D({
@@ -929,6 +1203,10 @@ function Scene3D({
   cameraOverride,
   disableControls = false,
   cursorStyle,
+  selectedGridCells,
+  hoveredGridCell,
+  onGridCellClick,
+  onGridCellHover,
 }: Scene3DProps) {
   const { camera, raycaster, gl, scene } = useThree();
   const controlsRef = useRef<any>(null);
@@ -1452,6 +1730,22 @@ function Scene3D({
         />
       )}
 
+      {/* Surface grid overlay for grid-based mine placement */}
+      {state.activeTool === 'surface-grid' && state.surfaceGrid.visible && state.objects
+        .filter(obj => obj.type === 'ob-truck' || obj.type === 'room')
+        .map(container => (
+          <SurfaceGridOverlay
+            key={`grid-${container.id}`}
+            container={container}
+            cellSize={state.surfaceGrid.cellSize}
+            selectedCells={selectedGridCells}
+            hoveredCell={hoveredGridCell}
+            onCellClick={onGridCellClick}
+            onCellHover={onGridCellHover}
+          />
+        ))
+      }
+
       {/* Gizmo helper */}
       <GizmoHelper alignment="bottom-right" margin={[80, 80]}>
         <GizmoViewport axisColors={['#ff0000', '#00ff00', '#0000ff']} labelColor="white" />
@@ -1521,6 +1815,9 @@ export function ThreeCanvas({
   // Mine placement state (snap-based, single click)
   const [mineSnapResult, setMineSnapResult] = useState<SurfaceSnapResult | null>(null);
   const [mineRotationY, setMineRotationY] = useState(0); // 0, 90, 180, 270
+
+  // Grid cell selection state (for surface-grid tool)
+  const [hoveredGridCell, setHoveredGridCell] = useState<string | null>(null);
 
   // Cursor style state
   const [cursorStyle, setCursorStyle] = useState('default');
@@ -1620,6 +1917,8 @@ export function ThreeCanvas({
       setCursorStyle('crosshair');
     } else if (isDrawingMine) {
       setCursorStyle('crosshair');
+    } else if (state.activeTool === 'surface-grid') {
+      setCursorStyle('cell');
     } else {
       setCursorStyle('default');
     }
@@ -1637,6 +1936,24 @@ export function ThreeCanvas({
       });
       return;
     }
+    // If in surface-grid mode, clear selection or exit
+    if (state.activeTool === 'surface-grid') {
+      if (state.selectedGridCells && state.selectedGridCells.length > 0) {
+        // First press: clear selection
+        onStateChange({
+          ...state,
+          selectedGridCells: [],
+        });
+      } else {
+        // Second press: exit tool
+        setHoveredGridCell(null);
+        onStateChange({
+          ...state,
+          activeTool: 'select',
+        });
+      }
+      return;
+    }
     // If measuring, cancel measurement
     if (state.activeTool === 'measure' && measureStart) {
       setMeasureStart(null);
@@ -1650,6 +1967,7 @@ export function ThreeCanvas({
       ...state,
       selectedObjectIds: [],
       selectedRouteIds: [],
+      selectedGridCells: [],
       activeTool: 'select',
     });
   }, [isDrawingMine, state, measureStart, onStateChange]);
@@ -1856,6 +2174,46 @@ export function ThreeCanvas({
     setMineSnapResult(null);
   }, [isDrawingMine, mineSnapResult, mineRotationY, state, onStateChange]);
 
+  // Handle grid cell click (for surface-grid tool)
+  const handleGridCellClick = useCallback((cellId: string, shiftKey: boolean) => {
+    if (state.activeTool !== 'surface-grid') return;
+
+    const currentSelection = new Set(state.selectedGridCells || []);
+
+    if (shiftKey) {
+      // Toggle cell in selection
+      if (currentSelection.has(cellId)) {
+        currentSelection.delete(cellId);
+      } else {
+        currentSelection.add(cellId);
+      }
+    } else {
+      // If cell is already selected and is the only one, deselect it
+      if (currentSelection.has(cellId) && currentSelection.size === 1) {
+        currentSelection.clear();
+      } else {
+        // Clear selection and select only this cell
+        currentSelection.clear();
+        currentSelection.add(cellId);
+      }
+    }
+
+    onStateChange({
+      ...state,
+      selectedGridCells: Array.from(currentSelection),
+    });
+  }, [state, onStateChange]);
+
+  // Handle grid cell hover
+  const handleGridCellHover = useCallback((cellId: string | null) => {
+    setHoveredGridCell(cellId);
+  }, []);
+
+  // Create selected grid cells Set for efficient lookup
+  const selectedGridCellsSet = useMemo(() => {
+    return new Set(state.selectedGridCells || []);
+  }, [state.selectedGridCells]);
+
   // Clear measurement when tool changes
   useEffect(() => {
     if (state.activeTool !== 'measure') {
@@ -1873,6 +2231,13 @@ export function ThreeCanvas({
       setMineRotationY(0);
     }
   }, [isDrawingMine]);
+
+  // Clear grid cell selection when tool changes away from surface-grid
+  useEffect(() => {
+    if (state.activeTool !== 'surface-grid') {
+      setHoveredGridCell(null);
+    }
+  }, [state.activeTool]);
 
   // Show dimensions when ruler is selected and an object is selected
   const showDimensions = state.activeTool === 'measure' && state.selectedObjectIds.length === 1;
@@ -1916,6 +2281,10 @@ export function ThreeCanvas({
           cameraOverride={cameraOverride}
           disableControls={disableControls}
           cursorStyle={cursorStyle}
+          selectedGridCells={selectedGridCellsSet}
+          hoveredGridCell={hoveredGridCell}
+          onGridCellClick={handleGridCellClick}
+          onGridCellHover={handleGridCellHover}
         />
       </Canvas>
       {label && (
