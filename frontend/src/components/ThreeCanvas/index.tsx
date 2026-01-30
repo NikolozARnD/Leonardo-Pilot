@@ -67,15 +67,22 @@ function RoomMeshComponent({ mesh, selected, onClick }: RoomMeshComponentProps) 
   const w = dimensions.width / 1000;  // Convert mm to meters for Three.js
   const h = dimensions.height / 1000;
   const d = dimensions.depth / 1000;
-  const wt = wallThickness / 1000;
 
-  // Create edge geometries for sketch-style rendering
-  const floorGeom = useMemo(() => new THREE.BoxGeometry(w, wt, d), [w, wt, d]);
-  const wallNSGeom = useMemo(() => new THREE.BoxGeometry(w, h, wt), [w, h, wt]);
-  const wallEWGeom = useMemo(() => new THREE.BoxGeometry(wt, h, d), [wt, h, d]);
+  const edgeColor = selected ? '#00ff00' : (color || '#666666');
 
-  const edgeColor = selected ? '#00ff00' : (color || '#888888');
-  const lineWidth = selected ? 2 : 1;
+  // Simple wireframe box - just 12 edges like a 3D sketch
+  const corners = useMemo(() => ({
+    // Bottom corners
+    b1: [0, 0, 0] as [number, number, number],
+    b2: [w, 0, 0] as [number, number, number],
+    b3: [w, 0, d] as [number, number, number],
+    b4: [0, 0, d] as [number, number, number],
+    // Top corners
+    t1: [0, h, 0] as [number, number, number],
+    t2: [w, h, 0] as [number, number, number],
+    t3: [w, h, d] as [number, number, number],
+    t4: [0, h, d] as [number, number, number],
+  }), [w, h, d]);
 
   return (
     <group
@@ -91,96 +98,29 @@ function RoomMeshComponent({ mesh, selected, onClick }: RoomMeshComponentProps) 
         <boxGeometry args={[w, h, d]} />
         <meshBasicMaterial visible={false} transparent opacity={0} />
       </mesh>
-      {/* Floor - sketch style with edges */}
-      {mesh.hasFloor && (
-        <group position={[w / 2, wt / 2, d / 2]}>
-          <mesh>
-            <boxGeometry args={[w, wt, d]} />
-            <meshBasicMaterial
-              color={color || '#404040'}
-              transparent
-              opacity={selected ? 0.15 : 0.08}
-              side={THREE.DoubleSide}
-            />
-          </mesh>
-          <lineSegments>
-            <edgesGeometry args={[floorGeom]} />
-            <lineBasicMaterial color={edgeColor} linewidth={lineWidth} />
-          </lineSegments>
-        </group>
-      )}
 
-      {/* North wall - sketch style */}
-      <group position={[w / 2, h / 2, 0]}>
-        <mesh>
-          <boxGeometry args={[w, h, wt]} />
-          <meshBasicMaterial
-            color={color || '#404040'}
-            transparent
-            opacity={selected ? 0.12 : 0.05}
-            side={THREE.DoubleSide}
-          />
-        </mesh>
-        <lineSegments>
-          <edgesGeometry args={[wallNSGeom]} />
-          <lineBasicMaterial color={edgeColor} linewidth={lineWidth} />
-        </lineSegments>
-      </group>
+      {/* Simple wireframe - 12 edges of a box */}
+      {/* Bottom edges */}
+      <Line points={[corners.b1, corners.b2]} color={edgeColor} lineWidth={selected ? 3 : 2} />
+      <Line points={[corners.b2, corners.b3]} color={edgeColor} lineWidth={selected ? 3 : 2} />
+      <Line points={[corners.b3, corners.b4]} color={edgeColor} lineWidth={selected ? 3 : 2} />
+      <Line points={[corners.b4, corners.b1]} color={edgeColor} lineWidth={selected ? 3 : 2} />
 
-      {/* South wall */}
-      <group position={[w / 2, h / 2, d]}>
-        <mesh>
-          <boxGeometry args={[w, h, wt]} />
-          <meshBasicMaterial
-            color={color || '#404040'}
-            transparent
-            opacity={selected ? 0.12 : 0.05}
-            side={THREE.DoubleSide}
-          />
-        </mesh>
-        <lineSegments>
-          <edgesGeometry args={[wallNSGeom]} />
-          <lineBasicMaterial color={edgeColor} linewidth={lineWidth} />
-        </lineSegments>
-      </group>
+      {/* Top edges */}
+      <Line points={[corners.t1, corners.t2]} color={edgeColor} lineWidth={selected ? 3 : 2} />
+      <Line points={[corners.t2, corners.t3]} color={edgeColor} lineWidth={selected ? 3 : 2} />
+      <Line points={[corners.t3, corners.t4]} color={edgeColor} lineWidth={selected ? 3 : 2} />
+      <Line points={[corners.t4, corners.t1]} color={edgeColor} lineWidth={selected ? 3 : 2} />
 
-      {/* West wall */}
-      <group position={[0, h / 2, d / 2]}>
-        <mesh>
-          <boxGeometry args={[wt, h, d]} />
-          <meshBasicMaterial
-            color={color || '#404040'}
-            transparent
-            opacity={selected ? 0.12 : 0.05}
-            side={THREE.DoubleSide}
-          />
-        </mesh>
-        <lineSegments>
-          <edgesGeometry args={[wallEWGeom]} />
-          <lineBasicMaterial color={edgeColor} linewidth={lineWidth} />
-        </lineSegments>
-      </group>
-
-      {/* East wall */}
-      <group position={[w, h / 2, d / 2]}>
-        <mesh>
-          <boxGeometry args={[wt, h, d]} />
-          <meshBasicMaterial
-            color={color || '#404040'}
-            transparent
-            opacity={selected ? 0.12 : 0.05}
-            side={THREE.DoubleSide}
-          />
-        </mesh>
-        <lineSegments>
-          <edgesGeometry args={[wallEWGeom]} />
-          <lineBasicMaterial color={edgeColor} linewidth={lineWidth} />
-        </lineSegments>
-      </group>
+      {/* Vertical edges */}
+      <Line points={[corners.b1, corners.t1]} color={edgeColor} lineWidth={selected ? 3 : 2} />
+      <Line points={[corners.b2, corners.t2]} color={edgeColor} lineWidth={selected ? 3 : 2} />
+      <Line points={[corners.b3, corners.t3]} color={edgeColor} lineWidth={selected ? 3 : 2} />
+      <Line points={[corners.b4, corners.t4]} color={edgeColor} lineWidth={selected ? 3 : 2} />
 
       {/* Label */}
-      <Html position={[w / 2, h + 0.2, d / 2]} center>
-        <div className={`bg-black/70 text-white px-2 py-1 rounded text-xs whitespace-nowrap ${selected ? 'ring-2 ring-green-400' : ''}`}>
+      <Html position={[w / 2, h + 0.15, d / 2]} center>
+        <div className={`bg-black/80 text-white px-2 py-1 rounded text-xs whitespace-nowrap ${selected ? 'ring-2 ring-green-400' : ''}`}>
           {mesh.name}
         </div>
       </Html>
@@ -331,35 +271,42 @@ interface OBTruckMeshComponentProps {
 }
 
 function OBTruckMeshComponent({ mesh, selected, onClick }: OBTruckMeshComponentProps) {
-  const { dimensions, position, rotation, bodyLength, cabinLength, wheelwellHeight, wallThickness, color, opacity, sideColors, selectedSide } = mesh;
+  const { dimensions, position, rotation, bodyLength, cabinLength, wheelwellHeight, color } = mesh;
   const w = dimensions.width / 1000;
   const h = dimensions.height / 1000;
-  const totalLength = (bodyLength + cabinLength) / 1000;
   const bodyL = bodyLength / 1000;
   const cabinL = cabinLength / 1000;
   const wheelH = wheelwellHeight / 1000;
-  const wt = wallThickness / 1000;
-
-  // Get colors for each side, using defaults if not set
-  const floorColor = sideColors?.floor?.color || '#2a2a2a';
-  const floorOpacity = sideColors?.floor?.opacity ?? 0.6;
-  const wallsColor = sideColors?.walls?.color || color || '#1e3a5f';
-  const wallsOpacity = sideColors?.walls?.opacity ?? 0.4;
-  const roofColor = sideColors?.roof?.color || '#1a1a2e';
-  const roofOpacity = sideColors?.roof?.opacity ?? 0.3;
 
   const edgeColor = selected ? '#00ff00' : (color || '#4488aa');
-  const lineWidth = selected ? 2 : 1;
 
-  // Geometries for sketch style
-  const floorGeom = useMemo(() => new THREE.BoxGeometry(w - wt * 2, wt, bodyL), [w, wt, bodyL]);
-  const wallNSGeom = useMemo(() => new THREE.BoxGeometry(w, h, wt), [w, h, wt]);
-  const wallEWGeom = useMemo(() => new THREE.BoxGeometry(wt, h, bodyL), [wt, h, bodyL]);
-  const roofGeom = useMemo(() => new THREE.BoxGeometry(w, wt, bodyL), [w, wt, bodyL]);
-  const cabinGeom = useMemo(() => new THREE.BoxGeometry(w, h * 0.7, cabinL), [w, h, cabinL]);
+  // Simple wireframe - main body box at wheel height
+  const bodyCorners = useMemo(() => ({
+    // Bottom corners (at wheel height)
+    b1: [0, wheelH, 0] as [number, number, number],
+    b2: [w, wheelH, 0] as [number, number, number],
+    b3: [w, wheelH, bodyL] as [number, number, number],
+    b4: [0, wheelH, bodyL] as [number, number, number],
+    // Top corners
+    t1: [0, wheelH + h, 0] as [number, number, number],
+    t2: [w, wheelH + h, 0] as [number, number, number],
+    t3: [w, wheelH + h, bodyL] as [number, number, number],
+    t4: [0, wheelH + h, bodyL] as [number, number, number],
+  }), [w, h, bodyL, wheelH]);
 
-  // Helper to highlight selected side
-  const getHighlight = (side: 'floor' | 'walls' | 'roof') => selectedSide === side ? 0.2 : 0;
+  // Cabin corners (smaller box attached to rear)
+  const cabinH = h * 0.7;
+  const cabinY = wheelH * 0.8;
+  const cabinCorners = useMemo(() => ({
+    b1: [0, cabinY, bodyL] as [number, number, number],
+    b2: [w, cabinY, bodyL] as [number, number, number],
+    b3: [w, cabinY, bodyL + cabinL] as [number, number, number],
+    b4: [0, cabinY, bodyL + cabinL] as [number, number, number],
+    t1: [0, cabinY + cabinH, bodyL] as [number, number, number],
+    t2: [w, cabinY + cabinH, bodyL] as [number, number, number],
+    t3: [w, cabinY + cabinH, bodyL + cabinL] as [number, number, number],
+    t4: [0, cabinY + cabinH, bodyL + cabinL] as [number, number, number],
+  }), [w, cabinH, cabinY, bodyL, cabinL]);
 
   return (
     <group
@@ -371,148 +318,61 @@ function OBTruckMeshComponent({ mesh, selected, onClick }: OBTruckMeshComponentP
       ]}
     >
       {/* Invisible clickable bounding box for easier selection */}
-      <mesh position={[w / 2, wheelH + h / 2, totalLength / 2]}>
-        <boxGeometry args={[w, h + wheelH, totalLength]} />
+      <mesh position={[w / 2, wheelH + h / 2, (bodyL + cabinL) / 2]}>
+        <boxGeometry args={[w, h + wheelH, bodyL + cabinL]} />
         <meshBasicMaterial visible={false} transparent opacity={0} />
       </mesh>
 
-      {/* Floor - separate selectable mesh */}
-      <group position={[w / 2, wheelH + wt / 2, bodyL / 2]}>
-        <mesh>
-          <boxGeometry args={[w - wt * 2, wt, bodyL]} />
-          <meshBasicMaterial
-            color={floorColor}
-            transparent
-            opacity={(selected ? floorOpacity + 0.1 : floorOpacity) + getHighlight('floor')}
-          />
-        </mesh>
-        <lineSegments>
-          <edgesGeometry args={[floorGeom]} />
-          <lineBasicMaterial color={selectedSide === 'floor' ? '#ffff00' : edgeColor} linewidth={selectedSide === 'floor' ? 3 : lineWidth} />
-        </lineSegments>
-      </group>
+      {/* Main body wireframe - 12 edges */}
+      {/* Bottom edges */}
+      <Line points={[bodyCorners.b1, bodyCorners.b2]} color={edgeColor} lineWidth={selected ? 3 : 2} />
+      <Line points={[bodyCorners.b2, bodyCorners.b3]} color={edgeColor} lineWidth={selected ? 3 : 2} />
+      <Line points={[bodyCorners.b3, bodyCorners.b4]} color={edgeColor} lineWidth={selected ? 3 : 2} />
+      <Line points={[bodyCorners.b4, bodyCorners.b1]} color={edgeColor} lineWidth={selected ? 3 : 2} />
+      {/* Top edges */}
+      <Line points={[bodyCorners.t1, bodyCorners.t2]} color={edgeColor} lineWidth={selected ? 3 : 2} />
+      <Line points={[bodyCorners.t2, bodyCorners.t3]} color={edgeColor} lineWidth={selected ? 3 : 2} />
+      <Line points={[bodyCorners.t3, bodyCorners.t4]} color={edgeColor} lineWidth={selected ? 3 : 2} />
+      <Line points={[bodyCorners.t4, bodyCorners.t1]} color={edgeColor} lineWidth={selected ? 3 : 2} />
+      {/* Vertical edges */}
+      <Line points={[bodyCorners.b1, bodyCorners.t1]} color={edgeColor} lineWidth={selected ? 3 : 2} />
+      <Line points={[bodyCorners.b2, bodyCorners.t2]} color={edgeColor} lineWidth={selected ? 3 : 2} />
+      <Line points={[bodyCorners.b3, bodyCorners.t3]} color={edgeColor} lineWidth={selected ? 3 : 2} />
+      <Line points={[bodyCorners.b4, bodyCorners.t4]} color={edgeColor} lineWidth={selected ? 3 : 2} />
 
-      {/* Left wall */}
-      <group position={[wt / 2, wheelH + h / 2, bodyL / 2]}>
-        <mesh>
-          <boxGeometry args={[wt, h, bodyL]} />
-          <meshBasicMaterial
-            color={wallsColor}
-            transparent
-            opacity={(selected ? wallsOpacity + 0.1 : wallsOpacity) + getHighlight('walls')}
-          />
-        </mesh>
-        <lineSegments>
-          <edgesGeometry args={[wallEWGeom]} />
-          <lineBasicMaterial color={selectedSide === 'walls' ? '#ffff00' : edgeColor} linewidth={selectedSide === 'walls' ? 3 : lineWidth} />
-        </lineSegments>
-      </group>
+      {/* Cabin wireframe - 12 edges */}
+      {/* Bottom edges */}
+      <Line points={[cabinCorners.b1, cabinCorners.b2]} color={edgeColor} lineWidth={selected ? 2 : 1} />
+      <Line points={[cabinCorners.b2, cabinCorners.b3]} color={edgeColor} lineWidth={selected ? 2 : 1} />
+      <Line points={[cabinCorners.b3, cabinCorners.b4]} color={edgeColor} lineWidth={selected ? 2 : 1} />
+      <Line points={[cabinCorners.b4, cabinCorners.b1]} color={edgeColor} lineWidth={selected ? 2 : 1} />
+      {/* Top edges */}
+      <Line points={[cabinCorners.t1, cabinCorners.t2]} color={edgeColor} lineWidth={selected ? 2 : 1} />
+      <Line points={[cabinCorners.t2, cabinCorners.t3]} color={edgeColor} lineWidth={selected ? 2 : 1} />
+      <Line points={[cabinCorners.t3, cabinCorners.t4]} color={edgeColor} lineWidth={selected ? 2 : 1} />
+      <Line points={[cabinCorners.t4, cabinCorners.t1]} color={edgeColor} lineWidth={selected ? 2 : 1} />
+      {/* Vertical edges */}
+      <Line points={[cabinCorners.b1, cabinCorners.t1]} color={edgeColor} lineWidth={selected ? 2 : 1} />
+      <Line points={[cabinCorners.b2, cabinCorners.t2]} color={edgeColor} lineWidth={selected ? 2 : 1} />
+      <Line points={[cabinCorners.b3, cabinCorners.t3]} color={edgeColor} lineWidth={selected ? 2 : 1} />
+      <Line points={[cabinCorners.b4, cabinCorners.t4]} color={edgeColor} lineWidth={selected ? 2 : 1} />
 
-      {/* Right wall */}
-      <group position={[w - wt / 2, wheelH + h / 2, bodyL / 2]}>
-        <mesh>
-          <boxGeometry args={[wt, h, bodyL]} />
-          <meshBasicMaterial
-            color={wallsColor}
-            transparent
-            opacity={(selected ? wallsOpacity + 0.1 : wallsOpacity) + getHighlight('walls')}
-          />
-        </mesh>
-        <lineSegments>
-          <edgesGeometry args={[wallEWGeom]} />
-          <lineBasicMaterial color={selectedSide === 'walls' ? '#ffff00' : edgeColor} linewidth={selectedSide === 'walls' ? 3 : lineWidth} />
-        </lineSegments>
-      </group>
-
-      {/* Front wall */}
-      <group position={[w / 2, wheelH + h / 2, wt / 2]}>
-        <mesh>
-          <boxGeometry args={[w, h, wt]} />
-          <meshBasicMaterial
-            color={wallsColor}
-            transparent
-            opacity={(selected ? wallsOpacity + 0.1 : wallsOpacity) + getHighlight('walls')}
-          />
-        </mesh>
-        <lineSegments>
-          <edgesGeometry args={[wallNSGeom]} />
-          <lineBasicMaterial color={selectedSide === 'walls' ? '#ffff00' : edgeColor} linewidth={selectedSide === 'walls' ? 3 : lineWidth} />
-        </lineSegments>
-      </group>
-
-      {/* Rear wall (partial - connects to cabin) */}
-      <group position={[w / 2, wheelH + h / 2, bodyL - wt / 2]}>
-        <mesh>
-          <boxGeometry args={[w, h, wt]} />
-          <meshBasicMaterial
-            color={wallsColor}
-            transparent
-            opacity={(selected ? wallsOpacity + 0.1 : wallsOpacity) + getHighlight('walls')}
-          />
-        </mesh>
-        <lineSegments>
-          <edgesGeometry args={[wallNSGeom]} />
-          <lineBasicMaterial color={selectedSide === 'walls' ? '#ffff00' : edgeColor} linewidth={selectedSide === 'walls' ? 3 : lineWidth} />
-        </lineSegments>
-      </group>
-
-      {/* Roof - separate selectable mesh */}
-      <group position={[w / 2, wheelH + h - wt / 2, bodyL / 2]}>
-        <mesh>
-          <boxGeometry args={[w, wt, bodyL]} />
-          <meshBasicMaterial
-            color={roofColor}
-            transparent
-            opacity={(selected ? roofOpacity + 0.1 : roofOpacity) + getHighlight('roof')}
-          />
-        </mesh>
-        <lineSegments>
-          <edgesGeometry args={[roofGeom]} />
-          <lineBasicMaterial color={selectedSide === 'roof' ? '#ffff00' : edgeColor} linewidth={selectedSide === 'roof' ? 3 : lineWidth} />
-        </lineSegments>
-      </group>
-
-      {/* Cabin area - sketch style */}
-      <group position={[w / 2, wheelH * 0.8 + (h * 0.7) / 2, bodyL + cabinL / 2]}>
-        <mesh>
-          <boxGeometry args={[w, h * 0.7, cabinL]} />
-          <meshBasicMaterial
-            color="#2a4a6f"
-            transparent
-            opacity={selected ? 0.12 : 0.06}
-          />
-        </mesh>
-        <lineSegments>
-          <edgesGeometry args={[cabinGeom]} />
-          <lineBasicMaterial color={edgeColor} linewidth={lineWidth} />
-        </lineSegments>
-      </group>
-
-      {/* Wheels as circles/rings for sketch style */}
+      {/* Simple wheel circles */}
       {[[w * 0.15, 0.3], [w * 0.85, 0.3], [w * 0.15, bodyL - 0.3], [w * 0.85, bodyL - 0.3]].map(([x, z], i) => (
-        <group key={i} position={[x, 0.15, z]} rotation={[0, 0, Math.PI / 2]}>
-          <mesh>
-            <torusGeometry args={[0.12, 0.03, 8, 16]} />
-            <meshBasicMaterial color="#333" />
-          </mesh>
-        </group>
+        <Line
+          key={i}
+          points={Array.from({ length: 17 }, (_, j) => {
+            const angle = (j / 16) * Math.PI * 2;
+            return [x + Math.cos(angle) * 0.12, 0.15 + Math.sin(angle) * 0.12, z] as [number, number, number];
+          })}
+          color="#666"
+          lineWidth={1}
+        />
       ))}
 
-      {/* Wheel base line */}
-      <Line
-        points={[[w * 0.15, 0.03, 0.3], [w * 0.15, 0.03, bodyL - 0.3]]}
-        color="#555"
-        lineWidth={1}
-      />
-      <Line
-        points={[[w * 0.85, 0.03, 0.3], [w * 0.85, 0.03, bodyL - 0.3]]}
-        color="#555"
-        lineWidth={1}
-      />
-
       {/* Label */}
-      <Html position={[w / 2, wheelH + h + 0.2, bodyL / 2]} center>
-        <div className={`bg-black/70 text-white px-2 py-1 rounded text-xs whitespace-nowrap ${selected ? 'ring-2 ring-green-400' : ''}`}>
+      <Html position={[w / 2, wheelH + h + 0.15, bodyL / 2]} center>
+        <div className={`bg-black/80 text-white px-2 py-1 rounded text-xs whitespace-nowrap ${selected ? 'ring-2 ring-green-400' : ''}`}>
           {mesh.name}
         </div>
       </Html>
@@ -598,6 +458,10 @@ interface SurfaceGridOverlayProps {
   hoveredCell: string | null;
   onCellClick: (cellId: string, shiftKey: boolean) => void;
   onCellHover: (cellId: string | null) => void;
+  onCellDragSelect: (cellId: string) => void;
+  isDragging: boolean;
+  onDragStart: () => void;
+  onDragEnd: () => void;
 }
 
 function SurfaceGridOverlay({
@@ -607,8 +471,11 @@ function SurfaceGridOverlay({
   hoveredCell,
   onCellClick,
   onCellHover,
+  onCellDragSelect,
+  isDragging,
+  onDragStart,
+  onDragEnd,
 }: SurfaceGridOverlayProps) {
-  const { camera } = useThree();
   const { position: containerPos, dimensions: containerDims } = container;
   const wallThickness = (container as OBTruckMesh).wallThickness ||
                         (container as RoomMesh).wallThickness || 100;
@@ -804,64 +671,41 @@ function SurfaceGridOverlay({
   });
   if (hoveredCell && hoveredCell.startsWith(container.id)) addHighlight(hoveredCell);
 
-  // Surface positions for camera-facing check (in meters)
-  const surfacePositions = useMemo(() => ({
-    floor: baseY + 0.002,
-    roof: baseY + interiorHeight / 1000 - 0.002,
-    north: containerPos.z / 1000 + wallThicknessM + 0.002,
-    south: containerPos.z / 1000 + bodyLength / 1000 - wallThicknessM - 0.002,
-    west: containerPos.x / 1000 + wallThicknessM + 0.002,
-    east: containerPos.x / 1000 + containerDims.width / 1000 - wallThicknessM - 0.002,
-  }), [baseY, interiorHeight, containerPos, bodyLength, wallThicknessM, containerDims.width]);
-
-  // Check if a surface is facing the camera (visible from camera's perspective)
-  // Only allow interaction with surfaces whose interior normal faces the camera
-  const isSurfaceFacingCamera = useCallback((surface: string): boolean => {
-    const camPos = camera.position;
-
-    switch (surface) {
-      case 'floor':
-        // Floor interior normal points up (+Y), visible when camera is above
-        return camPos.y > surfacePositions.floor;
-      case 'roof':
-        // Roof interior normal points down (-Y), visible when camera is below
-        return camPos.y < surfacePositions.roof;
-      case 'north':
-        // North wall interior normal points into room (+Z), visible when camera Z > wall Z
-        return camPos.z > surfacePositions.north;
-      case 'south':
-        // South wall interior normal points into room (-Z), visible when camera Z < wall Z
-        return camPos.z < surfacePositions.south;
-      case 'west':
-        // West wall interior normal points into room (+X), visible when camera X > wall X
-        return camPos.x > surfacePositions.west;
-      case 'east':
-        // East wall interior normal points into room (-X), visible when camera X < wall X
-        return camPos.x < surfacePositions.east;
-      default:
-        return true;
+  // Handle pointer down - start drag selection if shift is held
+  const handlePointerDown = useCallback((e: ThreeEvent<PointerEvent>, surface: string) => {
+    if (e.shiftKey && e.button === 0) {
+      e.stopPropagation();
+      onDragStart();
+      const cellId = getCellIdFromPoint(e.point, surface);
+      if (cellId) {
+        onCellDragSelect(cellId);
+      }
     }
-  }, [camera, surfacePositions]);
+  }, [getCellIdFromPoint, onCellDragSelect, onDragStart]);
 
-  // Surface interaction handler - only responds to surfaces facing the camera
+  // Handle pointer up - end drag selection
+  const handlePointerUp = useCallback(() => {
+    if (isDragging) {
+      onDragEnd();
+    }
+  }, [isDragging, onDragEnd]);
+
+  // Surface interaction handler - responds to any visible surface
   const handleSurfaceInteraction = useCallback((e: ThreeEvent<PointerEvent>, surface: string, isClick: boolean) => {
     e.stopPropagation();
 
-    // Only interact with surfaces that face the camera
-    // This prevents clicking "through" walls to surfaces on the opposite side
-    if (!isSurfaceFacingCamera(surface)) {
-      return;
-    }
-
     const cellId = getCellIdFromPoint(e.point, surface);
     if (cellId) {
-      if (isClick) {
+      if (isClick && !isDragging) {
         onCellClick(cellId, e.shiftKey);
+      } else if (isDragging) {
+        // During drag, add cells to selection
+        onCellDragSelect(cellId);
       } else {
         onCellHover(cellId);
       }
     }
-  }, [getCellIdFromPoint, onCellClick, onCellHover, isSurfaceFacingCamera]);
+  }, [getCellIdFromPoint, onCellClick, onCellHover, onCellDragSelect, isDragging]);
 
   return (
     <group>
@@ -877,7 +721,9 @@ function SurfaceGridOverlay({
         rotation={[-Math.PI / 2, 0, 0]}
         onClick={(e) => handleSurfaceInteraction(e, 'floor', true)}
         onPointerMove={(e) => handleSurfaceInteraction(e, 'floor', false)}
-        onPointerLeave={() => onCellHover(null)}
+        onPointerDown={(e) => handlePointerDown(e, 'floor')}
+        onPointerUp={handlePointerUp}
+        onPointerLeave={() => { onCellHover(null); if (isDragging) onDragEnd(); }}
       >
         <planeGeometry args={[floorW, floorD]} />
         <meshBasicMaterial visible={false} />
@@ -889,7 +735,9 @@ function SurfaceGridOverlay({
         rotation={[-Math.PI / 2, 0, 0]}
         onClick={(e) => handleSurfaceInteraction(e, 'roof', true)}
         onPointerMove={(e) => handleSurfaceInteraction(e, 'roof', false)}
-        onPointerLeave={() => onCellHover(null)}
+        onPointerDown={(e) => handlePointerDown(e, 'roof')}
+        onPointerUp={handlePointerUp}
+        onPointerLeave={() => { onCellHover(null); if (isDragging) onDragEnd(); }}
       >
         <planeGeometry args={[floorW, floorD]} />
         <meshBasicMaterial visible={false} />
@@ -900,7 +748,9 @@ function SurfaceGridOverlay({
         position={[baseX + wallW / 2, baseY + wallH / 2, containerPos.z / 1000 + wallThicknessM + 0.002]}
         onClick={(e) => handleSurfaceInteraction(e, 'north', true)}
         onPointerMove={(e) => handleSurfaceInteraction(e, 'north', false)}
-        onPointerLeave={() => onCellHover(null)}
+        onPointerDown={(e) => handlePointerDown(e, 'north')}
+        onPointerUp={handlePointerUp}
+        onPointerLeave={() => { onCellHover(null); if (isDragging) onDragEnd(); }}
       >
         <planeGeometry args={[wallW, wallH]} />
         <meshBasicMaterial visible={false} />
@@ -911,7 +761,9 @@ function SurfaceGridOverlay({
         position={[baseX + wallW / 2, baseY + wallH / 2, containerPos.z / 1000 + bodyLength / 1000 - wallThicknessM - 0.002]}
         onClick={(e) => handleSurfaceInteraction(e, 'south', true)}
         onPointerMove={(e) => handleSurfaceInteraction(e, 'south', false)}
-        onPointerLeave={() => onCellHover(null)}
+        onPointerDown={(e) => handlePointerDown(e, 'south')}
+        onPointerUp={handlePointerUp}
+        onPointerLeave={() => { onCellHover(null); if (isDragging) onDragEnd(); }}
       >
         <planeGeometry args={[wallW, wallH]} />
         <meshBasicMaterial visible={false} />
@@ -923,7 +775,9 @@ function SurfaceGridOverlay({
         rotation={[0, Math.PI / 2, 0]}
         onClick={(e) => handleSurfaceInteraction(e, 'west', true)}
         onPointerMove={(e) => handleSurfaceInteraction(e, 'west', false)}
-        onPointerLeave={() => onCellHover(null)}
+        onPointerDown={(e) => handlePointerDown(e, 'west')}
+        onPointerUp={handlePointerUp}
+        onPointerLeave={() => { onCellHover(null); if (isDragging) onDragEnd(); }}
       >
         <planeGeometry args={[wallD, wallH]} />
         <meshBasicMaterial visible={false} />
@@ -935,7 +789,9 @@ function SurfaceGridOverlay({
         rotation={[0, Math.PI / 2, 0]}
         onClick={(e) => handleSurfaceInteraction(e, 'east', true)}
         onPointerMove={(e) => handleSurfaceInteraction(e, 'east', false)}
-        onPointerLeave={() => onCellHover(null)}
+        onPointerDown={(e) => handlePointerDown(e, 'east')}
+        onPointerUp={handlePointerUp}
+        onPointerLeave={() => { onCellHover(null); if (isDragging) onDragEnd(); }}
       >
         <planeGeometry args={[wallD, wallH]} />
         <meshBasicMaterial visible={false} />
@@ -1259,6 +1115,10 @@ interface Scene3DProps {
   hoveredGridCell: string | null;
   onGridCellClick: (cellId: string, shiftKey: boolean) => void;
   onGridCellHover: (cellId: string | null) => void;
+  onGridCellDragSelect: (cellId: string) => void;
+  isGridDragging: boolean;
+  onGridDragStart: () => void;
+  onGridDragEnd: () => void;
 }
 
 function Scene3D({
@@ -1287,6 +1147,10 @@ function Scene3D({
   hoveredGridCell,
   onGridCellClick,
   onGridCellHover,
+  onGridCellDragSelect,
+  isGridDragging,
+  onGridDragStart,
+  onGridDragEnd,
 }: Scene3DProps) {
   const { camera, raycaster, gl, scene } = useThree();
   const controlsRef = useRef<any>(null);
@@ -1553,16 +1417,14 @@ function Scene3D({
         }}
         maxPolarAngle={Math.PI * 0.95}
         minPolarAngle={0.05}
-        panSpeed={1.5}
-        rotateSpeed={0.8}
-        zoomSpeed={1.2}
+        panSpeed={2.0}
+        rotateSpeed={1.0}
+        zoomSpeed={1.5}
+        enableDamping={false}
       />
 
-      {/* Lighting */}
-      <ambientLight intensity={0.6} />
-      <directionalLight position={[10, 15, 5]} intensity={0.7} />
-      <directionalLight position={[-5, 10, -5]} intensity={0.3} />
-      <hemisphereLight args={['#666', '#222', 0.3]} />
+      {/* Simple lighting - just ambient for flat wireframe look */}
+      <ambientLight intensity={1.0} />
 
       {/* Simple Grid Floor - white background with black lines */}
       {state.grid.visible && (
@@ -1580,7 +1442,7 @@ function Scene3D({
         <meshBasicMaterial visible={false} transparent opacity={0} />
       </mesh>
 
-      {/* Raycast planes for mine placement - highlighted surfaces near containers */}
+      {/* Invisible raycast planes for mine placement */}
       {isDrawingMine && state.objects
         .filter(obj => obj.type === 'ob-truck' || obj.type === 'room')
         .map(container => {
@@ -1597,13 +1459,9 @@ function Scene3D({
           const h = dim.height / 1000;
           const d = bodyL / 1000;
 
-          // Check if this container has the active snap
-          const isActiveContainer = mineSnapResult?.containerId === container.id;
-          const activeSurface = mineSnapResult?.surface;
-
           return (
             <group key={`surface-planes-${container.id}`}>
-              {/* Floor plane */}
+              {/* Floor plane - invisible */}
               <mesh
                 position={[px + w / 2, py + 0.01, pz + d / 2]}
                 rotation={[-Math.PI / 2, 0, 0]}
@@ -1611,15 +1469,9 @@ function Scene3D({
                 onPointerMove={handlePointerMove}
               >
                 <planeGeometry args={[w, d]} />
-                <meshBasicMaterial
-                  visible={true}
-                  color="#ffaa00"
-                  transparent
-                  opacity={isActiveContainer && activeSurface === 'floor' ? 0.25 : 0.08}
-                  side={THREE.DoubleSide}
-                />
+                <meshBasicMaterial visible={false} />
               </mesh>
-              {/* Left wall */}
+              {/* Left wall - invisible */}
               <mesh
                 position={[px + 0.01, py + h / 2, pz + d / 2]}
                 rotation={[0, Math.PI / 2, 0]}
@@ -1627,15 +1479,9 @@ function Scene3D({
                 onPointerMove={handlePointerMove}
               >
                 <planeGeometry args={[d, h]} />
-                <meshBasicMaterial
-                  visible={true}
-                  color="#ff6600"
-                  transparent
-                  opacity={isActiveContainer && activeSurface === 'wall' ? 0.2 : 0.05}
-                  side={THREE.DoubleSide}
-                />
+                <meshBasicMaterial visible={false} />
               </mesh>
-              {/* Right wall */}
+              {/* Right wall - invisible */}
               <mesh
                 position={[px + w - 0.01, py + h / 2, pz + d / 2]}
                 rotation={[0, -Math.PI / 2, 0]}
@@ -1643,30 +1489,18 @@ function Scene3D({
                 onPointerMove={handlePointerMove}
               >
                 <planeGeometry args={[d, h]} />
-                <meshBasicMaterial
-                  visible={true}
-                  color="#ff6600"
-                  transparent
-                  opacity={isActiveContainer && activeSurface === 'wall' ? 0.2 : 0.05}
-                  side={THREE.DoubleSide}
-                />
+                <meshBasicMaterial visible={false} />
               </mesh>
-              {/* Front wall */}
+              {/* Front wall - invisible */}
               <mesh
                 position={[px + w / 2, py + h / 2, pz + 0.01]}
                 onClick={handleGroundClick}
                 onPointerMove={handlePointerMove}
               >
                 <planeGeometry args={[w, h]} />
-                <meshBasicMaterial
-                  visible={true}
-                  color="#ff6600"
-                  transparent
-                  opacity={isActiveContainer && activeSurface === 'wall' ? 0.2 : 0.05}
-                  side={THREE.DoubleSide}
-                />
+                <meshBasicMaterial visible={false} />
               </mesh>
-              {/* Back wall */}
+              {/* Back wall - invisible */}
               <mesh
                 position={[px + w / 2, py + h / 2, pz + d - 0.01]}
                 rotation={[0, Math.PI, 0]}
@@ -1674,15 +1508,9 @@ function Scene3D({
                 onPointerMove={handlePointerMove}
               >
                 <planeGeometry args={[w, h]} />
-                <meshBasicMaterial
-                  visible={true}
-                  color="#ff6600"
-                  transparent
-                  opacity={isActiveContainer && activeSurface === 'wall' ? 0.2 : 0.05}
-                  side={THREE.DoubleSide}
-                />
+                <meshBasicMaterial visible={false} />
               </mesh>
-              {/* Roof plane */}
+              {/* Roof plane - invisible */}
               <mesh
                 position={[px + w / 2, py + h - 0.01, pz + d / 2]}
                 rotation={[-Math.PI / 2, 0, 0]}
@@ -1690,13 +1518,7 @@ function Scene3D({
                 onPointerMove={handlePointerMove}
               >
                 <planeGeometry args={[w, d]} />
-                <meshBasicMaterial
-                  visible={true}
-                  color="#00aaff"
-                  transparent
-                  opacity={isActiveContainer && activeSurface === 'roof' ? 0.25 : 0.08}
-                  side={THREE.DoubleSide}
-                />
+                <meshBasicMaterial visible={false} />
               </mesh>
             </group>
           );
@@ -1822,6 +1644,10 @@ function Scene3D({
             hoveredCell={hoveredGridCell}
             onCellClick={onGridCellClick}
             onCellHover={onGridCellHover}
+            onCellDragSelect={onGridCellDragSelect}
+            isDragging={isGridDragging}
+            onDragStart={onGridDragStart}
+            onDragEnd={onGridDragEnd}
           />
         ))
       }
@@ -1898,6 +1724,7 @@ export function ThreeCanvas({
 
   // Grid cell selection state (for surface-grid tool)
   const [hoveredGridCell, setHoveredGridCell] = useState<string | null>(null);
+  const [isGridDragging, setIsGridDragging] = useState(false);
 
   // Cursor style state
   const [cursorStyle, setCursorStyle] = useState('default');
@@ -2289,6 +2116,30 @@ export function ThreeCanvas({
     setHoveredGridCell(cellId);
   }, []);
 
+  // Handle grid cell drag selection (add cell to selection during shift+drag)
+  const handleGridCellDragSelect = useCallback((cellId: string) => {
+    if (state.activeTool !== 'surface-grid') return;
+
+    const currentSelection = new Set(state.selectedGridCells || []);
+    if (!currentSelection.has(cellId)) {
+      currentSelection.add(cellId);
+      onStateChange({
+        ...state,
+        selectedGridCells: Array.from(currentSelection),
+      });
+    }
+  }, [state, onStateChange]);
+
+  // Start grid drag
+  const handleGridDragStart = useCallback(() => {
+    setIsGridDragging(true);
+  }, []);
+
+  // End grid drag
+  const handleGridDragEnd = useCallback(() => {
+    setIsGridDragging(false);
+  }, []);
+
   // Create selected grid cells Set for efficient lookup
   const selectedGridCellsSet = useMemo(() => {
     return new Set(state.selectedGridCells || []);
@@ -2365,6 +2216,10 @@ export function ThreeCanvas({
           hoveredGridCell={hoveredGridCell}
           onGridCellClick={handleGridCellClick}
           onGridCellHover={handleGridCellHover}
+          onGridCellDragSelect={handleGridCellDragSelect}
+          isGridDragging={isGridDragging}
+          onGridDragStart={handleGridDragStart}
+          onGridDragEnd={handleGridDragEnd}
         />
       </Canvas>
       {label && (
