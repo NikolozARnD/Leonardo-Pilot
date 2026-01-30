@@ -34,8 +34,8 @@ import { useNetboxRegistry } from "../hooks/useNetboxRegistry";
 import { DeviceNode } from "./DeviceNode";
 import PatchPanelModal from "./modals/PatchPanelModal";
 import DrawingsLayer from "./DrawingsLayer";
-import type { DrawingsState, DrawingObject } from "../lib/drawing";
-import { createRectangle, createTextBox, createArrow } from "../lib/drawing";
+import type { DrawingsState, DrawingObject, ShapePresetType, LineVariantType } from "../lib/drawing";
+import { createRectangle, createTextBox, createArrow, createShape, createLine } from "../lib/drawing";
 import type { DrawingTool } from "./DrawingToolbar";
 
 type Mode =
@@ -125,6 +125,8 @@ type Props = {
   drawingTool?: DrawingTool;
   drawingColor?: string;
   activeLayer?: LayerId;
+  activeShape?: ShapePresetType;
+  activeLineVariant?: LineVariantType;
   onSelectDrawing?: (id: string, additive: boolean) => void;
   onClearDrawingSelection?: () => void;
   onUpdateDrawing?: (id: string, updater: (obj: DrawingObject) => DrawingObject) => void;
@@ -430,6 +432,8 @@ export function Canvas({
   drawingTool,
   drawingColor,
   activeLayer: activeLayerProp,
+  activeShape,
+  activeLineVariant,
   onSelectDrawing,
   onClearDrawingSelection,
   onUpdateDrawing,
@@ -471,7 +475,7 @@ export function Canvas({
 
   // Drawing interaction state
   const [drawingInProgress, setDrawingInProgress] = useState<{
-    type: "rectangle" | "textbox" | "arrow";
+    type: "rectangle" | "textbox" | "arrow" | "shape" | "line";
     startX: number;
     startY: number;
     currentX: number;
@@ -2544,7 +2548,7 @@ export function Canvas({
           const p = clientToWorld(e, viewport);
           onHistoryCheckpoint?.();
           setDrawingInProgress({
-            type: drawingTool as "rectangle" | "textbox" | "arrow",
+            type: drawingTool as "rectangle" | "textbox" | "arrow" | "shape" | "line",
             startX: p.x,
             startY: p.y,
             currentX: p.x,
@@ -2770,11 +2774,24 @@ export function Canvas({
         } else if (type === "textbox") {
           const w = Math.max(100, width);
           const h = Math.max(30, height);
-          onAddDrawing(createTextBox(activeLayerResolved, x, y, "Note", drawingColor || "#eab308"));
+          const textObj = createTextBox(activeLayerResolved, x, y, "", drawingColor || "#eab308");
+          onAddDrawing(textObj);
+          // Trigger auto-edit for the new textbox
+          setTimeout(() => {
+            const startTextEdit = (window as any).__drawingsLayerStartTextEdit;
+            if (startTextEdit) startTextEdit(textObj.id);
+          }, 50);
         } else if (type === "arrow") {
           const length = Math.hypot(currentX - startX, currentY - startY);
           if (length > 20) {
-            onAddDrawing(createArrow(activeLayerResolved, startX, startY, currentX, currentY, drawingColor || "#ef4444"));
+            onAddDrawing(createArrow(activeLayerResolved, startX, startY, currentX, currentY, drawingColor || "#ef4444", activeLineVariant || "arrow"));
+          }
+        } else if (type === "shape" && width > 10 && height > 10) {
+          onAddDrawing(createShape(activeLayerResolved, x, y, width, height, activeShape || "circle", drawingColor || "#3b82f6"));
+        } else if (type === "line") {
+          const length = Math.hypot(currentX - startX, currentY - startY);
+          if (length > 20) {
+            onAddDrawing(createLine(activeLayerResolved, startX, startY, currentX, currentY, drawingColor || "#94a3b8", activeLineVariant || "line"));
           }
         }
 
@@ -2891,6 +2908,8 @@ export function Canvas({
       onAddDrawing,
       activeLayerResolved,
       drawingColor,
+      activeShape,
+      activeLineVariant,
       onHistoryComplete,
     ]
   );
@@ -4752,6 +4771,31 @@ export function Canvas({
                   x2={drawingInProgress.currentX}
                   y2={drawingInProgress.currentY}
                   stroke={drawingColor || "#ef4444"}
+                  strokeWidth={2}
+                  strokeDasharray="4 2"
+                  pointerEvents="none"
+                />
+              )}
+              {drawingInProgress.type === "shape" && (
+                <rect
+                  x={Math.min(drawingInProgress.startX, drawingInProgress.currentX)}
+                  y={Math.min(drawingInProgress.startY, drawingInProgress.currentY)}
+                  width={Math.abs(drawingInProgress.currentX - drawingInProgress.startX)}
+                  height={Math.abs(drawingInProgress.currentY - drawingInProgress.startY)}
+                  stroke={drawingColor || "#3b82f6"}
+                  strokeWidth={2}
+                  strokeDasharray="4 2"
+                  fill="none"
+                  pointerEvents="none"
+                />
+              )}
+              {drawingInProgress.type === "line" && (
+                <line
+                  x1={drawingInProgress.startX}
+                  y1={drawingInProgress.startY}
+                  x2={drawingInProgress.currentX}
+                  y2={drawingInProgress.currentY}
+                  stroke={drawingColor || "#94a3b8"}
                   strokeWidth={2}
                   strokeDasharray="4 2"
                   pointerEvents="none"
