@@ -357,6 +357,9 @@ export function DrawingsLayer({
 
   const renderRectangle = (obj: RectangleObject) => {
     const isSelected = selectedDrawingIds.has(obj.id);
+    // In B&W mode: use black stroke, light fill
+    const strokeColor = bwMode ? "#000000" : obj.color;
+    const fillColor = bwMode ? "rgba(255,255,255,0.8)" : (obj.fillColor || "transparent");
     return (
       <g key={obj.id}>
         <rect
@@ -364,10 +367,10 @@ export function DrawingsLayer({
           y={obj.y}
           width={obj.width}
           height={obj.height}
-          stroke={obj.color}
+          stroke={strokeColor}
           strokeWidth={obj.strokeWidth}
-          fill={obj.fillColor || "transparent"}
-          fillOpacity={obj.fillOpacity ?? 0}
+          fill={fillColor}
+          fillOpacity={bwMode ? 0.8 : (obj.fillOpacity ?? 0)}
           style={{ cursor: disabled ? "default" : "move" }}
           onMouseDown={(e) => handleMouseDown(e, obj, "move")}
         />
@@ -404,6 +407,10 @@ export function DrawingsLayer({
   const renderTextBox = (obj: TextBoxObject) => {
     const isSelected = selectedDrawingIds.has(obj.id);
     const isEditing = editingTextId === obj.id;
+    // In B&W mode: black text, light background for visibility on white canvas
+    const textColor = bwMode ? "#000000" : obj.color;
+    const bgColor = bwMode ? "rgba(255,255,255,0.9)" : (obj.backgroundColor || "rgba(0,0,0,0.8)");
+    const borderColor = bwMode ? "#000000" : (obj.borderColor || obj.color);
 
     return (
       <g key={obj.id}>
@@ -412,8 +419,8 @@ export function DrawingsLayer({
           y={obj.y}
           width={obj.width}
           height={obj.height}
-          fill={obj.backgroundColor || "rgba(0,0,0,0.8)"}
-          stroke={obj.borderColor || obj.color}
+          fill={bgColor}
+          stroke={borderColor}
           strokeWidth={2}
           rx={4}
           ry={4}
@@ -425,7 +432,7 @@ export function DrawingsLayer({
           <text
             x={obj.x + 8}
             y={obj.y + obj.height / 2}
-            fill={obj.color}
+            fill={textColor}
             fontSize={obj.fontSize}
             dominantBaseline="middle"
             style={{
@@ -476,6 +483,8 @@ export function DrawingsLayer({
     const hasStartHead = variantDef?.hasStartHead || false;
     const hasEndHead = variantDef?.hasEndHead ?? true;
     const curved = variantDef?.curved || false;
+    // In B&W mode: use black color
+    const strokeColor = bwMode ? "#000000" : obj.color;
 
     // Calculate arrow head points for end
     const angle = Math.atan2(obj.endY - obj.y, obj.endX - obj.x);
@@ -505,7 +514,7 @@ export function DrawingsLayer({
         {curved ? (
           <path
             d={`M ${obj.x} ${obj.y} Q ${ctrlX} ${ctrlY} ${obj.endX} ${obj.endY}`}
-            stroke={obj.color}
+            stroke={strokeColor}
             strokeWidth={obj.strokeWidth}
             fill="none"
             strokeDasharray={dashed ? "6 4" : undefined}
@@ -518,7 +527,7 @@ export function DrawingsLayer({
             y1={obj.y}
             x2={obj.endX}
             y2={obj.endY}
-            stroke={obj.color}
+            stroke={strokeColor}
             strokeWidth={obj.strokeWidth}
             strokeDasharray={dashed ? "6 4" : undefined}
             style={{ cursor: disabled ? "default" : "move" }}
@@ -529,7 +538,7 @@ export function DrawingsLayer({
         {hasStartHead && (
           <polygon
             points={`${obj.x},${obj.y} ${startHeadX1},${startHeadY1} ${startHeadX2},${startHeadY2}`}
-            fill={obj.color}
+            fill={strokeColor}
             style={{ cursor: disabled ? "default" : "move" }}
             onMouseDown={(e) => handleMouseDown(e, obj, "move")}
           />
@@ -538,7 +547,7 @@ export function DrawingsLayer({
         {hasEndHead && (
           <polygon
             points={`${obj.endX},${obj.endY} ${headX1},${headY1} ${headX2},${headY2}`}
-            fill={obj.color}
+            fill={strokeColor}
             style={{ cursor: disabled ? "default" : "move" }}
             onMouseDown={(e) => handleMouseDown(e, obj, "move")}
           />
@@ -593,15 +602,18 @@ export function DrawingsLayer({
   const renderShape = (obj: ShapeObject) => {
     const isSelected = selectedDrawingIds.has(obj.id);
     const shapePath = getShapePath(obj.shapeType, obj.width, obj.height);
+    // In B&W mode: use black stroke, light fill
+    const strokeColor = bwMode ? "#000000" : obj.color;
+    const fillColor = bwMode ? "rgba(255,255,255,0.8)" : (obj.fillColor || "transparent");
 
     return (
       <g key={obj.id} transform={`translate(${obj.x}, ${obj.y})${obj.rotation ? ` rotate(${obj.rotation} ${obj.width / 2} ${obj.height / 2})` : ""}`}>
         <path
           d={shapePath}
-          stroke={obj.color}
+          stroke={strokeColor}
           strokeWidth={obj.strokeWidth}
-          fill={obj.fillColor || "transparent"}
-          fillOpacity={obj.fillOpacity ?? 0}
+          fill={fillColor}
+          fillOpacity={bwMode ? 0.8 : (obj.fillOpacity ?? 0)}
           style={{ cursor: disabled ? "default" : "move" }}
           onMouseDown={(e) => handleMouseDown(e, obj, "move")}
         />
@@ -643,6 +655,8 @@ export function DrawingsLayer({
     const hasStartHead = variantDef?.hasStartHead || false;
     const hasEndHead = variantDef?.hasEndHead || false;
     const isElbow = variant === "elbow" || variant === "elbow-arrow";
+    // In B&W mode: use black color
+    const strokeColor = bwMode ? "#000000" : obj.color;
 
     const headSize = 10;
     const angle = Math.atan2(obj.endY - obj.y, obj.endX - obj.x);
@@ -670,7 +684,7 @@ export function DrawingsLayer({
         {isElbow ? (
           <path
             d={elbowPath}
-            stroke={obj.color}
+            stroke={strokeColor}
             strokeWidth={obj.strokeWidth}
             fill="none"
             strokeDasharray={dashed ? "6 4" : undefined}
@@ -683,7 +697,7 @@ export function DrawingsLayer({
             y1={obj.y}
             x2={obj.endX}
             y2={obj.endY}
-            stroke={obj.color}
+            stroke={strokeColor}
             strokeWidth={obj.strokeWidth}
             strokeDasharray={dashed ? "6 4" : undefined}
             style={{ cursor: disabled ? "default" : "move" }}
@@ -694,7 +708,7 @@ export function DrawingsLayer({
         {hasStartHead && !isElbow && (
           <polygon
             points={`${obj.x},${obj.y} ${startHeadX1},${startHeadY1} ${startHeadX2},${startHeadY2}`}
-            fill={obj.color}
+            fill={strokeColor}
             style={{ cursor: disabled ? "default" : "move" }}
             onMouseDown={(e) => handleMouseDown(e, obj, "move")}
           />
@@ -706,7 +720,7 @@ export function DrawingsLayer({
               ? `${obj.endX},${obj.endY} ${obj.endX - headSize},${obj.endY - headSize / 2} ${obj.endX - headSize},${obj.endY + headSize / 2}`
               : `${obj.endX},${obj.endY} ${headX1},${headY1} ${headX2},${headY2}`
             }
-            fill={obj.color}
+            fill={strokeColor}
             style={{ cursor: disabled ? "default" : "move" }}
             onMouseDown={(e) => handleMouseDown(e, obj, "move")}
           />
@@ -807,9 +821,9 @@ export function DrawingsLayer({
             style={{
               width: "100%",
               height: "100%",
-              background: editingObj.backgroundColor || "rgba(0,0,0,0.8)",
-              color: editingObj.color,
-              border: `2px solid ${editingObj.borderColor || editingObj.color}`,
+              background: bwMode ? "rgba(255,255,255,0.95)" : (editingObj.backgroundColor || "rgba(0,0,0,0.8)"),
+              color: bwMode ? "#000000" : editingObj.color,
+              border: `2px solid ${bwMode ? "#000000" : (editingObj.borderColor || editingObj.color)}`,
               borderRadius: "4px",
               fontSize: `${editingObj.fontSize}px`,
               padding: "6px 8px",
