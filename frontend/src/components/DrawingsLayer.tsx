@@ -36,6 +36,8 @@ interface Props {
   disabled?: boolean;
   // Auto-edit callback for newly created textboxes
   onRequestTextEdit?: (id: string) => void;
+  // Filter for which drawings to render (for overlay layer)
+  filterAboveDevices?: boolean; // undefined = all, true = only aboveDevices, false = only below
 }
 
 // Generate SVG path for various shape types
@@ -193,10 +195,17 @@ export function DrawingsLayer({
   onHistoryComplete,
   disabled = false,
   onRequestTextEdit,
+  filterAboveDevices,
 }: Props) {
   // Sort by zIndex for proper rendering order
+  // Filter by layer and optionally by aboveDevices flag
   const layerDrawings = drawings.objects
-    .filter((o) => o.layerId === activeLayer)
+    .filter((o) => {
+      if (o.layerId !== activeLayer) return false;
+      if (filterAboveDevices === undefined) return true; // No filter, show all
+      if (filterAboveDevices === true) return o.aboveDevices === true;
+      return o.aboveDevices !== true; // false or undefined = below devices
+    })
     .sort((a, b) => (a.zIndex || 0) - (b.zIndex || 0));
 
   const [editingTextId, setEditingTextId] = useState<string | null>(null);
