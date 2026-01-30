@@ -38,6 +38,8 @@ interface Props {
   onRequestTextEdit?: (id: string) => void;
   // Filter for which drawings to render (for overlay layer)
   filterAboveDevices?: boolean; // undefined = all, true = only aboveDevices, false = only below
+  /** Black & white filter mode */
+  bwMode?: boolean;
 }
 
 // Generate SVG path for various shape types
@@ -196,6 +198,7 @@ export function DrawingsLayer({
   disabled = false,
   onRequestTextEdit,
   filterAboveDevices,
+  bwMode,
 }: Props) {
   // Sort by zIndex for proper rendering order
   // Filter by layer and optionally by aboveDevices flag
@@ -779,7 +782,13 @@ export function DrawingsLayer({
 
   return (
     <>
-      <g className="drawings-layer">
+      <g
+        className="drawings-layer"
+        style={{
+          filter: bwMode ? "grayscale(100%)" : undefined,
+          transition: "filter 200ms ease",
+        }}
+      >
         {layerDrawings.map(renderObject)}
       </g>
       {editingObj && (
