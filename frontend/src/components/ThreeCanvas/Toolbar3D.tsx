@@ -40,6 +40,7 @@ import {
   createOBTruckMesh,
   createRackMesh,
   createMineMesh,
+  createMineFromGridCells,
   generate3DId,
   parseDimension,
   formatMeasurement,
@@ -567,29 +568,102 @@ export function Toolbar3D({
         </div>
       </div>
 
-      {/* Mine Rectangle Tool */}
+      {/* Surface Grid Tool for Mine Placement */}
       <div className="flex flex-col gap-2">
         <div className="text-[10px] text-slate-400 uppercase tracking-wider">Cable Pathways</div>
         <div className="flex flex-wrap gap-1">
           <ToolButton
-            icon={<LuSquare size={16} />}
-            label="Mine Rectangle"
-            active={state.activeTool === 'draw-mine'}
+            icon={<LuLayoutGrid size={16} />}
+            label="Surface Grid"
+            active={state.activeTool === 'surface-grid'}
             onClick={() => {
-              setTool('draw-mine');
+              setTool('surface-grid');
             }}
-            title="Place Mine Rectangle - Snaps to walls, floor, roof. Click to place, R to rotate"
+            title="Select grid cells on surfaces to create cable mines"
           />
         </div>
-        {state.activeTool === 'draw-mine' && (
-          <div className="bg-slate-800 p-2 rounded text-xs space-y-2">
-            <p className="text-orange-400 font-medium">Move mouse near truck/room to snap</p>
-            <p className="text-slate-400">Auto-detects surface & inside/outside</p>
-            <div className="flex gap-2 mt-2">
-              <span className="bg-slate-700 px-2 py-1 rounded">Click to place</span>
-              <span className="bg-slate-700 px-2 py-1 rounded">R = Rotate</span>
+        {state.activeTool === 'surface-grid' && (
+          <div className="bg-slate-800 p-2 rounded text-xs space-y-3">
+            <p className="text-orange-400 font-medium">Select cells to define mine area</p>
+
+            {/* Cell size selector */}
+            <div>
+              <label className="block text-slate-400 text-[10px] mb-1">Cell Size</label>
+              <select
+                value={state.surfaceGrid?.cellSize || 200}
+                onChange={(e) => {
+                  onStateChange({
+                    ...state,
+                    surfaceGrid: {
+                      ...state.surfaceGrid,
+                      cellSize: parseInt(e.target.value, 10),
+                    },
+                  });
+                }}
+                className="w-full bg-slate-700 border border-slate-600 rounded px-2 py-1 text-xs"
+              >
+                <option value={100}>100mm</option>
+                <option value={150}>150mm</option>
+                <option value={200}>200mm</option>
+                <option value={250}>250mm</option>
+                <option value={300}>300mm</option>
+                <option value={400}>400mm</option>
+                <option value={500}>500mm</option>
+              </select>
             </div>
-            <p className="text-slate-500 text-[10px] mt-1">ESC to cancel</p>
+
+            {/* Selection info */}
+            {state.selectedGridCells && state.selectedGridCells.length > 0 && (
+              <div className="bg-orange-600/20 border border-orange-600/50 rounded p-2">
+                <p className="text-orange-400 font-medium">
+                  {state.selectedGridCells.length} cell{state.selectedGridCells.length !== 1 ? 's' : ''} selected
+                </p>
+                <button
+                  onClick={() => {
+                    // Create mine from selected cells
+                    const containers = state.objects.filter(o => o.type === 'ob-truck' || o.type === 'room');
+                    const mineCount = state.objects.filter(o => o.type === 'mine').length;
+                    const mineName = `CAB.${String(mineCount + 1).padStart(2, '0')}`;
+
+                    const mine = createMineFromGridCells(
+                      state.selectedGridCells,
+                      containers,
+                      state.surfaceGrid?.cellSize || 200,
+                      mineName
+                    );
+
+                    if (mine) {
+                      onStateChange({
+                        ...state,
+                        objects: [...state.objects, mine],
+                        selectedObjectIds: [mine.id],
+                        selectedGridCells: [],
+                      });
+                    }
+                  }}
+                  className="mt-2 w-full bg-orange-600 hover:bg-orange-700 text-white px-3 py-2 rounded text-xs font-medium"
+                >
+                  Create Mine
+                </button>
+                <button
+                  onClick={() => {
+                    onStateChange({
+                      ...state,
+                      selectedGridCells: [],
+                    });
+                  }}
+                  className="mt-1 w-full bg-slate-700 hover:bg-slate-600 text-slate-300 px-3 py-1 rounded text-xs"
+                >
+                  Clear Selection
+                </button>
+              </div>
+            )}
+
+            <div className="text-slate-500 text-[10px] space-y-1">
+              <p><kbd className="bg-slate-700 px-1 rounded">Click</kbd> Select cell</p>
+              <p><kbd className="bg-slate-700 px-1 rounded">Shift+Click</kbd> Add/remove cell</p>
+              <p><kbd className="bg-slate-700 px-1 rounded">ESC</kbd> Clear / Exit</p>
+            </div>
           </div>
         )}
       </div>

@@ -563,12 +563,33 @@ export function PropertiesPanel3D({
   // Render Mines Tab content
   const renderMinesTab = () => (
     <div className="flex-1 overflow-y-auto space-y-4">
-      {mines.length === 0 ? (
+      {/* Grid selection info when surface-grid tool is active */}
+      {state.activeTool === 'surface-grid' && (
+        <div className="bg-orange-600/20 border border-orange-600/50 rounded p-3">
+          <h4 className="text-sm font-semibold text-orange-400 mb-2">Surface Grid Mode</h4>
+          {state.selectedGridCells && state.selectedGridCells.length > 0 ? (
+            <div>
+              <p className="text-xs text-slate-300">
+                {state.selectedGridCells.length} cell{state.selectedGridCells.length !== 1 ? 's' : ''} selected
+              </p>
+              <p className="text-[10px] text-slate-400 mt-1">
+                Use the toolbar to create a mine from selection
+              </p>
+            </div>
+          ) : (
+            <p className="text-xs text-slate-400">
+              Click cells on surfaces to select them
+            </p>
+          )}
+        </div>
+      )}
+
+      {mines.length === 0 && state.activeTool !== 'surface-grid' ? (
         <div className="text-slate-500 text-center py-8">
           <p>No mines in scene.</p>
-          <p className="text-xs mt-2">Use the Mine Rectangle tool to draw cable pathways.</p>
+          <p className="text-xs mt-2">Use the Surface Grid tool to draw cable pathways.</p>
         </div>
-      ) : (
+      ) : mines.length === 0 ? null : (
         <>
           {/* Mines list */}
           {mines.map(mine => {

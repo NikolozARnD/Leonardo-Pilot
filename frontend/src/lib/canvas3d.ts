@@ -122,6 +122,66 @@ export type MineSurface = 'floor' | 'wall' | 'roof';
 export type MinePlacement = 'inside' | 'outside';
 
 /**
+ * Surface grid configuration for grid-based mine placement
+ */
+export interface SurfaceGridConfig {
+  cellSize: number;        // Size of each square cell in mm (e.g., 200mm)
+  visible: boolean;        // Whether grid overlay is visible
+}
+
+/**
+ * Grid cell identifier - uniquely identifies a cell on a surface
+ * Format: containerId:surface:wallSide:row:col
+ */
+export interface GridCellId {
+  containerId: string;     // ID of the container (truck or room)
+  surface: MineSurface;    // floor, wall, or roof
+  wallSide?: 'north' | 'south' | 'east' | 'west';  // For walls only
+  row: number;             // Row index (0-based)
+  col: number;             // Column index (0-based)
+}
+
+/**
+ * Parse a grid cell string ID to GridCellId object
+ */
+export function parseGridCellId(id: string): GridCellId | null {
+  const parts = id.split(':');
+  if (parts.length < 4) return null;
+
+  const containerId = parts[0];
+  const surface = parts[1] as MineSurface;
+
+  if (parts.length === 5) {
+    // Wall with wallSide
+    return {
+      containerId,
+      surface,
+      wallSide: parts[2] as 'north' | 'south' | 'east' | 'west',
+      row: parseInt(parts[3], 10),
+      col: parseInt(parts[4], 10),
+    };
+  } else {
+    // Floor or roof (no wallSide)
+    return {
+      containerId,
+      surface,
+      row: parseInt(parts[2], 10),
+      col: parseInt(parts[3], 10),
+    };
+  }
+}
+
+/**
+ * Convert GridCellId to string format for use as key
+ */
+export function gridCellIdToString(cell: GridCellId): string {
+  if (cell.wallSide) {
+    return `${cell.containerId}:${cell.surface}:${cell.wallSide}:${cell.row}:${cell.col}`;
+  }
+  return `${cell.containerId}:${cell.surface}:${cell.row}:${cell.col}`;
+}
+
+/**
  * Device assigned to a mine for cable calculation
  */
 export interface MineDevice {
@@ -197,6 +257,8 @@ export interface Canvas3DState {
   // Selected items
   selectedObjectIds: string[];
   selectedRouteIds: string[];
+  // Selected grid cells (for surface-grid tool)
+  selectedGridCells: string[];  // Array of cell IDs in string format
   // View settings
   camera: {
     position: Vector3D;
@@ -213,6 +275,8 @@ export interface Canvas3DState {
     snapEnabled: boolean;
     snapSize: number;  // Snap increment (mm)
   };
+  // Surface grid settings (for mine placement)
+  surfaceGrid: SurfaceGridConfig;
   // Measurement settings
   measurements: {
     visible: boolean;
@@ -235,7 +299,8 @@ export type Tool3DType =
   | 'draw-room'     // Draw room/enclosure
   | 'draw-truck'    // Draw OB truck
   | 'place-rack'    // Place rack
-  | 'draw-mine'     // Draw mine rectangle on walls/floor/roof
+  | 'draw-mine'     // Draw mine rectangle on walls/floor/roof (legacy)
+  | 'surface-grid'  // Grid-based surface selection for mine placement
   | 'assign-rack';  // Assign Leonardo rack to 3D rack
 
 /**
@@ -291,6 +356,7 @@ export function createEmpty3DCanvas(): Canvas3DState {
     cableRoutes: [],
     selectedObjectIds: [],
     selectedRouteIds: [],
+    selectedGridCells: [],
     camera: {
       position: { x: 5000, y: 3000, z: 5000 },
       target: { x: 0, y: 0, z: 0 },
@@ -304,6 +370,10 @@ export function createEmpty3DCanvas(): Canvas3DState {
       divisions: 100,
       snapEnabled: true,
       snapSize: 50,  // 5cm snap
+    },
+    surfaceGrid: {
+      cellSize: 200,  // 200mm squares by default
+      visible: true,
     },
     measurements: {
       visible: true,
@@ -851,6 +921,203 @@ export interface SurfaceSnapResult {
   wallSide?: 'north' | 'south' | 'east' | 'west';
   containerId?: string;
   distance: number;
+}
+
+/**
+ * Calculate grid cell bounds on a surface
+ * Returns the world position and dimensions of a cell
+ */
+export function calculateGridCellBounds(
+  cell: GridCellId,
+  container: Object3D,
+  cellSize: number
+): { position: Vector3D; width: number; height: number; depth: number } | null {
+  const { position: containerPos, dimensions: containerDims } = container;
+  const wallThickness = (container as OBTruckMesh).wallThickness ||
+                        (container as RoomMesh).wallThickness || 100;
+  const wheelwellHeight = (container as OBTruckMesh).wheelwellHeight || 0;
+  const bodyLength = (container as OBTruckMesh).bodyLength || containerDims.depth;
+
+  // Interior bounds
+  const interiorMinX = containerPos.x + wallThickness;
+  const interiorMinY = containerPos.y + wheelwellHeight + wallThickness;
+  const interiorMinZ = containerPos.z + wallThickness;
+
+  if (cell.surface === 'floor') {
+    return {
+      position: {
+        x: interiorMinX + cell.col * cellSize,
+        y: interiorMinY,
+        z: interiorMinZ + cell.row * cellSize,
+      },
+      width: cellSize,
+      height: 50,  // Thin for floor
+      depth: cellSize,
+    };
+  } else if (cell.surface === 'roof') {
+    const roofY = containerPos.y + wheelwellHeight + containerDims.height - wallThickness - 50;
+    return {
+      position: {
+        x: interiorMinX + cell.col * cellSize,
+        y: roofY,
+        z: interiorMinZ + cell.row * cellSize,
+      },
+      width: cellSize,
+      height: 50,  // Thin for roof
+      depth: cellSize,
+    };
+  } else if (cell.surface === 'wall') {
+    // For walls, row is Y, col depends on wall orientation
+    const wallY = interiorMinY + cell.row * cellSize;
+
+    switch (cell.wallSide) {
+      case 'north': // Front wall (Z = min)
+        return {
+          position: {
+            x: interiorMinX + cell.col * cellSize,
+            y: wallY,
+            z: containerPos.z + wallThickness,
+          },
+          width: cellSize,
+          height: cellSize,
+          depth: 50,  // Thin for wall
+        };
+      case 'south': // Back wall (Z = max)
+        return {
+          position: {
+            x: interiorMinX + cell.col * cellSize,
+            y: wallY,
+            z: containerPos.z + bodyLength - wallThickness - 50,
+          },
+          width: cellSize,
+          height: cellSize,
+          depth: 50,
+        };
+      case 'west': // Left wall (X = min)
+        return {
+          position: {
+            x: containerPos.x + wallThickness,
+            y: wallY,
+            z: interiorMinZ + cell.col * cellSize,
+          },
+          width: 50,
+          height: cellSize,
+          depth: cellSize,
+        };
+      case 'east': // Right wall (X = max)
+        return {
+          position: {
+            x: containerPos.x + containerDims.width - wallThickness - 50,
+            y: wallY,
+            z: interiorMinZ + cell.col * cellSize,
+          },
+          width: 50,
+          height: cellSize,
+          depth: cellSize,
+        };
+    }
+  }
+
+  return null;
+}
+
+/**
+ * Create a mine from selected grid cells
+ * Calculates bounding box and creates appropriate mine
+ */
+export function createMineFromGridCells(
+  cellIds: string[],
+  containers: Object3D[],
+  cellSize: number,
+  mineName: string,
+  mineColor?: string
+): MineMesh | null {
+  if (cellIds.length === 0) return null;
+
+  // Parse all cell IDs
+  const cells = cellIds.map(parseGridCellId).filter((c): c is GridCellId => c !== null);
+  if (cells.length === 0) return null;
+
+  // All cells must be from the same container and surface
+  const firstCell = cells[0];
+  const sameSurface = cells.every(
+    c => c.containerId === firstCell.containerId &&
+         c.surface === firstCell.surface &&
+         c.wallSide === firstCell.wallSide
+  );
+
+  if (!sameSurface) {
+    // Can't create mine from cells on different surfaces
+    return null;
+  }
+
+  // Find the container
+  const container = containers.find(c => c.id === firstCell.containerId);
+  if (!container) return null;
+
+  // Calculate bounding box of all cells
+  let minRow = Infinity, maxRow = -Infinity;
+  let minCol = Infinity, maxCol = -Infinity;
+
+  for (const cell of cells) {
+    minRow = Math.min(minRow, cell.row);
+    maxRow = Math.max(maxRow, cell.row);
+    minCol = Math.min(minCol, cell.col);
+    maxCol = Math.max(maxCol, cell.col);
+  }
+
+  // Calculate mine dimensions based on cell bounds
+  const topLeftCell: GridCellId = {
+    containerId: firstCell.containerId,
+    surface: firstCell.surface,
+    wallSide: firstCell.wallSide,
+    row: minRow,
+    col: minCol,
+  };
+
+  const bounds = calculateGridCellBounds(topLeftCell, container, cellSize);
+  if (!bounds) return null;
+
+  // Calculate total dimensions
+  const colSpan = maxCol - minCol + 1;
+  const rowSpan = maxRow - minRow + 1;
+
+  let width: number, height: number, depth: number;
+
+  if (firstCell.surface === 'floor' || firstCell.surface === 'roof') {
+    width = colSpan * cellSize;
+    height = 50;
+    depth = rowSpan * cellSize;
+  } else {
+    // Wall
+    if (firstCell.wallSide === 'west' || firstCell.wallSide === 'east') {
+      width = 50;
+      height = rowSpan * cellSize;
+      depth = colSpan * cellSize;
+    } else {
+      width = colSpan * cellSize;
+      height = rowSpan * cellSize;
+      depth = 50;
+    }
+  }
+
+  // Create the mine
+  const mine = createMineMesh(
+    mineName,
+    { width, height, depth },
+    firstCell.surface,
+    'inside',  // Grid cells are always inside
+    bounds.position,
+    firstCell.containerId,
+    firstCell.wallSide
+  );
+
+  // Apply custom color if provided
+  if (mineColor) {
+    mine.color = mineColor;
+  }
+
+  return mine;
 }
 
 /**
