@@ -589,6 +589,7 @@ function MineMeshComponent({ mesh, selected, onClick }: MineMeshComponentProps) 
 }
 
 // ============ Surface Grid Overlay Component ============
+// Optimized version: Uses consolidated geometry instead of individual meshes
 
 interface SurfaceGridOverlayProps {
   container: Object3D;
@@ -618,7 +619,7 @@ function SurfaceGridOverlay({
   const wallThicknessM = wallThickness / 1000;
   const wheelwellHeightM = wheelwellHeight / 1000;
 
-  // Interior dimensions
+  // Interior dimensions in mm
   const interiorWidth = containerDims.width - 2 * wallThickness;
   const interiorHeight = containerDims.height - 2 * wallThickness;
   const interiorDepth = bodyLength - 2 * wallThickness;
@@ -635,219 +636,266 @@ function SurfaceGridOverlay({
   const baseY = containerPos.y / 1000 + wheelwellHeightM + wallThicknessM;
   const baseZ = containerPos.z / 1000 + wallThicknessM;
 
-  // Helper to render a single cell
-  const renderCell = (cellId: string, position: [number, number, number], rotation: [number, number, number], size: [number, number]) => {
+  // Create consolidated grid geometry for all surfaces (memoized for performance)
+  const gridGeometry = useMemo(() => {
+    const positions: number[] = [];
+
+    // Helper to add a grid for a surface
+    const addGrid = (
+      originX: number, originY: number, originZ: number,
+      uDir: [number, number, number], vDir: [number, number, number],
+      uCount: number, vCount: number, uSize: number, vSize: number
+    ) => {
+      // Vertical lines (along v direction)
+      for (let u = 0; u <= uCount; u++) {
+        const x1 = originX + u * uSize * uDir[0];
+        const y1 = originY + u * uSize * uDir[1];
+        const z1 = originZ + u * uSize * uDir[2];
+        const x2 = x1 + vCount * vSize * vDir[0];
+        const y2 = y1 + vCount * vSize * vDir[1];
+        const z2 = z1 + vCount * vSize * vDir[2];
+        positions.push(x1, y1, z1, x2, y2, z2);
+      }
+      // Horizontal lines (along u direction)
+      for (let v = 0; v <= vCount; v++) {
+        const x1 = originX + v * vSize * vDir[0];
+        const y1 = originY + v * vSize * vDir[1];
+        const z1 = originZ + v * vSize * vDir[2];
+        const x2 = x1 + uCount * uSize * uDir[0];
+        const y2 = y1 + uCount * uSize * uDir[1];
+        const z2 = z1 + uCount * uSize * uDir[2];
+        positions.push(x1, y1, z1, x2, y2, z2);
+      }
+    };
+
+    // Floor grid (XZ plane, Y up)
+    addGrid(baseX, baseY + 0.003, baseZ, [1, 0, 0], [0, 0, 1], floorColCount, floorRowCount, cellSizeM, cellSizeM);
+
+    // Roof grid
+    const roofY = baseY + interiorHeight / 1000 - 0.003;
+    addGrid(baseX, roofY, baseZ, [1, 0, 0], [0, 0, 1], floorColCount, floorRowCount, cellSizeM, cellSizeM);
+
+    // North wall (XY plane at Z min)
+    const northZ = containerPos.z / 1000 + wallThicknessM + 0.003;
+    addGrid(baseX, baseY, northZ, [1, 0, 0], [0, 1, 0], wallColCount, wallRowCount, cellSizeM, cellSizeM);
+
+    // South wall (XY plane at Z max)
+    const southZ = containerPos.z / 1000 + bodyLength / 1000 - wallThicknessM - 0.003;
+    addGrid(baseX, baseY, southZ, [1, 0, 0], [0, 1, 0], wallColCount, wallRowCount, cellSizeM, cellSizeM);
+
+    // West wall (YZ plane at X min)
+    const westX = containerPos.x / 1000 + wallThicknessM + 0.003;
+    addGrid(westX, baseY, baseZ, [0, 1, 0], [0, 0, 1], wallRowCount, wallDepthColCount, cellSizeM, cellSizeM);
+
+    // East wall (YZ plane at X max)
+    const eastX = containerPos.x / 1000 + containerDims.width / 1000 - wallThicknessM - 0.003;
+    addGrid(eastX, baseY, baseZ, [0, 1, 0], [0, 0, 1], wallRowCount, wallDepthColCount, cellSizeM, cellSizeM);
+
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+    return geometry;
+  }, [baseX, baseY, baseZ, cellSizeM, floorColCount, floorRowCount, wallColCount, wallRowCount, wallDepthColCount, interiorHeight, containerPos, containerDims, bodyLength, wallThicknessM]);
+
+  // Helper to compute cell ID from intersection point
+  const getCellIdFromPoint = useCallback((point: THREE.Vector3, surface: string): string | null => {
+    const localX = point.x - baseX;
+    const localY = point.y - baseY;
+    const localZ = point.z - baseZ;
+
+    let row: number, col: number;
+
+    switch (surface) {
+      case 'floor':
+      case 'roof':
+        col = Math.floor(localX / cellSizeM);
+        row = Math.floor(localZ / cellSizeM);
+        if (col >= 0 && col < floorColCount && row >= 0 && row < floorRowCount) {
+          return `${container.id}:${surface}:${row}:${col}`;
+        }
+        break;
+      case 'north':
+      case 'south':
+        col = Math.floor(localX / cellSizeM);
+        row = Math.floor(localY / cellSizeM);
+        if (col >= 0 && col < wallColCount && row >= 0 && row < wallRowCount) {
+          return `${container.id}:wall:${surface}:${row}:${col}`;
+        }
+        break;
+      case 'west':
+      case 'east':
+        row = Math.floor(localY / cellSizeM);
+        col = Math.floor(localZ / cellSizeM);
+        if (row >= 0 && row < wallRowCount && col >= 0 && col < wallDepthColCount) {
+          return `${container.id}:wall:${surface}:${row}:${col}`;
+        }
+        break;
+    }
+    return null;
+  }, [baseX, baseY, baseZ, cellSizeM, floorColCount, floorRowCount, wallColCount, wallRowCount, wallDepthColCount, container.id]);
+
+  // Surface dimensions for invisible click planes
+  const floorW = floorColCount * cellSizeM;
+  const floorD = floorRowCount * cellSizeM;
+  const wallW = wallColCount * cellSizeM;
+  const wallH = wallRowCount * cellSizeM;
+  const wallD = wallDepthColCount * cellSizeM;
+
+  // Render only selected and hovered cells as highlight meshes
+  const highlightMeshes: JSX.Element[] = [];
+
+  // Helper to add highlight mesh
+  const addHighlight = (cellId: string) => {
+    const parts = cellId.split(':');
+    const surface = parts[2];
+    const row = parseInt(parts[parts.length - 2]);
+    const col = parseInt(parts[parts.length - 1]);
+
     const isSelected = selectedCells.has(cellId);
     const isHovered = hoveredCell === cellId;
+    if (!isSelected && !isHovered) return;
 
-    let color = '#444444';  // Default
-    let opacity = 0.1;
+    const color = isSelected ? '#ff8800' : '#88ff88';
+    const opacity = isSelected ? 0.5 : 0.3;
 
-    if (isSelected) {
-      color = '#ff8800';  // Orange for selected
-      opacity = 0.5;
-    } else if (isHovered) {
-      color = '#88ff88';  // Green for hovered
-      opacity = 0.3;
+    let position: [number, number, number];
+    let rotation: [number, number, number];
+
+    switch (surface) {
+      case 'floor':
+        position = [baseX + col * cellSizeM + cellSizeM / 2, baseY + 0.004, baseZ + row * cellSizeM + cellSizeM / 2];
+        rotation = [-Math.PI / 2, 0, 0];
+        break;
+      case 'roof':
+        position = [baseX + col * cellSizeM + cellSizeM / 2, baseY + interiorHeight / 1000 - 0.004, baseZ + row * cellSizeM + cellSizeM / 2];
+        rotation = [-Math.PI / 2, 0, 0];
+        break;
+      case 'north':
+        position = [baseX + col * cellSizeM + cellSizeM / 2, baseY + row * cellSizeM + cellSizeM / 2, containerPos.z / 1000 + wallThicknessM + 0.004];
+        rotation = [0, 0, 0];
+        break;
+      case 'south':
+        position = [baseX + col * cellSizeM + cellSizeM / 2, baseY + row * cellSizeM + cellSizeM / 2, containerPos.z / 1000 + bodyLength / 1000 - wallThicknessM - 0.004];
+        rotation = [0, 0, 0];
+        break;
+      case 'west':
+        position = [containerPos.x / 1000 + wallThicknessM + 0.004, baseY + row * cellSizeM + cellSizeM / 2, baseZ + col * cellSizeM + cellSizeM / 2];
+        rotation = [0, Math.PI / 2, 0];
+        break;
+      case 'east':
+        position = [containerPos.x / 1000 + containerDims.width / 1000 - wallThicknessM - 0.004, baseY + row * cellSizeM + cellSizeM / 2, baseZ + col * cellSizeM + cellSizeM / 2];
+        rotation = [0, Math.PI / 2, 0];
+        break;
+      default:
+        return;
     }
 
-    return (
-      <mesh
-        key={cellId}
-        position={position}
-        rotation={rotation}
-        onClick={(e) => {
-          e.stopPropagation();
-          onCellClick(cellId, e.shiftKey);
-        }}
-        onPointerEnter={() => onCellHover(cellId)}
-        onPointerLeave={() => onCellHover(null)}
-      >
-        <planeGeometry args={size} />
-        <meshBasicMaterial
-          color={color}
-          transparent
-          opacity={opacity}
-          side={THREE.DoubleSide}
-        />
+    highlightMeshes.push(
+      <mesh key={`highlight-${cellId}`} position={position} rotation={rotation}>
+        <planeGeometry args={[cellSizeM * 0.95, cellSizeM * 0.95]} />
+        <meshBasicMaterial color={color} transparent opacity={opacity} side={THREE.DoubleSide} />
       </mesh>
     );
   };
 
-  // Helper to render cell border (wireframe)
-  const renderCellBorder = (position: [number, number, number], rotation: [number, number, number], size: [number, number], color: string) => {
-    const halfW = size[0] / 2;
-    const halfH = size[1] / 2;
-    const points: THREE.Vector3[] = [
-      new THREE.Vector3(-halfW, -halfH, 0),
-      new THREE.Vector3(halfW, -halfH, 0),
-      new THREE.Vector3(halfW, halfH, 0),
-      new THREE.Vector3(-halfW, halfH, 0),
-      new THREE.Vector3(-halfW, -halfH, 0),
-    ];
+  // Add highlights for selected and hovered cells
+  selectedCells.forEach(cellId => {
+    if (cellId.startsWith(container.id)) addHighlight(cellId);
+  });
+  if (hoveredCell && hoveredCell.startsWith(container.id)) addHighlight(hoveredCell);
 
-    return (
-      <group position={position} rotation={rotation}>
-        <Line points={points} color={color} lineWidth={1} />
-      </group>
-    );
-  };
-
-  const cells: JSX.Element[] = [];
-  const borders: JSX.Element[] = [];
-
-  // Floor cells
-  for (let row = 0; row < floorRowCount; row++) {
-    for (let col = 0; col < floorColCount; col++) {
-      const cellId = `${container.id}:floor:${row}:${col}`;
-      const x = baseX + col * cellSizeM + cellSizeM / 2;
-      const y = baseY + 0.002;  // Slightly above floor
-      const z = baseZ + row * cellSizeM + cellSizeM / 2;
-
-      cells.push(renderCell(
-        cellId,
-        [x, y, z],
-        [-Math.PI / 2, 0, 0],
-        [cellSizeM * 0.95, cellSizeM * 0.95]
-      ));
-
-      borders.push(
-        <group key={`border-${cellId}`}>
-          {renderCellBorder(
-            [x, y + 0.001, z],
-            [-Math.PI / 2, 0, 0],
-            [cellSizeM, cellSizeM],
-            '#666666'
-          )}
-        </group>
-      );
+  // Surface interaction handler
+  const handleSurfaceInteraction = useCallback((e: ThreeEvent<PointerEvent>, surface: string, isClick: boolean) => {
+    e.stopPropagation();
+    const cellId = getCellIdFromPoint(e.point, surface);
+    if (cellId) {
+      if (isClick) {
+        onCellClick(cellId, e.shiftKey);
+      } else {
+        onCellHover(cellId);
+      }
     }
-  }
-
-  // Roof cells
-  const roofY = baseY + interiorHeight / 1000 - 0.002;
-  for (let row = 0; row < floorRowCount; row++) {
-    for (let col = 0; col < floorColCount; col++) {
-      const cellId = `${container.id}:roof:${row}:${col}`;
-      const x = baseX + col * cellSizeM + cellSizeM / 2;
-      const z = baseZ + row * cellSizeM + cellSizeM / 2;
-
-      cells.push(renderCell(
-        cellId,
-        [x, roofY, z],
-        [-Math.PI / 2, 0, 0],
-        [cellSizeM * 0.95, cellSizeM * 0.95]
-      ));
-
-      borders.push(
-        <group key={`border-${cellId}`}>
-          {renderCellBorder(
-            [x, roofY - 0.001, z],
-            [-Math.PI / 2, 0, 0],
-            [cellSizeM, cellSizeM],
-            '#666666'
-          )}
-        </group>
-      );
-    }
-  }
-
-  // North wall cells (Z = min, facing +Z)
-  for (let row = 0; row < wallRowCount; row++) {
-    for (let col = 0; col < wallColCount; col++) {
-      const cellId = `${container.id}:wall:north:${row}:${col}`;
-      const x = baseX + col * cellSizeM + cellSizeM / 2;
-      const y = baseY + row * cellSizeM + cellSizeM / 2;
-      const z = containerPos.z / 1000 + wallThicknessM + 0.002;
-
-      cells.push(renderCell(
-        cellId,
-        [x, y, z],
-        [0, 0, 0],
-        [cellSizeM * 0.95, cellSizeM * 0.95]
-      ));
-
-      borders.push(
-        <group key={`border-${cellId}`}>
-          {renderCellBorder([x, y, z + 0.001], [0, 0, 0], [cellSizeM, cellSizeM], '#666666')}
-        </group>
-      );
-    }
-  }
-
-  // South wall cells (Z = max, facing -Z)
-  const southZ = containerPos.z / 1000 + bodyLength / 1000 - wallThicknessM - 0.002;
-  for (let row = 0; row < wallRowCount; row++) {
-    for (let col = 0; col < wallColCount; col++) {
-      const cellId = `${container.id}:wall:south:${row}:${col}`;
-      const x = baseX + col * cellSizeM + cellSizeM / 2;
-      const y = baseY + row * cellSizeM + cellSizeM / 2;
-
-      cells.push(renderCell(
-        cellId,
-        [x, y, southZ],
-        [0, Math.PI, 0],
-        [cellSizeM * 0.95, cellSizeM * 0.95]
-      ));
-
-      borders.push(
-        <group key={`border-${cellId}`}>
-          {renderCellBorder([x, y, southZ - 0.001], [0, Math.PI, 0], [cellSizeM, cellSizeM], '#666666')}
-        </group>
-      );
-    }
-  }
-
-  // West wall cells (X = min, facing +X)
-  const westX = containerPos.x / 1000 + wallThicknessM + 0.002;
-  for (let row = 0; row < wallRowCount; row++) {
-    for (let col = 0; col < wallDepthColCount; col++) {
-      const cellId = `${container.id}:wall:west:${row}:${col}`;
-      const y = baseY + row * cellSizeM + cellSizeM / 2;
-      const z = baseZ + col * cellSizeM + cellSizeM / 2;
-
-      cells.push(renderCell(
-        cellId,
-        [westX, y, z],
-        [0, Math.PI / 2, 0],
-        [cellSizeM * 0.95, cellSizeM * 0.95]
-      ));
-
-      borders.push(
-        <group key={`border-${cellId}`}>
-          {renderCellBorder([westX + 0.001, y, z], [0, Math.PI / 2, 0], [cellSizeM, cellSizeM], '#666666')}
-        </group>
-      );
-    }
-  }
-
-  // East wall cells (X = max, facing -X)
-  const eastX = containerPos.x / 1000 + containerDims.width / 1000 - wallThicknessM - 0.002;
-  for (let row = 0; row < wallRowCount; row++) {
-    for (let col = 0; col < wallDepthColCount; col++) {
-      const cellId = `${container.id}:wall:east:${row}:${col}`;
-      const y = baseY + row * cellSizeM + cellSizeM / 2;
-      const z = baseZ + col * cellSizeM + cellSizeM / 2;
-
-      cells.push(renderCell(
-        cellId,
-        [eastX, y, z],
-        [0, -Math.PI / 2, 0],
-        [cellSizeM * 0.95, cellSizeM * 0.95]
-      ));
-
-      borders.push(
-        <group key={`border-${cellId}`}>
-          {renderCellBorder([eastX - 0.001, y, z], [0, -Math.PI / 2, 0], [cellSizeM, cellSizeM], '#666666')}
-        </group>
-      );
-    }
-  }
+  }, [getCellIdFromPoint, onCellClick, onCellHover]);
 
   return (
     <group>
-      {borders}
-      {cells}
+      {/* Consolidated grid lines - single geometry for all surfaces */}
+      <lineSegments geometry={gridGeometry}>
+        <lineBasicMaterial color="#666666" />
+      </lineSegments>
+
+      {/* Invisible click surfaces - only 6 planes instead of thousands of meshes */}
+      {/* Floor */}
+      <mesh
+        position={[baseX + floorW / 2, baseY + 0.002, baseZ + floorD / 2]}
+        rotation={[-Math.PI / 2, 0, 0]}
+        onClick={(e) => handleSurfaceInteraction(e, 'floor', true)}
+        onPointerMove={(e) => handleSurfaceInteraction(e, 'floor', false)}
+        onPointerLeave={() => onCellHover(null)}
+      >
+        <planeGeometry args={[floorW, floorD]} />
+        <meshBasicMaterial visible={false} />
+      </mesh>
+
+      {/* Roof */}
+      <mesh
+        position={[baseX + floorW / 2, baseY + interiorHeight / 1000 - 0.002, baseZ + floorD / 2]}
+        rotation={[-Math.PI / 2, 0, 0]}
+        onClick={(e) => handleSurfaceInteraction(e, 'roof', true)}
+        onPointerMove={(e) => handleSurfaceInteraction(e, 'roof', false)}
+        onPointerLeave={() => onCellHover(null)}
+      >
+        <planeGeometry args={[floorW, floorD]} />
+        <meshBasicMaterial visible={false} />
+      </mesh>
+
+      {/* North wall */}
+      <mesh
+        position={[baseX + wallW / 2, baseY + wallH / 2, containerPos.z / 1000 + wallThicknessM + 0.002]}
+        onClick={(e) => handleSurfaceInteraction(e, 'north', true)}
+        onPointerMove={(e) => handleSurfaceInteraction(e, 'north', false)}
+        onPointerLeave={() => onCellHover(null)}
+      >
+        <planeGeometry args={[wallW, wallH]} />
+        <meshBasicMaterial visible={false} />
+      </mesh>
+
+      {/* South wall */}
+      <mesh
+        position={[baseX + wallW / 2, baseY + wallH / 2, containerPos.z / 1000 + bodyLength / 1000 - wallThicknessM - 0.002]}
+        onClick={(e) => handleSurfaceInteraction(e, 'south', true)}
+        onPointerMove={(e) => handleSurfaceInteraction(e, 'south', false)}
+        onPointerLeave={() => onCellHover(null)}
+      >
+        <planeGeometry args={[wallW, wallH]} />
+        <meshBasicMaterial visible={false} />
+      </mesh>
+
+      {/* West wall */}
+      <mesh
+        position={[containerPos.x / 1000 + wallThicknessM + 0.002, baseY + wallH / 2, baseZ + wallD / 2]}
+        rotation={[0, Math.PI / 2, 0]}
+        onClick={(e) => handleSurfaceInteraction(e, 'west', true)}
+        onPointerMove={(e) => handleSurfaceInteraction(e, 'west', false)}
+        onPointerLeave={() => onCellHover(null)}
+      >
+        <planeGeometry args={[wallD, wallH]} />
+        <meshBasicMaterial visible={false} />
+      </mesh>
+
+      {/* East wall */}
+      <mesh
+        position={[containerPos.x / 1000 + containerDims.width / 1000 - wallThicknessM - 0.002, baseY + wallH / 2, baseZ + wallD / 2]}
+        rotation={[0, Math.PI / 2, 0]}
+        onClick={(e) => handleSurfaceInteraction(e, 'east', true)}
+        onPointerMove={(e) => handleSurfaceInteraction(e, 'east', false)}
+        onPointerLeave={() => onCellHover(null)}
+      >
+        <planeGeometry args={[wallD, wallH]} />
+        <meshBasicMaterial visible={false} />
+      </mesh>
+
+      {/* Highlight meshes for selected/hovered cells only */}
+      {highlightMeshes}
     </group>
   );
 }
@@ -860,14 +908,18 @@ interface SimpleGridFloorProps {
 }
 
 function SimpleGridFloor({ size, divisions }: SimpleGridFloorProps) {
-  // Use a much larger grid size to cover the visible area
+  // Use a larger grid size to cover the visible area
   const baseGridSize = size / 1000; // Convert mm to meters
   const gridSize = baseGridSize * 4; // Extend grid 4x in all directions
-  const majorDivision = 5; // Every 5th line is major
 
-  // Use fewer divisions for grid lines for performance
-  const effectiveDivisions = Math.min(divisions * 4, 80); // Scale with grid size
-  const effectiveCellSize = gridSize / effectiveDivisions;
+  // Use efficient THREE.GridHelper - single geometry instead of many Line components
+  const gridHelper = useMemo(() => {
+    // Fewer divisions for performance (max 40 divisions)
+    const effectiveDivisions = Math.min(Math.ceil(divisions * 2), 40);
+    const grid = new THREE.GridHelper(gridSize, effectiveDivisions, 0x333333, 0xaaaaaa);
+    grid.position.y = 0.001;
+    return grid;
+  }, [gridSize, divisions]);
 
   return (
     <group position={[0, -0.001, 0]}>
@@ -877,29 +929,10 @@ function SimpleGridFloor({ size, divisions }: SimpleGridFloorProps) {
         <meshBasicMaterial color="#ffffff" side={THREE.DoubleSide} />
       </mesh>
 
-      {/* Grid lines - simple black lines */}
-      {Array.from({ length: effectiveDivisions + 1 }, (_, i) => {
-        const pos = (i - effectiveDivisions / 2) * effectiveCellSize;
-        const isMajor = i % majorDivision === 0;
-        const lineColor = isMajor ? '#333333' : '#aaaaaa';
-        const lineWidth = isMajor ? 1.5 : 0.5;
-        return (
-          <group key={`grid-${i}`}>
-            <Line
-              points={[[-gridSize / 2, 0.002, pos], [gridSize / 2, 0.002, pos]]}
-              color={lineColor}
-              lineWidth={lineWidth}
-            />
-            <Line
-              points={[[pos, 0.002, -gridSize / 2], [pos, 0.002, gridSize / 2]]}
-              color={lineColor}
-              lineWidth={lineWidth}
-            />
-          </group>
-        );
-      })}
+      {/* Efficient GridHelper - single geometry for all grid lines */}
+      <primitive object={gridHelper} />
 
-      {/* Origin axes - extend across entire grid */}
+      {/* Origin axes - just 2 lines for reference */}
       <Line points={[[0, 0.003, -gridSize / 2], [0, 0.003, gridSize / 2]]} color="#cc0000" lineWidth={2} />
       <Line points={[[-gridSize / 2, 0.003, 0], [gridSize / 2, 0.003, 0]]} color="#0000cc" lineWidth={2} />
     </group>
