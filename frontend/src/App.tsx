@@ -20,6 +20,7 @@ import {
   LuGrid,
   LuActivity,
   LuNetwork,
+  LuPencil,
 } from "react-icons/lu";
 import { TbGridDots, TbCube } from "react-icons/tb";
 import { useStore } from "./store/useStore";
@@ -52,6 +53,22 @@ import RiverConnectionsModal from "./components/modals/RiverConnectionsModal";
 import CrossPointsModal from "./components/modals/CrossPointsModal";
 import NetworkConfigModal from "./components/modals/NetworkConfigModal";
 import HelpModal from "./components/modals/HelpModal";
+import DrawingToolbar, { type DrawingTool } from "./components/DrawingToolbar";
+import {
+  type DrawingsState,
+  type DrawingObject,
+  DEFAULT_DRAWING_STATE,
+  cloneDrawingsState,
+  createRectangle,
+  createTextBox,
+  createArrow,
+  addDrawingObject,
+  removeDrawingObjects,
+  updateDrawingObject,
+  getDrawingsForLayer,
+  serializeDrawings,
+  deserializeDrawings,
+} from "./lib/drawing";
 
 import {
   addDevice,
@@ -788,10 +805,12 @@ function LeonardoApp({
   }, [nbRacksBySite, reloadRegistryRacks]);
 
   const [clipboard, setClipboard] = useState<Device[]>([]);
-  const undoStack = useRef<MultiCanvasState[]>([]);
-  const redoStack = useRef<MultiCanvasState[]>([]);
+  // Combined history type for undo/redo (includes drawings)
+  type HistoryItem = { graphs: MultiCanvasState; drawings: DrawingsState };
+  const undoStack = useRef<HistoryItem[]>([]);
+  const redoStack = useRef<HistoryItem[]>([]);
   const historyLocked = useRef(false);
-  const pendingHistory = useRef<MultiCanvasState | null>(null);
+  const pendingHistory = useRef<HistoryItem | null>(null);
 
   const [addOpen, setAddOpen] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
@@ -835,6 +854,15 @@ function LeonardoApp({
 
   // Help modal
   const [helpModalOpen, setHelpModalOpen] = useState(false);
+
+  // Drawing mode state
+  const [drawingMode, setDrawingMode] = useState(false);
+  const [drawingTool, setDrawingTool] = useState<DrawingTool>("select");
+  const [drawingColor, setDrawingColor] = useState("#3b82f6");
+  const [drawings, setDrawings] = useState<DrawingsState>(DEFAULT_DRAWING_STATE);
+  const [selectedDrawingIds, setSelectedDrawingIds] = useState<Set<string>>(new Set());
+  const drawingsRef = useRef<DrawingsState>(drawings);
+  useEffect(() => { drawingsRef.current = drawings; }, [drawings]);
 
   // NB port modal
   const [portModalOpen, setPortModalOpen] = useState(false);
@@ -958,6 +986,25 @@ function LeonardoApp({
       localStorage.setItem("leonardo.routeStyle.v1", JSON.stringify(routeStyle));
     } catch { }
   }, [routeStyle]);
+
+  // Persist drawings to localStorage
+  useEffect(() => {
+    try {
+      localStorage.setItem("leonardo.drawings.v1", serializeDrawings(drawings));
+    } catch { }
+  }, [drawings]);
+
+  // Load drawings from localStorage on mount
+  useEffect(() => {
+    try {
+      const raw = localStorage.getItem("leonardo.drawings.v1");
+      if (raw) {
+        const parsed = deserializeDrawings(raw);
+        setDrawings(parsed);
+      }
+    } catch { }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const isAnyModalOpen =
     addOpen ||
@@ -1352,6 +1399,7 @@ function LeonardoApp({
     graphsByCanvas: MultiCanvasState;
     rackLayout: RackLayoutState;
     canvas3D?: Canvas3DState;
+    drawings?: DrawingsState;
   } {
     const masterGraph = prepareGraphForSave(graphs.master);
     const graphsByCanvas = {
@@ -1371,7 +1419,8 @@ function LeonardoApp({
       graphsByCanvas,
       rackLayout: sanitizeRackLayoutForSave(rackLayout),
       canvas3D: canvas3D,  // Include 3D canvas state in project save
-    } as GraphState & { graphsByCanvas: MultiCanvasState; rackLayout: RackLayoutState; canvas3D?: Canvas3DState };
+      drawings: drawings,  // Include drawings in project save
+    } as GraphState & { graphsByCanvas: MultiCanvasState; rackLayout: RackLayoutState; canvas3D?: Canvas3DState; drawings?: DrawingsState };
 
     return stripNonSerializable(baseState);
   }
@@ -1389,6 +1438,12 @@ function LeonardoApp({
       setCanvas3D(state.canvas3D);
     } else {
       setCanvas3D(createEmpty3DCanvas());
+    }
+    // Restore drawings if present
+    if (state?.drawings) {
+      setDrawings(state.drawings);
+    } else {
+      setDrawings(DEFAULT_DRAWING_STATE);
     }
     const persistedView = proj.id ? loadUiView(proj.id) : null;
     if (persistedView) {
@@ -1427,8 +1482,11 @@ function LeonardoApp({
   }
 
   const pushHistory = useCallback(
-    (state?: MultiCanvasState) => {
-      const snapshot = cloneMultiCanvasState(state ?? graphsRef.current);
+    (graphState?: MultiCanvasState, drawingState?: DrawingsState) => {
+      const snapshot: HistoryItem = {
+        graphs: cloneMultiCanvasState(graphState ?? graphsRef.current),
+        drawings: cloneDrawingsState(drawingState ?? drawingsRef.current),
+      };
       undoStack.current.push(snapshot);
       if (undoStack.current.length > 100) undoStack.current.shift();
       redoStack.current = [];
@@ -1438,13 +1496,16 @@ function LeonardoApp({
 
   const requestHistoryCheckpoint = useCallback(() => {
     if (historyLocked.current) return;
-    pendingHistory.current = cloneMultiCanvasState(graphsRef.current);
+    pendingHistory.current = {
+      graphs: cloneMultiCanvasState(graphsRef.current),
+      drawings: cloneDrawingsState(drawingsRef.current),
+    };
     historyLocked.current = true;
   }, [cloneMultiCanvasState]);
 
   const releaseHistoryLock = useCallback(() => {
     if (pendingHistory.current) {
-      pushHistory(pendingHistory.current);
+      pushHistory(pendingHistory.current.graphs, pendingHistory.current.drawings);
       pendingHistory.current = null;
     }
     historyLocked.current = false;
@@ -1461,7 +1522,24 @@ function LeonardoApp({
 
       setGraphs((prev) => {
         if (!opts?.skipHistory && !historyLocked.current) {
-          pushHistory(prev);
+          pushHistory(prev, drawingsRef.current);
+        }
+        return updater(prev);
+      });
+    },
+    [pushHistory]
+  );
+
+  // Update drawings with history support
+  const updateDrawingsWithHistory = useCallback(
+    (
+      updater: (d: DrawingsState) => DrawingsState,
+      opts?: { skipHistory?: boolean }
+    ) => {
+      setIsDirty(true);
+      setDrawings((prev) => {
+        if (!opts?.skipHistory && !historyLocked.current) {
+          pushHistory(graphsRef.current, prev);
         }
         return updater(prev);
       });
@@ -1895,12 +1973,16 @@ function LeonardoApp({
     const onKey = (e: KeyboardEvent) => {
       if (isTypingTarget(e.target)) return;
 
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z") {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z" && !e.shiftKey) {
         e.preventDefault();
         if (undoStack.current.length) {
           const prev = undoStack.current.pop()!;
-          redoStack.current.push(cloneMultiCanvasState(graphsRef.current));
-          applyGraphsState(prev);
+          redoStack.current.push({
+            graphs: cloneMultiCanvasState(graphsRef.current),
+            drawings: cloneDrawingsState(drawingsRef.current),
+          });
+          applyGraphsState(prev.graphs);
+          setDrawings(prev.drawings);
         }
         return;
       }
@@ -1911,8 +1993,12 @@ function LeonardoApp({
         e.preventDefault();
         if (redoStack.current.length) {
           const nxt = redoStack.current.pop()!;
-          undoStack.current.push(cloneMultiCanvasState(graphsRef.current));
-          applyGraphsState(nxt);
+          undoStack.current.push({
+            graphs: cloneMultiCanvasState(graphsRef.current),
+            drawings: cloneDrawingsState(drawingsRef.current),
+          });
+          applyGraphsState(nxt.graphs);
+          setDrawings(nxt.drawings);
         }
         return;
       }
@@ -1928,6 +2014,13 @@ function LeonardoApp({
         return;
       }
       if (e.key === "Delete" || e.key === "Backspace") {
+        // Delete selected drawings first (if in drawing mode)
+        if (selectedDrawingIds.size && drawingMode) {
+          e.preventDefault();
+          updateDrawingsWithHistory((d) => removeDrawingObjects(d, selectedDrawingIds));
+          setSelectedDrawingIds(new Set());
+          return;
+        }
         if (selectedVertexIds.size) {
           e.preventDefault();
           handleDeleteVertices(selectedVertexIds);
@@ -1952,6 +2045,9 @@ function LeonardoApp({
     routeStyle,
     selectedIds,
     selectedVertexIds,
+    selectedDrawingIds,
+    drawingMode,
+    updateDrawingsWithHistory,
   ]);
 
   useEffect(() => {
@@ -1969,6 +2065,14 @@ function LeonardoApp({
       setVideoFlowHighlight(null);
     }
   }, [mode]);
+
+  // Clear drawing mode when not on layer canvas
+  useEffect(() => {
+    if (canvasKind !== "layer") {
+      setDrawingMode(false);
+      setSelectedDrawingIds(new Set());
+    }
+  }, [canvasKind]);
 
   useEffect(() => {
     function onKeyDown(e: KeyboardEvent) {
@@ -2062,6 +2166,27 @@ function LeonardoApp({
       if (key === "u") {
         setMode("videoFlow");
       }
+      // Drawing mode toggle (P for Paint/Pencil) - only on layer canvases
+      if (key === "p" && canvasKind === "layer") {
+        e.preventDefault();
+        setDrawingMode((prev) => !prev);
+        if (!drawingMode) {
+          setDrawingTool("select");
+          setSelectedDrawingIds(new Set());
+        }
+      }
+      // Escape exits drawing mode
+      if (key === "Escape" && drawingMode) {
+        setDrawingMode(false);
+        setSelectedDrawingIds(new Set());
+      }
+      // Drawing tool shortcuts when in drawing mode
+      if (drawingMode) {
+        if (key === "v") { setDrawingTool("select"); e.preventDefault(); }
+        if (key === "r") { setDrawingTool("rectangle"); e.preventDefault(); }
+        if (key === "t") { setDrawingTool("textbox"); e.preventDefault(); }
+        if (key === "a") { setDrawingTool("arrow"); e.preventDefault(); }
+      }
     }
     function onKeyUp(e: KeyboardEvent) {
       if (isTypingTarget(e.target)) return;
@@ -2096,6 +2221,7 @@ function LeonardoApp({
     mode,
     selectedIds,
     setHideVertexLines,
+    drawingMode,
   ]);
 
   const handleSaveFile = () => saveProject(graph, "project.json");
@@ -3391,6 +3517,24 @@ function LeonardoApp({
               <LuNetwork />
             </button>
 
+            {/* Drawing Tool - only available on layer canvases */}
+            {canvasKind === "layer" && (
+              <button
+                type="button"
+                className={`w-8 h-8 grid place-items-center rounded-md border ${drawingMode ? "bg-amber-600 border-amber-400" : "bg-slate-900 border-slate-700"} text-slate-200`}
+                onClick={() => {
+                  setDrawingMode((prev) => !prev);
+                  if (!drawingMode) {
+                    setDrawingTool("select");
+                    setSelectedDrawingIds(new Set());
+                  }
+                }}
+                title="Drawing Tool (P) - Add notes, shapes, arrows"
+              >
+                <LuPencil />
+              </button>
+            )}
+
             {/* Separator */}
             <div className="w-6 border-t border-slate-600 my-1" />
 
@@ -3909,7 +4053,55 @@ function LeonardoApp({
                   designatedPatchPanelDeviceId={designatedPatchPanelDeviceId}
                   videoFlowHighlight={videoFlowHighlight}
                   onVideoFlowHighlight={setVideoFlowHighlight}
+                  // Drawing props
+                  drawings={drawings}
+                  selectedDrawingIds={selectedDrawingIds}
+                  drawingMode={drawingMode}
+                  drawingTool={drawingTool}
+                  drawingColor={drawingColor}
+                  activeLayer={normalizedActiveLayer}
+                  onSelectDrawing={(id, additive) => {
+                    if (additive) {
+                      setSelectedDrawingIds((prev) => {
+                        const next = new Set(prev);
+                        next.has(id) ? next.delete(id) : next.add(id);
+                        return next;
+                      });
+                    } else {
+                      setSelectedDrawingIds(new Set([id]));
+                    }
+                  }}
+                  onClearDrawingSelection={() => setSelectedDrawingIds(new Set())}
+                  onUpdateDrawing={(id, updater) => {
+                    updateDrawingsWithHistory((d) => updateDrawingObject(d, id, updater));
+                  }}
+                  onAddDrawing={(obj) => {
+                    updateDrawingsWithHistory((d) => addDrawingObject(d, obj));
+                  }}
+                  onDeleteDrawings={(ids) => {
+                    updateDrawingsWithHistory((d) => removeDrawingObjects(d, ids));
+                    setSelectedDrawingIds(new Set());
+                  }}
                 />
+
+                {/* Drawing Toolbar (only when drawing mode is active) */}
+                {drawingMode && (
+                  <DrawingToolbar
+                    activeTool={drawingTool}
+                    onToolChange={setDrawingTool}
+                    activeColor={drawingColor}
+                    onColorChange={setDrawingColor}
+                    selectedCount={selectedDrawingIds.size}
+                    onDeleteSelected={() => {
+                      updateDrawingsWithHistory((d) => removeDrawingObjects(d, selectedDrawingIds));
+                      setSelectedDrawingIds(new Set());
+                    }}
+                    onClose={() => {
+                      setDrawingMode(false);
+                      setSelectedDrawingIds(new Set());
+                    }}
+                  />
+                )}
 
                 {/* Route tool panel (only when Route Draw is active) */}
                 {mode === "routeDraw" && (

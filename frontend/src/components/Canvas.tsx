@@ -33,6 +33,10 @@ import { useStore } from "../store/useStore";
 import { useNetboxRegistry } from "../hooks/useNetboxRegistry";
 import { DeviceNode } from "./DeviceNode";
 import PatchPanelModal from "./modals/PatchPanelModal";
+import DrawingsLayer from "./DrawingsLayer";
+import type { DrawingsState, DrawingObject } from "../lib/drawing";
+import { createRectangle, createTextBox, createArrow } from "../lib/drawing";
+import type { DrawingTool } from "./DrawingToolbar";
 
 type Mode =
   | "selectAll"
@@ -113,6 +117,19 @@ type Props = {
   /** Video flow tracing state */
   videoFlowHighlight?: { deviceId: string; portId: string } | null;
   onVideoFlowHighlight?: (highlight: { deviceId: string; portId: string } | null) => void;
+
+  /** Drawing tool props */
+  drawings?: DrawingsState;
+  selectedDrawingIds?: Set<string>;
+  drawingMode?: boolean;
+  drawingTool?: DrawingTool;
+  drawingColor?: string;
+  activeLayer?: LayerId;
+  onSelectDrawing?: (id: string, additive: boolean) => void;
+  onClearDrawingSelection?: () => void;
+  onUpdateDrawing?: (id: string, updater: (obj: DrawingObject) => DrawingObject) => void;
+  onAddDrawing?: (obj: DrawingObject) => void;
+  onDeleteDrawings?: (ids: Set<string>) => void;
 };
 
 const BOX_W = 160;
@@ -406,6 +423,18 @@ export function Canvas({
   designatedPatchPanelDeviceId,
   videoFlowHighlight,
   onVideoFlowHighlight,
+  // Drawing props
+  drawings,
+  selectedDrawingIds,
+  drawingMode,
+  drawingTool,
+  drawingColor,
+  activeLayer: activeLayerProp,
+  onSelectDrawing,
+  onClearDrawingSelection,
+  onUpdateDrawing,
+  onAddDrawing,
+  onDeleteDrawings,
 }: Props) {
   const [connIdsSafe, setConnIdsSafe] = useState<Set<string>>(
     selectedConnIds ?? new Set<string>()
@@ -439,6 +468,20 @@ export function Canvas({
     },
     [updateVertexSelection]
   );
+
+  // Drawing interaction state
+  const [drawingInProgress, setDrawingInProgress] = useState<{
+    type: "rectangle" | "textbox" | "arrow";
+    startX: number;
+    startY: number;
+    currentX: number;
+    currentY: number;
+  } | null>(null);
+
+  // Use activeLayer from props or fallback to store
+  const activeLayerStore = useStore((s) => s.ui.activeLayer);
+  const activeLayerResolved = activeLayerProp ?? activeLayerStore;
+
   const devices = graph.devices;
   const deviceVertices = graph.deviceVertices ?? [];
   const verticesById = useMemo(
@@ -2489,6 +2532,29 @@ export function Canvas({
           return;
         }
 
+        // Drawing tool handling
+        if (
+          drawingMode &&
+          drawingTool &&
+          drawingTool !== "select" &&
+          (target === canvasRef.current ||
+            target === worldRef.current ||
+            (target instanceof Element && target.closest("[data-world-overlay]")))
+        ) {
+          const p = clientToWorld(e, viewport);
+          onHistoryCheckpoint?.();
+          setDrawingInProgress({
+            type: drawingTool as "rectangle" | "textbox" | "arrow",
+            startX: p.x,
+            startY: p.y,
+            currentX: p.x,
+            currentY: p.y,
+          });
+          // Clear any existing drawing selection
+          onClearDrawingSelection?.();
+          return;
+        }
+
       const isBackgroundTarget =
         target === canvasRef.current ||
         target === worldRef.current ||
@@ -2531,6 +2597,10 @@ export function Canvas({
       routeDraft,
       updateConnectionSelection,
       viewport,
+      drawingMode,
+      drawingTool,
+      onClearDrawingSelection,
+      onHistoryCheckpoint,
     ]
   );
 
@@ -2641,6 +2711,14 @@ export function Canvas({
         setCursorWorld({ x: worldX, y: worldY });
       }
 
+      // Update drawing in progress
+      if (drawingInProgress) {
+        const p = clientToWorld(e, viewport);
+        setDrawingInProgress((prev) =>
+          prev ? { ...prev, currentX: p.x, currentY: p.y } : null
+        );
+      }
+
       if (panning) {
         setPanning((p) => {
           if (!p) return p;
@@ -2672,11 +2750,39 @@ export function Canvas({
       vertResize,
       viewport,
       zoom,
+      drawingInProgress,
     ]
   );
 
   const handlePointerUp = useCallback(
     (evt: PointerEvent | React.PointerEvent<HTMLDivElement>) => {
+      // Finish drawing in progress
+      if (drawingInProgress && onAddDrawing) {
+        const { type, startX, startY, currentX, currentY } = drawingInProgress;
+        const width = Math.abs(currentX - startX);
+        const height = Math.abs(currentY - startY);
+        const x = Math.min(startX, currentX);
+        const y = Math.min(startY, currentY);
+
+        // Only create if the shape has meaningful size
+        if (type === "rectangle" && width > 10 && height > 10) {
+          onAddDrawing(createRectangle(activeLayerResolved, x, y, width, height, drawingColor || "#3b82f6"));
+        } else if (type === "textbox") {
+          const w = Math.max(100, width);
+          const h = Math.max(30, height);
+          onAddDrawing(createTextBox(activeLayerResolved, x, y, "Note", drawingColor || "#eab308"));
+        } else if (type === "arrow") {
+          const length = Math.hypot(currentX - startX, currentY - startY);
+          if (length > 20) {
+            onAddDrawing(createArrow(activeLayerResolved, startX, startY, currentX, currentY, drawingColor || "#ef4444"));
+          }
+        }
+
+        setDrawingInProgress(null);
+        onHistoryComplete?.();
+        return;
+      }
+
       let clearedRouteDrag = false;
       if (routeMove) {
         setRouteMove(null);
@@ -2781,6 +2887,11 @@ export function Canvas({
       updateVertexSelection,
       vertexIdsSafe,
       markHistoryComplete,
+      drawingInProgress,
+      onAddDrawing,
+      activeLayerResolved,
+      drawingColor,
+      onHistoryComplete,
     ]
   );
 
@@ -4584,6 +4695,70 @@ export function Canvas({
                 />
               );
             })()}
+
+          {/* Drawings Layer */}
+          {drawings && (
+            <DrawingsLayer
+              drawings={drawings}
+              activeLayer={activeLayerResolved}
+              zoom={zoom}
+              pan={pan}
+              selectedDrawingIds={selectedDrawingIds ?? new Set()}
+              onSelectDrawing={onSelectDrawing ?? (() => {})}
+              onClearDrawingSelection={onClearDrawingSelection ?? (() => {})}
+              onUpdateDrawing={onUpdateDrawing ?? (() => {})}
+              onDeleteDrawings={onDeleteDrawings ?? (() => {})}
+              onHistoryCheckpoint={onHistoryCheckpoint}
+              onHistoryComplete={onHistoryComplete}
+              disabled={!drawingMode || drawingTool !== "select"}
+            />
+          )}
+
+          {/* Drawing in progress preview */}
+          {drawingInProgress && (
+            <>
+              {drawingInProgress.type === "rectangle" && (
+                <rect
+                  x={Math.min(drawingInProgress.startX, drawingInProgress.currentX)}
+                  y={Math.min(drawingInProgress.startY, drawingInProgress.currentY)}
+                  width={Math.abs(drawingInProgress.currentX - drawingInProgress.startX)}
+                  height={Math.abs(drawingInProgress.currentY - drawingInProgress.startY)}
+                  stroke={drawingColor || "#3b82f6"}
+                  strokeWidth={2}
+                  strokeDasharray="4 2"
+                  fill="none"
+                  pointerEvents="none"
+                />
+              )}
+              {drawingInProgress.type === "textbox" && (
+                <rect
+                  x={Math.min(drawingInProgress.startX, drawingInProgress.currentX)}
+                  y={Math.min(drawingInProgress.startY, drawingInProgress.currentY)}
+                  width={Math.max(50, Math.abs(drawingInProgress.currentX - drawingInProgress.startX))}
+                  height={Math.max(30, Math.abs(drawingInProgress.currentY - drawingInProgress.startY))}
+                  stroke={drawingColor || "#eab308"}
+                  strokeWidth={2}
+                  strokeDasharray="4 2"
+                  fill="rgba(0,0,0,0.5)"
+                  rx={4}
+                  ry={4}
+                  pointerEvents="none"
+                />
+              )}
+              {drawingInProgress.type === "arrow" && (
+                <line
+                  x1={drawingInProgress.startX}
+                  y1={drawingInProgress.startY}
+                  x2={drawingInProgress.currentX}
+                  y2={drawingInProgress.currentY}
+                  stroke={drawingColor || "#ef4444"}
+                  strokeWidth={2}
+                  strokeDasharray="4 2"
+                  pointerEvents="none"
+                />
+              )}
+            </>
+          )}
         </svg>
 
         {/* Marquee overlay (world coords) */}
