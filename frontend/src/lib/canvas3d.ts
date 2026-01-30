@@ -207,6 +207,10 @@ export interface MineMesh extends Object3D {
   assignedDevices: MineDevice[];
   // Which wall (for wall placement): 'north' | 'south' | 'east' | 'west'
   wallSide?: 'north' | 'south' | 'east' | 'west';
+  // Grid cell IDs that make up this mine (for non-rectangular shapes)
+  gridCells?: string[];
+  // Cell size in mm (needed for rendering grid cells)
+  cellSize?: number;
 }
 
 /**
@@ -1111,6 +1115,10 @@ export function createMineFromGridCells(
     firstCell.containerId,
     firstCell.wallSide
   );
+
+  // Store the actual selected cells and cell size for proper rendering
+  mine.gridCells = [...cellIds];
+  mine.cellSize = cellSize;
 
   // Apply custom color if provided
   if (mineColor) {

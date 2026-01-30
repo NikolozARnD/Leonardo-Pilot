@@ -386,9 +386,10 @@ interface MineMeshComponentProps {
   mesh: MineMesh;
   selected: boolean;
   onClick: () => void;
+  containers?: Object3D[];
 }
 
-function MineMeshComponent({ mesh, selected, onClick }: MineMeshComponentProps) {
+function MineMeshComponent({ mesh, selected, onClick, containers }: MineMeshComponentProps) {
   const { dimensions, position, rotation, color, opacity, mineName, surface, placement } = mesh;
   const w = dimensions.width / 1000;
   const h = dimensions.height / 1000;
@@ -403,6 +404,201 @@ function MineMeshComponent({ mesh, selected, onClick }: MineMeshComponentProps) 
   // Surface-specific colors
   const surfaceColor = surface === 'floor' ? '#ffaa00' : surface === 'roof' ? '#00aaff' : '#ff6600';
 
+  // Check if we should render individual grid cells (for non-rectangular selections)
+  const container = containers?.find(c => c.id === mesh.containerId);
+  const hasGridCells = mesh.gridCells && mesh.gridCells.length > 0 && container && mesh.cellSize;
+
+  // Calculate cell meshes for grid-based rendering
+  const cellMeshes = useMemo(() => {
+    if (!hasGridCells || !container || !mesh.cellSize || !mesh.gridCells) return null;
+
+    const cellSizeM = mesh.cellSize / 1000;
+    const containerPos = container.position;
+    const containerDims = container.dimensions;
+    const wallThickness = (container as OBTruckMesh).wallThickness ||
+                          (container as RoomMesh).wallThickness || 100;
+    const wallThicknessM = wallThickness / 1000;
+    const wheelwellHeight = (container as OBTruckMesh).wheelwellHeight || 0;
+    const bodyLength = (container as OBTruckMesh).bodyLength || containerDims.depth;
+    const interiorHeight = containerDims.height - wallThickness;
+
+    // Base positions (interior corner)
+    const baseX = containerPos.x / 1000 + wallThicknessM;
+    const baseY = containerPos.y / 1000 + wheelwellHeight / 1000;
+    const baseZ = containerPos.z / 1000 + wallThicknessM;
+
+    const meshes: JSX.Element[] = [];
+
+    for (const cellId of mesh.gridCells) {
+      const parts = cellId.split(':');
+      const cellSurface = parts[1];
+      const wallSide = cellSurface === 'wall' ? parts[2] : null;
+      const row = parseInt(parts[parts.length - 2]);
+      const col = parseInt(parts[parts.length - 1]);
+
+      let cellPosition: [number, number, number];
+      let cellRotation: [number, number, number];
+
+      switch (cellSurface) {
+        case 'floor':
+          cellPosition = [baseX + col * cellSizeM + cellSizeM / 2, baseY + 0.004, baseZ + row * cellSizeM + cellSizeM / 2];
+          cellRotation = [-Math.PI / 2, 0, 0];
+          break;
+        case 'roof':
+          cellPosition = [baseX + col * cellSizeM + cellSizeM / 2, baseY + interiorHeight / 1000 - 0.004, baseZ + row * cellSizeM + cellSizeM / 2];
+          cellRotation = [-Math.PI / 2, 0, 0];
+          break;
+        case 'wall':
+          switch (wallSide) {
+            case 'north':
+              cellPosition = [baseX + col * cellSizeM + cellSizeM / 2, baseY + row * cellSizeM + cellSizeM / 2, containerPos.z / 1000 + wallThicknessM + 0.004];
+              cellRotation = [0, 0, 0];
+              break;
+            case 'south':
+              cellPosition = [baseX + col * cellSizeM + cellSizeM / 2, baseY + row * cellSizeM + cellSizeM / 2, containerPos.z / 1000 + bodyLength / 1000 - wallThicknessM - 0.004];
+              cellRotation = [0, 0, 0];
+              break;
+            case 'west':
+              cellPosition = [containerPos.x / 1000 + wallThicknessM + 0.004, baseY + row * cellSizeM + cellSizeM / 2, baseZ + col * cellSizeM + cellSizeM / 2];
+              cellRotation = [0, Math.PI / 2, 0];
+              break;
+            case 'east':
+              cellPosition = [containerPos.x / 1000 + containerDims.width / 1000 - wallThicknessM - 0.004, baseY + row * cellSizeM + cellSizeM / 2, baseZ + col * cellSizeM + cellSizeM / 2];
+              cellRotation = [0, Math.PI / 2, 0];
+              break;
+            default:
+              continue;
+          }
+          break;
+        default:
+          continue;
+      }
+
+      meshes.push(
+        <mesh key={`cell-${cellId}`} position={cellPosition} rotation={cellRotation}>
+          <planeGeometry args={[cellSizeM * 0.95, cellSizeM * 0.95]} />
+          <meshBasicMaterial
+            color={color || surfaceColor}
+            transparent
+            opacity={selected ? 0.5 : 0.3}
+            side={THREE.DoubleSide}
+          />
+        </mesh>
+      );
+    }
+
+    return meshes;
+  }, [hasGridCells, container, mesh.cellSize, mesh.gridCells, color, surfaceColor, selected]);
+
+  // Calculate label position for grid cell rendering
+  const labelPosition = useMemo((): [number, number, number] => {
+    if (!hasGridCells || !container || !mesh.cellSize || !mesh.gridCells) {
+      return [w / 2, h + 0.1, d / 2];
+    }
+
+    // Find the center of all cells for label positioning
+    const cellSizeM = mesh.cellSize / 1000;
+    const containerPos = container.position;
+    const containerDims = container.dimensions;
+    const wallThickness = (container as OBTruckMesh).wallThickness ||
+                          (container as RoomMesh).wallThickness || 100;
+    const wallThicknessM = wallThickness / 1000;
+    const wheelwellHeight = (container as OBTruckMesh).wheelwellHeight || 0;
+    const bodyLength = (container as OBTruckMesh).bodyLength || containerDims.depth;
+    const interiorHeight = containerDims.height - wallThickness;
+
+    const baseX = containerPos.x / 1000 + wallThicknessM;
+    const baseY = containerPos.y / 1000 + wheelwellHeight / 1000;
+    const baseZ = containerPos.z / 1000 + wallThicknessM;
+
+    // Calculate bounding box center of all cells
+    let minX = Infinity, maxX = -Infinity;
+    let minY = Infinity, maxY = -Infinity;
+    let minZ = Infinity, maxZ = -Infinity;
+
+    for (const cellId of mesh.gridCells) {
+      const parts = cellId.split(':');
+      const cellSurface = parts[1];
+      const wallSide = cellSurface === 'wall' ? parts[2] : null;
+      const row = parseInt(parts[parts.length - 2]);
+      const col = parseInt(parts[parts.length - 1]);
+
+      let x: number, y: number, z: number;
+
+      switch (cellSurface) {
+        case 'floor':
+          x = baseX + col * cellSizeM + cellSizeM / 2;
+          y = baseY;
+          z = baseZ + row * cellSizeM + cellSizeM / 2;
+          break;
+        case 'roof':
+          x = baseX + col * cellSizeM + cellSizeM / 2;
+          y = baseY + interiorHeight / 1000;
+          z = baseZ + row * cellSizeM + cellSizeM / 2;
+          break;
+        case 'wall':
+          switch (wallSide) {
+            case 'north':
+              x = baseX + col * cellSizeM + cellSizeM / 2;
+              y = baseY + row * cellSizeM + cellSizeM / 2;
+              z = containerPos.z / 1000 + wallThicknessM;
+              break;
+            case 'south':
+              x = baseX + col * cellSizeM + cellSizeM / 2;
+              y = baseY + row * cellSizeM + cellSizeM / 2;
+              z = containerPos.z / 1000 + bodyLength / 1000 - wallThicknessM;
+              break;
+            case 'west':
+              x = containerPos.x / 1000 + wallThicknessM;
+              y = baseY + row * cellSizeM + cellSizeM / 2;
+              z = baseZ + col * cellSizeM + cellSizeM / 2;
+              break;
+            case 'east':
+              x = containerPos.x / 1000 + containerDims.width / 1000 - wallThicknessM;
+              y = baseY + row * cellSizeM + cellSizeM / 2;
+              z = baseZ + col * cellSizeM + cellSizeM / 2;
+              break;
+            default:
+              continue;
+          }
+          break;
+        default:
+          continue;
+      }
+
+      minX = Math.min(minX, x);
+      maxX = Math.max(maxX, x);
+      minY = Math.min(minY, y);
+      maxY = Math.max(maxY, y);
+      minZ = Math.min(minZ, z);
+      maxZ = Math.max(maxZ, z);
+    }
+
+    return [(minX + maxX) / 2, maxY + 0.15, (minZ + maxZ) / 2];
+  }, [hasGridCells, container, mesh.cellSize, mesh.gridCells, w, h, d]);
+
+  // Render grid cells if available, otherwise render bounding box
+  if (cellMeshes && cellMeshes.length > 0) {
+    return (
+      <group>
+        {/* Individual cell meshes */}
+        {cellMeshes}
+
+        {/* Label */}
+        <Html position={labelPosition} center>
+          <div className={`bg-orange-600/90 text-white px-2 py-1 rounded text-xs whitespace-nowrap ${selected ? 'ring-2 ring-green-400' : ''}`}>
+            <div className="font-bold">{mineName}</div>
+            <div className="text-[9px] opacity-80">
+              {surface} • {placement}
+              {mesh.assignedDevices.length > 0 && ` • ${mesh.assignedDevices.length} devices`}
+            </div>
+          </div>
+        </Html>
+      </group>
+    );
+  }
+
+  // Fallback: render as bounding box (for mines not created from grid cells)
   return (
     <group
       position={[position.x / 1000, position.y / 1000, position.z / 1000]}
@@ -1170,6 +1366,12 @@ function Scene3D({
     return state.objects.find(o => o.id === state.selectedObjectIds[0]) || null;
   }, [state.objects, state.selectedObjectIds]);
 
+  // Get containers for mine grid cell rendering
+  const containers = useMemo(() =>
+    state.objects.filter(o => o.type === 'ob-truck' || o.type === 'room'),
+    [state.objects]
+  );
+
   // Check if current tool is mine drawing tool
   const isDrawingMine = state.activeTool === 'draw-mine';
 
@@ -1598,6 +1800,7 @@ function Scene3D({
                   mesh={obj as MineMesh}
                   selected={isSelected}
                   onClick={() => {}}
+                  containers={containers}
                 />
               </group>
             );
