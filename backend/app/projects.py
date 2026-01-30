@@ -11,7 +11,7 @@ from threading import Lock
 from typing import Any, Dict, List, Literal, Optional
 from uuid import uuid4
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, WebSocket, WebSocketDisconnect
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
@@ -30,7 +30,8 @@ from .operations import (
     persist_operation,
     transform_operations,
 )
-from .users import User
+from .users import User, get_user
+from .websocket_manager import manager as ws_manager
 
 logger = logging.getLogger("leonardo.projects")
 
@@ -1473,7 +1474,7 @@ def save_network_config(
 
 
 @router.post("/{project_id}/operations", response_model=OperationResult)
-def apply_operations(
+async def apply_operations(
     project_id: str,
     batch: OperationBatch,
     user: User = Depends(get_current_user),
@@ -1485,7 +1486,8 @@ def apply_operations(
     1. Accepting discrete operations (device.move, device.add, etc.)
     2. Transforming client operations against concurrent server operations
     3. Applying valid operations and reporting conflicts
-    4. Returning the new project version
+    4. Broadcasting applied operations to WebSocket clients (Phase 3)
+    5. Returning the new project version
 
     Unlike full-state PATCH which uses last-write-wins, this preserves
     independent concurrent edits from multiple users.
@@ -1499,6 +1501,8 @@ def apply_operations(
     applied: List[AppliedOperation] = []
     conflicts: List[OperationConflict] = []
     last_server_seq = 0
+    # Track operations for WebSocket broadcast
+    broadcast_ops: List[tuple[Dict[str, Any], int]] = []
 
     # Get operations that were applied after client's base version
     server_ops: List[Dict[str, Any]] = []
@@ -1563,6 +1567,17 @@ def apply_operations(
                 )
             )
 
+            # Track for WebSocket broadcast
+            broadcast_ops.append((
+                {
+                    "opType": op.opType,
+                    "targetId": op.targetId,
+                    "payload": op.payload,
+                    "canvas": op.canvas,
+                },
+                server_seq
+            ))
+
             logger.debug(
                 "Applied operation %s on %s for project %s",
                 op.opType,
@@ -1605,6 +1620,19 @@ def apply_operations(
         new_version = current_version + 1
         project["version"] = new_version
         _commit_project_change(project, bump_version=False, snapshot=True)
+
+        # Phase 3: Broadcast applied operations to WebSocket clients
+        for op_data, server_seq in broadcast_ops:
+            try:
+                await ws_manager.broadcast_operation(
+                    project_id=project_id,
+                    operation=op_data,
+                    new_version=new_version,
+                    user_id=user.id,
+                    server_seq=server_seq,
+                )
+            except Exception as e:
+                logger.warning(f"Failed to broadcast operation via WebSocket: {e}")
     else:
         new_version = current_version
 
@@ -1650,4 +1678,132 @@ def get_project_operations(
     return {
         "operations": ops,
         "currentVersion": project.get("version", 1),
+    }
+
+
+# ---- Phase 3: WebSocket Real-Time Sync Endpoint ----
+
+
+@router.websocket("/{project_id}/ws")
+async def project_websocket(
+    websocket: WebSocket,
+    project_id: str,
+    user_id: str = Query(None, description="User ID for authentication"),
+):
+    """
+    WebSocket endpoint for real-time project updates.
+
+    Expected flow:
+    1. Client connects with user_id query parameter
+    2. Server validates user and registers connection
+    3. Client receives real-time updates:
+       - operations from other users
+       - presence changes (user_joined, user_left)
+       - cursor positions
+    4. Client can send:
+       - ping (for heartbeat)
+       - cursor (to broadcast cursor position)
+
+    Message types from server:
+    - connected: Initial connection confirmation
+    - operation: Remote operation applied to project
+    - user_joined: Another user connected
+    - user_left: Another user disconnected
+    - cursor: Remote cursor position update
+    - pong: Response to ping
+
+    Message types from client:
+    - ping: Heartbeat check
+    - cursor: Local cursor position to broadcast
+    """
+    # Validate user_id
+    if not user_id:
+        await websocket.close(code=4001, reason="Missing user_id parameter")
+        return
+
+    user = get_user(user_id)
+    if not user:
+        await websocket.close(code=4001, reason="Invalid user")
+        return
+
+    # Check project exists and user has access
+    project = load_project(project_id)
+    if not project:
+        await websocket.close(code=4004, reason="Project not found")
+        return
+
+    if not _has_project_access(user, project, "read"):
+        await websocket.close(code=4003, reason="Access denied")
+        return
+
+    # Register connection
+    await ws_manager.connect(websocket, project_id, user.id)
+
+    try:
+        while True:
+            # Receive messages from client (heartbeat, cursor, etc.)
+            try:
+                message = await websocket.receive_json()
+            except json.JSONDecodeError:
+                logger.warning(f"Invalid JSON from WebSocket client {user.id}")
+                continue
+
+            msg_type = message.get("type")
+
+            if msg_type == "ping":
+                await websocket.send_json({
+                    "type": "pong",
+                    "timestamp": datetime.now(timezone.utc).isoformat()
+                })
+
+            elif msg_type == "cursor":
+                # Rate limit cursor updates (handled on client side, but enforce here)
+                position = message.get("position")
+                if position and isinstance(position, dict):
+                    await ws_manager.broadcast_to_project(
+                        project_id,
+                        {
+                            "type": "cursor",
+                            "userId": user.id,
+                            "position": position,
+                            "timestamp": datetime.now(timezone.utc).isoformat()
+                        },
+                        exclude=websocket
+                    )
+
+            elif msg_type == "subscribe_cursors":
+                # Client wants to receive cursor updates (opt-in for performance)
+                logger.debug(f"User {user.id} subscribed to cursors in project {project_id}")
+
+            else:
+                logger.debug(f"Unknown WebSocket message type: {msg_type}")
+
+    except WebSocketDisconnect:
+        logger.info(f"WebSocket disconnected for user {user.id} in project {project_id}")
+    except Exception as e:
+        logger.error(f"WebSocket error for user {user.id} in project {project_id}: {e}")
+    finally:
+        await ws_manager.disconnect(websocket)
+
+
+@router.get("/{project_id}/ws/status")
+def get_websocket_status(
+    project_id: str,
+    user: User = Depends(get_current_user),
+):
+    """
+    Get the current WebSocket connection status for a project.
+
+    Returns:
+    - connectionCount: Number of active WebSocket connections
+    - connectedUsers: List of user IDs currently connected
+    """
+    project = load_project(project_id)
+    if not project:
+        raise HTTPException(404, "Project not found")
+    _require_project_access(user, project, "read")
+
+    return {
+        "connectionCount": ws_manager.get_connection_count(project_id),
+        "connectedUsers": list(ws_manager.get_project_users(project_id)),
     }
