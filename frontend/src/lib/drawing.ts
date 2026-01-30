@@ -32,6 +32,7 @@ export interface DrawingObjectBase {
   layerId: LayerId;
   color: string;
   zIndex: number;
+  aboveDevices?: boolean; // When true, drawing renders above device boxes
 }
 
 export interface RectangleObject extends DrawingObjectBase {
@@ -367,7 +368,7 @@ export function sendToBack(state: DrawingsState, id: string): DrawingsState {
   return {
     ...state,
     objects: state.objects.map((o) =>
-      o.id === id ? { ...o, zIndex: minZ - 1 } : o
+      o.id === id ? { ...o, zIndex: minZ - 1, aboveDevices: false } : o
     ),
   };
 }
@@ -377,7 +378,7 @@ export function bringToFront(state: DrawingsState, id: string): DrawingsState {
   return {
     ...state,
     objects: state.objects.map((o) =>
-      o.id === id ? { ...o, zIndex: newZ } : o
+      o.id === id ? { ...o, zIndex: newZ, aboveDevices: true } : o
     ),
   };
 }

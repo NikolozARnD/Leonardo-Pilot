@@ -4715,7 +4715,7 @@ export function Canvas({
               );
             })()}
 
-          {/* Drawings Layer */}
+          {/* Drawings Layer (below devices) */}
           {drawings && (
             <DrawingsLayer
               drawings={drawings}
@@ -4730,6 +4730,7 @@ export function Canvas({
               onHistoryCheckpoint={onHistoryCheckpoint}
               onHistoryComplete={onHistoryComplete}
               disabled={!drawingMode || drawingTool !== "select"}
+              filterAboveDevices={false}
             />
           )}
 
@@ -5008,6 +5009,39 @@ export function Canvas({
           })()
         )}
       </div>
+
+      {/* Drawings overlay layer (above devices) */}
+      {drawings && drawings.objects.some((o) => o.aboveDevices && o.layerId === activeLayerResolved) && (
+        <svg
+          className="absolute inset-0 pointer-events-none"
+          style={{
+            width: "100%",
+            height: "100%",
+            overflow: "visible",
+          }}
+        >
+          <g
+            transform={`translate(${pan.x}, ${pan.y}) scale(${zoom})`}
+            style={{ pointerEvents: drawingMode && drawingTool === "select" ? "auto" : "none" }}
+          >
+            <DrawingsLayer
+              drawings={drawings}
+              activeLayer={activeLayerResolved}
+              zoom={zoom}
+              pan={pan}
+              selectedDrawingIds={selectedDrawingIds ?? new Set()}
+              onSelectDrawing={onSelectDrawing ?? (() => {})}
+              onClearDrawingSelection={onClearDrawingSelection ?? (() => {})}
+              onUpdateDrawing={onUpdateDrawing ?? (() => {})}
+              onDeleteDrawings={onDeleteDrawings ?? (() => {})}
+              onHistoryCheckpoint={onHistoryCheckpoint}
+              onHistoryComplete={onHistoryComplete}
+              disabled={!drawingMode || drawingTool !== "select"}
+              filterAboveDevices={true}
+            />
+          </g>
+        </svg>
+      )}
 
       {hideVertexLines && Array.isArray(vertexCrosspoints) && vertexCrosspoints.length > 0 ? (
         <div className="pointer-events-none absolute inset-0 z-20">
