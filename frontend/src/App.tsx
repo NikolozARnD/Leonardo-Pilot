@@ -3967,7 +3967,13 @@ function LeonardoApp({
           </CollapsiblePanel>
 
           {/* Canvas + device ID overlay */}
-          <main className="flex flex-col flex-1 min-w-0 min-h-0 p-4 overflow-hidden bg-slate-900">
+          <main
+            className="flex flex-col flex-1 min-w-0 min-h-0 p-4 overflow-hidden"
+            style={{
+              backgroundColor: bwMode ? "#ffffff" : "#0f172a",
+              transition: "background-color 200ms ease",
+            }}
+          >
           <div className="relative flex-1 min-w-0 min-h-0 overflow-hidden">
             {canvasKind === "3d" ? (
               <ThreeCanvas
