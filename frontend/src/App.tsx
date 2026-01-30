@@ -143,6 +143,19 @@ import {
 } from "./lib/api";
 import { loadDeviceTypeExtrasMap, mergeExtras, type DeviceTypeExtras } from "./lib/deviceTypeRegistry";
 import { getProject, getProjectDelta, sanitizeProjectStateForApi, type ProjectDelta, type EntityChange } from "./lib/projects";
+import {
+  operationQueue,
+  queueDeviceMove,
+  queueDeviceAdd,
+  queueDeviceDelete,
+  queueDeviceUpdate,
+  queueConnectionAdd,
+  queueConnectionDelete,
+  queueDeviceVertexAdd,
+  queueDeviceVertexMove,
+  queueDeviceVertexDelete,
+  type OperationConflict,
+} from "./lib/operations";
 import { API_ROOT, AuthUser, authHeaders, loadAuthUser, setCurrentUser } from "./components/lib/auth";
 import { getSessionProjectId, setSessionProjectId } from "./lib/projectSession";
 import { viewportCssTransform } from "./lib/viewport";
@@ -1254,6 +1267,54 @@ function LeonardoApp({
     onPresence: setPresentUsers,
   });
 
+  // ---- Phase 2: Operation Queue Configuration ----
+  // Configure the operation queue with conflict handlers
+  useEffect(() => {
+    operationQueue.configure({
+      debounceMs: 500,
+      maxQueueSize: 100,
+      retryDelayMs: 2000,
+      maxRetries: 3,
+      onConflict: (conflicts: OperationConflict[]) => {
+        // Log conflicts and show a notification to the user
+        console.warn("[OT] Operation conflicts detected:", conflicts);
+        // TODO: Add user-facing notification for conflicts
+        // For now, we'll trigger a full sync to resolve conflicts
+        if (currentProjectId) {
+          syncProjectFromServer();
+        }
+      },
+      onError: (error: Error) => {
+        console.error("[OT] Operation queue error:", error);
+        // Fallback: trigger full sync on persistent errors
+        if (currentProjectId) {
+          syncProjectFromServer();
+        }
+      },
+      onFlush: (result) => {
+        // Update the local version after successful flush
+        if (result.newVersion > (currentProjectVersion ?? 0)) {
+          setCurrentProjectVersion(result.newVersion);
+        }
+        console.debug(
+          `[OT] Flushed operations: ${result.appliedOps.length} applied, ${result.conflicts.length} conflicts, new version: ${result.newVersion}`
+        );
+      },
+    });
+  }, [currentProjectId, currentProjectVersion, syncProjectFromServer]);
+
+  // Initialize operation queue when project or version changes
+  useEffect(() => {
+    if (currentProjectId && currentProjectVersion !== null) {
+      operationQueue.setProject(currentProjectId, currentProjectVersion);
+      console.debug(
+        `[OT] Operation queue initialized for project ${currentProjectId} at version ${currentProjectVersion}`
+      );
+    } else {
+      operationQueue.setEnabled(false);
+    }
+  }, [currentProjectId, currentProjectVersion]);
+
   useEffect(() => {
     // Reset the flag when switching projects so initial rack layout sets the canvas
     initialRackLoadRef.current = false;
@@ -1780,6 +1841,138 @@ function LeonardoApp({
       opts,
     );
   }
+
+  // ---- Phase 2: Operation-aware update helpers ----
+  // These helpers both update local state AND queue operations for OT sync
+
+  /**
+   * Move a device and queue the operation for OT sync.
+   * Use this instead of directly updating device position when you want
+   * the change to be synced via Operational Transform.
+   */
+  const moveDeviceWithOT = useCallback(
+    (
+      deviceId: string,
+      oldPos: { x: number; y: number },
+      newPos: { x: number; y: number },
+      canvas?: string
+    ) => {
+      // Queue the operation for OT sync
+      if (operationQueue.isReady()) {
+        queueDeviceMove(deviceId, oldPos, newPos, canvas || normalizedActiveLayer);
+      }
+    },
+    [normalizedActiveLayer]
+  );
+
+  /**
+   * Add a device and queue the operation for OT sync.
+   */
+  const addDeviceWithOT = useCallback(
+    (device: Device, canvas?: string) => {
+      // Queue the operation for OT sync
+      if (operationQueue.isReady()) {
+        queueDeviceAdd(device as Record<string, any>, canvas || normalizedActiveLayer);
+      }
+    },
+    [normalizedActiveLayer]
+  );
+
+  /**
+   * Delete a device and queue the operation for OT sync.
+   */
+  const deleteDeviceWithOT = useCallback(
+    (deviceId: string, canvas?: string) => {
+      // Queue the operation for OT sync
+      if (operationQueue.isReady()) {
+        queueDeviceDelete(deviceId, canvas || normalizedActiveLayer);
+      }
+    },
+    [normalizedActiveLayer]
+  );
+
+  /**
+   * Update device properties and queue the operation for OT sync.
+   */
+  const updateDeviceWithOT = useCallback(
+    (deviceId: string, updates: Partial<Device>, canvas?: string) => {
+      // Queue the operation for OT sync
+      if (operationQueue.isReady()) {
+        queueDeviceUpdate(deviceId, updates as Record<string, any>, canvas || normalizedActiveLayer);
+      }
+    },
+    [normalizedActiveLayer]
+  );
+
+  /**
+   * Add a connection and queue the operation for OT sync.
+   */
+  const addConnectionWithOT = useCallback(
+    (connection: { id: string; from: any; to: any; [key: string]: any }, canvas?: string) => {
+      // Queue the operation for OT sync
+      if (operationQueue.isReady()) {
+        queueConnectionAdd(connection, canvas || normalizedActiveLayer);
+      }
+    },
+    [normalizedActiveLayer]
+  );
+
+  /**
+   * Delete a connection and queue the operation for OT sync.
+   */
+  const deleteConnectionWithOT = useCallback(
+    (connectionId: string, canvas?: string) => {
+      // Queue the operation for OT sync
+      if (operationQueue.isReady()) {
+        queueConnectionDelete(connectionId, canvas || normalizedActiveLayer);
+      }
+    },
+    [normalizedActiveLayer]
+  );
+
+  /**
+   * Add a device vertex and queue the operation for OT sync.
+   */
+  const addDeviceVertexWithOT = useCallback(
+    (vertex: DeviceVertex, canvas?: string) => {
+      // Queue the operation for OT sync
+      if (operationQueue.isReady()) {
+        queueDeviceVertexAdd(vertex as Record<string, any>, canvas || normalizedActiveLayer);
+      }
+    },
+    [normalizedActiveLayer]
+  );
+
+  /**
+   * Move a device vertex and queue the operation for OT sync.
+   */
+  const moveDeviceVertexWithOT = useCallback(
+    (
+      vertexId: string,
+      oldPos: { x: number; y: number },
+      newPos: { x: number; y: number },
+      canvas?: string
+    ) => {
+      // Queue the operation for OT sync
+      if (operationQueue.isReady()) {
+        queueDeviceVertexMove(vertexId, oldPos, newPos, canvas || normalizedActiveLayer);
+      }
+    },
+    [normalizedActiveLayer]
+  );
+
+  /**
+   * Delete a device vertex and queue the operation for OT sync.
+   */
+  const deleteDeviceVertexWithOT = useCallback(
+    (vertexId: string, canvas?: string) => {
+      // Queue the operation for OT sync
+      if (operationQueue.isReady()) {
+        queueDeviceVertexDelete(vertexId, canvas || normalizedActiveLayer);
+      }
+    },
+    [normalizedActiveLayer]
+  );
 
   async function assignDeviceToLayerFromMaster(deviceId: string, layer: LayerId) {
     console.log("[assignDeviceToLayerFromMaster] request", { deviceId, layer });

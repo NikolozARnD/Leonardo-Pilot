@@ -288,6 +288,54 @@ class NetboxDeviceType(Base):
     )
 
 
+# ---------------------------------------------------------------------------
+# Phase 2 Collaboration: Operation Log for Operational Transform (OT)
+# ---------------------------------------------------------------------------
+
+
+class Operation(Base):
+    """
+    Operation log for Operational Transform (OT) collaboration.
+
+    Instead of full-state replacement, clients send discrete operations
+    that can be transformed and merged for conflict-free multi-user editing.
+    """
+
+    __tablename__ = "operations"
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
+    )
+    project_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("projects.id", ondelete="CASCADE"), nullable=False
+    )
+    user_id: Mapped[str] = mapped_column(String, nullable=False)
+
+    # Operation metadata
+    op_type: Mapped[str] = mapped_column(String(50), nullable=False)  # e.g., "device.move"
+    target_id: Mapped[str] = mapped_column(String, nullable=False)  # deviceId, connectionId, etc.
+    canvas: Mapped[str | None] = mapped_column(String(50), nullable=True)  # "master", "video", etc.
+
+    # Operation payload (flexible JSON)
+    payload: Mapped[Any] = mapped_column(JSONB, nullable=False)
+
+    # Ordering and deduplication
+    client_seq: Mapped[int] = mapped_column(Integer, nullable=False)  # Client-side sequence number
+    server_seq: Mapped[int] = mapped_column(
+        Integer, sa.Identity(always=False), nullable=False
+    )  # Global ordering via auto-increment
+    base_version: Mapped[int] = mapped_column(Integer, nullable=False)  # Project version when op was created
+    timestamp: Mapped[datetime] = mapped_column(
+        TIMESTAMP(timezone=True), server_default=func.now(), nullable=False
+    )
+
+    __table_args__ = (
+        Index("idx_operations_project_seq", "project_id", "server_seq"),
+        Index("idx_operations_project_time", "project_id", "timestamp"),
+        UniqueConstraint("project_id", "user_id", "client_seq", name="uq_operations_client_seq"),
+    )
+
+
 # We normalize devices and ports into their own tables so they can be queried
 # independently of the heavy canvas state JSON. Project revisions are incremented on
 # each save so API consumers cannot unknowingly overwrite a newer change set.

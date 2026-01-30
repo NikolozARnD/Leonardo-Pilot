@@ -366,3 +366,54 @@ export async function getProjectDelta(
 
   return res.json();
 }
+
+// ---- Phase 2: Operational Transform Types & API ----
+
+/**
+ * Server operation record (from GET /operations endpoint)
+ */
+export type ServerOperation = {
+  id: string;
+  op_type: string;
+  target_id: string;
+  canvas: string | null;
+  payload: Record<string, any>;
+  user_id: string;
+  client_seq: number;
+  server_seq: number;
+  base_version: number;
+  timestamp: string | null;
+};
+
+/**
+ * Response from GET /operations endpoint
+ */
+export type OperationsResponse = {
+  operations: ServerOperation[];
+  currentVersion: number;
+};
+
+/**
+ * Fetch operations applied to a project since a specific version.
+ *
+ * Useful for clients that need to catch up on missed operations
+ * without fetching full state.
+ */
+export async function getProjectOperations(
+  projectId: string,
+  sinceVersion: number = 0
+): Promise<OperationsResponse> {
+  const res = await fetch(
+    `${BASE}/${projectId}/operations?since_version=${sinceVersion}`,
+    {
+      method: "GET",
+      headers: authHeaders(),
+    }
+  );
+
+  if (!res.ok) {
+    throw new Error(`getProjectOperations failed: ${res.status}`);
+  }
+
+  return res.json();
+}

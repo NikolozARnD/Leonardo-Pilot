@@ -17,6 +17,19 @@ from pydantic import BaseModel, Field
 
 from .auth import get_current_user
 from .config.projects_store import PROJECTS_DIR, ensure_projects_dir
+from .operations import (
+    AppliedOperation,
+    OperationBatch,
+    OperationConflict,
+    OperationConflictError,
+    OperationDTO,
+    OperationResult,
+    apply_operation_to_state,
+    get_last_server_seq,
+    get_operations_since_version,
+    persist_operation,
+    transform_operations,
+)
 from .users import User
 
 logger = logging.getLogger("leonardo.projects")
@@ -1454,3 +1467,187 @@ def save_network_config(
     )
 
     return config
+
+
+# ---- Phase 2: Operational Transform Endpoints ----
+
+
+@router.post("/{project_id}/operations", response_model=OperationResult)
+def apply_operations(
+    project_id: str,
+    batch: OperationBatch,
+    user: User = Depends(get_current_user),
+):
+    """
+    Apply a batch of operations to the project using Operational Transform (OT).
+
+    This endpoint enables true concurrent editing by:
+    1. Accepting discrete operations (device.move, device.add, etc.)
+    2. Transforming client operations against concurrent server operations
+    3. Applying valid operations and reporting conflicts
+    4. Returning the new project version
+
+    Unlike full-state PATCH which uses last-write-wins, this preserves
+    independent concurrent edits from multiple users.
+    """
+    project = load_project(project_id)
+    if not project:
+        raise HTTPException(404, "Project not found")
+    _require_project_access(user, project, "write")
+
+    current_version = int(project.get("version", 1))
+    applied: List[AppliedOperation] = []
+    conflicts: List[OperationConflict] = []
+    last_server_seq = 0
+
+    # Get operations that were applied after client's base version
+    server_ops: List[Dict[str, Any]] = []
+    if USE_DB and SessionLocal:
+        with SessionLocal() as session:
+            if batch.baseVersion < current_version:
+                server_ops = get_operations_since_version(
+                    session, project_id, batch.baseVersion
+                )
+
+    # Transform client operations if needed
+    if server_ops:
+        try:
+            transformed_ops = transform_operations(batch.operations, server_ops)
+        except OperationConflictError as e:
+            # If entire batch conflicts, report it
+            logger.warning(
+                "Operation batch conflict for project %s: %s", project_id, str(e)
+            )
+            for op in batch.operations:
+                conflicts.append(
+                    OperationConflict(
+                        clientSeq=op.clientSeq,
+                        reason=str(e),
+                        opType=op.opType,
+                        targetId=op.targetId,
+                    )
+                )
+            return OperationResult(
+                serverSeq=get_last_server_seq(session, project_id) if USE_DB and SessionLocal else 0,
+                appliedOps=applied,
+                conflicts=conflicts,
+                newVersion=current_version,
+            )
+    else:
+        transformed_ops = batch.operations
+
+    # Apply each operation
+    state = deepcopy(project.get("state", {}))
+
+    for op in transformed_ops:
+        try:
+            # Apply to state
+            apply_operation_to_state(state, op)
+
+            # Persist to database if enabled
+            server_seq = 0
+            if USE_DB and SessionLocal:
+                with SessionLocal() as session:
+                    server_seq = persist_operation(
+                        session, project_id, user.id, op, batch.baseVersion
+                    )
+                    session.commit()
+                    last_server_seq = max(last_server_seq, server_seq)
+
+            applied.append(
+                AppliedOperation(
+                    clientSeq=op.clientSeq,
+                    serverSeq=server_seq,
+                    opType=op.opType,
+                    targetId=op.targetId,
+                )
+            )
+
+            logger.debug(
+                "Applied operation %s on %s for project %s",
+                op.opType,
+                op.targetId,
+                project_id,
+            )
+
+        except OperationConflictError as e:
+            conflicts.append(
+                OperationConflict(
+                    clientSeq=op.clientSeq,
+                    reason=str(e),
+                    opType=op.opType,
+                    targetId=op.targetId,
+                )
+            )
+            logger.warning(
+                "Operation conflict for project %s: %s %s - %s",
+                project_id,
+                op.opType,
+                op.targetId,
+                str(e),
+            )
+        except Exception as e:
+            conflicts.append(
+                OperationConflict(
+                    clientSeq=op.clientSeq,
+                    reason=f"Internal error: {str(e)}",
+                    opType=op.opType,
+                    targetId=op.targetId,
+                )
+            )
+            logger.error(
+                "Error applying operation for project %s: %s", project_id, str(e)
+            )
+
+    # Only update project if we applied at least one operation
+    if applied:
+        project["state"] = state
+        new_version = current_version + 1
+        project["version"] = new_version
+        _commit_project_change(project, bump_version=False, snapshot=True)
+    else:
+        new_version = current_version
+
+    logger.info(
+        "Operations batch for project %s: %d applied, %d conflicts (v%d -> v%d)",
+        project_id,
+        len(applied),
+        len(conflicts),
+        batch.baseVersion,
+        new_version,
+    )
+
+    return OperationResult(
+        serverSeq=last_server_seq,
+        appliedOps=applied,
+        conflicts=conflicts,
+        newVersion=new_version,
+    )
+
+
+@router.get("/{project_id}/operations")
+def get_project_operations(
+    project_id: str,
+    since_version: int = Query(0, ge=0, description="Get operations since this version"),
+    user: User = Depends(get_current_user),
+):
+    """
+    Get operations applied to a project since a specific version.
+
+    Useful for clients that need to catch up on missed operations.
+    """
+    project = load_project(project_id)
+    if not project:
+        raise HTTPException(404, "Project not found")
+    _require_project_access(user, project, "read")
+
+    if not USE_DB or not SessionLocal:
+        return {"operations": [], "currentVersion": project.get("version", 1)}
+
+    with SessionLocal() as session:
+        ops = get_operations_since_version(session, project_id, since_version)
+
+    return {
+        "operations": ops,
+        "currentVersion": project.get("version", 1),
+    }
