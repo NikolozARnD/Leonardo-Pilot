@@ -57,17 +57,25 @@ import DrawingToolbar, { type DrawingTool } from "./components/DrawingToolbar";
 import {
   type DrawingsState,
   type DrawingObject,
+  type ShapePresetType,
+  type LineVariantType,
   DEFAULT_DRAWING_STATE,
   cloneDrawingsState,
   createRectangle,
   createTextBox,
   createArrow,
+  createShape,
+  createLine,
   addDrawingObject,
   removeDrawingObjects,
   updateDrawingObject,
   getDrawingsForLayer,
   serializeDrawings,
   deserializeDrawings,
+  sendToBack,
+  bringToFront,
+  sendBackward,
+  bringForward,
 } from "./lib/drawing";
 
 import {
@@ -861,6 +869,8 @@ function LeonardoApp({
   const [drawingColor, setDrawingColor] = useState("#3b82f6");
   const [drawings, setDrawings] = useState<DrawingsState>(DEFAULT_DRAWING_STATE);
   const [selectedDrawingIds, setSelectedDrawingIds] = useState<Set<string>>(new Set());
+  const [activeShape, setActiveShape] = useState<ShapePresetType>("circle");
+  const [activeLineVariant, setActiveLineVariant] = useState<LineVariantType>("arrow");
   const drawingsRef = useRef<DrawingsState>(drawings);
   useEffect(() => { drawingsRef.current = drawings; }, [drawings]);
 
@@ -2184,8 +2194,10 @@ function LeonardoApp({
       if (drawingMode) {
         if (key === "v") { setDrawingTool("select"); e.preventDefault(); }
         if (key === "r") { setDrawingTool("rectangle"); e.preventDefault(); }
+        if (key === "s") { setDrawingTool("shape"); e.preventDefault(); }
         if (key === "t") { setDrawingTool("textbox"); e.preventDefault(); }
         if (key === "a") { setDrawingTool("arrow"); e.preventDefault(); }
+        if (key === "l") { setDrawingTool("line"); e.preventDefault(); }
       }
     }
     function onKeyUp(e: KeyboardEvent) {
@@ -4060,6 +4072,8 @@ function LeonardoApp({
                   drawingTool={drawingTool}
                   drawingColor={drawingColor}
                   activeLayer={normalizedActiveLayer}
+                  activeShape={activeShape}
+                  activeLineVariant={activeLineVariant}
                   onSelectDrawing={(id, additive) => {
                     if (additive) {
                       setSelectedDrawingIds((prev) => {
@@ -4099,6 +4113,34 @@ function LeonardoApp({
                     onClose={() => {
                       setDrawingMode(false);
                       setSelectedDrawingIds(new Set());
+                    }}
+                    activeShape={activeShape}
+                    onShapeChange={setActiveShape}
+                    activeLineVariant={activeLineVariant}
+                    onLineVariantChange={setActiveLineVariant}
+                    onSendToBack={() => {
+                      if (selectedDrawingIds.size === 1) {
+                        const id = [...selectedDrawingIds][0];
+                        updateDrawingsWithHistory((d) => sendToBack(d, id));
+                      }
+                    }}
+                    onBringToFront={() => {
+                      if (selectedDrawingIds.size === 1) {
+                        const id = [...selectedDrawingIds][0];
+                        updateDrawingsWithHistory((d) => bringToFront(d, id));
+                      }
+                    }}
+                    onSendBackward={() => {
+                      if (selectedDrawingIds.size === 1) {
+                        const id = [...selectedDrawingIds][0];
+                        updateDrawingsWithHistory((d) => sendBackward(d, id));
+                      }
+                    }}
+                    onBringForward={() => {
+                      if (selectedDrawingIds.size === 1) {
+                        const id = [...selectedDrawingIds][0];
+                        updateDrawingsWithHistory((d) => bringForward(d, id));
+                      }
                     }}
                   />
                 )}
