@@ -25,6 +25,8 @@ from typing import Any, Dict, Optional, Set
 
 from fastapi import WebSocket, WebSocketDisconnect
 
+from .ws_message_optimizer import optimize_message, optimize_operation, compute_bandwidth_savings
+
 logger = logging.getLogger("leonardo.websocket")
 
 # Redis is optional - falls back to local-only mode if not available
@@ -207,7 +209,21 @@ class ConnectionManager:
         """
         Send message to all clients in a project.
         Uses both local connections and Redis pub/sub for multi-instance.
+
+        Messages are automatically optimized to strip None values for bandwidth savings.
         """
+        # Optimize message by stripping None values
+        optimized_message = optimize_message(message)
+
+        # Log bandwidth savings in debug mode
+        if logger.isEnabledFor(logging.DEBUG):
+            savings = compute_bandwidth_savings(message, optimized_message)
+            if savings["savedBytes"] > 0:
+                logger.debug(
+                    f"[WebSocket] Bandwidth saved: {savings['savedBytes']} bytes "
+                    f"({savings['savingsPercent']}%) for message type: {message.get('type')}"
+                )
+
         # Local broadcast
         connections = self.active_connections.get(project_id, set())
         disconnected = []
@@ -217,7 +233,7 @@ class ConnectionManager:
                 continue
 
             try:
-                await connection.send_json(message)
+                await connection.send_json(optimized_message)
             except WebSocketDisconnect:
                 disconnected.append(connection)
             except Exception as e:
@@ -233,7 +249,7 @@ class ConnectionManager:
             try:
                 channel = f"leonardo:project:{project_id}"
                 # Add a marker to prevent echo
-                message_with_marker = {**message, "_from_instance": id(self)}
+                message_with_marker = {**optimized_message, "_from_instance": id(self)}
                 await self.redis_client.publish(
                     channel,
                     json.dumps(message_with_marker)
@@ -252,11 +268,16 @@ class ConnectionManager:
         """
         Broadcast an applied operation to all connected clients.
         Called from the operations endpoint after successfully applying an operation.
+
+        The operation payload is optimized to strip None values for bandwidth savings.
         """
+        # Optimize the operation payload
+        optimized_operation = optimize_operation(operation)
+
         message = {
             "type": "operation",
             "operation": {
-                **operation,
+                **optimized_operation,
                 "serverSeq": server_seq,
                 "userId": user_id,
                 "timestamp": datetime.now(timezone.utc).isoformat()

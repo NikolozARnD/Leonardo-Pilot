@@ -14,6 +14,7 @@
 
 import { API_ROOT, authHeaders } from "../components/lib/auth";
 import { safeJsonStringify } from "./assertSerializable";
+import { optimizeOperationPayload, computeBandwidthSavings } from "./wsMessageOptimizer";
 
 // ---------------------------------------------------------------------------
 // Types
@@ -294,21 +295,50 @@ class OperationQueue {
 
   /**
    * Send a batch of operations to the server.
+   * Optimizes payloads by stripping null/undefined values to reduce bandwidth.
    */
   private async sendBatch(batch: Operation[]): Promise<OperationResult> {
     const url = `${API_ROOT}/projects/${this.projectId}/operations`;
 
-    const body = {
-      operations: batch.map((op) => ({
+    // Optimize each operation's payload to strip null/undefined values
+    const optimizedOperations = batch.map((op) => {
+      const optimizedPayload = optimizeOperationPayload(op.payload);
+      return {
         opType: op.opType,
         targetId: op.targetId,
-        payload: op.payload,
+        payload: optimizedPayload,
         clientSeq: op.clientSeq,
-        canvas: op.canvas,
+        // Only include canvas if defined (not null/undefined)
+        ...(op.canvas !== undefined && op.canvas !== null ? { canvas: op.canvas } : {}),
         timestamp: new Date(op.timestamp).toISOString(),
-      })),
+      };
+    });
+
+    const body = {
+      operations: optimizedOperations,
       baseVersion: this.baseVersion,
     };
+
+    // Log bandwidth savings in development mode
+    if (process.env.NODE_ENV !== "production") {
+      const originalBody = {
+        operations: batch.map((op) => ({
+          opType: op.opType,
+          targetId: op.targetId,
+          payload: op.payload,
+          clientSeq: op.clientSeq,
+          canvas: op.canvas,
+          timestamp: new Date(op.timestamp).toISOString(),
+        })),
+        baseVersion: this.baseVersion,
+      };
+      const savings = computeBandwidthSavings(originalBody, body);
+      if (savings.savedBytes > 0) {
+        console.debug(
+          `[OperationQueue] Bandwidth saved: ${savings.savedBytes} bytes (${savings.savingsPercent}%)`
+        );
+      }
+    }
 
     const res = await fetch(url, {
       method: "POST",

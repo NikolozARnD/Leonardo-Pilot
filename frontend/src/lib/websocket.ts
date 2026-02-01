@@ -17,6 +17,7 @@
 
 import { API_ROOT } from "../components/lib/auth";
 import type { Operation } from "./operations";
+import { optimizeMessage, MessageBatcher, computeBandwidthSavings } from "./wsMessageOptimizer";
 
 // ---------------------------------------------------------------------------
 // Types
@@ -65,6 +66,7 @@ class WebSocketClient {
   private pingInterval: ReturnType<typeof setTimeout> | null = null;
   private isManualDisconnect = false;
   private lastCursorSent = 0;
+  private cursorBatcher: MessageBatcher<{ x: number; y: number }>;
 
   // Configuration
   private config: Required<WebSocketClientConfig> = {
@@ -72,8 +74,27 @@ class WebSocketClient {
     reconnectBaseDelayMs: 1000,
     reconnectMaxDelayMs: 30000,
     pingIntervalMs: 30000,
-    cursorThrottleMs: 100, // Max 10 cursor updates per second
+    cursorThrottleMs: 100, // Max 10 cursor updates per second (100ms debounce)
   };
+
+  constructor() {
+    // Initialize cursor batcher with 100ms debounce for non-critical updates
+    this.cursorBatcher = new MessageBatcher({
+      debounceMs: 100,
+      maxBatchSize: 1, // Send immediately after debounce (only latest position matters)
+      onFlush: (batch) => {
+        // Only send the most recent cursor position (last in batch)
+        if (batch.length > 0 && this.ws?.readyState === WebSocket.OPEN) {
+          const latestPosition = batch[batch.length - 1] as { x: number; y: number };
+          const message = optimizeMessage({
+            type: "cursor",
+            position: latestPosition,
+          });
+          this.ws.send(JSON.stringify(message));
+        }
+      },
+    });
+  }
 
   /**
    * Configure the WebSocket client.
@@ -184,6 +205,10 @@ class WebSocketClient {
 
     this.stopPing();
 
+    // Flush any pending cursor updates before disconnecting
+    this.cursorBatcher.flush();
+    this.cursorBatcher.clear();
+
     if (this.ws) {
       try {
         this.ws.close(1000, "Client disconnect");
@@ -211,7 +236,8 @@ class WebSocketClient {
 
   /**
    * Send cursor position to other users.
-   * Throttled to prevent flooding the server.
+   * Uses 100ms debounced batching to reduce message frequency.
+   * Only the latest cursor position is sent after the debounce period.
    */
   sendCursor(position: { x: number; y: number }): void {
     const now = Date.now();
@@ -221,13 +247,17 @@ class WebSocketClient {
 
     if (this.ws?.readyState === WebSocket.OPEN) {
       this.lastCursorSent = now;
-      this.ws.send(
-        JSON.stringify({
-          type: "cursor",
-          position,
-        })
-      );
+      // Queue cursor update with debouncing - only latest position will be sent
+      this.cursorBatcher.push(position);
     }
+  }
+
+  /**
+   * Immediately flush any pending cursor updates.
+   * Call this before disconnecting to ensure final position is sent.
+   */
+  flushCursor(): void {
+    this.cursorBatcher.flush();
   }
 
   /**
