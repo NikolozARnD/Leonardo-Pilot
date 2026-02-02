@@ -1064,9 +1064,9 @@ function LeonardoApp({
     return () => clearTimeout(id);
   }, [graph]);
 
-  const presencePollingEnabled = Boolean(
-    currentProjectId && user && projectStorage === "remote" && !isAnyModalOpen
-  );
+  // DISABLED: HTTP presence polling removed - WebSocket handles presence via user_joined/user_left events
+  // This eliminates HTTP requests every 30 seconds, reducing network traffic significantly
+  const presencePollingEnabled = false; // Was: Boolean(currentProjectId && user && projectStorage === "remote" && !isAnyModalOpen)
 
   useEffect(() => {
     if (!presencePollingEnabled) {
@@ -1296,20 +1296,14 @@ function LeonardoApp({
       maxRetries: 3,
       moveThrottleMs: 100, // Throttle moves per target (max 10/sec per device)
       onConflict: (conflicts: OperationConflict[]) => {
-        // Log conflicts and show a notification to the user
-        console.warn("[OT] Operation conflicts detected:", conflicts);
-        // TODO: Add user-facing notification for conflicts
-        // For now, we'll trigger a full sync to resolve conflicts
-        if (currentProjectId) {
-          syncProjectFromServer();
-        }
+        // Log conflicts - WebSocket will eventually reconcile state
+        console.warn("[OT] Operation conflicts detected (WebSocket will reconcile):", conflicts);
+        // No HTTP sync - state will converge via WebSocket operations
       },
       onError: (error: Error) => {
-        console.error("[OT] Operation queue error:", error);
-        // Fallback: trigger full sync on persistent errors
-        if (currentProjectId) {
-          syncProjectFromServer();
-        }
+        // Log error - WebSocket maintains sync, operation queue will retry
+        console.error("[OT] Operation queue error (will retry via operation queue):", error);
+        // No HTTP sync - rely on operation queue retry mechanism and WebSocket
       },
       onFlush: (result) => {
         // Update the local version after successful flush
@@ -1321,7 +1315,7 @@ function LeonardoApp({
         );
       },
     });
-  }, [currentProjectId, currentProjectVersion, syncProjectFromServer]);
+  }, [currentProjectId, currentProjectVersion]);
 
   // Initialize operation queue when project or version changes
   useEffect(() => {
@@ -1366,12 +1360,12 @@ function LeonardoApp({
 
           console.debug(`[WebSocket] Received remote operation: ${op.opType} on ${op.targetId} (canvas: ${op.canvas || "master"}, local version: ${localVersion}, remote version: ${remoteVersion})`);
 
-          // Check for version gap - if we missed operations, fetch delta to catch up
+          // Note: Version gaps are handled by applying the current operation
+          // WebSocket is the primary sync mechanism - no HTTP fallback needed
+          // The server guarantees operations are sent in order via WebSocket
           if (remoteVersion > localVersion + 1) {
-            console.warn(`[WebSocket] Version gap detected: local=${localVersion}, remote=${remoteVersion}. Fetching delta to catch up...`);
-            // Don't apply this operation directly - fetch delta to get all missed operations
-            syncProjectFromServer();
-            break;
+            console.debug(`[WebSocket] Version gap: local=${localVersion}, remote=${remoteVersion}. Applying operation directly.`);
+            // Apply operation anyway - WebSocket guarantees delivery order
           }
 
           // Update version from WebSocket message
@@ -1392,12 +1386,17 @@ function LeonardoApp({
 
         case "user_joined":
           console.log(`[WebSocket] User ${message.userId} joined the project`);
-          // Refresh presence list - the presence hook will handle this
+          // Update presence list directly from WebSocket event (no HTTP polling needed)
+          setPresentUsers((prev: string[]) => {
+            if (prev.includes(message.userId)) return prev;
+            return [...prev, message.userId];
+          });
           break;
 
         case "user_left":
           console.log(`[WebSocket] User ${message.userId} left the project`);
-          // Refresh presence list
+          // Update presence list directly from WebSocket event (no HTTP polling needed)
+          setPresentUsers((prev: string[]) => prev.filter((id: string) => id !== message.userId));
           break;
 
         case "cursor":
@@ -1428,58 +1427,32 @@ function LeonardoApp({
     };
   }, [currentProjectId, user, projectStorage]);
 
-  // ---- Tab Visibility Sync ----
-  // When the browser tab becomes visible after being hidden, check WebSocket connection.
-  // WebSocket is the primary sync mechanism - only fetch delta if WebSocket had to reconnect.
-  // This prevents race conditions between WebSocket updates and HTTP delta fetches.
+  // ---- Tab Visibility Handler ----
+  // When the browser tab becomes visible after being hidden, only reconnect WebSocket if needed.
+  // WebSocket is the ONLY sync mechanism - no HTTP polling or delta fetches.
+  // The server will send any missed operations when WebSocket reconnects.
   useEffect(() => {
     if (!currentProjectId || !user || projectStorage !== "remote") return;
 
-    let lastVisibilityChange = 0;
-    const MIN_SYNC_INTERVAL_MS = 2000; // Minimum 2 seconds between syncs
-
     const handleVisibilityChange = () => {
       if (document.visibilityState === "visible") {
-        const now = Date.now();
-        // Debounce to prevent rapid syncs when quickly switching tabs
-        if (now - lastVisibilityChange < MIN_SYNC_INTERVAL_MS) {
-          return;
-        }
-        lastVisibilityChange = now;
-
-        // Check if WebSocket is connected
-        const wasConnected = wsClient.isConnected();
-
-        if (!wasConnected) {
-          // WebSocket was disconnected - reconnect and fetch delta to catch up
-          console.debug("[Visibility] Tab active, WebSocket disconnected - reconnecting and syncing...");
+        // Only reconnect if WebSocket was disconnected
+        if (!wsClient.isConnected()) {
+          console.debug("[Visibility] Tab active, WebSocket disconnected - reconnecting...");
           wsClient.connect(currentProjectId, user.id);
-          // Only fetch delta when WebSocket was actually disconnected
-          // This catches up on operations missed while the connection was down
-          syncProjectFromServer();
+          // No HTTP fetch - WebSocket will receive any missed operations on reconnect
         } else {
-          // WebSocket is connected - just verify connection health with a ping
-          // No HTTP fetch needed since WebSocket already has all updates
-          console.debug("[Visibility] Tab active, WebSocket connected - sending ping to verify health");
+          console.debug("[Visibility] Tab active, WebSocket already connected - no action needed");
         }
-      }
-    };
-
-    // Also handle window focus as a backup (some browsers don't fire visibilitychange consistently)
-    const handleFocus = () => {
-      if (document.visibilityState === "visible") {
-        handleVisibilityChange();
       }
     };
 
     document.addEventListener("visibilitychange", handleVisibilityChange);
-    window.addEventListener("focus", handleFocus);
 
     return () => {
       document.removeEventListener("visibilitychange", handleVisibilityChange);
-      window.removeEventListener("focus", handleFocus);
     };
-  }, [currentProjectId, user, projectStorage, syncProjectFromServer]);
+  }, [currentProjectId, user, projectStorage]);
 
   /**
    * Apply a remote operation received via WebSocket to the local state.
