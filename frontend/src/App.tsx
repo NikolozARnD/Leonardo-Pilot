@@ -1321,14 +1321,15 @@ function LeonardoApp({
   }, [currentProjectId, currentProjectVersion]);
 
   // Initialize operation queue when project or version changes
+  // DISABLED: OT operation queue causes conflicts and requires 'operations' table
+  // Using simpler state_sync + auto-save instead for real-time collaboration
   useEffect(() => {
+    // Always keep operation queue disabled - use state_sync for real-time sync
+    operationQueue.setEnabled(false);
     if (currentProjectId && currentProjectVersion !== null) {
-      operationQueue.setProject(currentProjectId, currentProjectVersion);
       console.debug(
-        `[OT] Operation queue initialized for project ${currentProjectId} at version ${currentProjectVersion}`
+        `[Sync] Using state_sync for project ${currentProjectId} (OT queue disabled)`
       );
-    } else {
-      operationQueue.setEnabled(false);
     }
   }, [currentProjectId, currentProjectVersion]);
 
