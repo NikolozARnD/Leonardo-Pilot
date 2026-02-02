@@ -53,6 +53,10 @@ export type WebSocketClientConfig = {
   cursorThrottleMs?: number;
 };
 
+export type ConnectionStatus = "connected" | "connecting" | "disconnected" | "reconnecting";
+
+export type ConnectionStatusHandler = (status: ConnectionStatus) => void;
+
 // ---------------------------------------------------------------------------
 // WebSocket Client Class
 // ---------------------------------------------------------------------------
@@ -62,12 +66,14 @@ class WebSocketClient {
   private projectId: string | null = null;
   private userId: string | null = null;
   private handlers: Set<MessageHandler> = new Set();
+  private statusHandlers: Set<ConnectionStatusHandler> = new Set();
   private reconnectAttempts = 0;
   private reconnectTimeout: ReturnType<typeof setTimeout> | null = null;
   private pingInterval: ReturnType<typeof setTimeout> | null = null;
   private isManualDisconnect = false;
   private lastCursorSent = 0;
   private cursorBatcher: MessageBatcher<{ x: number; y: number }>;
+  private _connectionStatus: ConnectionStatus = "disconnected";
 
   // Configuration
   private config: Required<WebSocketClientConfig> = {
@@ -137,6 +143,9 @@ class WebSocketClient {
       return;
     }
 
+    // Set status to connecting (or reconnecting if we have attempts)
+    this.setConnectionStatus(this.reconnectAttempts > 0 ? "reconnecting" : "connecting");
+
     // Convert HTTP(S) URL to WS(S) URL
     const wsUrl = API_ROOT.replace(/^http/, "ws");
     const url = `${wsUrl}/projects/${this.projectId}/ws?user_id=${encodeURIComponent(this.userId)}`;
@@ -147,6 +156,7 @@ class WebSocketClient {
       this.ws = new WebSocket(url);
     } catch (error) {
       console.error("[WebSocket] Failed to create WebSocket:", error);
+      this.setConnectionStatus("disconnected");
       this.scheduleReconnect();
       return;
     }
@@ -156,6 +166,7 @@ class WebSocketClient {
         `[WebSocket] Connected to project ${this.projectId} as user ${this.userId}`
       );
       this.reconnectAttempts = 0;
+      this.setConnectionStatus("connected");
       this.startPing();
     };
 
@@ -188,7 +199,10 @@ class WebSocketClient {
 
       // Attempt reconnection if not manually disconnected
       if (!this.isManualDisconnect) {
+        this.setConnectionStatus("reconnecting");
         this.scheduleReconnect();
+      } else {
+        this.setConnectionStatus("disconnected");
       }
     };
   }
@@ -222,6 +236,7 @@ class WebSocketClient {
     this.projectId = null;
     this.userId = null;
     this.reconnectAttempts = 0;
+    this.setConnectionStatus("disconnected");
 
     console.debug("[WebSocket] Disconnected");
   }
@@ -233,6 +248,40 @@ class WebSocketClient {
   subscribe(handler: MessageHandler): () => void {
     this.handlers.add(handler);
     return () => this.handlers.delete(handler);
+  }
+
+  /**
+   * Subscribe to connection status changes.
+   * Returns an unsubscribe function.
+   */
+  subscribeStatus(handler: ConnectionStatusHandler): () => void {
+    this.statusHandlers.add(handler);
+    // Immediately notify of current status
+    handler(this._connectionStatus);
+    return () => this.statusHandlers.delete(handler);
+  }
+
+  /**
+   * Get the current connection status.
+   */
+  get connectionStatus(): ConnectionStatus {
+    return this._connectionStatus;
+  }
+
+  /**
+   * Set connection status and notify handlers.
+   */
+  private setConnectionStatus(status: ConnectionStatus): void {
+    if (this._connectionStatus !== status) {
+      this._connectionStatus = status;
+      this.statusHandlers.forEach((handler) => {
+        try {
+          handler(status);
+        } catch (error) {
+          console.error("[WebSocket] Status handler error:", error);
+        }
+      });
+    }
   }
 
   /**
@@ -320,6 +369,8 @@ class WebSocketClient {
       console.error(
         `[WebSocket] Max reconnect attempts (${this.config.maxReconnectAttempts}) reached. Giving up.`
       );
+      // Mark as disconnected when we've given up on reconnecting
+      this.setConnectionStatus("disconnected");
       // Notify handlers about connection failure
       this.handlers.forEach((handler) => {
         try {

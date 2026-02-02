@@ -1269,13 +1269,17 @@ function LeonardoApp({
   });
 
   // ---- Phase 2: Operation Queue Configuration ----
-  // Configure the operation queue with conflict handlers
+  // Configure the operation queue with optimized settings for fast sync
+  // - 150ms debounce for sub-second sync (down from 500ms)
+  // - 100ms move throttle per target for smooth dragging
+  // - Immediate flush for critical ops (delete, add)
   useEffect(() => {
     operationQueue.configure({
-      debounceMs: 500,
+      debounceMs: 150, // Fast sync: 150ms debounce (was 500ms)
       maxQueueSize: 100,
       retryDelayMs: 2000,
       maxRetries: 3,
+      moveThrottleMs: 100, // Throttle moves per target (max 10/sec per device)
       onConflict: (conflicts: OperationConflict[]) => {
         // Log conflicts and show a notification to the user
         console.warn("[OT] Operation conflicts detected:", conflicts);

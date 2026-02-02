@@ -31,6 +31,7 @@ import type { LayerId } from "../state/editorSlice";
 import { LAYER_META } from "../state/editorSlice";
 import { useStore } from "../store/useStore";
 import { useNetboxRegistry } from "../hooks/useNetboxRegistry";
+import { useWebSocketStatus } from "../hooks/useWebSocketStatus";
 import { DeviceNode } from "./DeviceNode";
 import PatchPanelModal from "./modals/PatchPanelModal";
 import DrawingsLayer from "./DrawingsLayer";
@@ -450,6 +451,9 @@ export function Canvas({
     () => selectedVertexIds ?? new Set<string>(),
     [selectedVertexIds]
   );
+
+  // WebSocket connection status for real-time sync indicator
+  const wsStatus = useWebSocketStatus();
 
   const updateVertexSelection = useCallback(
     (
@@ -5111,8 +5115,23 @@ export function Canvas({
       ) : null}
 
       {/* Diagnostics */}
-      <div className="absolute bottom-2 right-3 text-[11px] text-slate-200 bg-black/40 px-2 py-1 rounded border border-white/10">
-        {devices.length} devices • {graph.connections.length} connections {snapEnabled ? "• snap: ON" : "• snap: OFF"}
+      <div className="absolute bottom-2 right-3 text-[11px] text-slate-200 bg-black/40 px-2 py-1 rounded border border-white/10 flex items-center gap-2">
+        <span>{devices.length} devices • {graph.connections.length} connections {snapEnabled ? "• snap: ON" : ""}</span>
+        {/* Real-time sync status indicator */}
+        <span className="flex items-center gap-1" title={`Sync: ${wsStatus}`}>
+          <span
+            className={`w-2 h-2 rounded-full ${
+              wsStatus === "connected"
+                ? "bg-emerald-400"
+                : wsStatus === "connecting" || wsStatus === "reconnecting"
+                ? "bg-amber-400 animate-pulse"
+                : "bg-red-400"
+            }`}
+          />
+          <span className={wsStatus === "connected" ? "text-emerald-400" : wsStatus === "disconnected" ? "text-red-400" : "text-amber-400"}>
+            {wsStatus === "connected" ? "sync" : wsStatus === "reconnecting" ? "reconnecting..." : wsStatus === "connecting" ? "connecting..." : "offline"}
+          </span>
+        </span>
       </div>
 
       <div className="absolute bottom-2 left-3 text-[11px] text-slate-400 bg-black/30 px-2 py-1 rounded">
