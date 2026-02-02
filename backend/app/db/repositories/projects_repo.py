@@ -41,7 +41,8 @@ class ProjectsRepository:
             "updatedAt": project.updated_at.isoformat() if project.updated_at else None,
             "revision": project.revision,
             "state": state_json or {},
-            "version": (state_json or {}).get("version", 1),
+            # Use revision as the version - it's incremented on each save
+            "version": project.revision,
         }
 
     def list_projects(self, session: Session) -> List[Dict[str, Any]]:
