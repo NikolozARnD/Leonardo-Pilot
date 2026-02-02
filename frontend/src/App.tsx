@@ -1346,7 +1346,7 @@ function LeonardoApp({
         case "operation": {
           // Apply remote operation to local state
           const op = message.operation;
-          console.debug(`[WebSocket] Received remote operation: ${op.opType} on ${op.targetId}`);
+          console.debug(`[WebSocket] Received remote operation: ${op.opType} on ${op.targetId} (canvas: ${op.canvas || "master"}, version: ${message.newVersion})`);
 
           // Update version from WebSocket message
           if (message.newVersion > (currentProjectVersion ?? 0)) {
@@ -1356,6 +1356,7 @@ function LeonardoApp({
 
           // Apply the operation to local state
           applyRemoteOperationToState(op);
+          console.debug(`[WebSocket] Applied remote operation to local state`);
           break;
         }
 
@@ -1436,6 +1437,9 @@ function LeonardoApp({
               x: payload.newPos.x,
               y: payload.newPos.y,
             };
+            console.debug(`[OT] Applied device.move: ${targetId} to (${payload.newPos.x}, ${payload.newPos.y}) on canvas: ${targetCanvas}`);
+          } else {
+            console.warn(`[OT] device.move failed: device ${targetId} not found in canvas ${targetCanvas} (${targetGraph.devices.length} devices in graph)`);
           }
           break;
         }
@@ -2045,7 +2049,12 @@ function LeonardoApp({
     next: GraphState,
     canvas: string
   ) {
-    if (!operationQueue.isReady()) return;
+    if (!operationQueue.isReady()) {
+      console.debug(`[OT] Operation queue not ready, skipping diff operations for canvas: ${canvas}`);
+      return;
+    }
+    console.debug(`[OT] Detecting changes for canvas: ${canvas} (canvasKind: ${canvasKind})`);
+
 
     const prevDeviceIds = new Set(prev.devices.map((d) => d.id));
     const nextDeviceIds = new Set(next.devices.map((d) => d.id));
@@ -2162,7 +2171,9 @@ function LeonardoApp({
     });
 
     // Queue OT operations based on the diff (for real-time sync)
-    queueGraphDiffOperations(prevGraph, nextGraph, normalizedActiveLayer);
+    // Use the correct canvas key: "master" when on master canvas, otherwise the layer ID
+    const effectiveCanvas = canvasKind === "master" ? "master" : normalizedActiveLayer;
+    queueGraphDiffOperations(prevGraph, nextGraph, effectiveCanvas);
 
     // Update state with history tracking
     updateGraphsWithHistory(
@@ -2184,6 +2195,10 @@ function LeonardoApp({
   // ---- Phase 2: Operation-aware update helpers ----
   // These helpers both update local state AND queue operations for OT sync
 
+  // Compute the effective canvas key for OT operations:
+  // "master" when on master canvas, otherwise the layer ID
+  const effectiveCanvasKey = canvasKind === "master" ? "master" : normalizedActiveLayer;
+
   /**
    * Move a device and queue the operation for OT sync.
    * Use this instead of directly updating device position when you want
@@ -2198,10 +2213,10 @@ function LeonardoApp({
     ) => {
       // Queue the operation for OT sync
       if (operationQueue.isReady()) {
-        queueDeviceMove(deviceId, oldPos, newPos, canvas || normalizedActiveLayer);
+        queueDeviceMove(deviceId, oldPos, newPos, canvas || effectiveCanvasKey);
       }
     },
-    [normalizedActiveLayer]
+    [effectiveCanvasKey]
   );
 
   /**
@@ -2211,10 +2226,10 @@ function LeonardoApp({
     (device: Device, canvas?: string) => {
       // Queue the operation for OT sync
       if (operationQueue.isReady()) {
-        queueDeviceAdd(device as Record<string, any>, canvas || normalizedActiveLayer);
+        queueDeviceAdd(device as Record<string, any>, canvas || effectiveCanvasKey);
       }
     },
-    [normalizedActiveLayer]
+    [effectiveCanvasKey]
   );
 
   /**
@@ -2224,10 +2239,10 @@ function LeonardoApp({
     (deviceId: string, canvas?: string) => {
       // Queue the operation for OT sync
       if (operationQueue.isReady()) {
-        queueDeviceDelete(deviceId, canvas || normalizedActiveLayer);
+        queueDeviceDelete(deviceId, canvas || effectiveCanvasKey);
       }
     },
-    [normalizedActiveLayer]
+    [effectiveCanvasKey]
   );
 
   /**
@@ -2237,10 +2252,10 @@ function LeonardoApp({
     (deviceId: string, updates: Partial<Device>, canvas?: string) => {
       // Queue the operation for OT sync
       if (operationQueue.isReady()) {
-        queueDeviceUpdate(deviceId, updates as Record<string, any>, canvas || normalizedActiveLayer);
+        queueDeviceUpdate(deviceId, updates as Record<string, any>, canvas || effectiveCanvasKey);
       }
     },
-    [normalizedActiveLayer]
+    [effectiveCanvasKey]
   );
 
   /**
@@ -2250,10 +2265,10 @@ function LeonardoApp({
     (connection: { id: string; from: any; to: any; [key: string]: any }, canvas?: string) => {
       // Queue the operation for OT sync
       if (operationQueue.isReady()) {
-        queueConnectionAdd(connection, canvas || normalizedActiveLayer);
+        queueConnectionAdd(connection, canvas || effectiveCanvasKey);
       }
     },
-    [normalizedActiveLayer]
+    [effectiveCanvasKey]
   );
 
   /**
@@ -2263,10 +2278,10 @@ function LeonardoApp({
     (connectionId: string, canvas?: string) => {
       // Queue the operation for OT sync
       if (operationQueue.isReady()) {
-        queueConnectionDelete(connectionId, canvas || normalizedActiveLayer);
+        queueConnectionDelete(connectionId, canvas || effectiveCanvasKey);
       }
     },
-    [normalizedActiveLayer]
+    [effectiveCanvasKey]
   );
 
   /**
@@ -2276,10 +2291,10 @@ function LeonardoApp({
     (vertex: DeviceVertex, canvas?: string) => {
       // Queue the operation for OT sync
       if (operationQueue.isReady()) {
-        queueDeviceVertexAdd(vertex as Record<string, any>, canvas || normalizedActiveLayer);
+        queueDeviceVertexAdd(vertex as Record<string, any>, canvas || effectiveCanvasKey);
       }
     },
-    [normalizedActiveLayer]
+    [effectiveCanvasKey]
   );
 
   /**
@@ -2294,10 +2309,10 @@ function LeonardoApp({
     ) => {
       // Queue the operation for OT sync
       if (operationQueue.isReady()) {
-        queueDeviceVertexMove(vertexId, oldPos, newPos, canvas || normalizedActiveLayer);
+        queueDeviceVertexMove(vertexId, oldPos, newPos, canvas || effectiveCanvasKey);
       }
     },
-    [normalizedActiveLayer]
+    [effectiveCanvasKey]
   );
 
   /**
@@ -2307,10 +2322,10 @@ function LeonardoApp({
     (vertexId: string, canvas?: string) => {
       // Queue the operation for OT sync
       if (operationQueue.isReady()) {
-        queueDeviceVertexDelete(vertexId, canvas || normalizedActiveLayer);
+        queueDeviceVertexDelete(vertexId, canvas || effectiveCanvasKey);
       }
     },
-    [normalizedActiveLayer]
+    [effectiveCanvasKey]
   );
 
   async function assignDeviceToLayerFromMaster(deviceId: string, layer: LayerId) {
