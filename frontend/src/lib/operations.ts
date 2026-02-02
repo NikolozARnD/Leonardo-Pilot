@@ -65,14 +65,26 @@ export type OperationResult = {
 };
 
 export type OperationQueueConfig = {
-  debounceMs?: number; // Delay before flushing (default: 500ms)
+  debounceMs?: number; // Delay before flushing (default: 150ms for fast sync)
   maxQueueSize?: number; // Max operations before force flush (default: 100)
   retryDelayMs?: number; // Delay before retrying failed flush (default: 2000ms)
   maxRetries?: number; // Max retries before giving up (default: 3)
+  moveThrottleMs?: number; // Throttle device moves per target (default: 100ms)
   onConflict?: (conflicts: OperationConflict[]) => void;
   onError?: (error: Error) => void;
   onFlush?: (result: OperationResult) => void;
 };
+
+// Operation types that should flush immediately (no debounce)
+const IMMEDIATE_FLUSH_OPS: Set<OperationType> = new Set([
+  "device.delete",
+  "device.add",
+  "connection.delete",
+  "connection.add",
+  "deviceVertex.delete",
+  "route.delete",
+  "route.add",
+]);
 
 // ---------------------------------------------------------------------------
 // Operation Queue Class
@@ -87,13 +99,18 @@ class OperationQueue {
   private isEnabled = false;
   private isFlushing = false;
   private retryCount = 0;
+  // Track last move timestamp per target for throttling
+  private lastMoveByTarget: Map<string, number> = new Map();
+  // Track pending moves per target for coalescing
+  private pendingMoves: Map<string, Operation> = new Map();
 
-  // Configuration
+  // Configuration - optimized for fast sync (150ms debounce, 100ms move throttle)
   private config: Required<OperationQueueConfig> = {
-    debounceMs: 500,
+    debounceMs: 150, // Reduced from 500ms for faster sync
     maxQueueSize: 100,
     retryDelayMs: 2000,
     maxRetries: 3,
+    moveThrottleMs: 100, // Throttle moves per target
     onConflict: () => {},
     onError: () => {},
     onFlush: () => {},
@@ -154,6 +171,11 @@ class OperationQueue {
   /**
    * Push an operation to the queue.
    * Operations are automatically batched and sent to the server.
+   *
+   * Optimizations for fast sync:
+   * - Immediate flush for critical operations (delete, add)
+   * - Move coalescing: only sends latest position per target
+   * - Throttled move updates (max 10/sec per target)
    */
   push(
     opType: OperationType,
@@ -168,13 +190,56 @@ class OperationQueue {
       return;
     }
 
+    const now = Date.now();
+
+    // Handle move operations with coalescing and throttling
+    if (opType === "device.move" || opType === "deviceVertex.move") {
+      const moveKey = `${opType}:${targetId}:${canvas || "master"}`;
+      const lastMove = this.lastMoveByTarget.get(moveKey) || 0;
+
+      // Coalesce moves: update pending move with latest position
+      const pendingMove = this.pendingMoves.get(moveKey);
+      if (pendingMove) {
+        // Update the pending move's payload with new position
+        pendingMove.payload = payload;
+        pendingMove.timestamp = now;
+
+        // Check throttle - if enough time has passed, schedule flush
+        if (now - lastMove >= this.config.moveThrottleMs) {
+          this.lastMoveByTarget.set(moveKey, now);
+          this.scheduleFlush();
+        }
+        return;
+      }
+
+      // Create new pending move
+      const op: Operation = {
+        opType,
+        targetId,
+        payload,
+        clientSeq: this.nextSeq++,
+        canvas,
+        timestamp: now,
+      };
+      this.pendingMoves.set(moveKey, op);
+      this.lastMoveByTarget.set(moveKey, now);
+
+      console.debug(
+        `[OperationQueue] Pending move: ${opType} on ${targetId}`
+      );
+
+      this.scheduleFlush();
+      return;
+    }
+
+    // Regular operation handling
     const op: Operation = {
       opType,
       targetId,
       payload,
       clientSeq: this.nextSeq++,
       canvas,
-      timestamp: Date.now(),
+      timestamp: now,
     };
 
     this.queue.push(op);
@@ -187,6 +252,15 @@ class OperationQueue {
     if (this.queue.length >= this.config.maxQueueSize) {
       console.debug(
         `[OperationQueue] Queue full (${this.queue.length}), forcing flush`
+      );
+      this.flush();
+      return;
+    }
+
+    // Immediate flush for critical operations (delete, add) - no debounce delay
+    if (IMMEDIATE_FLUSH_OPS.has(opType)) {
+      console.debug(
+        `[OperationQueue] Immediate flush for critical op: ${opType}`
       );
       this.flush();
       return;
@@ -210,11 +284,20 @@ class OperationQueue {
 
   /**
    * Immediately flush all queued operations to the server.
+   * Includes both regular queued operations and pending coalesced moves.
    */
   async flush(): Promise<OperationResult | null> {
     if (this.pendingFlush) {
       clearTimeout(this.pendingFlush);
       this.pendingFlush = null;
+    }
+
+    // Collect pending moves into the queue before checking if empty
+    if (this.pendingMoves.size > 0) {
+      for (const op of this.pendingMoves.values()) {
+        this.queue.push(op);
+      }
+      this.pendingMoves.clear();
     }
 
     if (this.queue.length === 0) {
@@ -363,14 +446,16 @@ class OperationQueue {
       this.pendingFlush = null;
     }
     this.queue = [];
+    this.pendingMoves.clear();
+    this.lastMoveByTarget.clear();
     this.retryCount = 0;
   }
 
   /**
-   * Get the current queue size.
+   * Get the current queue size (including pending coalesced moves).
    */
   size(): number {
-    return this.queue.length;
+    return this.queue.length + this.pendingMoves.size;
   }
 
   /**
