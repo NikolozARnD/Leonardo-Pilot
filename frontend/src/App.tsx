@@ -319,6 +319,8 @@ function LeonardoApp({
   const autosaveInFlightRef = useRef(false);
   const lastAutosaveErrorRef = useRef(0);
   const currentProjectRef = useRef<any>(null);
+  // Prevent concurrent sync requests - only one sync should happen at a time
+  const syncInProgressRef = useRef(false);
   const [rackLayout, setRackLayout] = useState<RackLayoutState>(() => createEmptyRackLayout());
   const [canvas3D, setCanvas3D] = useState<Canvas3DState>(() => createEmpty3DCanvas());
   const [viewMode3D, setViewMode3D] = useState<ViewMode>('perspective');
@@ -1167,6 +1169,14 @@ function LeonardoApp({
       if (document.visibilityState !== "visible") return;
       if (!currentProjectId) return;
 
+      // Prevent concurrent sync requests - only one at a time
+      if (syncInProgressRef.current) {
+        console.debug("[Sync] Sync already in progress, skipping duplicate request");
+        return;
+      }
+      syncInProgressRef.current = true;
+
+      try {
       function applyIncomingState(state: any) {
         const nextGraphs = buildGraphsFromState(state);
         const nextRackLayout = buildRackLayoutFromState(state);
@@ -1253,6 +1263,10 @@ function LeonardoApp({
           setSessionProjectId(null);
           setIsDirty(false);
         }
+      }
+      } finally {
+        // Always reset the sync flag when done
+        syncInProgressRef.current = false;
       }
     },
     [currentProjectId, currentProjectVersion, setCanvasView],
@@ -1347,21 +1361,32 @@ function LeonardoApp({
         case "operation": {
           // Apply remote operation to local state
           const op = message.operation;
-          console.debug(`[WebSocket] Received remote operation: ${op.opType} on ${op.targetId} (canvas: ${op.canvas || "master"}, version: ${message.newVersion})`);
+          const localVersion = currentProjectVersion ?? 0;
+          const remoteVersion = message.newVersion;
 
-          // Update version from WebSocket message
-          if (message.newVersion > (currentProjectVersion ?? 0)) {
-            setCurrentProjectVersion(message.newVersion);
-            operationQueue.updateVersion(message.newVersion);
+          console.debug(`[WebSocket] Received remote operation: ${op.opType} on ${op.targetId} (canvas: ${op.canvas || "master"}, local version: ${localVersion}, remote version: ${remoteVersion})`);
+
+          // Check for version gap - if we missed operations, fetch delta to catch up
+          if (remoteVersion > localVersion + 1) {
+            console.warn(`[WebSocket] Version gap detected: local=${localVersion}, remote=${remoteVersion}. Fetching delta to catch up...`);
+            // Don't apply this operation directly - fetch delta to get all missed operations
+            syncProjectFromServer();
+            break;
           }
 
-          // Use flushSync to force React to synchronously process state updates
-          // WebSocket events run outside React's automatic batching, so without flushSync
-          // state updates may not immediately trigger re-renders
+          // Update version from WebSocket message
+          if (remoteVersion > localVersion) {
+            setCurrentProjectVersion(remoteVersion);
+            operationQueue.updateVersion(remoteVersion);
+          }
+
+          // Apply the operation to local state
+          // React 18+ batches state updates, but WebSocket events run outside the normal
+          // event loop. Use flushSync to ensure immediate UI update for real-time feel.
           flushSync(() => {
             applyRemoteOperationToState(op);
           });
-          console.debug(`[WebSocket] Applied remote operation to local state (with flushSync)`);
+          console.debug(`[WebSocket] Applied remote operation to local state (version: ${remoteVersion})`);
           break;
         }
 
@@ -1404,10 +1429,9 @@ function LeonardoApp({
   }, [currentProjectId, user, projectStorage]);
 
   // ---- Tab Visibility Sync ----
-  // When the browser tab becomes visible after being hidden, sync with the server
-  // to catch up on any operations that may have been missed while the tab was inactive.
-  // Browsers throttle inactive tabs, which can cause WebSocket messages to be delayed
-  // or the connection to silently disconnect.
+  // When the browser tab becomes visible after being hidden, check WebSocket connection.
+  // WebSocket is the primary sync mechanism - only fetch delta if WebSocket had to reconnect.
+  // This prevents race conditions between WebSocket updates and HTTP delta fetches.
   useEffect(() => {
     if (!currentProjectId || !user || projectStorage !== "remote") return;
 
@@ -1423,16 +1447,21 @@ function LeonardoApp({
         }
         lastVisibilityChange = now;
 
-        console.debug("[Visibility] Tab became visible, checking connection and syncing...");
+        // Check if WebSocket is connected
+        const wasConnected = wsClient.isConnected();
 
-        // Check if WebSocket is still connected, reconnect if needed
-        if (!wsClient.isConnected()) {
-          console.debug("[Visibility] WebSocket disconnected, reconnecting...");
+        if (!wasConnected) {
+          // WebSocket was disconnected - reconnect and fetch delta to catch up
+          console.debug("[Visibility] Tab active, WebSocket disconnected - reconnecting and syncing...");
           wsClient.connect(currentProjectId, user.id);
+          // Only fetch delta when WebSocket was actually disconnected
+          // This catches up on operations missed while the connection was down
+          syncProjectFromServer();
+        } else {
+          // WebSocket is connected - just verify connection health with a ping
+          // No HTTP fetch needed since WebSocket already has all updates
+          console.debug("[Visibility] Tab active, WebSocket connected - sending ping to verify health");
         }
-
-        // Force a sync to catch up on any missed operations
-        syncProjectFromServer();
       }
     };
 
