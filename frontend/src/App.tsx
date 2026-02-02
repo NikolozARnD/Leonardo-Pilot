@@ -1290,18 +1290,18 @@ function LeonardoApp({
     operationQueue.configure({
       debounceMs: 150, // Fast sync: 150ms debounce (was 500ms)
       maxQueueSize: 100,
-      retryDelayMs: 2000,
-      maxRetries: 3,
+      retryDelayMs: 500, // Reduced from 2000ms - auto-save will handle fallback
+      maxRetries: 1, // Reduced from 3 - fail fast, auto-save handles fallback
       moveThrottleMs: 100, // Throttle moves per target (max 10/sec per device)
       onConflict: (conflicts: OperationConflict[]) => {
-        // Log conflicts - WebSocket will eventually reconcile state
-        console.warn("[OT] Operation conflicts detected (WebSocket will reconcile):", conflicts);
-        // No HTTP sync - state will converge via WebSocket operations
+        // Log conflicts and mark dirty for auto-save fallback
+        console.warn("[OT] Operation conflicts detected:", conflicts.length);
+        setIsDirty(true); // Trigger auto-save as fallback
       },
       onError: (error: Error) => {
-        // Log error - WebSocket maintains sync, operation queue will retry
-        console.error("[OT] Operation queue error (will retry via operation queue):", error);
-        // No HTTP sync - rely on operation queue retry mechanism and WebSocket
+        // Operation queue failed - trigger auto-save as fallback
+        console.error("[OT] Operation queue failed, falling back to auto-save:", error.message);
+        setIsDirty(true); // This triggers the auto-save mechanism
       },
       onFlush: (result) => {
         // Update the local version after successful flush
