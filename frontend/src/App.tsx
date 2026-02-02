@@ -389,9 +389,7 @@ function LeonardoApp({
     { vertexId: string; side: VertexSide } | null
   >(null);
 
-  useEffect(() => {
-    console.log("activeLayer", activeLayer, "layer keys", Object.keys(graphs.layers || {}));
-  }, [activeLayer, graphs.layers]);
+  // Debug logging removed - was causing excessive console spam during state_sync
 
   const currentGraph = getGraphForCanvas(graphs, canvasKind, normalizedActiveLayer);
   const activeCanvasKey = canvasKind === "master" ? "master" : normalizedActiveLayer;
@@ -1124,9 +1122,9 @@ function LeonardoApp({
     if (isEditingDeviceName) return;
     if (autosaveInFlightRef.current) return;
 
-    const cooldownMs = 4000;
+    const cooldownMs = 2000;
     const now = Date.now();
-    const delay = Math.max(1500, cooldownMs - (now - lastAutosaveErrorRef.current));
+    const delay = Math.max(250, cooldownMs - (now - lastAutosaveErrorRef.current));
 
     const timeout = window.setTimeout(async () => {
       try {
@@ -1391,13 +1389,16 @@ function LeonardoApp({
           const remoteUserId = message.userId;
           const localVersion = currentProjectVersion ?? 0;
 
-          console.log(`[WebSocket] Received state_sync from user ${remoteUserId} (local version: ${localVersion}, remote version: ${remoteVersion})`);
+          console.debug(`[WebSocket] Received state_sync from user ${remoteUserId} (local version: ${localVersion}, remote version: ${remoteVersion})`);
 
           // Skip if we already have this version or newer
           if (remoteVersion <= localVersion) {
             console.debug(`[WebSocket] Skipping state_sync: local version ${localVersion} >= remote ${remoteVersion}`);
             break;
           }
+
+          // Clear pending operations before applying full state to prevent conflicts
+          operationQueue.clear();
 
           // Apply the remote state using flushSync for immediate UI update
           flushSync(() => {
@@ -1426,7 +1427,7 @@ function LeonardoApp({
             setIsDirty(false);
           });
 
-          console.log(`[WebSocket] Applied state_sync from user ${remoteUserId} (now at version: ${remoteVersion})`);
+          console.debug(`[WebSocket] Applied state_sync from user ${remoteUserId} (now at version: ${remoteVersion})`);
           break;
         }
 
