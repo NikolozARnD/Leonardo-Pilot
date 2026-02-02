@@ -309,6 +309,11 @@ function LeonardoApp({
 }: AppProps) {
   const [projectStorage, setProjectStorage] = useState<"remote" | "local">("remote");
   const [currentProjectVersion, setCurrentProjectVersion] = useState<number | null>(null);
+  // Ref to track current version in WebSocket closures (avoids stale closure issue)
+  const projectVersionRef = useRef<number | null>(currentProjectVersion);
+  useEffect(() => {
+    projectVersionRef.current = currentProjectVersion;
+  }, [currentProjectVersion]);
   const [isDirty, setIsDirty] = useState(false);
   const [presentUsers, setPresentUsers] = useState<string[]>([]);
   const [graphs, setGraphs] = useState<MultiCanvasState>(() => createInitialMultiCanvas());
@@ -1353,7 +1358,8 @@ function LeonardoApp({
         case "operation": {
           // Apply remote operation to local state
           const op = message.operation;
-          const localVersion = currentProjectVersion ?? 0;
+          // Use ref to get current version (avoids stale closure in WebSocket callback)
+          const localVersion = projectVersionRef.current ?? 0;
           const remoteVersion = message.newVersion;
 
           console.debug(`[WebSocket] Received remote operation: ${op.opType} on ${op.targetId} (canvas: ${op.canvas || "master"}, local version: ${localVersion}, remote version: ${remoteVersion})`);
@@ -1387,7 +1393,8 @@ function LeonardoApp({
           const remoteState = message.state;
           const remoteVersion = message.newVersion;
           const remoteUserId = message.userId;
-          const localVersion = currentProjectVersion ?? 0;
+          // Use ref to get current version (avoids stale closure in WebSocket callback)
+          const localVersion = projectVersionRef.current ?? 0;
 
           console.debug(`[WebSocket] Received state_sync from user ${remoteUserId} (local version: ${localVersion}, remote version: ${remoteVersion})`);
 
