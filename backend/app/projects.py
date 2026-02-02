@@ -1025,7 +1025,7 @@ def get_project_delta(
 
 
 @router.patch("/{project_id}", response_model=ProjectDTO)
-def update_project(
+async def update_project(
     project_id: str,
     body: ProjectUpdate,
     user: User = Depends(get_current_user),
@@ -1036,15 +1036,30 @@ def update_project(
     _require_project_access(user, project, "write")
 
     changed = False
+    state_changed = False
     if body.name is not None:
         project["name"] = body.name
         changed = True
     if body.state is not None:
         project["state"] = body.state.model_dump()
         changed = True
+        state_changed = True
 
     if changed:
         _commit_project_change(project, bump_version=True, snapshot=True)
+
+        # Broadcast state sync to other connected clients (cross-tab sync)
+        if state_changed:
+            try:
+                await ws_manager.broadcast_state_sync(
+                    project_id=project_id,
+                    state=project["state"],
+                    new_version=project.get("version", 1),
+                    user_id=user.id,
+                )
+            except Exception as e:
+                logger.warning(f"Failed to broadcast state_sync via WebSocket: {e}")
+
     return project
 
 @router.delete("/{project_id}")

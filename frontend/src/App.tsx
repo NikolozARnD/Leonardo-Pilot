@@ -1384,6 +1384,52 @@ function LeonardoApp({
           break;
         }
 
+        case "state_sync": {
+          // Cross-tab sync: another tab saved the project, apply the full state
+          const remoteState = message.state;
+          const remoteVersion = message.newVersion;
+          const remoteUserId = message.userId;
+          const localVersion = currentProjectVersion ?? 0;
+
+          console.log(`[WebSocket] Received state_sync from user ${remoteUserId} (local version: ${localVersion}, remote version: ${remoteVersion})`);
+
+          // Skip if we already have this version or newer
+          if (remoteVersion <= localVersion) {
+            console.debug(`[WebSocket] Skipping state_sync: local version ${localVersion} >= remote ${remoteVersion}`);
+            break;
+          }
+
+          // Apply the remote state using flushSync for immediate UI update
+          flushSync(() => {
+            // Apply graphs state
+            applyGraphsState(buildGraphsFromState(remoteState), { source: "remote" });
+
+            // Apply rack layout
+            const nextRackLayout = buildRackLayoutFromState(remoteState);
+            setRackLayout(nextRackLayout);
+
+            // Apply 3D canvas state if present
+            if (remoteState?.canvas3D) {
+              setCanvas3D(remoteState.canvas3D);
+            }
+
+            // Apply drawings if present
+            if (remoteState?.drawings) {
+              setDrawings(remoteState.drawings);
+            }
+
+            // Update version
+            setCurrentProjectVersion(remoteVersion);
+            operationQueue.updateVersion(remoteVersion);
+
+            // Clear dirty flag since we just synced
+            setIsDirty(false);
+          });
+
+          console.log(`[WebSocket] Applied state_sync from user ${remoteUserId} (now at version: ${remoteVersion})`);
+          break;
+        }
+
         case "user_joined":
           console.log(`[WebSocket] User ${message.userId} joined the project`);
           // Update presence list directly from WebSocket event (no HTTP polling needed)

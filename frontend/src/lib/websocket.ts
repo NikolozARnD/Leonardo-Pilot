@@ -32,6 +32,7 @@ export type RemoteOperation = Operation & {
 export type WebSocketMessage =
   | { type: "connected"; projectId: string; userId: string; timestamp: string }
   | { type: "operation"; operation: RemoteOperation; newVersion: number }
+  | { type: "state_sync"; state: any; newVersion: number; userId: string; timestamp: string }
   | { type: "user_joined"; userId: string; timestamp: string }
   | { type: "user_left"; userId: string; timestamp: string }
   | {
