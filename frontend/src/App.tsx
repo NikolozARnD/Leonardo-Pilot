@@ -2036,24 +2036,141 @@ function LeonardoApp({
     if (changed) setIsDirty(true);
   }, [rackLayout, syncNetboxPlacementFromRackLayout, updateGraphsWithHistory]);
 
+  /**
+   * Detect changes between two graph states and queue OT operations.
+   * This enables real-time sync of devices, connections, and vertices.
+   */
+  function queueGraphDiffOperations(
+    prev: GraphState,
+    next: GraphState,
+    canvas: string
+  ) {
+    if (!operationQueue.isReady()) return;
+
+    const prevDeviceIds = new Set(prev.devices.map((d) => d.id));
+    const nextDeviceIds = new Set(next.devices.map((d) => d.id));
+    const prevDeviceMap = new Map(prev.devices.map((d) => [d.id, d]));
+
+    // Detect added devices
+    for (const device of next.devices) {
+      if (!prevDeviceIds.has(device.id)) {
+        queueDeviceAdd(device as Record<string, any>, canvas);
+      }
+    }
+
+    // Detect deleted devices
+    for (const device of prev.devices) {
+      if (!nextDeviceIds.has(device.id)) {
+        queueDeviceDelete(device.id, canvas);
+      }
+    }
+
+    // Detect moved devices (position changes)
+    for (const nextDevice of next.devices) {
+      const prevDevice = prevDeviceMap.get(nextDevice.id);
+      if (prevDevice) {
+        const prevX = prevDevice.x ?? 0;
+        const prevY = prevDevice.y ?? 0;
+        const nextX = nextDevice.x ?? 0;
+        const nextY = nextDevice.y ?? 0;
+        if (prevX !== nextX || prevY !== nextY) {
+          queueDeviceMove(
+            nextDevice.id,
+            { x: prevX, y: prevY },
+            { x: nextX, y: nextY },
+            canvas
+          );
+        }
+      }
+    }
+
+    // Detect connection changes
+    const prevConnIds = new Set(prev.connections.map((c) => c.id));
+    const nextConnIds = new Set(next.connections.map((c) => c.id));
+
+    // Detect added connections
+    for (const conn of next.connections) {
+      if (!prevConnIds.has(conn.id)) {
+        queueConnectionAdd(conn as Record<string, any>, canvas);
+      }
+    }
+
+    // Detect deleted connections
+    for (const conn of prev.connections) {
+      if (!nextConnIds.has(conn.id)) {
+        queueConnectionDelete(conn.id, canvas);
+      }
+    }
+
+    // Detect device vertex changes
+    const prevVertices = prev.deviceVertices ?? [];
+    const nextVertices = next.deviceVertices ?? [];
+    const prevVertexIds = new Set(prevVertices.map((v) => v.id));
+    const nextVertexIds = new Set(nextVertices.map((v) => v.id));
+    const prevVertexMap = new Map(prevVertices.map((v) => [v.id, v]));
+
+    // Detect added vertices
+    for (const vertex of nextVertices) {
+      if (!prevVertexIds.has(vertex.id)) {
+        queueDeviceVertexAdd(vertex as Record<string, any>, canvas);
+      }
+    }
+
+    // Detect deleted vertices
+    for (const vertex of prevVertices) {
+      if (!nextVertexIds.has(vertex.id)) {
+        queueDeviceVertexDelete(vertex.id, canvas);
+      }
+    }
+
+    // Detect moved vertices
+    for (const nextVertex of nextVertices) {
+      const prevVertex = prevVertexMap.get(nextVertex.id);
+      if (prevVertex) {
+        const prevX = prevVertex.x ?? 0;
+        const prevY = prevVertex.yTop ?? 0;
+        const nextX = nextVertex.x ?? 0;
+        const nextY = nextVertex.yTop ?? 0;
+        if (prevX !== nextX || prevY !== nextY) {
+          queueDeviceVertexMove(
+            nextVertex.id,
+            { x: prevX, y: prevY },
+            { x: nextX, y: nextY },
+            canvas
+          );
+        }
+      }
+    }
+  }
+
   function updateGraph(
     next: GraphState | ((prev: GraphState) => GraphState),
     opts?: { skipHistory?: boolean; markDirty?: boolean }
   ) {
+    // Get the current state before the update for diff detection
+    const prevGraphs = graphsRef.current;
+    const currentForCanvas = getGraphForCanvas(prevGraphs, canvasKind, normalizedActiveLayer);
+    const prevGraph = normalizeGraphState(currentForCanvas);
+
+    // Compute the next state
+    const resolved =
+      typeof next === "function" ? (next as any)(prevGraph) : next;
+    const nextGraph = normalizeGraphState({
+      ...resolved,
+      routes: resolved.routes ?? routes,
+      routeStyle: resolved.routeStyle ?? routeStyle,
+    });
+
+    // Queue OT operations based on the diff (for real-time sync)
+    queueGraphDiffOperations(prevGraph, nextGraph, normalizedActiveLayer);
+
+    // Update state with history tracking
     updateGraphsWithHistory(
       (prevGraphs) => {
-        const current = getGraphForCanvas(prevGraphs, canvasKind, normalizedActiveLayer);
-        const resolved =
-          typeof next === "function" ? (next as any)(normalizeGraphState(current)) : next;
-        const normalized = normalizeGraphState({
-          ...resolved,
-          routes: resolved.routes ?? routes,
-          routeStyle: resolved.routeStyle ?? routeStyle,
-        });
-        const prevIds = new Set(current.devices.map((d) => d.id));
-        const addedDevices = normalized.devices.filter((d) => !prevIds.has(d.id));
+        const prevIds = new Set(currentForCanvas.devices.map((d) => d.id));
+        const addedDevices = nextGraph.devices.filter((d) => !prevIds.has(d.id));
 
-        const nextGraphs = updateGraphForCanvas(prevGraphs, canvasKind, normalizedActiveLayer, normalized);
+        const nextGraphs = updateGraphForCanvas(prevGraphs, canvasKind, normalizedActiveLayer, nextGraph);
 
         return addedDevices.reduce(
           (acc, device) => ensureDeviceInMaster(acc, device),
