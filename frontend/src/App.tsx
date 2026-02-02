@@ -1127,15 +1127,18 @@ function LeonardoApp({
     if (isEditingDeviceName) return;
     if (autosaveInFlightRef.current) return;
 
-    const cooldownMs = 2000;
+    // Reduced cooldown for faster real-time sync (was 2000ms)
+    const cooldownMs = 500;
     const now = Date.now();
-    const delay = Math.max(250, cooldownMs - (now - lastAutosaveErrorRef.current));
+    const delay = Math.max(200, cooldownMs - (now - lastAutosaveErrorRef.current));
 
     const timeout = window.setTimeout(async () => {
       try {
         const state = buildProjectStatePayload();
         autosaveInFlightRef.current = true;
+        console.debug(`[Sync] Auto-saving project ${currentProjectId}...`);
         const updated = await updateProjectRemote(currentProjectId, { state } as any);
+        console.debug(`[Sync] Auto-save complete, new version: ${updated?.version}`);
         setCurrentProjectVersion(updated?.version ?? null);
         setIsDirty(false);
         lastAutosaveErrorRef.current = 0;
@@ -1390,19 +1393,26 @@ function LeonardoApp({
         }
 
         case "state_sync": {
-          // Cross-tab sync: another tab saved the project, apply the full state
+          // Cross-tab sync: another user saved the project, apply the full state
           const remoteState = message.state;
           const remoteVersion = message.newVersion;
           const remoteUserId = message.userId;
           // Use ref to get current version (avoids stale closure in WebSocket callback)
           const localVersion = projectVersionRef.current ?? 0;
+          const isFromSameUser = remoteUserId === user?.id;
 
-          console.debug(`[WebSocket] Received state_sync from user ${remoteUserId} (local version: ${localVersion}, remote version: ${remoteVersion})`);
+          console.debug(`[WebSocket] Received state_sync from user ${remoteUserId} (local version: ${localVersion}, remote version: ${remoteVersion}, isFromSameUser: ${isFromSameUser})`);
 
-          // Skip if we already have this version or newer
-          if (remoteVersion <= localVersion) {
-            console.debug(`[WebSocket] Skipping state_sync: local version ${localVersion} >= remote ${remoteVersion}`);
+          // For state_sync from OTHER users: always apply (collaboration sync)
+          // For state_sync from SAME user: only apply if version is newer (cross-tab sync)
+          if (isFromSameUser && remoteVersion <= localVersion) {
+            console.debug(`[WebSocket] Skipping state_sync from self: local version ${localVersion} >= remote ${remoteVersion}`);
             break;
+          }
+
+          // Always apply state_sync from other users for real-time collaboration
+          if (!isFromSameUser) {
+            console.log(`[WebSocket] Applying state_sync from other user ${remoteUserId} (version ${remoteVersion})`);
           }
 
           // Clear pending operations before applying full state to prevent conflicts
@@ -2170,8 +2180,8 @@ function LeonardoApp({
     next: GraphState,
     canvas: string
   ) {
+    // Skip silently if OT queue is disabled (using state_sync instead)
     if (!operationQueue.isReady()) {
-      console.debug(`[OT] Operation queue not ready, skipping diff operations for canvas: ${canvas}`);
       return;
     }
     console.debug(`[OT] Detecting changes for canvas: ${canvas} (canvasKind: ${canvasKind})`);
