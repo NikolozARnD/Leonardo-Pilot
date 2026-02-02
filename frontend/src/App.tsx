@@ -1,5 +1,6 @@
 // frontend/src/App.tsx
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { Canvas } from "./components/Canvas";
 import MasterCanvas from "./components/MasterCanvas";
 import AddEquipmentModal from "./components/AddEquipmentModal";
@@ -1354,9 +1355,13 @@ function LeonardoApp({
             operationQueue.updateVersion(message.newVersion);
           }
 
-          // Apply the operation to local state
-          applyRemoteOperationToState(op);
-          console.debug(`[WebSocket] Applied remote operation to local state`);
+          // Use flushSync to force React to synchronously process state updates
+          // WebSocket events run outside React's automatic batching, so without flushSync
+          // state updates may not immediately trigger re-renders
+          flushSync(() => {
+            applyRemoteOperationToState(op);
+          });
+          console.debug(`[WebSocket] Applied remote operation to local state (with flushSync)`);
           break;
         }
 
