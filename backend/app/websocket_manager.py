@@ -306,6 +306,39 @@ class ConnectionManager:
 
         await self.broadcast_to_project(project_id, message, exclude=exclude_ws)
 
+    async def broadcast_state_sync(
+        self,
+        project_id: str,
+        state: Dict[str, Any],
+        new_version: int,
+        user_id: str
+    ):
+        """
+        Broadcast a full state sync to all connected clients.
+        Called from the PATCH endpoint after successfully saving project state.
+        This enables cross-tab synchronization when a tab saves changes.
+
+        The sender is excluded to prevent overwriting their own local state.
+        """
+        message = {
+            "type": "state_sync",
+            "state": state,
+            "newVersion": new_version,
+            "userId": user_id,
+            "timestamp": datetime.now(timezone.utc).isoformat()
+        }
+
+        # Find the WebSocket connection(s) for the user who made the save
+        # to exclude them from receiving their own state update
+        exclude_ws = None
+        for ws, (pid, uid) in self.connection_info.items():
+            if pid == project_id and uid == user_id:
+                exclude_ws = ws
+                break
+
+        await self.broadcast_to_project(project_id, message, exclude=exclude_ws)
+        logger.info(f"Broadcast state_sync for project {project_id} (version {new_version}) from user {user_id}")
+
     def get_project_users(self, project_id: str) -> Set[str]:
         """Get the set of user IDs currently connected to a project."""
         return self.project_users.get(project_id, set()).copy()
