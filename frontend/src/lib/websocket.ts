@@ -40,7 +40,8 @@ export type WebSocketMessage =
       position: { x: number; y: number };
       timestamp: string;
     }
-  | { type: "pong"; timestamp: string };
+  | { type: "pong"; timestamp: string }
+  | { type: "error"; code: number; message: string; timestamp: string };
 
 export type MessageHandler = (message: WebSocketMessage) => void;
 
