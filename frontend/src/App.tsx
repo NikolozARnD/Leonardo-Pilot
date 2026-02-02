@@ -1403,6 +1403,55 @@ function LeonardoApp({
     };
   }, [currentProjectId, user, projectStorage]);
 
+  // ---- Tab Visibility Sync ----
+  // When the browser tab becomes visible after being hidden, sync with the server
+  // to catch up on any operations that may have been missed while the tab was inactive.
+  // Browsers throttle inactive tabs, which can cause WebSocket messages to be delayed
+  // or the connection to silently disconnect.
+  useEffect(() => {
+    if (!currentProjectId || !user || projectStorage !== "remote") return;
+
+    let lastVisibilityChange = 0;
+    const MIN_SYNC_INTERVAL_MS = 2000; // Minimum 2 seconds between syncs
+
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === "visible") {
+        const now = Date.now();
+        // Debounce to prevent rapid syncs when quickly switching tabs
+        if (now - lastVisibilityChange < MIN_SYNC_INTERVAL_MS) {
+          return;
+        }
+        lastVisibilityChange = now;
+
+        console.debug("[Visibility] Tab became visible, checking connection and syncing...");
+
+        // Check if WebSocket is still connected, reconnect if needed
+        if (!wsClient.isConnected()) {
+          console.debug("[Visibility] WebSocket disconnected, reconnecting...");
+          wsClient.connect(currentProjectId, user.id);
+        }
+
+        // Force a sync to catch up on any missed operations
+        syncProjectFromServer();
+      }
+    };
+
+    // Also handle window focus as a backup (some browsers don't fire visibilitychange consistently)
+    const handleFocus = () => {
+      if (document.visibilityState === "visible") {
+        handleVisibilityChange();
+      }
+    };
+
+    document.addEventListener("visibilitychange", handleVisibilityChange);
+    window.addEventListener("focus", handleFocus);
+
+    return () => {
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
+      window.removeEventListener("focus", handleFocus);
+    };
+  }, [currentProjectId, user, projectStorage, syncProjectFromServer]);
+
   /**
    * Apply a remote operation received via WebSocket to the local state.
    * This is similar to applyDeltaChanges but handles individual operations.
@@ -1559,7 +1608,7 @@ function LeonardoApp({
     const prevSelectedRouteId = selectedRouteId;
     const prevSelectedAnchor = selectedAnchor;
 
-  const nextCurrent = getGraphForCanvas(next, canvasKind, normalizedActiveLayer);
+    const nextCurrent = getGraphForCanvas(next, canvasKind, normalizedActiveLayer);
     const nextDevices = Array.isArray(nextCurrent.devices) ? nextCurrent.devices : [];
     const nextConnections = Array.isArray(nextCurrent.connections) ? nextCurrent.connections : [];
     const nextVertices = Array.isArray(nextCurrent.deviceVertices) ? nextCurrent.deviceVertices : [];
@@ -1569,9 +1618,19 @@ function LeonardoApp({
     const nextRoutes = Array.isArray(nextCurrent.routes) ? nextCurrent.routes : [];
     const nextRouteIds = new Set(nextRoutes.map((r) => r.id));
 
-    setGraphs(next);
-    setRoutes(nextRoutes);
-    setRouteStyle(nextCurrent.routeStyle ?? DEFAULT_ROUTE_STYLE);
+    // Use flushSync for remote changes to ensure immediate UI updates
+    // This is important when syncing after tab becomes visible
+    const updateState = () => {
+      setGraphs(next);
+      setRoutes(nextRoutes);
+      setRouteStyle(nextCurrent.routeStyle ?? DEFAULT_ROUTE_STYLE);
+    };
+
+    if (source === "remote") {
+      flushSync(updateState);
+    } else {
+      updateState();
+    }
 
     if (source === "remote") {
       setSelectedIds(() => new Set(Array.from(prevSelectedIds).filter((id) => nextDeviceIds.has(id))));
