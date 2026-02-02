@@ -1376,6 +1376,12 @@ function LeonardoApp({
           // Heartbeat response - connection is healthy
           break;
 
+        case "error":
+          // Server-side validation error (e.g., invalid user, no access)
+          console.error(`[WebSocket] Server error: ${message.message} (code: ${message.code})`);
+          // The connection will be closed by the server after sending this error
+          break;
+
         default:
           console.debug("[WebSocket] Unknown message type:", message);
       }

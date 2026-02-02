@@ -1695,17 +1695,19 @@ async def project_websocket(
 
     Expected flow:
     1. Client connects with user_id query parameter
-    2. Server validates user and registers connection
-    3. Client receives real-time updates:
+    2. Server accepts connection, then validates user
+    3. If validation fails, sends error message and closes properly
+    4. Client receives real-time updates:
        - operations from other users
        - presence changes (user_joined, user_left)
        - cursor positions
-    4. Client can send:
+    5. Client can send:
        - ping (for heartbeat)
        - cursor (to broadcast cursor position)
 
     Message types from server:
     - connected: Initial connection confirmation
+    - error: Validation or other error (followed by close)
     - operation: Remote operation applied to project
     - user_joined: Another user connected
     - user_left: Another user disconnected
@@ -1716,28 +1718,58 @@ async def project_websocket(
     - ping: Heartbeat check
     - cursor: Local cursor position to broadcast
     """
+    # IMPORTANT: Accept the WebSocket connection FIRST before any validation.
+    # This ensures proper WebSocket protocol handling. Closing without accepting
+    # causes abnormal closure (code 1006) instead of a proper close frame.
+    await websocket.accept()
+
     # Validate user_id
     if not user_id:
+        await websocket.send_json({
+            "type": "error",
+            "code": 4001,
+            "message": "Missing user_id parameter",
+            "timestamp": datetime.now(timezone.utc).isoformat()
+        })
         await websocket.close(code=4001, reason="Missing user_id parameter")
         return
 
     user = get_user(user_id)
     if not user:
+        await websocket.send_json({
+            "type": "error",
+            "code": 4001,
+            "message": "Invalid user",
+            "timestamp": datetime.now(timezone.utc).isoformat()
+        })
         await websocket.close(code=4001, reason="Invalid user")
         return
 
     # Check project exists and user has access
     project = load_project(project_id)
     if not project:
+        await websocket.send_json({
+            "type": "error",
+            "code": 4004,
+            "message": "Project not found",
+            "timestamp": datetime.now(timezone.utc).isoformat()
+        })
         await websocket.close(code=4004, reason="Project not found")
         return
 
     if not _has_project_access(user, project, "read"):
+        await websocket.send_json({
+            "type": "error",
+            "code": 4003,
+            "message": "Access denied",
+            "timestamp": datetime.now(timezone.utc).isoformat()
+        })
         await websocket.close(code=4003, reason="Access denied")
         return
 
-    # Register connection
-    await ws_manager.connect(websocket, project_id, user.id)
+    # Register connection (note: websocket is already accepted, so ws_manager.connect
+    # should skip the accept() call - we need to update the manager too)
+    await ws_manager.connect_accepted(websocket, project_id, user.id)
 
     try:
         while True:

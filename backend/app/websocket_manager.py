@@ -131,9 +131,20 @@ class ConnectionManager:
         logger.info("WebSocket manager shut down")
 
     async def connect(self, websocket: WebSocket, project_id: str, user_id: str):
-        """Register a new WebSocket connection for a project."""
+        """Register a new WebSocket connection for a project (accepts the WebSocket)."""
         await websocket.accept()
+        await self._register_connection(websocket, project_id, user_id)
 
+    async def connect_accepted(self, websocket: WebSocket, project_id: str, user_id: str):
+        """Register an already-accepted WebSocket connection for a project.
+
+        Use this when the WebSocket has already been accepted (e.g., for validation
+        before registration). This avoids the "WebSocket already accepted" error.
+        """
+        await self._register_connection(websocket, project_id, user_id)
+
+    async def _register_connection(self, websocket: WebSocket, project_id: str, user_id: str):
+        """Internal method to register a WebSocket connection after it's accepted."""
         self.active_connections[project_id].add(websocket)
         self.connection_info[websocket] = (project_id, user_id)
         self.project_users[project_id].add(user_id)
