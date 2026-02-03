@@ -152,13 +152,20 @@ class ConnectionManager:
         logger.info(f"User {user_id} connected to project {project_id} "
                    f"(total connections: {len(self.active_connections[project_id])})")
 
-        # Send initial connection confirmation
-        await websocket.send_json({
-            "type": "connected",
-            "projectId": project_id,
-            "userId": user_id,
-            "timestamp": datetime.now(timezone.utc).isoformat()
-        })
+        # Send initial connection confirmation.
+        # If the client disconnects before we can send, clean up immediately
+        # to avoid leaving a dead connection in the tracking structures.
+        try:
+            await websocket.send_json({
+                "type": "connected",
+                "projectId": project_id,
+                "userId": user_id,
+                "timestamp": datetime.now(timezone.utc).isoformat()
+            })
+        except Exception as e:
+            logger.warning(f"Client disconnected during registration: {user_id} in project {project_id}: {e}")
+            await self.disconnect(websocket)
+            raise WebSocketDisconnect(code=1006) from e
 
         # Notify other users about new connection
         await self.broadcast_to_project(
