@@ -60,7 +60,9 @@ class ProjectsRepository:
             return None
         return self.to_dict(project)
 
-    def upsert_project(self, session: Session, project: Dict[str, Any]) -> Dict[str, Any]:
+    def upsert_project(
+        self, session: Session, project: Dict[str, Any], *, sync_devices: bool = True
+    ) -> Dict[str, Any]:
         project_id = uuid.UUID(str(project["id"]))
         existing = session.get(Project, project_id)
         incoming_revision = int(project.get("revision") or (existing.revision if existing else 0) or 0)
@@ -98,10 +100,20 @@ class ProjectsRepository:
         existing.state = state_row
         session.add(state_row)
 
-        self._sync_devices(session, project_id, state_payload)
+        if sync_devices:
+            self._sync_devices(session, project_id, state_payload)
         session.commit()
         session.refresh(existing)
         return self.to_dict(existing)
+
+    def sync_devices_for_project(self, session: Session, project_id: str, state: Dict[str, Any]) -> None:
+        """Sync device/port rows from state JSON. Can be called separately from upsert."""
+        try:
+            pid = uuid.UUID(str(project_id))
+        except ValueError:
+            return
+        self._sync_devices(session, pid, state)
+        session.commit()
 
     def delete_project(self, session: Session, project_id: str) -> None:
         try:
