@@ -1,5 +1,6 @@
 # backend/app/projects.py
 from __future__ import annotations
+import asyncio
 import json
 import logging
 import os
@@ -58,6 +59,7 @@ else:  # pragma: no cover - environment switch
     logger.info("Using JSON project backend")
 
 HISTORY_DIR = PROJECTS_DIR / "history"
+MAX_HISTORY_ENTRIES = 50  # Cap history to prevent unbounded file growth
 
 router = APIRouter(prefix="/api/projects", tags=["projects"])
 
@@ -443,12 +445,12 @@ def load_project(project_id: str) -> Optional[Dict[str, Any]]:
     return payload
 
 
-def save_project(project: Dict[str, Any]) -> None:
+def save_project(project: Dict[str, Any], *, sync_devices: bool = True) -> None:
     if USE_DB and PROJECT_REPO and SessionLocal:
         project = _normalize_project(project)
         try:
             with SessionLocal() as session:
-                saved = PROJECT_REPO.upsert_project(session, project)
+                saved = PROJECT_REPO.upsert_project(session, project, sync_devices=sync_devices)
             PROJECTS[saved["id"]] = saved
             project.update(saved)
         except RevisionConflict:
@@ -528,18 +530,31 @@ def _append_history_snapshot(project: Dict[str, Any], *, timestamp: Optional[str
 
     entry = _make_history_entry(project, timestamp=timestamp)
     entries.append(entry)
+
+    # Trim old entries to prevent unbounded growth.
+    # Each entry holds a full state deepcopy (~1MB); without a cap the history
+    # file grows to hundreds of MB and the synchronous json.dump blocks the
+    # event loop for seconds on every save.
+    if len(entries) > MAX_HISTORY_ENTRIES:
+        trim_count = len(entries) - MAX_HISTORY_ENTRIES
+        del entries[:trim_count]
+
     history["index"] = len(entries) - 1
     _save_history_entries(project_id, entries)
 
 
 def _commit_project_change(
-    project: Dict[str, Any], *, bump_version: bool = True, snapshot: bool = True
+    project: Dict[str, Any],
+    *,
+    bump_version: bool = True,
+    snapshot: bool = True,
+    sync_devices: bool = True,
 ) -> None:
     timestamp = _now_iso()
     if bump_version:
         project["version"] = int(project.get("version", 1)) + 1
     project["updatedAt"] = timestamp
-    save_project(project)
+    save_project(project, sync_devices=sync_devices)
     if snapshot:
         _append_history_snapshot(project, timestamp=timestamp)
 
@@ -1024,6 +1039,24 @@ def get_project_delta(
     )
 
 
+def _bg_sync_devices(project_id: str, state: Dict[str, Any]) -> None:
+    """Schedule device/port row sync to run in a background thread.
+
+    This keeps the PATCH response fast while ensuring the denormalized
+    device/port tables stay eventually consistent.
+    """
+    def _do_sync() -> None:
+        try:
+            with SessionLocal() as session:
+                PROJECT_REPO.sync_devices_for_project(session, project_id, state)
+            logger.debug("Background device sync completed for project %s", project_id)
+        except Exception as exc:
+            logger.warning("Background device sync failed for project %s: %s", project_id, exc)
+
+    loop = asyncio.get_event_loop()
+    loop.run_in_executor(None, _do_sync)
+
+
 @router.patch("/{project_id}", response_model=ProjectDTO)
 async def update_project(
     project_id: str,
@@ -1046,7 +1079,16 @@ async def update_project(
         state_changed = True
 
     if changed:
-        _commit_project_change(project, bump_version=True, snapshot=True)
+        # For state-only saves (auto-save during collaboration), skip the
+        # expensive per-device/port DB sync and history snapshot to keep the
+        # critical path fast.  Device rows are synced in the background.
+        is_state_only = state_changed and body.name is None
+        _commit_project_change(
+            project,
+            bump_version=True,
+            snapshot=not is_state_only,
+            sync_devices=not is_state_only,
+        )
 
         # Broadcast state sync to other connected clients (cross-tab sync)
         if state_changed:
@@ -1059,6 +1101,14 @@ async def update_project(
                 )
             except Exception as e:
                 logger.warning(f"Failed to broadcast state_sync via WebSocket: {e}")
+
+            # Sync device/port rows in the background so they stay
+            # eventually consistent without blocking the response.
+            if is_state_only and USE_DB and PROJECT_REPO and SessionLocal:
+                try:
+                    _bg_sync_devices(project_id, project["state"])
+                except Exception as e:
+                    logger.debug(f"Background device sync scheduling failed: {e}")
 
     return project
 
