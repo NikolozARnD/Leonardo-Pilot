@@ -154,9 +154,52 @@ class ProjectSummary(BaseModel):
     stateSummary: dict | None = None
     sourceOfTruth: str | None = "netbox"  # "netbox" or "sotdb"
 
+class PartialProjectState(BaseModel):
+    """
+    Partial state update for efficient delta sync.
+
+    Instead of sending the entire state (~900KB), clients can send only
+    the entities that changed. The server merges these into the existing state.
+
+    For array fields (devices, connections, etc.):
+    - Items in the array are merged by ID (update existing or add new)
+    - Use the corresponding deleted*Ids field to remove items
+
+    For scalar fields (policy, routeStyle, etc.):
+    - If provided, replaces the existing value entirely
+    """
+    # Entities to add/update (merged by ID)
+    devices: Optional[List[dict]] = None
+    connections: Optional[List[dict]] = None
+    deviceVertices: Optional[List[dict]] = None
+    routes: Optional[List[dict]] = None
+
+    # IDs of entities to delete
+    deletedDeviceIds: Optional[List[str]] = None
+    deletedConnectionIds: Optional[List[str]] = None
+    deletedVertexIds: Optional[List[str]] = None
+    deletedRouteIds: Optional[List[str]] = None
+
+    # Scalar fields (replace entirely if provided)
+    policy: Optional[str] = None
+    routeStyle: Optional[Dict[str, Any]] = None
+
+    # Complex fields (replace entirely if provided)
+    graphsByCanvas: Optional[Dict[str, Any]] = None
+    rackLayout: Optional[Dict[str, Any]] = None
+    canvas3D: Optional[Dict[str, Any]] = None
+    drawings: Optional[Dict[str, Any]] = None
+
+    # Cable labeling (replace entirely if provided)
+    cables: Optional[List[dict]] = None
+    labelCounters: Optional[Dict[str, int]] = None
+    labelPrefixMap: Optional[Dict[str, str]] = None
+
+
 class ProjectUpdate(BaseModel):
     name: Optional[str] = None
     state: Optional[ProjectState] = None
+    partialState: Optional[PartialProjectState] = None  # Delta updates (more efficient)
 
 
 class ShareIn(BaseModel):
@@ -231,6 +274,100 @@ def _get_project_lock(project_id: str) -> Lock:
 
 def _now_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
+
+
+def _merge_entities_by_id(
+    existing: List[dict],
+    updates: Optional[List[dict]],
+    deleted_ids: Optional[List[str]],
+) -> List[dict]:
+    """
+    Merge entity updates into existing list by ID.
+
+    - Updates: entities in 'updates' replace existing ones with same ID, or are added
+    - Deletes: entities with IDs in 'deleted_ids' are removed
+    """
+    if updates is None and deleted_ids is None:
+        return existing
+
+    # Build map of existing entities
+    result_map = {e.get("id"): e for e in existing if e.get("id")}
+
+    # Apply updates (add or replace)
+    if updates:
+        for entity in updates:
+            eid = entity.get("id")
+            if eid:
+                result_map[eid] = entity
+
+    # Apply deletes
+    if deleted_ids:
+        for eid in deleted_ids:
+            result_map.pop(eid, None)
+
+    return list(result_map.values())
+
+
+def _merge_partial_state(
+    existing_state: Dict[str, Any],
+    partial: PartialProjectState,
+) -> Dict[str, Any]:
+    """
+    Merge a partial state update into existing project state.
+
+    This enables efficient delta sync where clients only send changed entities
+    instead of the entire state (~900KB → ~1-5KB for typical moves).
+    """
+    state = existing_state.copy()
+
+    # Merge array fields by ID
+    state["devices"] = _merge_entities_by_id(
+        state.get("devices", []),
+        partial.devices,
+        partial.deletedDeviceIds,
+    )
+    state["connections"] = _merge_entities_by_id(
+        state.get("connections", []),
+        partial.connections,
+        partial.deletedConnectionIds,
+    )
+    state["deviceVertices"] = _merge_entities_by_id(
+        state.get("deviceVertices", []),
+        partial.deviceVertices,
+        partial.deletedVertexIds,
+    )
+    state["routes"] = _merge_entities_by_id(
+        state.get("routes", []),
+        partial.routes,
+        partial.deletedRouteIds,
+    )
+
+    # Replace scalar fields if provided
+    if partial.policy is not None:
+        state["policy"] = partial.policy
+    if partial.routeStyle is not None:
+        state["routeStyle"] = partial.routeStyle
+
+    # Replace complex fields if provided
+    if partial.graphsByCanvas is not None:
+        state["graphsByCanvas"] = partial.graphsByCanvas
+    if partial.rackLayout is not None:
+        state["rackLayout"] = partial.rackLayout
+    if partial.canvas3D is not None:
+        state["canvas3D"] = partial.canvas3D
+    if partial.drawings is not None:
+        state["drawings"] = partial.drawings
+
+    # Replace cable labeling fields if provided
+    if partial.cables is not None:
+        state["cables"] = partial.cables
+    if partial.labelCounters is not None:
+        state["labelCounters"] = partial.labelCounters
+    if partial.labelPrefixMap is not None:
+        state["labelPrefixMap"] = partial.labelPrefixMap
+
+    return state
+
 
 def _normalize_project(project: Dict[str, Any]) -> Dict[str, Any]:
     """Ensure legacy projects include the new sharing metadata."""
@@ -1070,10 +1207,28 @@ async def update_project(
 
     changed = False
     state_changed = False
+    is_partial_update = False
+
     if body.name is not None:
         project["name"] = body.name
         changed = True
-    if body.state is not None:
+
+    # Handle partial state updates (efficient delta sync)
+    if body.partialState is not None:
+        existing_state = project.get("state", {})
+        project["state"] = _merge_partial_state(existing_state, body.partialState)
+        changed = True
+        state_changed = True
+        is_partial_update = True
+        logger.debug(
+            "Partial state update for project %s: devices=%s, connections=%s, deletedDevices=%s",
+            project_id,
+            len(body.partialState.devices or []),
+            len(body.partialState.connections or []),
+            len(body.partialState.deletedDeviceIds or []),
+        )
+    # Handle full state replacement (backward compatible)
+    elif body.state is not None:
         project["state"] = body.state.model_dump()
         changed = True
         state_changed = True
