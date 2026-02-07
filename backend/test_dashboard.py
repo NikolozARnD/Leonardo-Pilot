@@ -17,6 +17,7 @@ from fastapi.responses import HTMLResponse, JSONResponse
 from pydantic import BaseModel
 
 BACKEND_DIR = str(Path(__file__).resolve().parent)
+LEONARDO_BACKEND_URL = os.environ.get("LEONARDO_TEST_URL", "http://localhost:10001")
 
 app = FastAPI(title="Leonardo Test Dashboard")
 
