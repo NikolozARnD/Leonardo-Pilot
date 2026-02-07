@@ -349,6 +349,10 @@ function LeonardoApp({
   const syncInProgressRef = useRef(false);
   // Track dirty entities for partial sync (reduces payload from ~900KB to ~1-5KB)
   const dirtyStateRef = useRef<DirtyState>(createEmptyDirtyState());
+  // Track entity IDs recently updated by transient operations from other users.
+  // When state_sync arrives, these entities keep their local (transient) position
+  // to prevent snap-back from a stale state_sync that was in-flight during the drag.
+  const recentTransientRef = useRef<Map<string, number>>(new Map());
   const [rackLayout, setRackLayout] = useState<RackLayoutState>(() => createEmptyRackLayout());
   const [canvas3D, setCanvas3D] = useState<Canvas3DState>(() => createEmpty3DCanvas());
   const [viewMode3D, setViewMode3D] = useState<ViewMode>('perspective');
@@ -1470,13 +1474,17 @@ function LeonardoApp({
             operationQueue.updateVersion(remoteVersion);
           }
 
+          // Track transient operations so state_sync doesn't overwrite them
+          if (isTransient && op.targetId) {
+            recentTransientRef.current.set(op.targetId, Date.now());
+          }
+
           // Apply the operation to local state
           // React 18+ batches state updates, but WebSocket events run outside the normal
           // event loop. Use flushSync to ensure immediate UI update for real-time feel.
           flushSync(() => {
             applyRemoteOperationToState(op);
           });
-          console.debug(`[WebSocket] Applied remote operation to local state`);
           break;
         }
 
@@ -1521,18 +1529,48 @@ function LeonardoApp({
           const dirty = dirtyStateRef.current;
           const hasLocalDirtyChanges = !isFromSameUser && !isDirtyStateEmpty(dirty);
 
+          // Check for entities recently updated by transient ops from other
+          // users.  A state_sync may carry stale positions if the save was
+          // in-flight while transient ops were being applied.  We preserve
+          // those local (transient) positions so the device doesn't snap back.
+          const now = Date.now();
+          const TRANSIENT_STALE_MS = 3000; // 3 second window
+          const recentTransientIds = new Set<string>();
+          for (const [id, ts] of recentTransientRef.current) {
+            if (now - ts < TRANSIENT_STALE_MS) {
+              recentTransientIds.add(id);
+            } else {
+              recentTransientRef.current.delete(id);
+            }
+          }
+          const hasRecentTransient = !isFromSameUser && recentTransientIds.size > 0;
+          const needsMerge = hasLocalDirtyChanges || hasRecentTransient;
+
           // Apply the remote state using flushSync for immediate UI update
           flushSync(() => {
             const remoteGraphs = buildGraphsFromState(remoteState);
 
-            if (hasLocalDirtyChanges) {
-              // Merge: apply remote state but preserve locally dirty entities
-              // so local unsaved changes are not overwritten
-              const merged = mergeRemoteGraphsPreservingLocal(remoteGraphs, graphsRef.current, dirty);
-              applyGraphsState(merged, { source: "remote", preserveDirty: true });
-              console.debug(`[WebSocket] Merged remote state preserving ${dirty.dirtyDeviceIds.size} dirty devices`);
+            if (needsMerge) {
+              // Build a synthetic dirty state that includes both actual dirty
+              // IDs and recently-transient-updated IDs, so the merge function
+              // preserves both.
+              const mergeProtect: DirtyState = hasLocalDirtyChanges
+                ? { ...dirty,
+                    dirtyDeviceIds: new Set([...dirty.dirtyDeviceIds, ...recentTransientIds]),
+                    dirtyConnectionIds: new Set([...dirty.dirtyConnectionIds, ...recentTransientIds]),
+                    dirtyVertexIds: new Set([...dirty.dirtyVertexIds, ...recentTransientIds]),
+                  }
+                : {
+                    ...createEmptyDirtyState(),
+                    dirtyDeviceIds: new Set(recentTransientIds),
+                    dirtyConnectionIds: new Set(recentTransientIds),
+                    dirtyVertexIds: new Set(recentTransientIds),
+                  };
+              const merged = mergeRemoteGraphsPreservingLocal(remoteGraphs, graphsRef.current, mergeProtect);
+              applyGraphsState(merged, { source: "remote", preserveDirty: hasLocalDirtyChanges });
+              console.debug(`[WebSocket] Merged remote state preserving ${mergeProtect.dirtyDeviceIds.size} protected entities (dirty: ${hasLocalDirtyChanges}, transient: ${recentTransientIds.size})`);
             } else {
-              // No local changes - apply remote state directly
+              // No local changes and no recent transient ops - apply remote state directly
               applyGraphsState(remoteGraphs, { source: "remote" });
             }
 
@@ -1775,10 +1813,13 @@ function LeonardoApp({
         case "deviceVertex.move": {
           const idx = targetGraph.deviceVertices.findIndex((v) => v.id === targetId);
           if (idx >= 0 && payload.newPos) {
+            const prev = targetGraph.deviceVertices[idx];
             targetGraph.deviceVertices[idx] = {
-              ...targetGraph.deviceVertices[idx],
+              ...prev,
               x: payload.newPos.x,
-              y: payload.newPos.y,
+              // Support both yTop/yBottom (transient ops) and plain y (legacy OT ops)
+              yTop: payload.newPos.yTop ?? payload.newPos.y ?? prev.yTop,
+              yBottom: payload.newPos.yBottom ?? prev.yBottom,
             };
           }
           break;
@@ -2699,8 +2740,12 @@ function LeonardoApp({
               opType: "deviceVertex.move",
               targetId: nextVertex.id,
               payload: {
-                oldPos: { x: prevVertex.x ?? 0, y: prevVertex.yTop ?? 0 },
-                newPos: { x: nextVertex.x ?? 0, y: nextVertex.yTop ?? 0 },
+                newPos: {
+                  x: nextVertex.x ?? 0,
+                  y: nextVertex.yTop ?? 0,
+                  yTop: nextVertex.yTop ?? 0,
+                  yBottom: nextVertex.yBottom ?? 0,
+                },
               },
               canvas,
             });
