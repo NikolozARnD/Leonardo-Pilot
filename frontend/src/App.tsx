@@ -360,6 +360,10 @@ function LeonardoApp({
     }
   }, []);
   const autosaveInFlightRef = useRef(false);
+  // Counter to force the auto-save effect to re-run when dirty state remains
+  // after an in-flight save completes.  Changing a ref alone doesn't trigger
+  // a re-render, so we use this state counter as an effect dependency.
+  const [autosaveRetrigger, setAutosaveRetrigger] = useState(0);
   const lastAutosaveErrorRef = useRef(0);
   const currentProjectRef = useRef<any>(null);
   // Prevent concurrent sync requests - only one sync should happen at a time
@@ -1232,9 +1236,20 @@ function LeonardoApp({
         let payload: Record<string, any>;
         let syncMode: string;
 
+        // Record device positions at save time so we can detect changes
+        // during the in-flight save and re-dirty those entities.
+        const sentDevicePositions = new Map<string, { x: number; y: number }>();
+
         if (partialResult) {
           payload = { partialState: partialResult.partialState };
           syncMode = "partial";
+          // Track sent positions for re-dirty check
+          const sentDevices = partialResult.partialState?.devices;
+          if (Array.isArray(sentDevices)) {
+            for (const d of sentDevices) {
+              if (d.id != null) sentDevicePositions.set(d.id, { x: d.x ?? 0, y: d.y ?? 0 });
+            }
+          }
           console.debug(
             `[Sync] Partial auto-save: ${dirty.dirtyDeviceIds.size} devices, ` +
             `${dirty.dirtyConnectionIds.size} connections, ` +
@@ -1254,6 +1269,21 @@ function LeonardoApp({
         // Any new dirty items added during the in-flight save are preserved.
         clearSnapshotFromDirtyState(dirty, snapshot);
 
+        // Re-dirty devices whose position changed DURING the in-flight save.
+        // The snapshot mechanism clears entities by ID, but can't distinguish
+        // between "dirty before save" and "re-dirtied during save" (Set.add
+        // is idempotent).  Compare the positions we sent with the current
+        // graphsRef.current to detect any drift.
+        if (sentDevicePositions.size > 0) {
+          const currentDevices = graphsRef.current.master.devices;
+          for (const [id, sentPos] of sentDevicePositions) {
+            const current = currentDevices.find((d) => d.id === id);
+            if (current && ((current.x ?? 0) !== sentPos.x || (current.y ?? 0) !== sentPos.y)) {
+              markDeviceDirty(dirty, id);
+            }
+          }
+        }
+
         setCurrentProjectVersionSync(updated?.version ?? null);
 
         // Only set isDirty to false if there are no remaining dirty items.
@@ -1272,6 +1302,13 @@ function LeonardoApp({
         console.warn("Auto-save updateProject failed:", e);
       } finally {
         autosaveInFlightRef.current = false;
+        // If dirty state remains (e.g., entity re-dirtied during in-flight
+        // save or new changes arrived), force the auto-save effect to re-run.
+        // Changing a ref doesn't trigger re-render, so we bump this counter
+        // which is in the effect's dependency array.
+        if (!isDirtyStateEmpty(dirtyStateRef.current)) {
+          setAutosaveRetrigger((c) => c + 1);
+        }
       }
     }, delay);
 
@@ -1288,6 +1325,7 @@ function LeonardoApp({
     projectName,
     updateProjectRemote,
     isEditingDeviceName,
+    autosaveRetrigger,
   ]);
 
   const syncProjectFromServer = useCallback(
@@ -1474,6 +1512,13 @@ function LeonardoApp({
       switch (message.type) {
         case "connected":
           console.log(`[WebSocket] Connected to project ${message.projectId}`);
+          // The server sends the list of users already connected to the
+          // project.  Without this, we would only learn about users who
+          // connect AFTER us (via user_joined), leading to asymmetric
+          // presence where we don't see users who connected before us.
+          if (Array.isArray(message.connectedUsers)) {
+            setPresentUsers(message.connectedUsers);
+          }
           break;
 
         case "operation": {
@@ -2313,11 +2358,14 @@ function LeonardoApp({
     canvas3D?: Canvas3DState;
     drawings?: DrawingsState;
   } {
-    const masterGraph = prepareGraphForSave(graphs.master);
+    // Read from graphsRef.current instead of the closure's `graphs` to avoid
+    // stale positions when the auto-save callback fires from an older render.
+    const currentGraphs = graphsRef.current;
+    const masterGraph = prepareGraphForSave(currentGraphs.master);
     const graphsByCanvas = {
       master: serializeGraph(masterGraph),
       layers: Object.fromEntries(
-        Object.entries(graphs.layers).map(([key, g]) => [key, serializeGraph(prepareGraphForSave(g))])
+        Object.entries(currentGraphs.layers).map(([key, g]) => [key, serializeGraph(prepareGraphForSave(g))])
       ),
     } as MultiCanvasState;
 
@@ -2352,7 +2400,10 @@ function LeonardoApp({
       return null; // Caller should use full state instead
     }
 
-    const masterGraph = prepareGraphForSave(graphs.master);
+    // Read from graphsRef.current instead of the closure's `graphs` to avoid
+    // stale positions when the auto-save callback fires from an older render.
+    const currentGraphs = graphsRef.current;
+    const masterGraph = prepareGraphForSave(currentGraphs.master);
     const allDevices = masterGraph.devices ?? [];
     const allConnections = masterGraph.connections ?? [];
     const allVertices = masterGraph.deviceVertices ?? [];
@@ -2399,7 +2450,7 @@ function LeonardoApp({
       const graphsByCanvas = {
         master: serializeGraph(masterGraph),
         layers: Object.fromEntries(
-          Object.entries(graphs.layers).map(([key, g]) => [key, serializeGraph(prepareGraphForSave(g))])
+          Object.entries(currentGraphs.layers).map(([key, g]) => [key, serializeGraph(prepareGraphForSave(g))])
         ),
       };
       partial.graphsByCanvas = graphsByCanvas;
