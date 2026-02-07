@@ -1619,35 +1619,72 @@ function LeonardoApp({
           const dirty = dirtyStateRef.current;
           const hasLocalDirtyChanges = !isFromSameUser && !isDirtyStateEmpty(dirty);
 
-          // Position-aware transient protection: a device moved via transient ops
-          // is protected until ALL of:
-          //   1. Version check: remoteVersion > recorded + 1 (server saw a post-move save)
-          //   2. Position check: remote device position matches local position
-          //      (confirming the save propagated correctly to the server)
-          //   3. Fallback: 10-second timeout always expires protection
+          // Position-aware transient protection for devices AND vertices across
+          // ALL canvases (master + layers).  Protection is released when:
+          //   1. Remote position matches local (save propagated correctly), OR
+          //   2. Version > recorded + 2 (fallback for missing entities), OR
+          //   3. 15-second hard timeout (prevents indefinite lock)
           //
-          // Why position check?  Version-based expiration alone can drop protection
-          // before the server state actually reflects the saved position (e.g., due
-          // to async broadcast ordering or in-memory cache staleness).  Comparing
-          // positions ensures we only trust the remote state when it provably includes
-          // the moved position.
+          // The recentTransientRef stores IDs from BOTH device.move and
+          // deviceVertex.move ops.  We search devices and vertices across
+          // master and all layer graphs to find the right entity.
           const recentTransientIds = new Set<string>();
 
-          // Build a quick lookup of remote device positions for the position check
-          const remoteDevices: Array<{ id: string; x?: number; y?: number }> =
-            remoteState?.graphsByCanvas?.master?.devices ??
-            remoteState?.devices ??
-            [];
-          const remoteDeviceMap = new Map(
-            remoteDevices.map((d: any) => [d.id, d])
-          );
+          // Build lookup maps for devices and vertices across ALL canvases
+          // in both remote state and local state.
+          const buildEntityMaps = (state: any, isRemote: boolean) => {
+            const deviceMap = new Map<string, any>();
+            const vertexMap = new Map<string, any>();
+
+            if (isRemote) {
+              // Remote state is raw JSON (graphsByCanvas or flat-level)
+              const gbc = state?.graphsByCanvas;
+              if (gbc) {
+                for (const graph of [gbc.master, ...Object.values(gbc.layers || {})]) {
+                  if (!graph) continue;
+                  for (const d of (graph as any).devices ?? []) if (d?.id) deviceMap.set(d.id, d);
+                  for (const v of (graph as any).deviceVertices ?? []) if (v?.id) vertexMap.set(v.id, v);
+                }
+              }
+              // Also check flat-level (fallback)
+              for (const d of state?.devices ?? []) if (d?.id && !deviceMap.has(d.id)) deviceMap.set(d.id, d);
+              for (const v of state?.deviceVertices ?? []) if (v?.id && !vertexMap.has(v.id)) vertexMap.set(v.id, v);
+            } else {
+              // Local state is a MultiCanvasState
+              const mc = state as MultiCanvasState;
+              for (const graph of [mc.master, ...Object.values(mc.layers || {})]) {
+                if (!graph) continue;
+                for (const d of graph.devices ?? []) if (d?.id) deviceMap.set(d.id, d);
+                for (const v of graph.deviceVertices ?? []) if (v?.id) vertexMap.set(v.id, v);
+              }
+            }
+            return { deviceMap, vertexMap };
+          };
+
+          const remoteMaps = buildEntityMaps(remoteState, true);
+          const localMaps = buildEntityMaps(graphsRef.current, false);
 
           for (const [id, info] of recentTransientRef.current) {
             const versionExpired = remoteVersion > info.version + 1;
-            const timeExpired = Date.now() - info.timestamp > 10_000; // 10-second hard timeout
+            const timeExpired = Date.now() - info.timestamp > 15_000; // 15-second hard timeout
 
             if (timeExpired) {
-              // Hard timeout: always expire after 10 seconds
+              recentTransientRef.current.delete(id);
+              continue;
+            }
+
+            // Try to find as device first, then as vertex (recentTransientRef
+            // stores IDs from both device.move AND deviceVertex.move ops).
+            const remoteDevice = remoteMaps.deviceMap.get(id);
+            const localDevice = localMaps.deviceMap.get(id);
+            const remoteVertex = remoteMaps.vertexMap.get(id);
+            const localVertex = localMaps.vertexMap.get(id);
+
+            const isDevice = !!(localDevice || remoteDevice);
+            const isVertex = !!(localVertex || remoteVertex);
+
+            if (!isDevice && !isVertex) {
+              // Entity doesn't exist anywhere, clean up
               recentTransientRef.current.delete(id);
               continue;
             }
@@ -1655,26 +1692,28 @@ function LeonardoApp({
             if (versionExpired) {
               // Version says remote should include the saved position.
               // Double-check by comparing remote vs local positions.
-              const remoteDevice = remoteDeviceMap.get(id);
-              const localDevice = graphsRef.current.master.devices.find((d) => d.id === id);
+              let positionsMatch = false;
 
-              if (!localDevice || !remoteDevice) {
-                // Device no longer exists on one side, clean up
-                recentTransientRef.current.delete(id);
-                continue;
+              if (isDevice && remoteDevice && localDevice) {
+                positionsMatch =
+                  (remoteDevice.x ?? 0) === (localDevice.x ?? 0) &&
+                  (remoteDevice.y ?? 0) === (localDevice.y ?? 0);
+              } else if (isVertex && remoteVertex && localVertex) {
+                positionsMatch =
+                  (remoteVertex.x ?? 0) === (localVertex.x ?? 0) &&
+                  (remoteVertex.yTop ?? remoteVertex.y ?? 0) === (localVertex.yTop ?? localVertex.y ?? 0);
               }
-
-              const positionsMatch =
-                (remoteDevice.x ?? 0) === (localDevice.x ?? 0) &&
-                (remoteDevice.y ?? 0) === (localDevice.y ?? 0);
 
               if (positionsMatch) {
                 // Remote and local agree → save propagated correctly, drop protection
                 recentTransientRef.current.delete(id);
               } else {
                 // Remote and local DISAGREE → server state is stale, keep protection
+                const entityType = isDevice ? "Device" : "Vertex";
+                const r = isDevice ? remoteDevice : remoteVertex;
+                const l = isDevice ? localDevice : localVertex;
                 console.warn(
-                  `[SnapBack Guard] Device ${id}: remote pos (${remoteDevice.x}, ${remoteDevice.y}) != local pos (${localDevice.x}, ${localDevice.y}) at version ${remoteVersion} (recorded at ${info.version}). Keeping protection.`
+                  `[SnapBack Guard] ${entityType} ${id.slice(-8)}: remote (${r?.x},${r?.y ?? r?.yTop}) != local (${l?.x},${l?.y ?? l?.yTop}) at v${remoteVersion} (recorded v${info.version}). Keeping protection.`
                 );
                 recentTransientIds.add(id);
               }
@@ -1740,19 +1779,11 @@ function LeonardoApp({
             // If hasLocalDirtyChanges: keep isDirty=true so auto-save fires
           });
 
-          // Diagnostic: log device positions after applying state_sync
-          {
-            const appliedDevices = graphsRef.current.master.devices;
-            const positionSummary = appliedDevices.slice(0, 12).map(
-              (d) => `${d.id?.slice(-6)}:(${Math.round(d.x ?? 0)},${Math.round(d.y ?? 0)})`
-            ).join(", ");
-            console.debug(
-              `[WebSocket] Applied state_sync from user ${remoteUserId} (version ${remoteVersion}). ` +
-              `Mode: ${needsMerge ? "merge" : "direct"}. ` +
-              `Protected: ${recentTransientIds.size}. ` +
-              `Devices: [${positionSummary}]`
-            );
-          }
+          // Diagnostic: log applied state summary
+          console.debug(
+            `[WebSocket] Applied state_sync from ${remoteUserId?.slice(0,8)} v${remoteVersion}. ` +
+            `Mode: ${needsMerge ? "merge" : "direct"}, protected: ${recentTransientIds.size}.`
+          );
           break;
         }
 
