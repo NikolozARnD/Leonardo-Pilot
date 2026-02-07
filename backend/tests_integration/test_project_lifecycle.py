@@ -38,7 +38,7 @@ def test_project_crud(api_client, valid_graph):
                 ],
             }
         ]
-        resp = api_client.put(
+        resp = api_client.patch(
             f"/api/projects/{project_id}",
             json={"name": project_name, "state": updated_graph},
         )
