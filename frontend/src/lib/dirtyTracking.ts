@@ -190,3 +190,73 @@ export function markRouteStyleDirty(state: DirtyState): void {
 export function markPolicyDirty(state: DirtyState): void {
   state.policyDirty = true;
 }
+
+/**
+ * Snapshot of dirty state at the time a save was initiated.
+ * Used to only clear the items that were actually included in the save,
+ * preserving any new changes that arrived during the in-flight save.
+ */
+export interface DirtySnapshot {
+  dirtyDeviceIds: Set<string>;
+  deletedDeviceIds: Set<string>;
+  dirtyConnectionIds: Set<string>;
+  deletedConnectionIds: Set<string>;
+  dirtyVertexIds: Set<string>;
+  deletedVertexIds: Set<string>;
+  dirtyRouteIds: Set<string>;
+  deletedRouteIds: Set<string>;
+  graphsByCanvasDirty: boolean;
+  rackLayoutDirty: boolean;
+  canvas3DDirty: boolean;
+  drawingsDirty: boolean;
+  routeStyleDirty: boolean;
+  policyDirty: boolean;
+}
+
+/**
+ * Take a snapshot of the current dirty state.
+ * Call this BEFORE building the save payload so we know exactly
+ * which items were included in the save.
+ */
+export function snapshotDirtyState(state: DirtyState): DirtySnapshot {
+  return {
+    dirtyDeviceIds: new Set(state.dirtyDeviceIds),
+    deletedDeviceIds: new Set(state.deletedDeviceIds),
+    dirtyConnectionIds: new Set(state.dirtyConnectionIds),
+    deletedConnectionIds: new Set(state.deletedConnectionIds),
+    dirtyVertexIds: new Set(state.dirtyVertexIds),
+    deletedVertexIds: new Set(state.deletedVertexIds),
+    dirtyRouteIds: new Set(state.dirtyRouteIds),
+    deletedRouteIds: new Set(state.deletedRouteIds),
+    graphsByCanvasDirty: state.graphsByCanvasDirty,
+    rackLayoutDirty: state.rackLayoutDirty,
+    canvas3DDirty: state.canvas3DDirty,
+    drawingsDirty: state.drawingsDirty,
+    routeStyleDirty: state.routeStyleDirty,
+    policyDirty: state.policyDirty,
+  };
+}
+
+/**
+ * Clear only the items from the dirty state that were included in the snapshot.
+ * Any new dirty items added AFTER the snapshot was taken are preserved.
+ */
+export function clearSnapshotFromDirtyState(
+  state: DirtyState,
+  snapshot: DirtySnapshot,
+): void {
+  for (const id of snapshot.dirtyDeviceIds) state.dirtyDeviceIds.delete(id);
+  for (const id of snapshot.deletedDeviceIds) state.deletedDeviceIds.delete(id);
+  for (const id of snapshot.dirtyConnectionIds) state.dirtyConnectionIds.delete(id);
+  for (const id of snapshot.deletedConnectionIds) state.deletedConnectionIds.delete(id);
+  for (const id of snapshot.dirtyVertexIds) state.dirtyVertexIds.delete(id);
+  for (const id of snapshot.deletedVertexIds) state.deletedVertexIds.delete(id);
+  for (const id of snapshot.dirtyRouteIds) state.dirtyRouteIds.delete(id);
+  for (const id of snapshot.deletedRouteIds) state.deletedRouteIds.delete(id);
+  if (snapshot.graphsByCanvasDirty) state.graphsByCanvasDirty = false;
+  if (snapshot.rackLayoutDirty) state.rackLayoutDirty = false;
+  if (snapshot.canvas3DDirty) state.canvas3DDirty = false;
+  if (snapshot.drawingsDirty) state.drawingsDirty = false;
+  if (snapshot.routeStyleDirty) state.routeStyleDirty = false;
+  if (snapshot.policyDirty) state.policyDirty = false;
+}
