@@ -152,14 +152,19 @@ class ConnectionManager:
         logger.info(f"User {user_id} connected to project {project_id} "
                    f"(total connections: {len(self.active_connections[project_id])})")
 
-        # Send initial connection confirmation.
+        # Send initial connection confirmation including the list of users
+        # already connected to this project.  Without this, the new client
+        # never learns about existing users because the user_joined broadcast
+        # excludes the new client's own websocket.
         # If the client disconnects before we can send, clean up immediately
         # to avoid leaving a dead connection in the tracking structures.
         try:
+            existing_users = list(self.project_users.get(project_id, set()))
             await websocket.send_json({
                 "type": "connected",
                 "projectId": project_id,
                 "userId": user_id,
+                "connectedUsers": existing_users,
                 "timestamp": datetime.now(timezone.utc).isoformat()
             })
         except Exception as e:
