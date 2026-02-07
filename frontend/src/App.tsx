@@ -340,11 +340,25 @@ function LeonardoApp({
   const [presentUsers, setPresentUsers] = useState<string[]>([]);
   // Remote cursor positions for collaborative editing (userId -> {x, y, lastSeen})
   const [remoteCursors, setRemoteCursors] = useState<Map<string, { x: number; y: number; lastSeen: number }>>(new Map());
-  const [graphs, setGraphs] = useState<MultiCanvasState>(() => createInitialMultiCanvas());
+  const [graphs, setGraphsRaw] = useState<MultiCanvasState>(() => createInitialMultiCanvas());
   const graphsRef = useRef(graphs);
-  useEffect(() => {
-    graphsRef.current = graphs;
-  }, [graphs]);
+  // Synchronous wrapper: update the ref immediately so that WebSocket handlers
+  // (state_sync merge, updateGraph diff detection) always see the latest state.
+  // Without this, graphsRef.current lags behind by one render cycle because
+  // useEffect is deferred, causing merge-protection logic to use stale data
+  // and devices to snap back to old positions.
+  const setGraphs = useCallback((next: MultiCanvasState | ((prev: MultiCanvasState) => MultiCanvasState)) => {
+    if (typeof next === "function") {
+      setGraphsRaw((prev) => {
+        const resolved = next(prev);
+        graphsRef.current = resolved;
+        return resolved;
+      });
+    } else {
+      graphsRef.current = next;
+      setGraphsRaw(next);
+    }
+  }, []);
   const autosaveInFlightRef = useRef(false);
   const lastAutosaveErrorRef = useRef(0);
   const currentProjectRef = useRef<any>(null);
@@ -352,9 +366,15 @@ function LeonardoApp({
   const syncInProgressRef = useRef(false);
   // Track dirty entities for partial sync (reduces payload from ~900KB to ~1-5KB)
   const dirtyStateRef = useRef<DirtyState>(createEmptyDirtyState());
-  // Track entity IDs recently updated by transient operations from other users.
+  // Track entities recently updated by transient operations from other users.
   // When state_sync arrives, these entities keep their local (transient) position
   // to prevent snap-back from a stale state_sync that was in-flight during the drag.
+  //
+  // Version-based protection: we record the project version at the time the
+  // transient op arrived.  The device stays protected until a state_sync with
+  // a version STRICTLY GREATER than (recorded + 1) is applied – meaning the
+  // server has incorporated a save that happened AFTER the transient move.
+  // This replaces the old 3-second time window which was fragile.
   const recentTransientRef = useRef<Map<string, number>>(new Map());
   const [rackLayout, setRackLayout] = useState<RackLayoutState>(() => createEmptyRackLayout());
   const [canvas3D, setCanvas3D] = useState<Canvas3DState>(() => createEmpty3DCanvas());
@@ -1474,9 +1494,12 @@ function LeonardoApp({
             operationQueue.updateVersion(remoteVersion);
           }
 
-          // Track transient operations so state_sync doesn't overwrite them
+          // Track transient operations so state_sync doesn't overwrite them.
+          // Store the current project version; the device stays protected until
+          // a state_sync arrives whose version exceeds (recorded + 1), meaning
+          // the server has seen at least one save AFTER this transient move.
           if (isTransient && op.targetId) {
-            recentTransientRef.current.set(op.targetId, Date.now());
+            recentTransientRef.current.set(op.targetId, projectVersionRef.current ?? 0);
           }
 
           // Apply the operation to local state
@@ -1529,18 +1552,24 @@ function LeonardoApp({
           const dirty = dirtyStateRef.current;
           const hasLocalDirtyChanges = !isFromSameUser && !isDirtyStateEmpty(dirty);
 
-          // Check for entities recently updated by transient ops from other
-          // users.  A state_sync may carry stale positions if the save was
-          // in-flight while transient ops were being applied.  We preserve
-          // those local (transient) positions so the device doesn't snap back.
-          const now = Date.now();
-          const TRANSIENT_STALE_MS = 3000; // 3 second window
+          // Version-based transient protection: a device moved via transient ops
+          // is protected until a state_sync arrives whose version is strictly
+          // greater than (recorded version + 1).  This guarantees the server
+          // state includes at least one save that happened AFTER the transient
+          // move, so the position in the remote state is authoritative.
+          //
+          // Why +1?  When the transient op arrives the project is at version V.
+          // The mover's auto-save creates version V+1.  A state_sync at V+1
+          // may still carry the pre-move position if the save was in-flight
+          // when the transient arrived.  At V+2 the server definitely has the
+          // saved position.
           const recentTransientIds = new Set<string>();
-          for (const [id, ts] of recentTransientRef.current) {
-            if (now - ts < TRANSIENT_STALE_MS) {
-              recentTransientIds.add(id);
-            } else {
+          for (const [id, ver] of recentTransientRef.current) {
+            if (remoteVersion > ver + 1) {
+              // Remote state is new enough to include the saved position
               recentTransientRef.current.delete(id);
+            } else {
+              recentTransientIds.add(id);
             }
           }
           const hasRecentTransient = !isFromSameUser && recentTransientIds.size > 0;
