@@ -116,6 +116,32 @@ services:
     networks:
       - default
 
+  leonardo-test-dashboard:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile.test-dashboard
+    container_name: leonardo-test-dashboard
+    ports:
+      - "10099:10099"
+    environment:
+      PYTHONUNBUFFERED: "1"
+      LEONARDO_TEST_URL: "http://leonardo-backend:10001"
+      # DB vars so unit tests importing app modules can connect
+      USE_DB: 1
+      POSTGRES_USER: ${POSTGRES_USER:-leonardo}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-leonardo}
+      POSTGRES_DB: ${POSTGRES_DB:-leonardo}
+      DATABASE_URL: postgresql+psycopg2://${POSTGRES_USER:-leonardo}:${POSTGRES_PASSWORD:-leonardo}@leonardo-postgres:5432/${POSTGRES_DB:-leonardo}
+    depends_on:
+      leonardo-backend:
+        condition: service_started
+      postgres:
+        condition: service_healthy
+    restart: unless-stopped
+    networks:
+      - default
+      - leonardo-db-network
+
 networks:
   genai_local-genai-network:
     external: true

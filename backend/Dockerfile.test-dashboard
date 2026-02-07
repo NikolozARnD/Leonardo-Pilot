@@ -1,0 +1,31 @@
+# Test Dashboard — lightweight image reusing backend deps
+FROM pytorch/pytorch:2.3.1-cuda12.1-cudnn8-runtime
+
+WORKDIR /app
+
+# System deps (same as backend)
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    build-essential \
+ && rm -rf /var/lib/apt/lists/*
+
+# Python deps — app + test
+COPY backend/requirements.txt ./backend/requirements.txt
+COPY backend/requirements-test.txt ./backend/requirements-test.txt
+RUN pip install --no-cache-dir -r backend/requirements.txt \
+ && pip install --no-cache-dir -r backend/requirements-test.txt
+
+# App code (needed for unit test imports)
+COPY backend/app ./backend/app
+COPY backend/openai_runner.py ./backend/openai_runner.py
+COPY backend/Leonardo ./backend/Leonardo
+COPY Test.py ./Test.py
+
+# Test infrastructure
+COPY backend/test_dashboard.py ./backend/test_dashboard.py
+COPY backend/pytest.ini ./backend/pytest.ini
+COPY backend/tests_integration ./backend/tests_integration
+
+EXPOSE 10099
+
+# Run the dashboard — it serves on 0.0.0.0:10099
+CMD ["python", "backend/test_dashboard.py"]
