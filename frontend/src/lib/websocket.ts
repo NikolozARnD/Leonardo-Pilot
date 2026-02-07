@@ -75,6 +75,8 @@ class WebSocketClient {
   private lastCursorSent = 0;
   private cursorBatcher: MessageBatcher<{ x: number; y: number }>;
   private _connectionStatus: ConnectionStatus = "disconnected";
+  // Per-target throttle for high-frequency transient operations (device.move etc.)
+  private lastOpSentByTarget: Map<string, number> = new Map();
 
   // Configuration
   private config: Required<WebSocketClientConfig> = {
@@ -301,6 +303,36 @@ class WebSocketClient {
       // Queue cursor update with debouncing - only latest position will be sent
       this.cursorBatcher.push(position);
     }
+  }
+
+  /**
+   * Send a transient operation via WebSocket for immediate real-time updates.
+   * These operations are NOT persisted - the auto-save handles persistence.
+   * Used when OT queue is disabled to still get instant visual feedback.
+   */
+  sendTransientOperation(operation: {
+    opType: string;
+    targetId: string;
+    payload: Record<string, any>;
+    canvas: string;
+  }): void {
+    if (this.ws?.readyState !== WebSocket.OPEN) return;
+
+    // Throttle high-frequency move operations per target (~60ms = ~16 ops/sec)
+    if (operation.opType === "device.move" || operation.opType === "deviceVertex.move") {
+      const now = Date.now();
+      const key = `${operation.opType}:${operation.targetId}`;
+      const last = this.lastOpSentByTarget.get(key) ?? 0;
+      if (now - last < 60) return;
+      this.lastOpSentByTarget.set(key, now);
+    }
+
+    this.ws.send(
+      JSON.stringify({
+        type: "operation",
+        operation,
+      })
+    );
   }
 
   /**

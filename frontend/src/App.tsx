@@ -1458,19 +1458,14 @@ function LeonardoApp({
           // Use ref to get current version (avoids stale closure in WebSocket callback)
           const localVersion = projectVersionRef.current ?? 0;
           const remoteVersion = message.newVersion;
+          // Transient operations (serverSeq=0) are non-persisted real-time
+          // broadcasts; skip version tracking to avoid stale version issues.
+          const isTransient = op.serverSeq === 0;
 
-          console.debug(`[WebSocket] Received remote operation: ${op.opType} on ${op.targetId} (canvas: ${op.canvas || "master"}, local version: ${localVersion}, remote version: ${remoteVersion})`);
+          console.debug(`[WebSocket] Received remote operation: ${op.opType} on ${op.targetId} (canvas: ${op.canvas || "master"}, transient: ${isTransient}, local version: ${localVersion}, remote version: ${remoteVersion})`);
 
-          // Note: Version gaps are handled by applying the current operation
-          // WebSocket is the primary sync mechanism - no HTTP fallback needed
-          // The server guarantees operations are sent in order via WebSocket
-          if (remoteVersion > localVersion + 1) {
-            console.debug(`[WebSocket] Version gap: local=${localVersion}, remote=${remoteVersion}. Applying operation directly.`);
-            // Apply operation anyway - WebSocket guarantees delivery order
-          }
-
-          // Update version from WebSocket message
-          if (remoteVersion > localVersion) {
+          // Only update version for persisted (non-transient) operations
+          if (!isTransient && remoteVersion > localVersion) {
             setCurrentProjectVersion(remoteVersion);
             operationQueue.updateVersion(remoteVersion);
           }
@@ -1481,7 +1476,7 @@ function LeonardoApp({
           flushSync(() => {
             applyRemoteOperationToState(op);
           });
-          console.debug(`[WebSocket] Applied remote operation to local state (version: ${remoteVersion})`);
+          console.debug(`[WebSocket] Applied remote operation to local state`);
           break;
         }
 
@@ -2504,7 +2499,16 @@ function LeonardoApp({
     for (const device of next.devices) {
       if (!prevDeviceIds.has(device.id)) {
         markDeviceDirty(dirty, device.id);
-        if (otReady) queueDeviceAdd(device as Record<string, any>, canvas);
+        if (otReady) {
+          queueDeviceAdd(device as Record<string, any>, canvas);
+        } else {
+          wsClient.sendTransientOperation({
+            opType: "device.add",
+            targetId: device.id,
+            payload: { device: device as Record<string, any> },
+            canvas,
+          });
+        }
       }
     }
 
@@ -2512,7 +2516,16 @@ function LeonardoApp({
     for (const device of prev.devices) {
       if (!nextDeviceIds.has(device.id)) {
         markDeviceDeleted(dirty, device.id);
-        if (otReady) queueDeviceDelete(device.id, canvas);
+        if (otReady) {
+          queueDeviceDelete(device.id, canvas);
+        } else {
+          wsClient.sendTransientOperation({
+            opType: "device.delete",
+            targetId: device.id,
+            payload: {},
+            canvas,
+          });
+        }
       }
     }
 
@@ -2543,6 +2556,23 @@ function LeonardoApp({
               { x: nextDevice.x ?? 0, y: nextDevice.y ?? 0 },
               canvas
             );
+          } else if (!otReady && posChanged) {
+            wsClient.sendTransientOperation({
+              opType: "device.move",
+              targetId: nextDevice.id,
+              payload: {
+                oldPos: { x: prevDevice.x ?? 0, y: prevDevice.y ?? 0 },
+                newPos: { x: nextDevice.x ?? 0, y: nextDevice.y ?? 0 },
+              },
+              canvas,
+            });
+          } else if (!otReady && (sizeChanged || propsChanged)) {
+            wsClient.sendTransientOperation({
+              opType: "device.update",
+              targetId: nextDevice.id,
+              payload: { updates: { x: nextDevice.x, y: nextDevice.y, w: nextDevice.w, h: nextDevice.h, color: nextDevice.color, role: nextDevice.role, customName: nextDevice.customName } },
+              canvas,
+            });
           }
         }
       }
@@ -2557,7 +2587,16 @@ function LeonardoApp({
     for (const conn of next.connections) {
       if (!prevConnIds.has(conn.id)) {
         markConnectionDirty(dirty, conn.id);
-        if (otReady) queueConnectionAdd(conn as Record<string, any>, canvas);
+        if (otReady) {
+          queueConnectionAdd(conn as Record<string, any>, canvas);
+        } else {
+          wsClient.sendTransientOperation({
+            opType: "connection.add",
+            targetId: conn.id,
+            payload: { connection: conn as Record<string, any> },
+            canvas,
+          });
+        }
       }
     }
 
@@ -2565,7 +2604,16 @@ function LeonardoApp({
     for (const conn of prev.connections) {
       if (!nextConnIds.has(conn.id)) {
         markConnectionDeleted(dirty, conn.id);
-        if (otReady) queueConnectionDelete(conn.id, canvas);
+        if (otReady) {
+          queueConnectionDelete(conn.id, canvas);
+        } else {
+          wsClient.sendTransientOperation({
+            opType: "connection.delete",
+            targetId: conn.id,
+            payload: {},
+            canvas,
+          });
+        }
       }
     }
 
@@ -2576,6 +2624,14 @@ function LeonardoApp({
         // Simple change detection - any difference marks it dirty
         if (JSON.stringify(prevConn) !== JSON.stringify(nextConn)) {
           markConnectionDirty(dirty, nextConn.id);
+          if (!otReady) {
+            wsClient.sendTransientOperation({
+              opType: "connection.update",
+              targetId: nextConn.id,
+              payload: { updates: nextConn as Record<string, any> },
+              canvas,
+            });
+          }
         }
       }
     }
@@ -2591,7 +2647,16 @@ function LeonardoApp({
     for (const vertex of nextVertices) {
       if (!prevVertexIds.has(vertex.id)) {
         markVertexDirty(dirty, vertex.id);
-        if (otReady) queueDeviceVertexAdd(vertex as Record<string, any>, canvas);
+        if (otReady) {
+          queueDeviceVertexAdd(vertex as Record<string, any>, canvas);
+        } else {
+          wsClient.sendTransientOperation({
+            opType: "deviceVertex.add",
+            targetId: vertex.id,
+            payload: { vertex: vertex as Record<string, any> },
+            canvas,
+          });
+        }
       }
     }
 
@@ -2599,7 +2664,16 @@ function LeonardoApp({
     for (const vertex of prevVertices) {
       if (!nextVertexIds.has(vertex.id)) {
         markVertexDeleted(dirty, vertex.id);
-        if (otReady) queueDeviceVertexDelete(vertex.id, canvas);
+        if (otReady) {
+          queueDeviceVertexDelete(vertex.id, canvas);
+        } else {
+          wsClient.sendTransientOperation({
+            opType: "deviceVertex.delete",
+            targetId: vertex.id,
+            payload: {},
+            canvas,
+          });
+        }
       }
     }
 
@@ -2620,6 +2694,16 @@ function LeonardoApp({
               { x: nextVertex.x ?? 0, y: nextVertex.yTop ?? 0 },
               canvas
             );
+          } else {
+            wsClient.sendTransientOperation({
+              opType: "deviceVertex.move",
+              targetId: nextVertex.id,
+              payload: {
+                oldPos: { x: prevVertex.x ?? 0, y: prevVertex.yTop ?? 0 },
+                newPos: { x: nextVertex.x ?? 0, y: nextVertex.yTop ?? 0 },
+              },
+              canvas,
+            });
           }
         }
       }
