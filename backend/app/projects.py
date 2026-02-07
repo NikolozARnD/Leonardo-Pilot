@@ -366,6 +366,43 @@ def _merge_partial_state(
     if partial.labelPrefixMap is not None:
         state["labelPrefixMap"] = partial.labelPrefixMap
 
+    # Keep graphsByCanvas.master in sync with flat-level fields.
+    # The frontend's buildGraphsFromState() prefers graphsByCanvas when present,
+    # so if we only update the flat-level arrays, the frontend would read stale
+    # data from graphsByCanvas.master and the device would snap back.
+    gbc = state.get("graphsByCanvas")
+    if isinstance(gbc, dict):
+        master = gbc.get("master")
+        if isinstance(master, dict):
+            master = dict(master)  # shallow copy to avoid mutating the original
+            master["devices"] = _merge_entities_by_id(
+                master.get("devices", []),
+                partial.devices,
+                partial.deletedDeviceIds,
+            )
+            master["connections"] = _merge_entities_by_id(
+                master.get("connections", []),
+                partial.connections,
+                partial.deletedConnectionIds,
+            )
+            master["deviceVertices"] = _merge_entities_by_id(
+                master.get("deviceVertices", []),
+                partial.deviceVertices,
+                partial.deletedVertexIds,
+            )
+            master["routes"] = _merge_entities_by_id(
+                master.get("routes", []),
+                partial.routes,
+                partial.deletedRouteIds,
+            )
+            if partial.policy is not None:
+                master["policy"] = partial.policy
+            if partial.routeStyle is not None:
+                master["routeStyle"] = partial.routeStyle
+            gbc = dict(gbc)  # shallow copy
+            gbc["master"] = master
+            state["graphsByCanvas"] = gbc
+
     return state
 
 
