@@ -329,10 +329,13 @@ function LeonardoApp({
   const [projectStorage, setProjectStorage] = useState<"remote" | "local">("remote");
   const [currentProjectVersion, setCurrentProjectVersion] = useState<number | null>(null);
   // Ref to track current version in WebSocket closures (avoids stale closure issue)
+  // IMPORTANT: updated synchronously alongside state to prevent race conditions
+  // where state_sync from self arrives before the useEffect runs.
   const projectVersionRef = useRef<number | null>(currentProjectVersion);
-  useEffect(() => {
-    projectVersionRef.current = currentProjectVersion;
-  }, [currentProjectVersion]);
+  const setCurrentProjectVersionSync = useCallback((v: number | null) => {
+    projectVersionRef.current = v;
+    setCurrentProjectVersion(v);
+  }, []);
   const [isDirty, setIsDirty] = useState(false);
   const [presentUsers, setPresentUsers] = useState<string[]>([]);
   // Remote cursor positions for collaborative editing (userId -> {x, y, lastSeen})
@@ -1231,7 +1234,7 @@ function LeonardoApp({
         // Any new dirty items added during the in-flight save are preserved.
         clearSnapshotFromDirtyState(dirty, snapshot);
 
-        setCurrentProjectVersion(updated?.version ?? null);
+        setCurrentProjectVersionSync(updated?.version ?? null);
 
         // Only set isDirty to false if there are no remaining dirty items.
         // If the user made changes during the in-flight save, those changes
@@ -1313,7 +1316,7 @@ function LeonardoApp({
 
           // Server sent full state (client too far behind)
           if (delta.fullState) {
-            setCurrentProjectVersion(delta.version);
+            setCurrentProjectVersionSync(delta.version);
             applyIncomingState(delta.fullState);
             setIsDirty(false);
             return;
@@ -1322,13 +1325,13 @@ function LeonardoApp({
           // Apply delta changes
           if (delta.changes) {
             applyDeltaChanges(delta.changes);
-            setCurrentProjectVersion(delta.version);
+            setCurrentProjectVersionSync(delta.version);
             setIsDirty(false);
             return;
           }
 
           // Delta has version but no changes - just update version
-          setCurrentProjectVersion(delta.version);
+          setCurrentProjectVersionSync(delta.version);
           return;
         } catch (e: any) {
           // Delta sync failed - fall back to full fetch
@@ -1340,22 +1343,19 @@ function LeonardoApp({
       try {
         const proj = await getProject(currentProjectId);
         if (!shouldContinue()) return;
-        setCurrentProjectVersion((prev) => {
-          const incomingVersion = proj.version ?? prev ?? 1;
-          if (prev == null) {
-            if (shouldContinue()) applyIncomingState(proj.state);
+        const prev = projectVersionRef.current;
+        const incomingVersion = proj.version ?? prev ?? 1;
+        if (prev == null) {
+          if (shouldContinue()) applyIncomingState(proj.state);
+          setIsDirty(false);
+          setCurrentProjectVersionSync(incomingVersion);
+        } else if (incomingVersion > prev) {
+          if (shouldContinue()) {
+            applyIncomingState(proj.state);
             setIsDirty(false);
-            return incomingVersion;
           }
-          if (incomingVersion > prev) {
-            if (shouldContinue()) {
-              applyIncomingState(proj.state);
-              setIsDirty(false);
-            }
-            return incomingVersion;
-          }
-          return prev;
-        });
+          setCurrentProjectVersionSync(incomingVersion);
+        }
       } catch (e: any) {
         console.warn("poll getProject failed:", e);
         if (!shouldContinue()) return;
@@ -1411,7 +1411,7 @@ function LeonardoApp({
       onFlush: (result) => {
         // Update the local version after successful flush
         if (result.newVersion > (currentProjectVersion ?? 0)) {
-          setCurrentProjectVersion(result.newVersion);
+          setCurrentProjectVersionSync(result.newVersion);
         }
         console.debug(
           `[OT] Flushed operations: ${result.appliedOps.length} applied, ${result.conflicts.length} conflicts, new version: ${result.newVersion}`
@@ -1470,7 +1470,7 @@ function LeonardoApp({
 
           // Only update version for persisted (non-transient) operations
           if (!isTransient && remoteVersion > localVersion) {
-            setCurrentProjectVersion(remoteVersion);
+            setCurrentProjectVersionSync(remoteVersion);
             operationQueue.updateVersion(remoteVersion);
           }
 
@@ -1513,7 +1513,7 @@ function LeonardoApp({
           // Just update the version so subsequent saves use the correct base.
           if (isFromSameUser && autosaveInFlightRef.current) {
             console.debug(`[WebSocket] Skipping state_sync from self (autosave in-flight), updating version ${localVersion} → ${remoteVersion}`);
-            setCurrentProjectVersion(remoteVersion);
+            setCurrentProjectVersionSync(remoteVersion);
             operationQueue.updateVersion(remoteVersion);
             break;
           }
@@ -1589,7 +1589,7 @@ function LeonardoApp({
             }
 
             // Update version
-            setCurrentProjectVersion(remoteVersion);
+            setCurrentProjectVersionSync(remoteVersion);
             operationQueue.updateVersion(remoteVersion);
 
             // Only clear dirty state if there are no local changes pending
@@ -2411,7 +2411,7 @@ function LeonardoApp({
     setSelectedIds(new Set());
     setProjectName(proj.name || fallbackName);
     setCurrentProjectId(proj.id);
-    setCurrentProjectVersion(proj.version ?? 1);
+    setCurrentProjectVersionSync(proj.version ?? 1);
     setProjectStorage("remote");
     setIsDirty(false);
     clearDirtyState(dirtyStateRef.current);  // Clear partial sync dirty tracking
@@ -2429,7 +2429,7 @@ function LeonardoApp({
     // Reset React state
     setUser(null);
     setCurrentProjectId(null);
-    setCurrentProjectVersion(null);
+    setCurrentProjectVersionSync(null);
     setPresentUsers([]);
     setIsDirty(false);
     setRackLayout(createEmptyRackLayout());
@@ -4657,7 +4657,7 @@ function LeonardoApp({
               setCanvas3D(createEmpty3DCanvas());  // Clear 3D canvas
               setProjectName("Untitled Project");
               setCurrentProjectId(null);
-              setCurrentProjectVersion(null);
+              setCurrentProjectVersionSync(null);
               setPresentUsers([]);
               setIsDirty(false);
               setSessionProjectId(null);
