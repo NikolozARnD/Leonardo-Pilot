@@ -2757,6 +2757,17 @@ function LeonardoApp({
     canvas: string
   ) {
     const dirty = dirtyStateRef.current;
+
+    // Non-master canvas changes require sending graphsByCanvas in the save
+    // payload because the flat-level partial arrays (devices, deviceVertices,
+    // connections) only cover the master canvas.  Without this flag,
+    // buildPartialStatePayload() reads entities only from the master graph,
+    // so changes on video/audio/other canvases are silently lost on save
+    // and the broadcast sends stale positions to other users.
+    if (canvas !== "master") {
+      markGraphsByCanvasDirty(dirty);
+    }
+
     const otReady = operationQueue.isReady();
 
     const prevDeviceIds = new Set(prev.devices.map((d) => d.id));

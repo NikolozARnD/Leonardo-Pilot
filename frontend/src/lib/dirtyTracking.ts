@@ -99,11 +99,10 @@ export function isDirtyStateEmpty(state: DirtyState): boolean {
  * Returns false if too many entities changed (better to send full state).
  */
 export function shouldUsePartialSync(state: DirtyState): boolean {
-  // If graphsByCanvas changed, we need to send the full graphsByCanvas anyway,
-  // which is most of the payload. Might as well send full state.
-  if (state.graphsByCanvasDirty) {
-    return false;
-  }
+  // graphsByCanvasDirty is allowed in partial sync — buildPartialStatePayload()
+  // includes the full graphsByCanvas when this flag is set.  Falling back to
+  // full state replacement would overwrite concurrent changes from other users,
+  // which is worse for collaboration than a larger partial payload.
 
   // If more than 50% of a typical project changed, full state might be more efficient
   const totalDirtyEntities =
