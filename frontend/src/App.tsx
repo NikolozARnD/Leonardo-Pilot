@@ -170,7 +170,10 @@ import {
   type DirtyState,
   createEmptyDirtyState,
   clearDirtyState,
+  isDirtyStateEmpty,
   shouldUsePartialSync,
+  snapshotDirtyState,
+  clearSnapshotFromDirtyState,
   markDeviceDirty,
   markDeviceDeleted,
   markConnectionDirty,
@@ -1170,51 +1173,61 @@ function LeonardoApp({
     if (isEditingDeviceName) return;
     if (autosaveInFlightRef.current) return;
 
+    // Guard: skip save if dirty state is actually empty (can happen when
+    // isDirty was set by a side-effect like rackLayout sync after receiving
+    // a remote state_sync, but no actual entities were changed).
+    if (isDirtyStateEmpty(dirtyStateRef.current)) {
+      setIsDirty(false);
+      return;
+    }
+
     // Reduced cooldown for faster real-time sync (was 2000ms)
     const cooldownMs = 500;
     const now = Date.now();
     const delay = Math.max(200, cooldownMs - (now - lastAutosaveErrorRef.current));
 
     const timeout = window.setTimeout(async () => {
+      // Snapshot which dirty items we're about to save.  Any new changes
+      // that arrive while the request is in-flight will NOT be in this
+      // snapshot and will be preserved for the next save cycle.
+      const dirty = dirtyStateRef.current;
+      const snapshot = snapshotDirtyState(dirty);
+
       try {
         autosaveInFlightRef.current = true;
 
-        // Try partial sync first (reduces ~900KB → ~1-5KB for typical saves)
-        const partialResult = buildPartialStatePayload();
-        let payload: Record<string, any>;
-        let syncMode: string;
-
-        if (partialResult) {
-          // Use partial state - only send changed entities
-          payload = { partialState: partialResult.partialState };
-          syncMode = "partial";
-          const dirty = dirtyStateRef.current;
-          console.debug(
-            `[Sync] Partial auto-save: ${dirty.dirtyDeviceIds.size} devices, ` +
-            `${dirty.dirtyConnectionIds.size} connections, ` +
-            `${dirty.deletedDeviceIds.size} deleted devices`
-          );
-        } else {
-          // Fall back to full state (graphsByCanvas changed or too many entities)
-          payload = { state: buildProjectStatePayload() };
-          syncMode = "full";
-          console.debug(`[Sync] Full auto-save (partial sync not applicable)`);
-        }
+        // Always send full state for reliability.
+        // The partial sync optimization was causing collaboration issues
+        // because it relies on perfect dirty-state tracking and correct
+        // backend merge of graphsByCanvas.master.  Full state is larger
+        // (~900KB vs ~1-5KB) but guarantees consistency.
+        const payload: Record<string, any> = { state: buildProjectStatePayload() };
+        const syncMode = "full";
+        console.debug(
+          `[Sync] Full auto-save: ${dirty.dirtyDeviceIds.size} dirty devices, ` +
+          `${dirty.dirtyConnectionIds.size} dirty connections`
+        );
 
         const updated = await updateProjectRemote(currentProjectId, payload as any);
         console.debug(`[Sync] Auto-save complete (${syncMode}), new version: ${updated?.version}`);
 
-        // Clear dirty tracking on successful save
-        clearDirtyState(dirtyStateRef.current);
+        // Only clear the items that were included in this save.
+        // Any new dirty items added during the in-flight save are preserved.
+        clearSnapshotFromDirtyState(dirty, snapshot);
 
         setCurrentProjectVersion(updated?.version ?? null);
-        setIsDirty(false);
+
+        // Only set isDirty to false if there are no remaining dirty items.
+        // If the user made changes during the in-flight save, those changes
+        // are still in the dirty state and need another save cycle.
+        if (isDirtyStateEmpty(dirty)) {
+          setIsDirty(false);
+        }
         lastAutosaveErrorRef.current = 0;
       } catch (e) {
         lastAutosaveErrorRef.current = Date.now();
         const status = (e as any)?.status ?? null;
         if (status === 422) {
-          // Debug the response body for validation issues.
           console.warn("Auto-save updateProject 422 response:", (e as any)?.body ?? e);
         }
         console.warn("Auto-save updateProject failed:", e);
