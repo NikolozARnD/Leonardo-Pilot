@@ -1478,6 +1478,18 @@ function LeonardoApp({
             break;
           }
 
+          // If we have an auto-save in-flight from THIS tab and the state_sync
+          // is from the same user, it's our own save echoing back.  Applying it
+          // would overwrite any local changes made while the save was in-flight
+          // and clear the dirty tracking, causing those changes to be lost.
+          // Just update the version so subsequent saves use the correct base.
+          if (isFromSameUser && autosaveInFlightRef.current) {
+            console.debug(`[WebSocket] Skipping state_sync from self (autosave in-flight), updating version ${localVersion} → ${remoteVersion}`);
+            setCurrentProjectVersion(remoteVersion);
+            operationQueue.updateVersion(remoteVersion);
+            break;
+          }
+
           // Always apply state_sync from other users for real-time collaboration
           if (!isFromSameUser) {
             console.log(`[WebSocket] Applying state_sync from other user ${remoteUserId} (version ${remoteVersion})`);
