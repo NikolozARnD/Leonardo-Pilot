@@ -374,12 +374,13 @@ function LeonardoApp({
   // When state_sync arrives, these entities keep their local (transient) position
   // to prevent snap-back from a stale state_sync that was in-flight during the drag.
   //
-  // Version-based protection: we record the project version at the time the
-  // transient op arrived.  The device stays protected until a state_sync with
-  // a version STRICTLY GREATER than (recorded + 1) is applied – meaning the
-  // server has incorporated a save that happened AFTER the transient move.
-  // This replaces the old 3-second time window which was fragile.
-  const recentTransientRef = useRef<Map<string, number>>(new Map());
+  // Position-aware protection: we record the project version, the transient
+  // position, and a timestamp.  Protection expires when ALL of:
+  //   1. The remote version > recorded + 1 (server saw a save after the move)
+  //   2. The remote state's device position MATCHES the local position
+  //      (confirming the save propagated correctly)
+  // Fallback: after 10 seconds, protection always expires (prevents permanent lock).
+  const recentTransientRef = useRef<Map<string, { version: number; timestamp: number }>>(new Map());
   const [rackLayout, setRackLayout] = useState<RackLayoutState>(() => createEmptyRackLayout());
   const [canvas3D, setCanvas3D] = useState<Canvas3DState>(() => createEmpty3DCanvas());
   const [viewMode3D, setViewMode3D] = useState<ViewMode>('perspective');
@@ -1540,11 +1541,15 @@ function LeonardoApp({
           }
 
           // Track transient operations so state_sync doesn't overwrite them.
-          // Store the current project version; the device stays protected until
-          // a state_sync arrives whose version exceeds (recorded + 1), meaning
-          // the server has seen at least one save AFTER this transient move.
+          // Store the current project version and timestamp.  Protection
+          // expires when the remote state's version is high enough AND the
+          // remote device position matches the local one (confirming the
+          // save propagated correctly), or after a 10-second fallback.
           if (isTransient && op.targetId) {
-            recentTransientRef.current.set(op.targetId, projectVersionRef.current ?? 0);
+            recentTransientRef.current.set(op.targetId, {
+              version: projectVersionRef.current ?? 0,
+              timestamp: Date.now(),
+            });
           }
 
           // Apply the operation to local state
@@ -1565,7 +1570,24 @@ function LeonardoApp({
           const localVersion = projectVersionRef.current ?? 0;
           const isFromSameUser = remoteUserId === user?.id;
 
-          console.debug(`[WebSocket] Received state_sync from user ${remoteUserId} (local version: ${localVersion}, remote version: ${remoteVersion}, isFromSameUser: ${isFromSameUser})`);
+          // Diagnostic: log remote device positions
+          {
+            const incomingDevices: any[] =
+              remoteState?.graphsByCanvas?.master?.devices ??
+              remoteState?.devices ?? [];
+            const incomingPositions = incomingDevices.slice(0, 12).map(
+              (d: any) => `${String(d.id ?? "").slice(-6)}:(${Math.round(d.x ?? 0)},${Math.round(d.y ?? 0)})`
+            ).join(", ");
+            const localDevices = graphsRef.current.master.devices;
+            const localPositions = localDevices.slice(0, 12).map(
+              (d) => `${d.id?.slice(-6)}:(${Math.round(d.x ?? 0)},${Math.round(d.y ?? 0)})`
+            ).join(", ");
+            console.debug(
+              `[WebSocket] Received state_sync from ${remoteUserId} (v${localVersion}→${remoteVersion}, self=${isFromSameUser})\n` +
+              `  Remote devices: [${incomingPositions}]\n` +
+              `  Local devices:  [${localPositions}]`
+            );
+          }
 
           // For state_sync from OTHER users: always apply (collaboration sync)
           // For state_sync from SAME user: only apply if version is newer (cross-tab sync)
@@ -1597,23 +1619,67 @@ function LeonardoApp({
           const dirty = dirtyStateRef.current;
           const hasLocalDirtyChanges = !isFromSameUser && !isDirtyStateEmpty(dirty);
 
-          // Version-based transient protection: a device moved via transient ops
-          // is protected until a state_sync arrives whose version is strictly
-          // greater than (recorded version + 1).  This guarantees the server
-          // state includes at least one save that happened AFTER the transient
-          // move, so the position in the remote state is authoritative.
+          // Position-aware transient protection: a device moved via transient ops
+          // is protected until ALL of:
+          //   1. Version check: remoteVersion > recorded + 1 (server saw a post-move save)
+          //   2. Position check: remote device position matches local position
+          //      (confirming the save propagated correctly to the server)
+          //   3. Fallback: 10-second timeout always expires protection
           //
-          // Why +1?  When the transient op arrives the project is at version V.
-          // The mover's auto-save creates version V+1.  A state_sync at V+1
-          // may still carry the pre-move position if the save was in-flight
-          // when the transient arrived.  At V+2 the server definitely has the
-          // saved position.
+          // Why position check?  Version-based expiration alone can drop protection
+          // before the server state actually reflects the saved position (e.g., due
+          // to async broadcast ordering or in-memory cache staleness).  Comparing
+          // positions ensures we only trust the remote state when it provably includes
+          // the moved position.
           const recentTransientIds = new Set<string>();
-          for (const [id, ver] of recentTransientRef.current) {
-            if (remoteVersion > ver + 1) {
-              // Remote state is new enough to include the saved position
+
+          // Build a quick lookup of remote device positions for the position check
+          const remoteDevices: Array<{ id: string; x?: number; y?: number }> =
+            remoteState?.graphsByCanvas?.master?.devices ??
+            remoteState?.devices ??
+            [];
+          const remoteDeviceMap = new Map(
+            remoteDevices.map((d: any) => [d.id, d])
+          );
+
+          for (const [id, info] of recentTransientRef.current) {
+            const versionExpired = remoteVersion > info.version + 1;
+            const timeExpired = Date.now() - info.timestamp > 10_000; // 10-second hard timeout
+
+            if (timeExpired) {
+              // Hard timeout: always expire after 10 seconds
               recentTransientRef.current.delete(id);
+              continue;
+            }
+
+            if (versionExpired) {
+              // Version says remote should include the saved position.
+              // Double-check by comparing remote vs local positions.
+              const remoteDevice = remoteDeviceMap.get(id);
+              const localDevice = graphsRef.current.master.devices.find((d) => d.id === id);
+
+              if (!localDevice || !remoteDevice) {
+                // Device no longer exists on one side, clean up
+                recentTransientRef.current.delete(id);
+                continue;
+              }
+
+              const positionsMatch =
+                (remoteDevice.x ?? 0) === (localDevice.x ?? 0) &&
+                (remoteDevice.y ?? 0) === (localDevice.y ?? 0);
+
+              if (positionsMatch) {
+                // Remote and local agree → save propagated correctly, drop protection
+                recentTransientRef.current.delete(id);
+              } else {
+                // Remote and local DISAGREE → server state is stale, keep protection
+                console.warn(
+                  `[SnapBack Guard] Device ${id}: remote pos (${remoteDevice.x}, ${remoteDevice.y}) != local pos (${localDevice.x}, ${localDevice.y}) at version ${remoteVersion} (recorded at ${info.version}). Keeping protection.`
+                );
+                recentTransientIds.add(id);
+              }
             } else {
+              // Version not yet expired → keep protection
               recentTransientIds.add(id);
             }
           }
@@ -1674,7 +1740,19 @@ function LeonardoApp({
             // If hasLocalDirtyChanges: keep isDirty=true so auto-save fires
           });
 
-          console.debug(`[WebSocket] Applied state_sync from user ${remoteUserId} (now at version: ${remoteVersion})`);
+          // Diagnostic: log device positions after applying state_sync
+          {
+            const appliedDevices = graphsRef.current.master.devices;
+            const positionSummary = appliedDevices.slice(0, 12).map(
+              (d) => `${d.id?.slice(-6)}:(${Math.round(d.x ?? 0)},${Math.round(d.y ?? 0)})`
+            ).join(", ");
+            console.debug(
+              `[WebSocket] Applied state_sync from user ${remoteUserId} (version ${remoteVersion}). ` +
+              `Mode: ${needsMerge ? "merge" : "direct"}. ` +
+              `Protected: ${recentTransientIds.size}. ` +
+              `Devices: [${positionSummary}]`
+            );
+          }
           break;
         }
 
