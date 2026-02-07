@@ -1276,6 +1276,15 @@ async def update_project(
         # expensive per-device/port DB sync and history snapshot to keep the
         # critical path fast.  Device rows are synced in the background.
         is_state_only = state_changed and body.name is None
+
+        # Diagnostic: capture device positions BEFORE save (which may do a
+        # DB round-trip and replace project["state"] via project.update(saved))
+        _pre_save_positions = {
+            d.get("id"): (d.get("x"), d.get("y"))
+            for d in project.get("state", {}).get("devices", [])
+            if d.get("id")
+        } if state_changed else {}
+
         _commit_project_change(
             project,
             bump_version=True,
@@ -1283,8 +1292,43 @@ async def update_project(
             sync_devices=not is_state_only,
         )
 
+        # Diagnostic: check if DB round-trip changed any device positions
+        if state_changed and _pre_save_positions:
+            _post_save_positions = {
+                d.get("id"): (d.get("x"), d.get("y"))
+                for d in project.get("state", {}).get("devices", [])
+                if d.get("id")
+            }
+            _diffs = [
+                (did, _pre_save_positions.get(did), _post_save_positions.get(did))
+                for did in _pre_save_positions
+                if _pre_save_positions.get(did) != _post_save_positions.get(did)
+            ]
+            if _diffs:
+                logger.warning(
+                    "DEVICE POSITION DRIFT after save for project %s: %s",
+                    project_id, _diffs,
+                )
+            else:
+                logger.info(
+                    "Device positions stable after save for project %s (version %s, %d devices)",
+                    project_id, project.get("version"), len(_post_save_positions),
+                )
+
         # Broadcast state sync to other connected clients (cross-tab sync)
         if state_changed:
+            # Diagnostic: log device positions being broadcast
+            _broadcast_state = project["state"]
+            _gbc_devs = ((_broadcast_state.get("graphsByCanvas") or {}).get("master") or {}).get("devices", [])
+            _flat_devs = _broadcast_state.get("devices", [])
+            _pos_summary = ", ".join(
+                f"{d.get('id','?')[-6:]}:({d.get('x','?')},{d.get('y','?')})"
+                for d in (_gbc_devs or _flat_devs)[:12]
+            )
+            logger.info(
+                "Broadcasting state_sync for project %s v%s: devices=[%s]",
+                project_id, project.get("version"), _pos_summary,
+            )
             try:
                 await ws_manager.broadcast_state_sync(
                     project_id=project_id,
