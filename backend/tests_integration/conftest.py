@@ -6,10 +6,24 @@ import httpx
 import pytest
 
 
+TEST_USER_ID = "integration-test-user"
+
+
 @pytest.fixture(scope="session")
 def api_client():
     base_url = os.environ.get("LEONARDO_TEST_URL", "http://localhost:10001")
     with httpx.Client(base_url=base_url, timeout=30.0) as client:
+        # Register a dedicated integration-test user (ignore 409 if already exists)
+        client.post(
+            "/api/users/register",
+            json={
+                "id": TEST_USER_ID,
+                "email": "integration@test.local",
+                "password": "IntegrationTest123!",
+                "role": "admin",
+            },
+        )
+        client.headers["X-User-Id"] = TEST_USER_ID
         yield client
 
 
