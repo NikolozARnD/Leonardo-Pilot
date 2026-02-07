@@ -370,38 +370,28 @@ def _merge_partial_state(
     # The frontend's buildGraphsFromState() prefers graphsByCanvas when present,
     # so if we only update the flat-level arrays, the frontend would read stale
     # data from graphsByCanvas.master and the device would snap back.
+    #
+    # Strategy: copy the already-merged flat-level fields into graphsByCanvas.master.
+    # The flat-level devices/connections/etc. and graphsByCanvas.master always mirror
+    # each other (the frontend's buildProjectStatePayload() writes both from the
+    # same source), so copying is correct and simpler than a second merge pass.
     gbc = state.get("graphsByCanvas")
-    if isinstance(gbc, dict):
-        master = gbc.get("master")
-        if isinstance(master, dict):
-            master = dict(master)  # shallow copy to avoid mutating the original
-            master["devices"] = _merge_entities_by_id(
-                master.get("devices", []),
-                partial.devices,
-                partial.deletedDeviceIds,
-            )
-            master["connections"] = _merge_entities_by_id(
-                master.get("connections", []),
-                partial.connections,
-                partial.deletedConnectionIds,
-            )
-            master["deviceVertices"] = _merge_entities_by_id(
-                master.get("deviceVertices", []),
-                partial.deviceVertices,
-                partial.deletedVertexIds,
-            )
-            master["routes"] = _merge_entities_by_id(
-                master.get("routes", []),
-                partial.routes,
-                partial.deletedRouteIds,
-            )
-            if partial.policy is not None:
-                master["policy"] = partial.policy
-            if partial.routeStyle is not None:
-                master["routeStyle"] = partial.routeStyle
-            gbc = dict(gbc)  # shallow copy
-            gbc["master"] = master
-            state["graphsByCanvas"] = gbc
+    if isinstance(gbc, dict) and isinstance(gbc.get("master"), dict):
+        updated_master = {
+            **gbc["master"],
+            "devices": state.get("devices", []),
+            "connections": state.get("connections", []),
+            "deviceVertices": state.get("deviceVertices", []),
+            "routes": state.get("routes", []),
+            "policy": state.get("policy", gbc["master"].get("policy")),
+            "routeStyle": state.get("routeStyle", gbc["master"].get("routeStyle")),
+        }
+        state["graphsByCanvas"] = {**gbc, "master": updated_master}
+        logger.debug(
+            "Synced graphsByCanvas.master with flat-level fields: %d devices, %d connections",
+            len(updated_master.get("devices", [])),
+            len(updated_master.get("connections", [])),
+        )
 
     return state
 
@@ -1257,6 +1247,17 @@ async def update_project(
         changed = True
         state_changed = True
         is_partial_update = True
+        # Log at INFO level to help diagnose collaboration sync issues
+        merged_state = project["state"]
+        gbc_master = (merged_state.get("graphsByCanvas") or {}).get("master") or {}
+        logger.info(
+            "Partial state merge for project %s: "
+            "incoming devices=%d, flat-level devices=%d, graphsByCanvas.master devices=%d",
+            project_id,
+            len(body.partialState.devices or []),
+            len(merged_state.get("devices", [])),
+            len(gbc_master.get("devices", [])),
+        )
         logger.debug(
             "Partial state update for project %s: devices=%s, connections=%s, deletedDevices=%s",
             project_id,
