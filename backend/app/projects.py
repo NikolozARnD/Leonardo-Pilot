@@ -2061,6 +2061,27 @@ async def project_websocket(
                         exclude=websocket
                     )
 
+            elif msg_type == "operation":
+                # Transient operation relay: broadcast to other clients for
+                # immediate visual feedback (not persisted, auto-save handles
+                # persistence).  Used when OT queue is disabled.
+                operation = message.get("operation")
+                if isinstance(operation, dict):
+                    await ws_manager.broadcast_to_project(
+                        project_id,
+                        {
+                            "type": "operation",
+                            "operation": {
+                                **operation,
+                                "serverSeq": 0,
+                                "userId": user.id,
+                                "timestamp": datetime.now(timezone.utc).isoformat(),
+                            },
+                            "newVersion": int(project.get("version", 1) or 1),
+                        },
+                        exclude=websocket,
+                    )
+
             elif msg_type == "subscribe_cursors":
                 # Client wants to receive cursor updates (opt-in for performance)
                 logger.debug(f"User {user.id} subscribed to cursors in project {project_id}")
