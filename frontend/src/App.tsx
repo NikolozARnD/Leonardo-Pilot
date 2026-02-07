@@ -166,6 +166,22 @@ import { loadUiView, saveUiView } from "./lib/uiPersistence";
 import { NetboxRegistryProvider, useNetboxRegistry } from "./hooks/useNetboxRegistry";
 import { loadLastProject, saveLastProject } from "./lib/lastProject";
 import { useProjectPresence } from "./hooks/useProjectPresence";
+import {
+  type DirtyState,
+  createEmptyDirtyState,
+  clearDirtyState,
+  shouldUsePartialSync,
+  markDeviceDirty,
+  markDeviceDeleted,
+  markConnectionDirty,
+  markConnectionDeleted,
+  markVertexDirty,
+  markVertexDeleted,
+  markRackLayoutDirty,
+  markCanvas3DDirty,
+  markDrawingsDirty,
+  markGraphsByCanvasDirty,
+} from "./lib/dirtyTracking";
 
 // 3D Canvas imports
 import { ThreeCanvas } from "./components/ThreeCanvas";
@@ -326,6 +342,8 @@ function LeonardoApp({
   const currentProjectRef = useRef<any>(null);
   // Prevent concurrent sync requests - only one sync should happen at a time
   const syncInProgressRef = useRef(false);
+  // Track dirty entities for partial sync (reduces payload from ~900KB to ~1-5KB)
+  const dirtyStateRef = useRef<DirtyState>(createEmptyDirtyState());
   const [rackLayout, setRackLayout] = useState<RackLayoutState>(() => createEmptyRackLayout());
   const [canvas3D, setCanvas3D] = useState<Canvas3DState>(() => createEmpty3DCanvas());
   const [viewMode3D, setViewMode3D] = useState<ViewMode>('perspective');
@@ -351,6 +369,26 @@ function LeonardoApp({
       setActiveLayer(normalizedActiveLayer);
     }
   }, [activeLayer, normalizedActiveLayer, setActiveLayer]);
+
+  // Track dirty state for complex fields (rackLayout, canvas3D)
+  // Skip initial mount to avoid marking everything dirty on load
+  const isInitialMountRef = useRef(true);
+  useEffect(() => {
+    if (isInitialMountRef.current) return;
+    markRackLayoutDirty(dirtyStateRef.current);
+  }, [rackLayout]);
+  useEffect(() => {
+    if (isInitialMountRef.current) return;
+    markCanvas3DDirty(dirtyStateRef.current);
+  }, [canvas3D]);
+  // Mark initial mount complete after first render cycle
+  useEffect(() => {
+    // Delay to ensure all initial state is set
+    const timer = setTimeout(() => {
+      isInitialMountRef.current = false;
+    }, 100);
+    return () => clearTimeout(timer);
+  }, []);
   const setCanvasView = useCallback(
     (nextCanvasKind: CanvasKind, nextLayer: LayerId | string) => {
       const normalizedLayer = normalizeLayerId(nextLayer);
@@ -894,6 +932,11 @@ function LeonardoApp({
   const [activeLineVariant, setActiveLineVariant] = useState<LineVariantType>("arrow");
   const drawingsRef = useRef<DrawingsState>(drawings);
   useEffect(() => { drawingsRef.current = drawings; }, [drawings]);
+  // Track drawings dirty state for partial sync
+  useEffect(() => {
+    if (isInitialMountRef.current) return;
+    markDrawingsDirty(dirtyStateRef.current);
+  }, [drawings]);
 
   // NB port modal
   const [portModalOpen, setPortModalOpen] = useState(false);
@@ -1134,11 +1177,36 @@ function LeonardoApp({
 
     const timeout = window.setTimeout(async () => {
       try {
-        const state = buildProjectStatePayload();
         autosaveInFlightRef.current = true;
-        console.debug(`[Sync] Auto-saving project ${currentProjectId}...`);
-        const updated = await updateProjectRemote(currentProjectId, { state } as any);
-        console.debug(`[Sync] Auto-save complete, new version: ${updated?.version}`);
+
+        // Try partial sync first (reduces ~900KB → ~1-5KB for typical saves)
+        const partialResult = buildPartialStatePayload();
+        let payload: Record<string, any>;
+        let syncMode: string;
+
+        if (partialResult) {
+          // Use partial state - only send changed entities
+          payload = { partialState: partialResult.partialState };
+          syncMode = "partial";
+          const dirty = dirtyStateRef.current;
+          console.debug(
+            `[Sync] Partial auto-save: ${dirty.dirtyDeviceIds.size} devices, ` +
+            `${dirty.dirtyConnectionIds.size} connections, ` +
+            `${dirty.deletedDeviceIds.size} deleted devices`
+          );
+        } else {
+          // Fall back to full state (graphsByCanvas changed or too many entities)
+          payload = { state: buildProjectStatePayload() };
+          syncMode = "full";
+          console.debug(`[Sync] Full auto-save (partial sync not applicable)`);
+        }
+
+        const updated = await updateProjectRemote(currentProjectId, payload as any);
+        console.debug(`[Sync] Auto-save complete (${syncMode}), new version: ${updated?.version}`);
+
+        // Clear dirty tracking on successful save
+        clearDirtyState(dirtyStateRef.current);
+
         setCurrentProjectVersion(updated?.version ?? null);
         setIsDirty(false);
         lastAutosaveErrorRef.current = 0;
@@ -1441,8 +1509,9 @@ function LeonardoApp({
             setCurrentProjectVersion(remoteVersion);
             operationQueue.updateVersion(remoteVersion);
 
-            // Clear dirty flag since we just synced
+            // Clear dirty flag and dirty tracking since we just synced
             setIsDirty(false);
+            clearDirtyState(dirtyStateRef.current);
           });
 
           console.debug(`[WebSocket] Applied state_sync from user ${remoteUserId} (now at version: ${remoteVersion})`);
@@ -2035,6 +2104,80 @@ function LeonardoApp({
     return stripNonSerializable(baseState);
   }
 
+  /**
+   * Build a partial state payload containing only changed entities.
+   * Used for efficient delta sync (~900KB → ~1-5KB per typical save).
+   */
+  function buildPartialStatePayload(): {
+    partialState: Record<string, any>;
+    isPartial: true;
+  } | null {
+    const dirty = dirtyStateRef.current;
+
+    // Check if partial sync is appropriate
+    if (!shouldUsePartialSync(dirty)) {
+      return null; // Caller should use full state instead
+    }
+
+    const masterGraph = prepareGraphForSave(graphs.master);
+    const allDevices = masterGraph.devices ?? [];
+    const allConnections = masterGraph.connections ?? [];
+    const allVertices = masterGraph.deviceVertices ?? [];
+
+    // Build partial payload with only dirty entities
+    const partial: Record<string, any> = {};
+
+    // Devices: include full device objects for dirty IDs
+    if (dirty.dirtyDeviceIds.size > 0) {
+      partial.devices = allDevices.filter((d) => dirty.dirtyDeviceIds.has(d.id));
+    }
+    if (dirty.deletedDeviceIds.size > 0) {
+      partial.deletedDeviceIds = Array.from(dirty.deletedDeviceIds);
+    }
+
+    // Connections: include full connection objects for dirty IDs
+    if (dirty.dirtyConnectionIds.size > 0) {
+      partial.connections = allConnections.filter((c) => dirty.dirtyConnectionIds.has(c.id));
+    }
+    if (dirty.deletedConnectionIds.size > 0) {
+      partial.deletedConnectionIds = Array.from(dirty.deletedConnectionIds);
+    }
+
+    // Vertices: include full vertex objects for dirty IDs
+    if (dirty.dirtyVertexIds.size > 0) {
+      partial.deviceVertices = allVertices.filter((v) => dirty.dirtyVertexIds.has(v.id));
+    }
+    if (dirty.deletedVertexIds.size > 0) {
+      partial.deletedVertexIds = Array.from(dirty.deletedVertexIds);
+    }
+
+    // Complex fields: include full replacement if dirty
+    if (dirty.rackLayoutDirty) {
+      partial.rackLayout = sanitizeRackLayoutForSave(rackLayout);
+    }
+    if (dirty.canvas3DDirty) {
+      partial.canvas3D = canvas3D;
+    }
+    if (dirty.drawingsDirty) {
+      partial.drawings = drawings;
+    }
+    if (dirty.graphsByCanvasDirty) {
+      // If graphsByCanvas changed, we need to send it fully
+      const graphsByCanvas = {
+        master: serializeGraph(masterGraph),
+        layers: Object.fromEntries(
+          Object.entries(graphs.layers).map(([key, g]) => [key, serializeGraph(prepareGraphForSave(g))])
+        ),
+      };
+      partial.graphsByCanvas = graphsByCanvas;
+    }
+
+    return {
+      partialState: stripNonSerializable(partial),
+      isPartial: true,
+    };
+  }
+
   function applyLoadedProject(proj: any, fallbackName: string) {
     const state = proj.state as any;
     undoStack.current = [];
@@ -2067,6 +2210,7 @@ function LeonardoApp({
     setCurrentProjectVersion(proj.version ?? 1);
     setProjectStorage("remote");
     setIsDirty(false);
+    clearDirtyState(dirtyStateRef.current);  // Clear partial sync dirty tracking
     setSessionProjectId(proj.id);
     saveLastProject(proj.id);
     currentProjectRef.current = { ...proj, storage: "remote" };
@@ -2172,20 +2316,17 @@ function LeonardoApp({
   }, [rackLayout, syncNetboxPlacementFromRackLayout, updateGraphsWithHistory]);
 
   /**
-   * Detect changes between two graph states and queue OT operations.
-   * This enables real-time sync of devices, connections, and vertices.
+   * Detect changes between two graph states.
+   * - Always tracks dirty entities for partial sync (reduces ~900KB → ~1-5KB)
+   * - Queues OT operations if the queue is enabled (currently disabled)
    */
-  function queueGraphDiffOperations(
+  function trackGraphChanges(
     prev: GraphState,
     next: GraphState,
     canvas: string
   ) {
-    // Skip silently if OT queue is disabled (using state_sync instead)
-    if (!operationQueue.isReady()) {
-      return;
-    }
-    console.debug(`[OT] Detecting changes for canvas: ${canvas} (canvasKind: ${canvasKind})`);
-
+    const dirty = dirtyStateRef.current;
+    const otReady = operationQueue.isReady();
 
     const prevDeviceIds = new Set(prev.devices.map((d) => d.id));
     const nextDeviceIds = new Set(next.devices.map((d) => d.id));
@@ -2194,32 +2335,47 @@ function LeonardoApp({
     // Detect added devices
     for (const device of next.devices) {
       if (!prevDeviceIds.has(device.id)) {
-        queueDeviceAdd(device as Record<string, any>, canvas);
+        markDeviceDirty(dirty, device.id);
+        if (otReady) queueDeviceAdd(device as Record<string, any>, canvas);
       }
     }
 
     // Detect deleted devices
     for (const device of prev.devices) {
       if (!nextDeviceIds.has(device.id)) {
-        queueDeviceDelete(device.id, canvas);
+        markDeviceDeleted(dirty, device.id);
+        if (otReady) queueDeviceDelete(device.id, canvas);
       }
     }
 
-    // Detect moved devices (position changes)
+    // Detect moved/updated devices
     for (const nextDevice of next.devices) {
       const prevDevice = prevDeviceMap.get(nextDevice.id);
       if (prevDevice) {
-        const prevX = prevDevice.x ?? 0;
-        const prevY = prevDevice.y ?? 0;
-        const nextX = nextDevice.x ?? 0;
-        const nextY = nextDevice.y ?? 0;
-        if (prevX !== nextX || prevY !== nextY) {
-          queueDeviceMove(
-            nextDevice.id,
-            { x: prevX, y: prevY },
-            { x: nextX, y: nextY },
-            canvas
-          );
+        // Check for position change
+        const posChanged =
+          (prevDevice.x ?? 0) !== (nextDevice.x ?? 0) ||
+          (prevDevice.y ?? 0) !== (nextDevice.y ?? 0);
+        // Check for size change
+        const sizeChanged =
+          (prevDevice.w ?? 0) !== (nextDevice.w ?? 0) ||
+          (prevDevice.h ?? 0) !== (nextDevice.h ?? 0);
+        // Check for any property change (simple JSON comparison for other props)
+        const propsChanged =
+          prevDevice.color !== nextDevice.color ||
+          prevDevice.role !== nextDevice.role ||
+          prevDevice.customName !== nextDevice.customName;
+
+        if (posChanged || sizeChanged || propsChanged) {
+          markDeviceDirty(dirty, nextDevice.id);
+          if (otReady && posChanged) {
+            queueDeviceMove(
+              nextDevice.id,
+              { x: prevDevice.x ?? 0, y: prevDevice.y ?? 0 },
+              { x: nextDevice.x ?? 0, y: nextDevice.y ?? 0 },
+              canvas
+            );
+          }
         }
       }
     }
@@ -2227,18 +2383,32 @@ function LeonardoApp({
     // Detect connection changes
     const prevConnIds = new Set(prev.connections.map((c) => c.id));
     const nextConnIds = new Set(next.connections.map((c) => c.id));
+    const prevConnMap = new Map(prev.connections.map((c) => [c.id, c]));
 
     // Detect added connections
     for (const conn of next.connections) {
       if (!prevConnIds.has(conn.id)) {
-        queueConnectionAdd(conn as Record<string, any>, canvas);
+        markConnectionDirty(dirty, conn.id);
+        if (otReady) queueConnectionAdd(conn as Record<string, any>, canvas);
       }
     }
 
     // Detect deleted connections
     for (const conn of prev.connections) {
       if (!nextConnIds.has(conn.id)) {
-        queueConnectionDelete(conn.id, canvas);
+        markConnectionDeleted(dirty, conn.id);
+        if (otReady) queueConnectionDelete(conn.id, canvas);
+      }
+    }
+
+    // Detect updated connections
+    for (const nextConn of next.connections) {
+      const prevConn = prevConnMap.get(nextConn.id);
+      if (prevConn) {
+        // Simple change detection - any difference marks it dirty
+        if (JSON.stringify(prevConn) !== JSON.stringify(nextConn)) {
+          markConnectionDirty(dirty, nextConn.id);
+        }
       }
     }
 
@@ -2252,32 +2422,37 @@ function LeonardoApp({
     // Detect added vertices
     for (const vertex of nextVertices) {
       if (!prevVertexIds.has(vertex.id)) {
-        queueDeviceVertexAdd(vertex as Record<string, any>, canvas);
+        markVertexDirty(dirty, vertex.id);
+        if (otReady) queueDeviceVertexAdd(vertex as Record<string, any>, canvas);
       }
     }
 
     // Detect deleted vertices
     for (const vertex of prevVertices) {
       if (!nextVertexIds.has(vertex.id)) {
-        queueDeviceVertexDelete(vertex.id, canvas);
+        markVertexDeleted(dirty, vertex.id);
+        if (otReady) queueDeviceVertexDelete(vertex.id, canvas);
       }
     }
 
-    // Detect moved vertices
+    // Detect moved/updated vertices
     for (const nextVertex of nextVertices) {
       const prevVertex = prevVertexMap.get(nextVertex.id);
       if (prevVertex) {
-        const prevX = prevVertex.x ?? 0;
-        const prevY = prevVertex.yTop ?? 0;
-        const nextX = nextVertex.x ?? 0;
-        const nextY = nextVertex.yTop ?? 0;
-        if (prevX !== nextX || prevY !== nextY) {
-          queueDeviceVertexMove(
-            nextVertex.id,
-            { x: prevX, y: prevY },
-            { x: nextX, y: nextY },
-            canvas
-          );
+        const posChanged =
+          (prevVertex.x ?? 0) !== (nextVertex.x ?? 0) ||
+          (prevVertex.yTop ?? 0) !== (nextVertex.yTop ?? 0) ||
+          (prevVertex.yBottom ?? 0) !== (nextVertex.yBottom ?? 0);
+        if (posChanged) {
+          markVertexDirty(dirty, nextVertex.id);
+          if (otReady) {
+            queueDeviceVertexMove(
+              nextVertex.id,
+              { x: prevVertex.x ?? 0, y: prevVertex.yTop ?? 0 },
+              { x: nextVertex.x ?? 0, y: nextVertex.yTop ?? 0 },
+              canvas
+            );
+          }
         }
       }
     }
@@ -2301,10 +2476,10 @@ function LeonardoApp({
       routeStyle: resolved.routeStyle ?? routeStyle,
     });
 
-    // Queue OT operations based on the diff (for real-time sync)
+    // Track dirty entities for partial sync + queue OT operations if enabled
     // Use the correct canvas key: "master" when on master canvas, otherwise the layer ID
     const effectiveCanvas = canvasKind === "master" ? "master" : normalizedActiveLayer;
-    queueGraphDiffOperations(prevGraph, nextGraph, effectiveCanvas);
+    trackGraphChanges(prevGraph, nextGraph, effectiveCanvas);
 
     // Update state with history tracking
     updateGraphsWithHistory(
