@@ -380,7 +380,15 @@ function LeonardoApp({
   //   2. The remote state's device position MATCHES the local position
   //      (confirming the save propagated correctly)
   // Fallback: after 10 seconds, protection always expires (prevents permanent lock).
-  const recentTransientRef = useRef<Map<string, { version: number; timestamp: number }>>(new Map());
+  const recentTransientRef = useRef<
+    Map<string, {
+      id: string;
+      canvas: string;
+      entityType: "device" | "vertex";
+      version: number;
+      timestamp: number;
+    }>
+  >(new Map());
   const [rackLayout, setRackLayout] = useState<RackLayoutState>(() => createEmptyRackLayout());
   const [canvas3D, setCanvas3D] = useState<Canvas3DState>(() => createEmpty3DCanvas());
   const [viewMode3D, setViewMode3D] = useState<ViewMode>('perspective');
@@ -1546,7 +1554,13 @@ function LeonardoApp({
           // remote device position matches the local one (confirming the
           // save propagated correctly), or after a 10-second fallback.
           if (isTransient && op.targetId) {
-            recentTransientRef.current.set(op.targetId, {
+            const entityType = op.opType === "deviceVertex.move" ? "vertex" : "device";
+            const canvasKey = op.canvas || "master";
+            const transientKey = `${entityType}:${canvasKey}:${op.targetId}`;
+            recentTransientRef.current.set(transientKey, {
+              id: op.targetId,
+              canvas: canvasKey,
+              entityType,
               version: projectVersionRef.current ?? 0,
               timestamp: Date.now(),
             });
@@ -1619,73 +1633,71 @@ function LeonardoApp({
           const dirty = dirtyStateRef.current;
           const hasLocalDirtyChanges = !isFromSameUser && !isDirtyStateEmpty(dirty);
 
-          // Position-aware transient protection for devices AND vertices across
-          // ALL canvases (master + layers).  Protection is released when:
+          // Position-aware transient protection for devices/vertices on the
+          // exact canvas where the transient move happened. Protection is released when:
           //   1. Remote position matches local (save propagated correctly), OR
           //   2. Version > recorded + 2 (fallback for missing entities), OR
           //   3. 15-second hard timeout (prevents indefinite lock)
           //
-          // The recentTransientRef stores IDs from BOTH device.move and
-          // deviceVertex.move ops.  We search devices and vertices across
-          // master and all layer graphs to find the right entity.
-          const recentTransientIds = new Set<string>();
-
-          // Build lookup maps for devices and vertices across ALL canvases
-          // in both remote state and local state.
-          const buildEntityMaps = (state: any, isRemote: boolean) => {
-            const deviceMap = new Map<string, any>();
-            const vertexMap = new Map<string, any>();
-
-            if (isRemote) {
-              // Remote state is raw JSON (graphsByCanvas or flat-level)
-              const gbc = state?.graphsByCanvas;
-              if (gbc) {
-                for (const graph of [gbc.master, ...Object.values(gbc.layers || {})]) {
-                  if (!graph) continue;
-                  for (const d of (graph as any).devices ?? []) if (d?.id) deviceMap.set(d.id, d);
-                  for (const v of (graph as any).deviceVertices ?? []) if (v?.id) vertexMap.set(v.id, v);
-                }
-              }
-              // Also check flat-level (fallback)
-              for (const d of state?.devices ?? []) if (d?.id && !deviceMap.has(d.id)) deviceMap.set(d.id, d);
-              for (const v of state?.deviceVertices ?? []) if (v?.id && !vertexMap.has(v.id)) vertexMap.set(v.id, v);
-            } else {
-              // Local state is a MultiCanvasState
-              const mc = state as MultiCanvasState;
-              for (const graph of [mc.master, ...Object.values(mc.layers || {})]) {
-                if (!graph) continue;
-                for (const d of graph.devices ?? []) if (d?.id) deviceMap.set(d.id, d);
-                for (const v of graph.deviceVertices ?? []) if (v?.id) vertexMap.set(v.id, v);
-              }
+          const transientProtectionByCanvas = new Map<string, {
+            deviceIds: Set<string>;
+            vertexIds: Set<string>;
+          }>();
+          const getTransientBucket = (canvas: string) => {
+            if (!transientProtectionByCanvas.has(canvas)) {
+              transientProtectionByCanvas.set(canvas, {
+                deviceIds: new Set<string>(),
+                vertexIds: new Set<string>(),
+              });
             }
-            return { deviceMap, vertexMap };
+            return transientProtectionByCanvas.get(canvas)!;
+          };
+          const getRemoteGraphForCanvas = (state: any, canvas: string) => {
+            if (canvas === "master") {
+              return state?.graphsByCanvas?.master ?? {
+                devices: state?.devices ?? [],
+                deviceVertices: state?.deviceVertices ?? [],
+              };
+            }
+            return state?.graphsByCanvas?.layers?.[canvas] ?? null;
+          };
+          const getLocalGraphForCanvas = (state: MultiCanvasState, canvas: string) => {
+            return canvas === "master" ? state.master : state.layers?.[canvas as keyof typeof state.layers] ?? null;
           };
 
-          const remoteMaps = buildEntityMaps(remoteState, true);
-          const localMaps = buildEntityMaps(graphsRef.current, false);
-
-          for (const [id, info] of recentTransientRef.current) {
+          for (const [key, info] of recentTransientRef.current) {
             const versionExpired = remoteVersion > info.version + 1;
             const timeExpired = Date.now() - info.timestamp > 15_000; // 15-second hard timeout
 
             if (timeExpired) {
-              recentTransientRef.current.delete(id);
+              recentTransientRef.current.delete(key);
               continue;
             }
 
-            // Try to find as device first, then as vertex (recentTransientRef
-            // stores IDs from both device.move AND deviceVertex.move ops).
-            const remoteDevice = remoteMaps.deviceMap.get(id);
-            const localDevice = localMaps.deviceMap.get(id);
-            const remoteVertex = remoteMaps.vertexMap.get(id);
-            const localVertex = localMaps.vertexMap.get(id);
+            const remoteGraph = getRemoteGraphForCanvas(remoteState, info.canvas);
+            const localGraph = getLocalGraphForCanvas(graphsRef.current, info.canvas);
+            const remoteDevice = info.entityType === "device"
+              ? (remoteGraph?.devices ?? []).find((d: any) => d?.id === info.id)
+              : undefined;
+            const localDevice = info.entityType === "device"
+              ? (localGraph?.devices ?? []).find((d: any) => d?.id === info.id)
+              : undefined;
+            const remoteVertex = info.entityType === "vertex"
+              ? (remoteGraph?.deviceVertices ?? []).find((v: any) => v?.id === info.id)
+              : undefined;
+            const localVertex = info.entityType === "vertex"
+              ? (localGraph?.deviceVertices ?? []).find((v: any) => v?.id === info.id)
+              : undefined;
 
-            const isDevice = !!(localDevice || remoteDevice);
-            const isVertex = !!(localVertex || remoteVertex);
+            const isDevice = info.entityType === "device";
+            const isVertex = info.entityType === "vertex";
+            const entityExists = isDevice
+              ? !!(remoteDevice || localDevice)
+              : !!(remoteVertex || localVertex);
 
-            if (!isDevice && !isVertex) {
-              // Entity doesn't exist anywhere, clean up
-              recentTransientRef.current.delete(id);
+            if (!entityExists) {
+              // Entity doesn't exist anywhere on this canvas, clean up
+              recentTransientRef.current.delete(key);
               continue;
             }
 
@@ -1706,23 +1718,31 @@ function LeonardoApp({
 
               if (positionsMatch) {
                 // Remote and local agree → save propagated correctly, drop protection
-                recentTransientRef.current.delete(id);
+                recentTransientRef.current.delete(key);
               } else {
                 // Remote and local DISAGREE → server state is stale, keep protection
                 const entityType = isDevice ? "Device" : "Vertex";
                 const r = isDevice ? remoteDevice : remoteVertex;
                 const l = isDevice ? localDevice : localVertex;
                 console.warn(
-                  `[SnapBack Guard] ${entityType} ${id.slice(-8)}: remote (${r?.x},${r?.y ?? r?.yTop}) != local (${l?.x},${l?.y ?? l?.yTop}) at v${remoteVersion} (recorded v${info.version}). Keeping protection.`
+                  `[SnapBack Guard] ${entityType} ${info.id.slice(-8)}@${info.canvas}: remote (${r?.x},${r?.y ?? r?.yTop}) != local (${l?.x},${l?.y ?? l?.yTop}) at v${remoteVersion} (recorded v${info.version}). Keeping protection.`
                 );
-                recentTransientIds.add(id);
+                const bucket = getTransientBucket(info.canvas);
+                if (isDevice) bucket.deviceIds.add(info.id);
+                if (isVertex) bucket.vertexIds.add(info.id);
               }
             } else {
               // Version not yet expired → keep protection
-              recentTransientIds.add(id);
+              const bucket = getTransientBucket(info.canvas);
+              if (isDevice) bucket.deviceIds.add(info.id);
+              if (isVertex) bucket.vertexIds.add(info.id);
             }
           }
-          const hasRecentTransient = !isFromSameUser && recentTransientIds.size > 0;
+          const recentTransientCount = Array.from(transientProtectionByCanvas.values()).reduce(
+            (sum, bucket) => sum + bucket.deviceIds.size + bucket.vertexIds.size,
+            0,
+          );
+          const hasRecentTransient = !isFromSameUser && recentTransientCount > 0;
           const needsMerge = hasLocalDirtyChanges || hasRecentTransient;
 
           // Apply the remote state using flushSync for immediate UI update
@@ -1734,20 +1754,16 @@ function LeonardoApp({
               // IDs and recently-transient-updated IDs, so the merge function
               // preserves both.
               const mergeProtect: DirtyState = hasLocalDirtyChanges
-                ? { ...dirty,
-                    dirtyDeviceIds: new Set([...dirty.dirtyDeviceIds, ...recentTransientIds]),
-                    dirtyConnectionIds: new Set([...dirty.dirtyConnectionIds, ...recentTransientIds]),
-                    dirtyVertexIds: new Set([...dirty.dirtyVertexIds, ...recentTransientIds]),
-                  }
-                : {
-                    ...createEmptyDirtyState(),
-                    dirtyDeviceIds: new Set(recentTransientIds),
-                    dirtyConnectionIds: new Set(recentTransientIds),
-                    dirtyVertexIds: new Set(recentTransientIds),
-                  };
-              const merged = mergeRemoteGraphsPreservingLocal(remoteGraphs, graphsRef.current, mergeProtect);
+                ? dirty
+                : createEmptyDirtyState();
+              const merged = mergeRemoteGraphsPreservingLocal(
+                remoteGraphs,
+                graphsRef.current,
+                mergeProtect,
+                transientProtectionByCanvas,
+              );
               applyGraphsState(merged, { source: "remote", preserveDirty: hasLocalDirtyChanges });
-              console.debug(`[WebSocket] Merged remote state preserving ${mergeProtect.dirtyDeviceIds.size} protected entities (dirty: ${hasLocalDirtyChanges}, transient: ${recentTransientIds.size})`);
+              console.debug(`[WebSocket] Merged remote state preserving dirty=${hasLocalDirtyChanges}, transient=${recentTransientCount}`);
             } else {
               // No local changes and no recent transient ops - apply remote state directly
               applyGraphsState(remoteGraphs, { source: "remote" });
@@ -1782,7 +1798,7 @@ function LeonardoApp({
           // Diagnostic: log applied state summary
           console.debug(
             `[WebSocket] Applied state_sync from ${remoteUserId?.slice(0,8)} v${remoteVersion}. ` +
-            `Mode: ${needsMerge ? "merge" : "direct"}, protected: ${recentTransientIds.size}.`
+            `Mode: ${needsMerge ? "merge" : "direct"}, protected: ${recentTransientCount}.`
           );
           break;
         }
@@ -2363,25 +2379,39 @@ function LeonardoApp({
     remoteGraphs: MultiCanvasState,
     localGraphs: MultiCanvasState,
     dirty: DirtyState,
+    transientByCanvas: Map<string, { deviceIds: Set<string>; vertexIds: Set<string> }>,
   ): MultiCanvasState {
-    const mergeGraph = (remote: GraphState, local: GraphState): GraphState => {
-      // Start with remote devices, then overlay locally dirty ones
+    const mergeGraph = (
+      remote: GraphState,
+      local: GraphState,
+      transientProtect?: { deviceIds: Set<string>; vertexIds: Set<string> },
+    ): GraphState => {
+      const protectedDeviceIds = new Set<string>([
+        ...dirty.dirtyDeviceIds,
+        ...(transientProtect?.deviceIds ?? []),
+      ]);
+      const protectedVertexIds = new Set<string>([
+        ...dirty.dirtyVertexIds,
+        ...(transientProtect?.vertexIds ?? []),
+      ]);
+
+      // Start with remote devices, then overlay protected local ones
       const localDeviceMap = new Map(local.devices.map((d) => [d.id, d]));
       const mergedDevices = remote.devices.map((d) => {
-        if (dirty.dirtyDeviceIds.has(d.id)) {
+        if (protectedDeviceIds.has(d.id)) {
           return localDeviceMap.get(d.id) ?? d;
         }
         return d;
       });
       // Also include locally added devices that don't exist in remote
-      for (const id of dirty.dirtyDeviceIds) {
+      for (const id of protectedDeviceIds) {
         if (!mergedDevices.find((d) => d.id === id)) {
           const localDevice = localDeviceMap.get(id);
           if (localDevice) mergedDevices.push(localDevice);
         }
       }
 
-      // Same for connections
+      // Connections still follow true dirty state only
       const localConnMap = new Map(local.connections.map((c) => [c.id, c]));
       const mergedConnections = remote.connections.map((c) => {
         if (dirty.dirtyConnectionIds.has(c.id)) {
@@ -2396,16 +2426,16 @@ function LeonardoApp({
         }
       }
 
-      // Same for vertices
+      // Vertices: preserve dirty + transient protected ones
       const localVertexMap = new Map((local.deviceVertices ?? []).map((v) => [v.id, v]));
       const remoteVertices = remote.deviceVertices ?? [];
       const mergedVertices = remoteVertices.map((v) => {
-        if (dirty.dirtyVertexIds.has(v.id)) {
+        if (protectedVertexIds.has(v.id)) {
           return localVertexMap.get(v.id) ?? v;
         }
         return v;
       });
-      for (const id of dirty.dirtyVertexIds) {
+      for (const id of protectedVertexIds) {
         if (!mergedVertices.find((v) => v.id === id)) {
           const localVertex = localVertexMap.get(id);
           if (localVertex) mergedVertices.push(localVertex);
@@ -2420,12 +2450,20 @@ function LeonardoApp({
       };
     };
 
-    const mergedMaster = mergeGraph(remoteGraphs.master, localGraphs.master);
+    const mergedMaster = mergeGraph(
+      remoteGraphs.master,
+      localGraphs.master,
+      transientByCanvas.get("master"),
+    );
     const mergedLayers = { ...remoteGraphs.layers };
     for (const key of Object.keys(mergedLayers)) {
       const layerKey = key as keyof typeof mergedLayers;
       if (localGraphs.layers[layerKey]) {
-        mergedLayers[layerKey] = mergeGraph(mergedLayers[layerKey], localGraphs.layers[layerKey]);
+        mergedLayers[layerKey] = mergeGraph(
+          mergedLayers[layerKey],
+          localGraphs.layers[layerKey],
+          transientByCanvas.get(layerKey),
+        );
       }
     }
 
