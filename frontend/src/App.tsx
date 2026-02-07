@@ -335,6 +335,8 @@ function LeonardoApp({
   }, [currentProjectVersion]);
   const [isDirty, setIsDirty] = useState(false);
   const [presentUsers, setPresentUsers] = useState<string[]>([]);
+  // Remote cursor positions for collaborative editing (userId -> {x, y, lastSeen})
+  const [remoteCursors, setRemoteCursors] = useState<Map<string, { x: number; y: number; lastSeen: number }>>(new Map());
   const [graphs, setGraphs] = useState<MultiCanvasState>(() => createInitialMultiCanvas());
   const graphsRef = useRef(graphs);
   useEffect(() => {
@@ -1521,10 +1523,23 @@ function LeonardoApp({
           // Clear pending operations before applying full state to prevent conflicts
           operationQueue.clear();
 
+          const dirty = dirtyStateRef.current;
+          const hasLocalDirtyChanges = !isFromSameUser && !isDirtyStateEmpty(dirty);
+
           // Apply the remote state using flushSync for immediate UI update
           flushSync(() => {
-            // Apply graphs state
-            applyGraphsState(buildGraphsFromState(remoteState), { source: "remote" });
+            const remoteGraphs = buildGraphsFromState(remoteState);
+
+            if (hasLocalDirtyChanges) {
+              // Merge: apply remote state but preserve locally dirty entities
+              // so local unsaved changes are not overwritten
+              const merged = mergeRemoteGraphsPreservingLocal(remoteGraphs, graphsRef.current, dirty);
+              applyGraphsState(merged, { source: "remote", preserveDirty: true });
+              console.debug(`[WebSocket] Merged remote state preserving ${dirty.dirtyDeviceIds.size} dirty devices`);
+            } else {
+              // No local changes - apply remote state directly
+              applyGraphsState(remoteGraphs, { source: "remote" });
+            }
 
             // Apply rack layout
             const nextRackLayout = buildRackLayoutFromState(remoteState);
@@ -1544,9 +1559,12 @@ function LeonardoApp({
             setCurrentProjectVersion(remoteVersion);
             operationQueue.updateVersion(remoteVersion);
 
-            // Clear dirty flag and dirty tracking since we just synced
-            setIsDirty(false);
-            clearDirtyState(dirtyStateRef.current);
+            // Only clear dirty state if there are no local changes pending
+            if (!hasLocalDirtyChanges) {
+              setIsDirty(false);
+              clearDirtyState(dirty);
+            }
+            // If hasLocalDirtyChanges: keep isDirty=true so auto-save fires
           });
 
           console.debug(`[WebSocket] Applied state_sync from user ${remoteUserId} (now at version: ${remoteVersion})`);
@@ -1566,13 +1584,25 @@ function LeonardoApp({
           console.log(`[WebSocket] User ${message.userId} left the project`);
           // Update presence list directly from WebSocket event (no HTTP polling needed)
           setPresentUsers((prev: string[]) => prev.filter((id: string) => id !== message.userId));
+          // Remove their cursor
+          setRemoteCursors((prev) => {
+            const next = new Map(prev);
+            next.delete(message.userId);
+            return next;
+          });
           break;
 
         case "cursor":
-          // Handle remote cursor position updates
-          // This could be used to show other users' cursors on the canvas
-          // For now, we just log it
-          console.debug(`[WebSocket] Cursor update from ${message.userId}:`, message.position);
+          // Handle remote cursor position updates - show on canvas
+          setRemoteCursors((prev) => {
+            const next = new Map(prev);
+            next.set(message.userId, {
+              x: message.position.x,
+              y: message.position.y,
+              lastSeen: Date.now(),
+            });
+            return next;
+          });
           break;
 
         case "pong":
@@ -1595,6 +1625,27 @@ function LeonardoApp({
       wsClient.disconnect();
     };
   }, [currentProjectId, user, projectStorage]);
+
+  // ---- Stale cursor cleanup ----
+  // Remove cursors that haven't been updated in 5 seconds
+  useEffect(() => {
+    if (remoteCursors.size === 0) return;
+    const interval = setInterval(() => {
+      const now = Date.now();
+      setRemoteCursors((prev) => {
+        let changed = false;
+        const next = new Map(prev);
+        for (const [uid, cursor] of next) {
+          if (now - cursor.lastSeen > 5000) {
+            next.delete(uid);
+            changed = true;
+          }
+        }
+        return changed ? next : prev;
+      });
+    }, 2000);
+    return () => clearInterval(interval);
+  }, [remoteCursors.size]);
 
   // ---- Tab Visibility Handler ----
   // When the browser tab becomes visible after being hidden, only reconnect WebSocket if needed.
@@ -1771,8 +1822,9 @@ function LeonardoApp({
     });
   }
 
-  function applyGraphsState(next: MultiCanvasState, opts?: { source?: "remote" | "local" }) {
+  function applyGraphsState(next: MultiCanvasState, opts?: { source?: "remote" | "local"; preserveDirty?: boolean }) {
     const source = opts?.source ?? "local";
+    const preserveDirty = opts?.preserveDirty ?? false;
     const prevSelectedIds = new Set(selectedIds);
     const prevSelectedCableIds = new Set(selectedCableIds);
     const prevSelectedVertexIds = new Set(selectedVertexIds);
@@ -1811,7 +1863,10 @@ function LeonardoApp({
       setSelectedAnchor(() =>
         prevSelectedAnchor && nextRouteIds.has(prevSelectedAnchor.routeId) ? prevSelectedAnchor : null,
       );
-      setIsDirty(false);
+      // Only clear isDirty if we're NOT preserving local dirty changes
+      if (!preserveDirty) {
+        setIsDirty(false);
+      }
       return;
     }
 
@@ -2078,6 +2133,84 @@ function LeonardoApp({
     }
 
     return initial;
+  }
+
+  /**
+   * Merge remote graphs with local state, preserving locally dirty entities.
+   * Remote state is used as the base, but any device/connection/vertex that
+   * is locally dirty keeps its local version so unsaved changes aren't lost.
+   */
+  function mergeRemoteGraphsPreservingLocal(
+    remoteGraphs: MultiCanvasState,
+    localGraphs: MultiCanvasState,
+    dirty: DirtyState,
+  ): MultiCanvasState {
+    const mergeGraph = (remote: GraphState, local: GraphState): GraphState => {
+      // Start with remote devices, then overlay locally dirty ones
+      const localDeviceMap = new Map(local.devices.map((d) => [d.id, d]));
+      const mergedDevices = remote.devices.map((d) => {
+        if (dirty.dirtyDeviceIds.has(d.id)) {
+          return localDeviceMap.get(d.id) ?? d;
+        }
+        return d;
+      });
+      // Also include locally added devices that don't exist in remote
+      for (const id of dirty.dirtyDeviceIds) {
+        if (!mergedDevices.find((d) => d.id === id)) {
+          const localDevice = localDeviceMap.get(id);
+          if (localDevice) mergedDevices.push(localDevice);
+        }
+      }
+
+      // Same for connections
+      const localConnMap = new Map(local.connections.map((c) => [c.id, c]));
+      const mergedConnections = remote.connections.map((c) => {
+        if (dirty.dirtyConnectionIds.has(c.id)) {
+          return localConnMap.get(c.id) ?? c;
+        }
+        return c;
+      });
+      for (const id of dirty.dirtyConnectionIds) {
+        if (!mergedConnections.find((c) => c.id === id)) {
+          const localConn = localConnMap.get(id);
+          if (localConn) mergedConnections.push(localConn);
+        }
+      }
+
+      // Same for vertices
+      const localVertexMap = new Map((local.deviceVertices ?? []).map((v) => [v.id, v]));
+      const remoteVertices = remote.deviceVertices ?? [];
+      const mergedVertices = remoteVertices.map((v) => {
+        if (dirty.dirtyVertexIds.has(v.id)) {
+          return localVertexMap.get(v.id) ?? v;
+        }
+        return v;
+      });
+      for (const id of dirty.dirtyVertexIds) {
+        if (!mergedVertices.find((v) => v.id === id)) {
+          const localVertex = localVertexMap.get(id);
+          if (localVertex) mergedVertices.push(localVertex);
+        }
+      }
+
+      return {
+        ...remote,
+        devices: mergedDevices,
+        connections: mergedConnections,
+        deviceVertices: mergedVertices,
+      };
+    };
+
+    const mergedMaster = mergeGraph(remoteGraphs.master, localGraphs.master);
+    const mergedLayers = { ...remoteGraphs.layers };
+    for (const key of Object.keys(mergedLayers)) {
+      const layerKey = key as keyof typeof mergedLayers;
+      if (localGraphs.layers[layerKey]) {
+        mergedLayers[layerKey] = mergeGraph(mergedLayers[layerKey], localGraphs.layers[layerKey]);
+      }
+    }
+
+    return { master: mergedMaster, layers: mergedLayers };
   }
 
   function buildRackLayoutFromState(state: any): RackLayoutState {
@@ -4421,8 +4554,24 @@ function LeonardoApp({
           <div>
             <div>Signed in as {user.name || user.email} ({user.id})</div>
             {currentProjectId ? (
-              <div className="text-[11px] text-slate-400">
-                Editing: {(presentUsers.length ? presentUsers : [user.id]).join(", ")}
+              <div className="text-[11px] text-slate-400 flex items-center gap-1.5">
+                <span>Editing:</span>
+                {(presentUsers.length ? presentUsers : [user.id]).map((uid) => {
+                  const PRESENCE_COLORS = ["#f472b6", "#34d399", "#60a5fa", "#fbbf24", "#a78bfa", "#fb923c"];
+                  const colorIdx = Math.abs([...uid].reduce((h, c) => (h * 31 + c.charCodeAt(0)) | 0, 0)) % PRESENCE_COLORS.length;
+                  const color = PRESENCE_COLORS[colorIdx];
+                  const isSelf = uid === user?.id;
+                  const shortName = uid.length > 8 ? uid.slice(0, 8) + "..." : uid;
+                  return (
+                    <span key={uid} className="inline-flex items-center gap-0.5" title={uid}>
+                      <span
+                        className="inline-block w-2 h-2 rounded-full animate-pulse"
+                        style={{ backgroundColor: color, animationDuration: isSelf ? "0s" : "2s" }}
+                      />
+                      <span style={{ color: isSelf ? "#94a3b8" : color }}>{isSelf ? "You" : shortName}</span>
+                    </span>
+                  );
+                })}
               </div>
             ) : null}
           </div>
@@ -5184,6 +5333,9 @@ function LeonardoApp({
                   }}
                   // Black & white filter mode
                   bwMode={bwMode}
+                  // Remote cursors for collaborative editing
+                  remoteCursors={remoteCursors}
+                  onCursorMove={(pos) => wsClient.sendCursor(pos)}
                 />
 
                 {/* Drawing Toolbar (only when drawing mode is active) */}
@@ -5231,6 +5383,25 @@ function LeonardoApp({
                       }
                     }}
                   />
+                )}
+
+                {/* Floating presence indicator on canvas */}
+                {presentUsers.length > 1 && (
+                  <div className="absolute top-16 right-4 z-30 flex items-center gap-1 rounded-full bg-slate-900/80 border border-slate-700/60 backdrop-blur px-2.5 py-1 shadow-lg">
+                    {presentUsers.filter((uid) => uid !== user?.id).map((uid) => {
+                      const PRESENCE_COLORS = ["#f472b6", "#34d399", "#60a5fa", "#fbbf24", "#a78bfa", "#fb923c"];
+                      const colorIdx = Math.abs([...uid].reduce((h, c) => (h * 31 + c.charCodeAt(0)) | 0, 0)) % PRESENCE_COLORS.length;
+                      const color = PRESENCE_COLORS[colorIdx];
+                      const shortName = uid.length > 6 ? uid.slice(0, 6) : uid;
+                      return (
+                        <span key={uid} className="inline-flex items-center gap-1" title={`User: ${uid}`}>
+                          <span className="w-2 h-2 rounded-full animate-pulse" style={{ backgroundColor: color, animationDuration: "2s" }} />
+                          <span className="text-[11px] font-medium" style={{ color }}>{shortName}</span>
+                        </span>
+                      );
+                    })}
+                    <span className="text-[10px] text-slate-500 ml-0.5">online</span>
+                  </div>
                 )}
 
                 {/* Route tool panel (only when Route Draw is active) */}

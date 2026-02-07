@@ -135,6 +135,11 @@ type Props = {
   onDeleteDrawings?: (ids: Set<string>) => void;
   /** Black & white filter mode - applies grayscale to devices, texts, drawings (wires remain colored) */
   bwMode?: boolean;
+
+  /** Remote cursor positions for collaborative editing */
+  remoteCursors?: Map<string, { x: number; y: number; lastSeen: number }>;
+  /** Callback when local cursor moves on canvas (for broadcasting to other users) */
+  onCursorMove?: (position: { x: number; y: number }) => void;
 };
 
 const BOX_W = 160;
@@ -443,6 +448,8 @@ export function Canvas({
   onAddDrawing,
   onDeleteDrawings,
   bwMode,
+  remoteCursors,
+  onCursorMove,
 }: Props) {
   const [connIdsSafe, setConnIdsSafe] = useState<Set<string>>(
     selectedConnIds ?? new Set<string>()
@@ -2619,6 +2626,12 @@ export function Canvas({
     (evt: PointerEvent | React.PointerEvent<HTMLDivElement>) => {
       const e = "nativeEvent" in evt ? (evt as React.PointerEvent).nativeEvent : (evt as PointerEvent);
 
+      // Broadcast cursor position for collaborative editing
+      if (onCursorMove) {
+        const worldPos = clientToWorld(e, viewport);
+        onCursorMove(worldPos);
+      }
+
       if (routePointDrag) {
         const {
           routeId,
@@ -2762,6 +2775,7 @@ export function Canvas({
       viewport,
       zoom,
       drawingInProgress,
+      onCursorMove,
     ]
   );
 
@@ -4813,6 +4827,53 @@ export function Canvas({
             </>
           )}
         </svg>
+
+        {/* Remote cursors (world coords) */}
+        {remoteCursors && remoteCursors.size > 0 && Array.from(remoteCursors.entries()).map(([uid, cursor]) => {
+          const CURSOR_COLORS = ["#f472b6", "#34d399", "#60a5fa", "#fbbf24", "#a78bfa", "#fb923c"];
+          const colorIdx = Math.abs([...uid].reduce((h, c) => (h * 31 + c.charCodeAt(0)) | 0, 0)) % CURSOR_COLORS.length;
+          const color = CURSOR_COLORS[colorIdx];
+          const shortName = uid.length > 6 ? uid.slice(0, 6) : uid;
+          return (
+            <div
+              key={`cursor-${uid}`}
+              style={{
+                position: "absolute",
+                left: cursor.x,
+                top: cursor.y,
+                pointerEvents: "none",
+                zIndex: 9999,
+                transition: "left 0.1s linear, top 0.1s linear",
+              }}
+            >
+              {/* Cursor arrow SVG */}
+              <svg width="20" height="20" viewBox="0 0 20 20" style={{ overflow: "visible" }}>
+                <path
+                  d="M0,0 L0,16 L4.5,12.5 L8,19 L10.5,17.5 L7,11 L12,11 Z"
+                  fill={color}
+                  stroke="#000"
+                  strokeWidth="1"
+                />
+              </svg>
+              {/* User label */}
+              <div style={{
+                position: "absolute",
+                left: 14,
+                top: 14,
+                background: color,
+                color: "#000",
+                fontSize: 10,
+                fontWeight: 600,
+                padding: "1px 4px",
+                borderRadius: 3,
+                whiteSpace: "nowrap",
+                lineHeight: "14px",
+              }}>
+                {shortName}
+              </div>
+            </div>
+          );
+        })}
 
         {/* Marquee overlay (world coords) */}
         {/* DEVICES */}
