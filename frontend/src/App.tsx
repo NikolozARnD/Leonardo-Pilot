@@ -1196,17 +1196,27 @@ function LeonardoApp({
       try {
         autosaveInFlightRef.current = true;
 
-        // Always send full state for reliability.
-        // The partial sync optimization was causing collaboration issues
-        // because it relies on perfect dirty-state tracking and correct
-        // backend merge of graphsByCanvas.master.  Full state is larger
-        // (~900KB vs ~1-5KB) but guarantees consistency.
-        const payload: Record<string, any> = { state: buildProjectStatePayload() };
-        const syncMode = "full";
-        console.debug(
-          `[Sync] Full auto-save: ${dirty.dirtyDeviceIds.size} dirty devices, ` +
-          `${dirty.dirtyConnectionIds.size} dirty connections`
-        );
+        // Try partial sync first (reduces ~900KB → ~1-5KB for typical saves).
+        // The snapshot ensures changes made during the in-flight request
+        // are preserved and not cleared when the save completes.
+        const partialResult = buildPartialStatePayload();
+        let payload: Record<string, any>;
+        let syncMode: string;
+
+        if (partialResult) {
+          payload = { partialState: partialResult.partialState };
+          syncMode = "partial";
+          console.debug(
+            `[Sync] Partial auto-save: ${dirty.dirtyDeviceIds.size} devices, ` +
+            `${dirty.dirtyConnectionIds.size} connections, ` +
+            `${dirty.deletedDeviceIds.size} deleted devices`
+          );
+        } else {
+          // Fall back to full state (graphsByCanvas changed or too many entities)
+          payload = { state: buildProjectStatePayload() };
+          syncMode = "full";
+          console.debug(`[Sync] Full auto-save (partial sync not applicable)`);
+        }
 
         const updated = await updateProjectRemote(currentProjectId, payload as any);
         console.debug(`[Sync] Auto-save complete (${syncMode}), new version: ${updated?.version}`);
