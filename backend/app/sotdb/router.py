@@ -2054,6 +2054,10 @@ def commit_import(
         role_cache[r["name"].lower().strip()] = r["id"]
 
     for idx, product in enumerate(products):
+        # Use a savepoint per product so that a single failure (e.g. duplicate
+        # slug UniqueViolation) does not invalidate the entire transaction and
+        # cascade errors to all subsequent products.
+        sp = session.begin_nested()
         try:
             manufacturer_name = (
                 product.get("ai_manufacturer_normalized")
@@ -2171,7 +2175,9 @@ def commit_import(
                         logger.warning("Failed to create device %s: %s", device_name, dev_exc)
                         errors.append(f"Device '{device_name}': {dev_exc}")
 
+            sp.commit()
         except Exception as exc:
+            sp.rollback()
             errors.append(f"Product #{idx+1} ({product.get('model_code', '?')}): {exc}")
             logger.warning("Import error for product %d: %s", idx, exc)
 

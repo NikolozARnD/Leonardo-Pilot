@@ -220,7 +220,7 @@ export default function ExcelImportModal({
         placeItems: "center",
         zIndex: 80,
       }}
-      onClick={(e) => e.target === e.currentTarget && onClose()}
+      onClick={undefined}
     >
       <div
         style={{
