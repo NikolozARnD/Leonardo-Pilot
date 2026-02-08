@@ -167,10 +167,13 @@ interface NetworkSwitch {
 type Props = {
   open: boolean;
   onClose: () => void;
+  navigateToDeviceId?: number | null;
+  onNavigateHandled?: () => void;
 };
 
-export default function SotDbPanel({ open, onClose }: Props) {
+export default function SotDbPanel({ open, onClose, navigateToDeviceId, onNavigateHandled }: Props) {
   const [activeTab, setActiveTab] = useState<Tab>("overview");
+  const [highlightedDeviceId, setHighlightedDeviceId] = useState<number | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -927,6 +930,28 @@ export default function SotDbPanel({ open, onClose }: Props) {
         break;
     }
   }, [activeTab, open]);
+
+  // Navigate to a specific device when navigateToDeviceId is set
+  useEffect(() => {
+    if (!open || navigateToDeviceId == null) return;
+    setActiveTab("devices");
+    setTabFilterText("");
+    setHighlightedDeviceId(navigateToDeviceId);
+    onNavigateHandled?.();
+  }, [open, navigateToDeviceId]);
+
+  // Scroll to highlighted device once devices are loaded
+  useEffect(() => {
+    if (highlightedDeviceId == null || activeTab !== "devices" || devices.length === 0) return;
+    // Use a short delay to allow the DOM to render
+    const timer = setTimeout(() => {
+      const row = document.querySelector(`[data-sotdb-device-id="${highlightedDeviceId}"]`);
+      if (row) {
+        row.scrollIntoView({ behavior: "smooth", block: "center" });
+      }
+    }, 200);
+    return () => clearTimeout(timer);
+  }, [highlightedDeviceId, devices, activeTab]);
 
   // Reload when filters change
   useEffect(() => {
@@ -3165,11 +3190,16 @@ export default function SotDbPanel({ open, onClose }: Props) {
                   {filteredDevices.map((device) => (
                     <tr
                       key={device.id}
-                      onClick={(e) => toggleSelect(device.id, e.ctrlKey || e.metaKey, e.shiftKey, filteredDevices.map((d) => d.id))}
+                      data-sotdb-device-id={device.id}
+                      onClick={(e) => {
+                        toggleSelect(device.id, e.ctrlKey || e.metaKey, e.shiftKey, filteredDevices.map((d) => d.id));
+                        if (highlightedDeviceId != null) setHighlightedDeviceId(null);
+                      }}
                       style={{
                         borderBottom: "1px solid #1e293b",
                         cursor: "pointer",
-                        background: selectedIds.has(device.id) ? "#1e3a5f" : "transparent",
+                        background: highlightedDeviceId === device.id ? "#1e40af" : selectedIds.has(device.id) ? "#1e3a5f" : "transparent",
+                        outline: highlightedDeviceId === device.id ? "2px solid #3b82f6" : "none",
                       }}
                     >
                       <td style={{ padding: 8, color: "#e2e8f0" }}>{device.name}</td>
