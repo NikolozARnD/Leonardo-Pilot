@@ -1083,3 +1083,248 @@ class TestSotDbRouterEndpointCompleteness:
         assert any(p.endswith("/choices") and "GET" in m for p, m in routes)
         assert any(p.endswith("/netbox-status") and "GET" in m for p, m in routes)
         assert any(p.endswith("/stats") and "GET" in m for p, m in routes)
+
+
+# ---------------------------------------------------------------------------
+# Repository update/delete method tests (using mock sessions)
+# ---------------------------------------------------------------------------
+
+@pytest.mark.skipif(not _HAS_REPOSITORY, reason="SoT-DB repository dependencies not available")
+class TestSotDbRepositoryUpdateMethods:
+    """Tests verifying update/delete methods use explicit select() queries."""
+
+    def test_update_site_returns_none_for_missing(self):
+        """update_site should return None when entity not found."""
+        from unittest.mock import MagicMock
+        repo = SotDbRepository()
+        session = MagicMock()
+        session.scalar.return_value = None
+        result = repo.update_site(session, 9999, name="Nope")
+        assert result is None
+        session.scalar.assert_called_once()
+
+    def test_update_device_role_returns_none_for_missing(self):
+        """update_device_role should return None when entity not found."""
+        from unittest.mock import MagicMock
+        repo = SotDbRepository()
+        session = MagicMock()
+        session.scalar.return_value = None
+        result = repo.update_device_role(session, 9999, color="ff0000")
+        assert result is None
+        session.scalar.assert_called_once()
+
+    def test_update_manufacturer_returns_none_for_missing(self):
+        """update_manufacturer should return None when entity not found."""
+        from unittest.mock import MagicMock
+        repo = SotDbRepository()
+        session = MagicMock()
+        session.scalar.return_value = None
+        result = repo.update_manufacturer(session, 9999, name="Nope")
+        assert result is None
+        session.scalar.assert_called_once()
+
+    def test_update_location_returns_none_for_missing(self):
+        """update_location should return None when entity not found."""
+        from unittest.mock import MagicMock
+        repo = SotDbRepository()
+        session = MagicMock()
+        session.scalar.return_value = None
+        result = repo.update_location(session, 9999, name="Nope")
+        assert result is None
+
+    def test_update_rack_returns_none_for_missing(self):
+        """update_rack should return None when entity not found."""
+        from unittest.mock import MagicMock
+        repo = SotDbRepository()
+        session = MagicMock()
+        session.scalar.return_value = None
+        result = repo.update_rack(session, 9999, name="Nope")
+        assert result is None
+
+    def test_update_device_type_returns_none_for_missing(self):
+        """update_device_type should return None when entity not found."""
+        from unittest.mock import MagicMock
+        repo = SotDbRepository()
+        session = MagicMock()
+        session.scalar.return_value = None
+        result = repo.update_device_type(session, 9999, model="Nope")
+        assert result is None
+
+    def test_update_device_returns_none_for_missing(self):
+        """update_device should return None when entity not found."""
+        from unittest.mock import MagicMock
+        repo = SotDbRepository()
+        session = MagicMock()
+        session.scalar.return_value = None
+        result = repo.update_device(session, 9999, name="Nope")
+        assert result is None
+
+    def test_update_interface_returns_none_for_missing(self):
+        """update_interface should return None when entity not found."""
+        from unittest.mock import MagicMock
+        repo = SotDbRepository()
+        session = MagicMock()
+        session.scalar.return_value = None
+        result = repo.update_interface(session, 9999, name="Nope")
+        assert result is None
+
+    def test_update_rear_port_returns_none_for_missing(self):
+        """update_rear_port should return None when entity not found."""
+        from unittest.mock import MagicMock
+        repo = SotDbRepository()
+        session = MagicMock()
+        session.scalar.return_value = None
+        result = repo.update_rear_port(session, 9999, name="Nope")
+        assert result is None
+
+    def test_update_front_port_returns_none_for_missing(self):
+        """update_front_port should return None when entity not found."""
+        from unittest.mock import MagicMock
+        repo = SotDbRepository()
+        session = MagicMock()
+        session.scalar.return_value = None
+        result = repo.update_front_port(session, 9999, name="Nope")
+        assert result is None
+
+    def test_update_cable_returns_none_for_missing(self):
+        """update_cable should return None when entity not found."""
+        from unittest.mock import MagicMock
+        repo = SotDbRepository()
+        session = MagicMock()
+        session.scalar.return_value = None
+        result = repo.update_cable(session, 9999, label="Nope")
+        assert result is None
+
+
+@pytest.mark.skipif(not _HAS_REPOSITORY, reason="SoT-DB repository dependencies not available")
+class TestSotDbRepositoryDeleteMethods:
+    """Tests verifying delete methods return False for missing entities and call flush."""
+
+    def test_delete_site_returns_false_for_missing(self):
+        from unittest.mock import MagicMock
+        repo = SotDbRepository()
+        session = MagicMock()
+        session.scalar.return_value = None
+        result = repo.delete_site(session, 9999)
+        assert result is False
+        session.delete.assert_not_called()
+
+    def test_delete_site_calls_flush_on_success(self):
+        from unittest.mock import MagicMock
+        repo = SotDbRepository()
+        session = MagicMock()
+        fake_site = MagicMock()
+        session.scalar.return_value = fake_site
+        result = repo.delete_site(session, 1)
+        assert result is True
+        session.delete.assert_called_once_with(fake_site)
+        session.flush.assert_called_once()
+
+    def test_delete_location_returns_false_for_missing(self):
+        from unittest.mock import MagicMock
+        repo = SotDbRepository()
+        session = MagicMock()
+        session.scalar.return_value = None
+        result = repo.delete_location(session, 9999)
+        assert result is False
+
+    def test_delete_location_calls_flush_on_success(self):
+        from unittest.mock import MagicMock
+        repo = SotDbRepository()
+        session = MagicMock()
+        fake_loc = MagicMock()
+        session.scalar.return_value = fake_loc
+        result = repo.delete_location(session, 1)
+        assert result is True
+        session.delete.assert_called_once_with(fake_loc)
+        session.flush.assert_called_once()
+
+    def test_delete_rack_calls_flush_on_success(self):
+        from unittest.mock import MagicMock
+        repo = SotDbRepository()
+        session = MagicMock()
+        fake_rack = MagicMock()
+        session.scalar.return_value = fake_rack
+        result = repo.delete_rack(session, 1)
+        assert result is True
+        session.flush.assert_called_once()
+
+    def test_delete_manufacturer_calls_flush_on_success(self):
+        from unittest.mock import MagicMock
+        repo = SotDbRepository()
+        session = MagicMock()
+        fake_mfr = MagicMock()
+        session.scalar.return_value = fake_mfr
+        result = repo.delete_manufacturer(session, 1)
+        assert result is True
+        session.flush.assert_called_once()
+
+    def test_delete_device_role_calls_flush_on_success(self):
+        from unittest.mock import MagicMock
+        repo = SotDbRepository()
+        session = MagicMock()
+        fake_role = MagicMock()
+        session.scalar.return_value = fake_role
+        result = repo.delete_device_role(session, 1)
+        assert result is True
+        session.flush.assert_called_once()
+
+    def test_delete_device_type_calls_flush_on_success(self):
+        from unittest.mock import MagicMock
+        repo = SotDbRepository()
+        session = MagicMock()
+        fake_dt = MagicMock()
+        session.scalar.return_value = fake_dt
+        result = repo.delete_device_type(session, 1)
+        assert result is True
+        session.flush.assert_called_once()
+
+    def test_delete_device_calls_flush_on_success(self):
+        from unittest.mock import MagicMock
+        repo = SotDbRepository()
+        session = MagicMock()
+        fake_device = MagicMock()
+        session.scalar.return_value = fake_device
+        result = repo.delete_device(session, 1)
+        assert result is True
+        session.flush.assert_called_once()
+
+    def test_delete_interface_calls_flush_on_success(self):
+        from unittest.mock import MagicMock
+        repo = SotDbRepository()
+        session = MagicMock()
+        fake_iface = MagicMock()
+        session.scalar.return_value = fake_iface
+        result = repo.delete_interface(session, 1)
+        assert result is True
+        session.flush.assert_called_once()
+
+    def test_delete_rear_port_calls_flush_on_success(self):
+        from unittest.mock import MagicMock
+        repo = SotDbRepository()
+        session = MagicMock()
+        fake_rp = MagicMock()
+        session.scalar.return_value = fake_rp
+        result = repo.delete_rear_port(session, 1)
+        assert result is True
+        session.flush.assert_called_once()
+
+    def test_delete_front_port_calls_flush_on_success(self):
+        from unittest.mock import MagicMock
+        repo = SotDbRepository()
+        session = MagicMock()
+        fake_fp = MagicMock()
+        session.scalar.return_value = fake_fp
+        result = repo.delete_front_port(session, 1)
+        assert result is True
+        session.flush.assert_called_once()
+
+    def test_delete_cable_calls_flush_on_success(self):
+        from unittest.mock import MagicMock
+        repo = SotDbRepository()
+        session = MagicMock()
+        fake_cable = MagicMock()
+        session.scalar.return_value = fake_cable
+        result = repo.delete_cable(session, 1)
+        assert result is True
+        session.flush.assert_called_once()

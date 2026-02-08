@@ -74,7 +74,8 @@ class SotDbRepository:
         return self._site_to_dict(site)
 
     def update_site(self, session: Session, site_id: int, **kwargs) -> Optional[dict]:
-        site = session.get(SotSite, site_id)
+        stmt = select(SotSite).where(SotSite.id == site_id)
+        site = session.scalar(stmt)
         if not site:
             return None
         for key, value in kwargs.items():
@@ -85,10 +86,11 @@ class SotDbRepository:
         return self._site_to_dict(site)
 
     def delete_site(self, session: Session, site_id: int) -> bool:
-        site = session.get(SotSite, site_id)
+        site = session.scalar(select(SotSite).where(SotSite.id == site_id))
         if not site:
             return False
         session.delete(site)
+        session.flush()
         return True
 
     def _site_to_dict(self, site: SotSite) -> dict:
@@ -130,7 +132,8 @@ class SotDbRepository:
         return self._location_to_dict(location)
 
     def update_location(self, session: Session, location_id: int, **kwargs) -> Optional[dict]:
-        location = session.get(SotLocation, location_id)
+        stmt = select(SotLocation).options(joinedload(SotLocation.site)).where(SotLocation.id == location_id)
+        location = session.scalar(stmt)
         if not location:
             return None
         for key, value in kwargs.items():
@@ -141,10 +144,11 @@ class SotDbRepository:
         return self._location_to_dict(location)
 
     def delete_location(self, session: Session, location_id: int) -> bool:
-        location = session.get(SotLocation, location_id)
+        location = session.scalar(select(SotLocation).where(SotLocation.id == location_id))
         if not location:
             return False
         session.delete(location)
+        session.flush()
         return True
 
     def _location_to_dict(self, loc: SotLocation) -> dict:
@@ -192,7 +196,10 @@ class SotDbRepository:
         return self._rack_to_dict(rack)
 
     def update_rack(self, session: Session, rack_id: int, **kwargs) -> Optional[dict]:
-        rack = session.get(SotRack, rack_id)
+        stmt = select(SotRack).options(
+            joinedload(SotRack.site), joinedload(SotRack.location)
+        ).where(SotRack.id == rack_id)
+        rack = session.scalar(stmt)
         if not rack:
             return None
         for key, value in kwargs.items():
@@ -203,10 +210,11 @@ class SotDbRepository:
         return self._rack_to_dict(rack)
 
     def delete_rack(self, session: Session, rack_id: int) -> bool:
-        rack = session.get(SotRack, rack_id)
+        rack = session.scalar(select(SotRack).where(SotRack.id == rack_id))
         if not rack:
             return False
         session.delete(rack)
+        session.flush()
         return True
 
     def _rack_to_dict(self, rack: SotRack) -> dict:
@@ -255,7 +263,8 @@ class SotDbRepository:
         return self._manufacturer_to_dict(mfr)
 
     def update_manufacturer(self, session: Session, manufacturer_id: int, **kwargs) -> Optional[dict]:
-        mfr = session.get(SotManufacturer, manufacturer_id)
+        stmt = select(SotManufacturer).where(SotManufacturer.id == manufacturer_id)
+        mfr = session.scalar(stmt)
         if not mfr:
             return None
         for key, value in kwargs.items():
@@ -266,10 +275,11 @@ class SotDbRepository:
         return self._manufacturer_to_dict(mfr)
 
     def delete_manufacturer(self, session: Session, manufacturer_id: int) -> bool:
-        mfr = session.get(SotManufacturer, manufacturer_id)
+        mfr = session.scalar(select(SotManufacturer).where(SotManufacturer.id == manufacturer_id))
         if not mfr:
             return False
         session.delete(mfr)
+        session.flush()
         return True
 
     def _manufacturer_to_dict(self, mfr: SotManufacturer) -> dict:
@@ -306,7 +316,8 @@ class SotDbRepository:
         return self._role_to_dict(role)
 
     def update_device_role(self, session: Session, role_id: int, **kwargs) -> Optional[dict]:
-        role = session.get(SotDeviceRole, role_id)
+        stmt = select(SotDeviceRole).where(SotDeviceRole.id == role_id)
+        role = session.scalar(stmt)
         if not role:
             return None
         for key, value in kwargs.items():
@@ -317,10 +328,11 @@ class SotDbRepository:
         return self._role_to_dict(role)
 
     def delete_device_role(self, session: Session, role_id: int) -> bool:
-        role = session.get(SotDeviceRole, role_id)
+        role = session.scalar(select(SotDeviceRole).where(SotDeviceRole.id == role_id))
         if not role:
             return False
         session.delete(role)
+        session.flush()
         return True
 
     def _role_to_dict(self, role: SotDeviceRole) -> dict:
@@ -374,7 +386,15 @@ class SotDbRepository:
         return self._device_type_to_dict(dt)
 
     def update_device_type(self, session: Session, device_type_id: int, **kwargs) -> Optional[dict]:
-        dt = session.get(SotDeviceType, device_type_id)
+        stmt = select(SotDeviceType).options(
+            joinedload(SotDeviceType.manufacturer),
+            joinedload(SotDeviceType.interface_templates),
+            joinedload(SotDeviceType.rear_port_templates),
+            joinedload(SotDeviceType.front_port_templates),
+            joinedload(SotDeviceType.device_bay_templates),
+            joinedload(SotDeviceType.module_bay_templates),
+        ).where(SotDeviceType.id == device_type_id)
+        dt = session.scalar(stmt)
         if not dt:
             return None
         for key, value in kwargs.items():
@@ -385,10 +405,11 @@ class SotDbRepository:
         return self._device_type_to_dict(dt)
 
     def delete_device_type(self, session: Session, device_type_id: int) -> bool:
-        dt = session.get(SotDeviceType, device_type_id)
+        dt = session.scalar(select(SotDeviceType).where(SotDeviceType.id == device_type_id))
         if not dt:
             return False
         session.delete(dt)
+        session.flush()
         return True
 
     def _device_type_to_dict(self, dt: SotDeviceType) -> dict:
@@ -511,7 +532,14 @@ class SotDbRepository:
         return self._device_to_dict(device)
 
     def update_device(self, session: Session, device_id: int, **kwargs) -> Optional[dict]:
-        device = session.get(SotDevice, device_id)
+        stmt = select(SotDevice).options(
+            joinedload(SotDevice.device_type).joinedload(SotDeviceType.manufacturer),
+            joinedload(SotDevice.role),
+            joinedload(SotDevice.site),
+            joinedload(SotDevice.rack),
+            joinedload(SotDevice.location),
+        ).where(SotDevice.id == device_id)
+        device = session.scalar(stmt)
         if not device:
             return None
         for key, value in kwargs.items():
@@ -522,10 +550,11 @@ class SotDbRepository:
         return self._device_to_dict(device)
 
     def delete_device(self, session: Session, device_id: int) -> bool:
-        device = session.get(SotDevice, device_id)
+        device = session.scalar(select(SotDevice).where(SotDevice.id == device_id))
         if not device:
             return False
         session.delete(device)
+        session.flush()
         return True
 
     def _device_to_dict(self, device: SotDevice, include_ports: bool = False) -> dict:
@@ -785,7 +814,8 @@ class SotDbRepository:
         return {"id": iface.id, "device_id": iface.device_id, "name": iface.name, "label": iface.label, "type": iface.type, "enabled": iface.enabled, "description": iface.description}
 
     def update_interface(self, session: Session, interface_id: int, **kwargs) -> Optional[dict]:
-        iface = session.get(SotInterface, interface_id)
+        stmt = select(SotInterface).options(joinedload(SotInterface.device)).where(SotInterface.id == interface_id)
+        iface = session.scalar(stmt)
         if not iface:
             return None
         for key, value in kwargs.items():
@@ -795,10 +825,11 @@ class SotDbRepository:
         return self._interface_to_dict(iface)
 
     def delete_interface(self, session: Session, interface_id: int) -> bool:
-        iface = session.get(SotInterface, interface_id)
+        iface = session.scalar(select(SotInterface).where(SotInterface.id == interface_id))
         if not iface:
             return False
         session.delete(iface)
+        session.flush()
         return True
 
     def _interface_to_dict(self, iface: SotInterface) -> dict:
@@ -840,7 +871,8 @@ class SotDbRepository:
         return {"id": rp.id, "device_id": rp.device_id, "name": rp.name, "label": rp.label, "type": rp.type, "positions": rp.positions, "description": rp.description}
 
     def update_rear_port(self, session: Session, rear_port_id: int, **kwargs) -> Optional[dict]:
-        rp = session.get(SotRearPort, rear_port_id)
+        stmt = select(SotRearPort).options(joinedload(SotRearPort.device)).where(SotRearPort.id == rear_port_id)
+        rp = session.scalar(stmt)
         if not rp:
             return None
         for key, value in kwargs.items():
@@ -850,10 +882,11 @@ class SotDbRepository:
         return self._rear_port_to_dict(rp)
 
     def delete_rear_port(self, session: Session, rear_port_id: int) -> bool:
-        rp = session.get(SotRearPort, rear_port_id)
+        rp = session.scalar(select(SotRearPort).where(SotRearPort.id == rear_port_id))
         if not rp:
             return False
         session.delete(rp)
+        session.flush()
         return True
 
     def _rear_port_to_dict(self, rp: SotRearPort) -> dict:
@@ -895,7 +928,8 @@ class SotDbRepository:
         return {"id": fp.id, "device_id": fp.device_id, "name": fp.name, "label": fp.label, "type": fp.type, "rear_port_id": fp.rear_port_id, "description": fp.description}
 
     def update_front_port(self, session: Session, front_port_id: int, **kwargs) -> Optional[dict]:
-        fp = session.get(SotFrontPort, front_port_id)
+        stmt = select(SotFrontPort).options(joinedload(SotFrontPort.device)).where(SotFrontPort.id == front_port_id)
+        fp = session.scalar(stmt)
         if not fp:
             return None
         for key, value in kwargs.items():
@@ -905,10 +939,11 @@ class SotDbRepository:
         return self._front_port_to_dict(fp)
 
     def delete_front_port(self, session: Session, front_port_id: int) -> bool:
-        fp = session.get(SotFrontPort, front_port_id)
+        fp = session.scalar(select(SotFrontPort).where(SotFrontPort.id == front_port_id))
         if not fp:
             return False
         session.delete(fp)
+        session.flush()
         return True
 
     def _front_port_to_dict(self, fp: SotFrontPort) -> dict:
@@ -961,7 +996,8 @@ class SotDbRepository:
         return self._cable_to_dict(cable)
 
     def update_cable(self, session: Session, cable_id: int, **kwargs) -> Optional[dict]:
-        cable = session.get(SotCable, cable_id)
+        stmt = select(SotCable).where(SotCable.id == cable_id)
+        cable = session.scalar(stmt)
         if not cable:
             return None
         for key, value in kwargs.items():
@@ -972,10 +1008,11 @@ class SotDbRepository:
         return self._cable_to_dict(cable)
 
     def delete_cable(self, session: Session, cable_id: int) -> bool:
-        cable = session.get(SotCable, cable_id)
+        cable = session.scalar(select(SotCable).where(SotCable.id == cable_id))
         if not cable:
             return False
         session.delete(cable)
+        session.flush()
         return True
 
     def _cable_to_dict(self, cable: SotCable) -> dict:

@@ -34,6 +34,12 @@ import {
   createSotRearPort,
   createSotFrontPort,
   createSotCable,
+  updateSotSite,
+  updateSotLocation,
+  updateSotRack,
+  updateSotManufacturer,
+  updateSotDeviceType,
+  updateSotDevice,
   updateSotInterface,
   updateSotRearPort,
   updateSotFrontPort,
@@ -66,6 +72,7 @@ import {
 } from "../lib/sotdb";
 import { fetchNetboxRoleColors } from "../lib/api";
 import ExcelImportModal from "./modals/ExcelImportModal";
+import SotDbEditModal, { type EditField } from "./modals/SotDbEditModal";
 
 type PortKind = "interface" | "rear_port" | "front_port";
 
@@ -179,6 +186,13 @@ export default function SotDbPanel({ open, onClose }: Props) {
   const [networkSwitches, setNetworkSwitches] = useState<NetworkSwitch[]>([]);
   const [selectedNetworkDeviceId, setSelectedNetworkDeviceId] = useState<string | null>(null);
   const [showExcelImport, setShowExcelImport] = useState(false);
+
+  // Edit modal state
+  const [editModalOpen, setEditModalOpen] = useState(false);
+  const [editModalTitle, setEditModalTitle] = useState("");
+  const [editModalFields, setEditModalFields] = useState<EditField[]>([]);
+  const [editModalValues, setEditModalValues] = useState<Record<string, any>>({});
+  const [editModalSubmit, setEditModalSubmit] = useState<((vals: Record<string, any>) => Promise<void>) | null>(null);
 
   // Multi-select state for bulk operations
   const [selectedIds, setSelectedIds] = useState<Set<number>>(new Set());
@@ -381,6 +395,206 @@ export default function SotDbPanel({ open, onClose }: Props) {
     } finally {
       setLoading(false);
     }
+  };
+
+  // ---- Edit modal helpers ----
+  const STATUS_OPTIONS = [
+    { label: "Active", value: "active" },
+    { label: "Planned", value: "planned" },
+    { label: "Staging", value: "staging" },
+    { label: "Staged", value: "staged" },
+    { label: "Retired", value: "retired" },
+    { label: "Decommissioning", value: "decommissioning" },
+    { label: "Offline", value: "offline" },
+  ];
+
+  const openEditModal = (
+    title: string,
+    fields: EditField[],
+    values: Record<string, any>,
+    submitFn: (vals: Record<string, any>) => Promise<void>,
+  ) => {
+    setEditModalTitle(title);
+    setEditModalFields(fields);
+    setEditModalValues(values);
+    // Wrap in a closure that React setState can store
+    setEditModalSubmit(() => submitFn);
+    setEditModalOpen(true);
+  };
+
+  const closeEditModal = () => {
+    setEditModalOpen(false);
+    setEditModalSubmit(null);
+  };
+
+  const handleEditSite = (site: SotSite) => {
+    openEditModal("Edit Site", [
+      { key: "name", label: "Name", type: "text", required: true },
+      { key: "slug", label: "Slug", type: "text" },
+      { key: "status", label: "Status", type: "select", options: STATUS_OPTIONS },
+      { key: "physical_address", label: "Physical Address", type: "text" },
+      { key: "description", label: "Description", type: "textarea" },
+    ], site, async (vals) => {
+      await updateSotSite(site.id, vals);
+      await loadSites();
+    });
+  };
+
+  const handleEditLocation = (loc: SotLocation) => {
+    openEditModal("Edit Location", [
+      { key: "name", label: "Name", type: "text", required: true },
+      { key: "slug", label: "Slug", type: "text" },
+      { key: "status", label: "Status", type: "select", options: STATUS_OPTIONS },
+      { key: "description", label: "Description", type: "textarea" },
+    ], loc, async (vals) => {
+      await updateSotLocation(loc.id, vals);
+      await loadLocations();
+    });
+  };
+
+  const handleEditRack = (rack: SotRack) => {
+    openEditModal("Edit Rack", [
+      { key: "name", label: "Name", type: "text", required: true },
+      { key: "slug", label: "Slug", type: "text" },
+      { key: "u_height", label: "Height (U)", type: "number" },
+      { key: "status", label: "Status", type: "select", options: STATUS_OPTIONS },
+      { key: "description", label: "Description", type: "textarea" },
+    ], rack, async (vals) => {
+      await updateSotRack(rack.id, vals);
+      await loadRacks();
+    });
+  };
+
+  const handleEditManufacturer = (mfr: SotManufacturer) => {
+    openEditModal("Edit Manufacturer", [
+      { key: "name", label: "Name", type: "text", required: true },
+      { key: "slug", label: "Slug", type: "text" },
+      { key: "description", label: "Description", type: "textarea" },
+    ], mfr, async (vals) => {
+      await updateSotManufacturer(mfr.id, vals);
+      await loadManufacturers();
+    });
+  };
+
+  const handleEditRole = (role: SotDeviceRole) => {
+    openEditModal("Edit Device Role", [
+      { key: "name", label: "Name", type: "text", required: true },
+      { key: "slug", label: "Slug", type: "text" },
+      { key: "color", label: "Color", type: "color" },
+      { key: "description", label: "Description", type: "textarea" },
+    ], role, async (vals) => {
+      await updateSotRole(role.id, vals);
+      await loadRoles();
+    });
+  };
+
+  const handleEditDeviceType = (dt: SotDeviceType) => {
+    openEditModal("Edit Device Type", [
+      { key: "model", label: "Model", type: "text", required: true },
+      { key: "slug", label: "Slug", type: "text" },
+      { key: "part_number", label: "Part Number", type: "text" },
+      { key: "u_height", label: "Height (U)", type: "number" },
+      { key: "is_full_depth", label: "Full Depth", type: "boolean" },
+      { key: "subdevice_role", label: "Subdevice Role", type: "select", options: [
+        { label: "None", value: "" },
+        { label: "Parent", value: "parent" },
+        { label: "Child", value: "child" },
+      ]},
+      { key: "description", label: "Description", type: "textarea" },
+    ], dt, async (vals) => {
+      await updateSotDeviceType(dt.id, vals);
+      await loadDeviceTypes();
+    });
+  };
+
+  const handleEditDevice = (dev: SotDevice) => {
+    const siteOpts = sites.map((s) => ({ label: s.name, value: s.id }));
+    const roleOpts = roles.map((r) => ({ label: r.name, value: r.id }));
+    const rackOpts = racks.map((r) => ({ label: r.name, value: r.id }));
+    openEditModal("Edit Device", [
+      { key: "name", label: "Name", type: "text", required: true },
+      { key: "status", label: "Status", type: "select", options: STATUS_OPTIONS },
+      { key: "site_id", label: "Site", type: "select", options: siteOpts },
+      { key: "role_id", label: "Role", type: "select", options: roleOpts },
+      { key: "rack_id", label: "Rack", type: "select", options: [{ label: "(none)", value: "" }, ...rackOpts] },
+      { key: "position", label: "Position (U)", type: "number" },
+      { key: "face", label: "Face", type: "select", options: [
+        { label: "(none)", value: "" },
+        { label: "Front", value: "front" },
+        { label: "Rear", value: "rear" },
+      ]},
+      { key: "serial", label: "Serial", type: "text" },
+      { key: "asset_tag", label: "Asset Tag", type: "text" },
+      { key: "description", label: "Description", type: "textarea" },
+    ], dev, async (vals) => {
+      await updateSotDevice(dev.id, vals);
+      await loadDevices();
+    });
+  };
+
+  const handleEditInterface = (iface: SotInterfaceType) => {
+    const ifaceTypeOptions = getPortTypeOptions("interface").map((t) => ({ label: t.label, value: t.value }));
+    openEditModal("Edit Interface", [
+      { key: "name", label: "Name", type: "text", required: true },
+      { key: "label", label: "Label", type: "text" },
+      { key: "type", label: "Type", type: "select", options: ifaceTypeOptions },
+      { key: "enabled", label: "Enabled", type: "boolean" },
+      { key: "description", label: "Description", type: "textarea" },
+    ], iface, async (vals) => {
+      await updateSotInterface(iface.id, vals);
+      await loadInterfaces();
+    });
+  };
+
+  const handleEditRearPort = (rp: SotRearPortType) => {
+    const rpTypeOptions = getPortTypeOptions("rear_port").map((t) => ({ label: t.label, value: t.value }));
+    openEditModal("Edit Rear Port", [
+      { key: "name", label: "Name", type: "text", required: true },
+      { key: "label", label: "Label", type: "text" },
+      { key: "type", label: "Type", type: "select", options: rpTypeOptions },
+      { key: "positions", label: "Positions", type: "number" },
+      { key: "description", label: "Description", type: "textarea" },
+    ], rp, async (vals) => {
+      await updateSotRearPort(rp.id, vals);
+      await loadRearPorts();
+    });
+  };
+
+  const handleEditFrontPort = (fp: SotFrontPortType) => {
+    const fpTypeOptions = getPortTypeOptions("front_port").map((t) => ({ label: t.label, value: t.value }));
+    openEditModal("Edit Front Port", [
+      { key: "name", label: "Name", type: "text", required: true },
+      { key: "label", label: "Label", type: "text" },
+      { key: "type", label: "Type", type: "select", options: fpTypeOptions },
+      { key: "description", label: "Description", type: "textarea" },
+    ], fp, async (vals) => {
+      await updateSotFrontPort(fp.id, vals);
+      await loadFrontPorts();
+    });
+  };
+
+  const handleEditCable = (cable: SotCable) => {
+    openEditModal("Edit Cable", [
+      { key: "label", label: "Label", type: "text" },
+      { key: "type", label: "Type", type: "text" },
+      { key: "status", label: "Status", type: "select", options: [
+        { label: "Connected", value: "connected" },
+        { label: "Planned", value: "planned" },
+        { label: "Decommissioning", value: "decommissioning" },
+      ]},
+      { key: "color", label: "Color", type: "text" },
+      { key: "length", label: "Length", type: "number" },
+      { key: "length_unit", label: "Length Unit", type: "select", options: [
+        { label: "Meters", value: "m" },
+        { label: "Centimeters", value: "cm" },
+        { label: "Feet", value: "ft" },
+        { label: "Inches", value: "in" },
+      ]},
+      { key: "description", label: "Description", type: "textarea" },
+    ], cable, async (vals) => {
+      await updateSotCable(cable.id, vals);
+      await loadCables();
+    });
   };
 
   // Handle role color update
@@ -1329,6 +1543,21 @@ export default function SotDbPanel({ open, onClose }: Props) {
                       </td>
                       <td style={{ padding: 8, textAlign: "right" }}>
                         <button
+                          onClick={(e) => { e.stopPropagation(); handleEditSite(site); }}
+                          style={{
+                            padding: "4px 8px",
+                            borderRadius: 4,
+                            border: "none",
+                            background: "#1e40af",
+                            color: "#fff",
+                            cursor: "pointer",
+                            fontSize: 11,
+                            marginRight: 4,
+                          }}
+                        >
+                          Edit
+                        </button>
+                        <button
                           onClick={(e) => { e.stopPropagation(); handleDelete("site", site.id); }}
                           style={{
                             padding: "4px 8px",
@@ -1486,6 +1715,12 @@ export default function SotDbPanel({ open, onClose }: Props) {
                       <td style={{ padding: 8, color: "#e2e8f0" }}>{mfr.name}</td>
                       <td style={{ padding: 8, color: "#64748b" }}>{mfr.slug}</td>
                       <td style={{ padding: 8, textAlign: "right" }}>
+                        <button
+                          onClick={(e) => { e.stopPropagation(); handleEditManufacturer(mfr); }}
+                          style={{ padding: "4px 8px", borderRadius: 4, border: "none", background: "#1e40af", color: "#fff", cursor: "pointer", fontSize: 11, marginRight: 4 }}
+                        >
+                          Edit
+                        </button>
                         <button
                           onClick={(e) => { e.stopPropagation(); handleDelete("manufacturer", mfr.id); }}
                           style={{
@@ -1798,6 +2033,12 @@ export default function SotDbPanel({ open, onClose }: Props) {
                       <td style={{ padding: 8, color: "#64748b" }}>{role.slug}</td>
                       <td style={{ padding: 8, textAlign: "right" }}>
                         <button
+                          onClick={(e) => { e.stopPropagation(); handleEditRole(role); }}
+                          style={{ padding: "4px 8px", borderRadius: 4, border: "none", background: "#1e40af", color: "#fff", cursor: "pointer", fontSize: 11, marginRight: 4 }}
+                        >
+                          Edit
+                        </button>
+                        <button
                           onClick={(e) => { e.stopPropagation(); handleDelete("role", role.id); }}
                           style={{
                             padding: "4px 8px",
@@ -1976,6 +2217,12 @@ export default function SotDbPanel({ open, onClose }: Props) {
                       <td style={{ padding: 8, color: "#64748b" }}>{dt.manufacturer?.name || "-"}</td>
                       <td style={{ padding: 8, color: "#64748b" }}>{dt.u_height}U</td>
                       <td style={{ padding: 8, textAlign: "right" }}>
+                        <button
+                          onClick={(e) => { e.stopPropagation(); handleEditDeviceType(dt); }}
+                          style={{ padding: "4px 8px", borderRadius: 4, border: "none", background: "#1e40af", color: "#fff", cursor: "pointer", fontSize: 11, marginRight: 4 }}
+                        >
+                          Edit
+                        </button>
                         <button
                           onClick={(e) => { e.stopPropagation(); handleDelete("device-type", dt.id); }}
                           style={{
@@ -2173,6 +2420,12 @@ export default function SotDbPanel({ open, onClose }: Props) {
                       <td style={{ padding: 8, color: "#64748b" }}>{loc.site?.name || "-"}</td>
                       <td style={{ padding: 8, color: "#64748b" }}>{loc.slug}</td>
                       <td style={{ padding: 8, textAlign: "right" }}>
+                        <button
+                          onClick={(e) => { e.stopPropagation(); handleEditLocation(loc); }}
+                          style={{ padding: "4px 8px", borderRadius: 4, border: "none", background: "#1e40af", color: "#fff", cursor: "pointer", fontSize: 11, marginRight: 4 }}
+                        >
+                          Edit
+                        </button>
                         <button
                           onClick={(e) => { e.stopPropagation(); handleDelete("location", loc.id); }}
                           style={{
@@ -2396,6 +2649,12 @@ export default function SotDbPanel({ open, onClose }: Props) {
                       <td style={{ padding: 8, color: "#64748b" }}>{rack.location?.name || "-"}</td>
                       <td style={{ padding: 8, color: "#64748b" }}>{rack.u_height}U</td>
                       <td style={{ padding: 8, textAlign: "right" }}>
+                        <button
+                          onClick={(e) => { e.stopPropagation(); handleEditRack(rack); }}
+                          style={{ padding: "4px 8px", borderRadius: 4, border: "none", background: "#1e40af", color: "#fff", cursor: "pointer", fontSize: 11, marginRight: 4 }}
+                        >
+                          Edit
+                        </button>
                         <button
                           onClick={(e) => { e.stopPropagation(); handleDelete("rack", rack.id); }}
                           style={{
@@ -2863,6 +3122,12 @@ export default function SotDbPanel({ open, onClose }: Props) {
                       <td style={{ padding: 8, color: "#64748b" }}>{device.rack?.name || "-"}</td>
                       <td style={{ padding: 8, textAlign: "right" }}>
                         <button
+                          onClick={(e) => { e.stopPropagation(); handleEditDevice(device); }}
+                          style={{ padding: "4px 8px", borderRadius: 4, border: "none", background: "#1e40af", color: "#fff", cursor: "pointer", fontSize: 11, marginRight: 4 }}
+                        >
+                          Edit
+                        </button>
+                        <button
                           onClick={(e) => { e.stopPropagation(); handleDelete("device", device.id); }}
                           style={{
                             padding: "4px 8px",
@@ -3101,6 +3366,12 @@ export default function SotDbPanel({ open, onClose }: Props) {
                           <td style={{ padding: 8, color: "#64748b", fontSize: 12 }}>{iface.description || "—"}</td>
                           <td style={{ padding: 8, textAlign: "right" }}>
                             <button
+                              onClick={(e) => { e.stopPropagation(); handleEditInterface(iface); }}
+                              style={{ padding: "3px 8px", borderRadius: 4, border: "none", background: "#1e40af", color: "#fff", cursor: "pointer", fontSize: 11, marginRight: 4 }}
+                            >
+                              Edit
+                            </button>
+                            <button
                               onClick={(e) => { e.stopPropagation(); handleDelete("interface", iface.id); }}
                               style={{ padding: "3px 8px", borderRadius: 4, border: "none", background: "#991b1b", color: "#fff", cursor: "pointer", fontSize: 11 }}
                             >
@@ -3149,6 +3420,12 @@ export default function SotDbPanel({ open, onClose }: Props) {
                           <td style={{ padding: 8, color: "#64748b", fontSize: 12 }}>{rp.description || "—"}</td>
                           <td style={{ padding: 8, textAlign: "right" }}>
                             <button
+                              onClick={(e) => { e.stopPropagation(); handleEditRearPort(rp); }}
+                              style={{ padding: "3px 8px", borderRadius: 4, border: "none", background: "#1e40af", color: "#fff", cursor: "pointer", fontSize: 11, marginRight: 4 }}
+                            >
+                              Edit
+                            </button>
+                            <button
                               onClick={(e) => { e.stopPropagation(); handleDelete("rear-port", rp.id); }}
                               style={{ padding: "3px 8px", borderRadius: 4, border: "none", background: "#991b1b", color: "#fff", cursor: "pointer", fontSize: 11 }}
                             >
@@ -3196,6 +3473,12 @@ export default function SotDbPanel({ open, onClose }: Props) {
                           <td style={{ padding: 8, color: "#64748b" }}>{fp.label || "—"}</td>
                           <td style={{ padding: 8, color: "#64748b", fontSize: 12 }}>{fp.description || "—"}</td>
                           <td style={{ padding: 8, textAlign: "right" }}>
+                            <button
+                              onClick={(e) => { e.stopPropagation(); handleEditFrontPort(fp); }}
+                              style={{ padding: "3px 8px", borderRadius: 4, border: "none", background: "#1e40af", color: "#fff", cursor: "pointer", fontSize: 11, marginRight: 4 }}
+                            >
+                              Edit
+                            </button>
                             <button
                               onClick={(e) => { e.stopPropagation(); handleDelete("front-port", fp.id); }}
                               style={{ padding: "3px 8px", borderRadius: 4, border: "none", background: "#991b1b", color: "#fff", cursor: "pointer", fontSize: 11 }}
@@ -3476,6 +3759,12 @@ export default function SotDbPanel({ open, onClose }: Props) {
                         </td>
                         <td style={{ padding: 8, textAlign: "right" }}>
                           <button
+                            onClick={(e) => { e.stopPropagation(); handleEditCable(cable); }}
+                            style={{ padding: "3px 8px", borderRadius: 4, border: "none", background: "#1e40af", color: "#fff", cursor: "pointer", fontSize: 11, marginRight: 4 }}
+                          >
+                            Edit
+                          </button>
+                          <button
                             onClick={(e) => { e.stopPropagation(); handleDelete("cable", cable.id); }}
                             style={{ padding: "3px 8px", borderRadius: 4, border: "none", background: "#991b1b", color: "#fff", cursor: "pointer", fontSize: 11 }}
                           >
@@ -3706,6 +3995,16 @@ export default function SotDbPanel({ open, onClose }: Props) {
           }}
         />
       )}
+
+      {/* Edit modal - persistent, only closes with X button */}
+      <SotDbEditModal
+        open={editModalOpen}
+        onClose={closeEditModal}
+        title={editModalTitle}
+        fields={editModalFields}
+        initialValues={editModalValues}
+        onSubmit={editModalSubmit || (async () => {})}
+      />
     </div>
   );
 }
