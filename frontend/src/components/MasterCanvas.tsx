@@ -500,6 +500,7 @@ const MasterCanvasInner: React.FC<Props> = ({
   const [sotSelectedSiteId, setSotSelectedSiteId] = useState<number | null>(null);
   const [sotSelectedLocationId, setSotSelectedLocationId] = useState<number | null>(null);
   const [sotSelectedRackId, setSotSelectedRackId] = useState<number | null>(null);
+  const [deviceFilterText, setDeviceFilterText] = useState("");
 
   // Load SoT-DB data
   const loadSotData = useCallback(async () => {
@@ -2797,7 +2798,7 @@ const MasterCanvasInner: React.FC<Props> = ({
 
   const renderFace = (rack: Rack, face: RackFace) => {
     const { realSlots, ghostSlots } = getFaceAssignments(rack, face);
-    const unitHeightPx = 40;
+    const unitHeightPx = 24;
     const totalHeight = rack.uHeight * unitHeightPx;
     const units = Array.from({ length: rack.uHeight }).map((_, i) => rack.uHeight - i);
     const assignments = [...realSlots, ...ghostSlots]
@@ -3176,8 +3177,8 @@ const MasterCanvasInner: React.FC<Props> = ({
       )}
 
       {viewMode === "layout" && (
-        <div className="flex flex-1 gap-6">
-          <div className="w-1/3 min-w-[300px] space-y-4">
+        <div className="flex flex-1 gap-6 overflow-hidden">
+          <div className="w-1/2 min-w-[340px] space-y-4 overflow-y-auto">
             <div className="rounded-lg bg-slate-800 p-4 shadow">
               {/* Devices Section Header with Source Tabs */}
               <div className="flex items-center justify-between mb-2">
@@ -3237,12 +3238,24 @@ const MasterCanvasInner: React.FC<Props> = ({
                 </div>
               )}
 
-              <div className="max-h-[420px] overflow-y-auto">
+              {/* Filter input */}
+              <div className="mb-2">
+                <input
+                  type="text"
+                  placeholder="Filter by ID, type, role…"
+                  className="w-full rounded border border-slate-700 bg-slate-900 px-2 py-1 text-sm placeholder-slate-500"
+                  value={deviceFilterText}
+                  onChange={(e) => setDeviceFilterText(e.target.value)}
+                />
+              </div>
+
+              <div className="max-h-[840px] overflow-y-auto">
                 <table className="w-full text-sm">
                   <thead className="text-left text-slate-400">
                     <tr>
                       <th className="py-1">ID</th>
                       <th className="py-1">Type</th>
+                      <th className="py-1">Role</th>
                       <th className="px-2 py-1 text-xs text-right text-slate-400">U</th>
                       <th className="py-1">Assignments</th>
                       <th className="py-1 text-right">Actions</th>
@@ -3250,7 +3263,19 @@ const MasterCanvasInner: React.FC<Props> = ({
                   </thead>
                   <tbody>
                     {/* NetBox Devices */}
-                    {devicesSource === "netbox" && siteDevices.map((device) => {
+                    {devicesSource === "netbox" && siteDevices
+                      .filter((device) => {
+                        if (!deviceFilterText.trim()) return true;
+                        const q = deviceFilterText.toLowerCase();
+                        const projectDevice = projectDevicesByNetboxId.get(device.id) ?? null;
+                        const name = (projectDevice ? getDeviceUiName(projectDevice) : device.name || "").toLowerCase();
+                        const type = (projectDevice
+                          ? projectDevice.model || projectDevice.type || ""
+                          : device.device_type?.model || device.device_type?.slug || "").toLowerCase();
+                        const role = (device.device_role?.name || "").toLowerCase();
+                        return name.includes(q) || type.includes(q) || role.includes(q);
+                      })
+                      .map((device) => {
                       const projectDevice = projectDevicesByNetboxId.get(device.id) ?? null;
                       const isRacked = projectDevice ? rackedDeviceIds.has(projectDevice.id) : false;
                       const displayName = projectDevice
@@ -3262,6 +3287,7 @@ const MasterCanvasInner: React.FC<Props> = ({
                       const displayAssignments = projectDevice
                         ? deviceAssignments[projectDevice.id]?.join(", ")
                         : null;
+                      const displayRole = device.device_role?.name || "—";
                       return (
                         <tr
                           key={device.id}
@@ -3296,6 +3322,7 @@ const MasterCanvasInner: React.FC<Props> = ({
                             {displayName}
                           </td>
                           <td className="py-1 pr-2">{displayType}</td>
+                          <td className="py-1 pr-2 text-slate-300">{displayRole}</td>
                           <td className="px-2 py-1 text-xs text-right align-middle">
                             {projectDevice ? getDeviceRuHeight(projectDevice.id) ?? 1 : "—"}
                           </td>
@@ -3317,9 +3344,19 @@ const MasterCanvasInner: React.FC<Props> = ({
                       );
                     })}
                     {/* SoT-DB Devices */}
-                    {devicesSource === "sotdb" && sotDevices.map((device) => {
+                    {devicesSource === "sotdb" && sotDevices
+                      .filter((device) => {
+                        if (!deviceFilterText.trim()) return true;
+                        const q = deviceFilterText.toLowerCase();
+                        const name = (device.name || "").toLowerCase();
+                        const type = ((device.device_type?.manufacturer?.name || "") + " " + (device.device_type?.model || "")).toLowerCase();
+                        const role = ((device.role?.name || device.device_role?.name) || "").toLowerCase();
+                        return name.includes(q) || type.includes(q) || role.includes(q);
+                      })
+                      .map((device) => {
                       const uHeight = device.device_type?.u_height ?? 1;
-                      const roleColor = device.role?.color ? `#${device.role.color}` : null;
+                      const roleColor = device.role?.color ? `#${device.role.color}` : (device.device_role?.color ? `#${device.device_role.color}` : null);
+                      const roleName = device.role?.name || device.device_role?.name || "—";
                       // Check if device is already in project
                       const inProject = devices.some((d) => (d as any).sotDbDeviceId === device.id);
                       return (
@@ -3347,6 +3384,7 @@ const MasterCanvasInner: React.FC<Props> = ({
                           <td className="py-1 pr-2">
                             {device.device_type?.manufacturer?.name} {device.device_type?.model}
                           </td>
+                          <td className="py-1 pr-2 text-slate-300">{roleName}</td>
                           <td className="px-2 py-1 text-xs text-right align-middle">{uHeight}</td>
                           <td className="py-1 text-slate-300">{device.rack?.name || "—"}</td>
                           <td className="py-1 text-right">
@@ -3363,42 +3401,42 @@ const MasterCanvasInner: React.FC<Props> = ({
                     {/* Empty states */}
                     {devicesSource === "netbox" && !selectedSiteId && (
                       <tr>
-                        <td colSpan={5} className="py-4 text-center text-slate-400">
+                        <td colSpan={6} className="py-4 text-center text-slate-400">
                           Select a site to see devices.
                         </td>
                       </tr>
                     )}
                     {devicesSource === "netbox" && selectedSiteId && loadingNetboxDevices && (
                       <tr>
-                        <td colSpan={5} className="py-4 text-center text-slate-400">
+                        <td colSpan={6} className="py-4 text-center text-slate-400">
                           Loading devices…
                         </td>
                       </tr>
                     )}
                     {devicesSource === "netbox" && selectedSiteId && !loadingNetboxDevices && siteDevices.length === 0 && (
                       <tr>
-                        <td colSpan={5} className="py-4 text-center text-slate-400">
+                        <td colSpan={6} className="py-4 text-center text-slate-400">
                           No devices available.
                         </td>
                       </tr>
                     )}
                     {devicesSource === "sotdb" && !sotSelectedSiteId && (
                       <tr>
-                        <td colSpan={5} className="py-4 text-center text-slate-400">
+                        <td colSpan={6} className="py-4 text-center text-slate-400">
                           Select a SoT-DB site to see devices.
                         </td>
                       </tr>
                     )}
                     {devicesSource === "sotdb" && sotSelectedSiteId && loadingSotData && (
                       <tr>
-                        <td colSpan={5} className="py-4 text-center text-slate-400">
+                        <td colSpan={6} className="py-4 text-center text-slate-400">
                           Loading devices…
                         </td>
                       </tr>
                     )}
                     {devicesSource === "sotdb" && sotSelectedSiteId && !loadingSotData && sotDevices.length === 0 && (
                       <tr>
-                        <td colSpan={5} className="py-4 text-center text-slate-400">
+                        <td colSpan={6} className="py-4 text-center text-slate-400">
                           No SoT-DB devices available.
                         </td>
                       </tr>
@@ -3739,7 +3777,7 @@ const MasterCanvasInner: React.FC<Props> = ({
             </div>
           </div>
 
-          <div className="w-2/3 space-y-4">
+          <div className="w-1/2 space-y-4 overflow-y-auto">
             <div className="flex items-center justify-between">
               <h2 className="text-xl font-semibold">Racks</h2>
               {rackLayout.racks.length > 0 && (
@@ -3869,11 +3907,11 @@ const MasterCanvasInner: React.FC<Props> = ({
 
                     <div className="rounded border border-slate-700 bg-slate-900/80 p-4 overflow-x-auto">
                       <div className="flex gap-4">
-                        <div className="w-[360px] flex-none flex flex-col">
+                        <div className="w-[280px] flex-none flex flex-col">
                           <div className="font-semibold mb-2">Front</div>
                           {renderFace(rack, "front")}
                         </div>
-                        <div className="w-[360px] flex-none flex flex-col">
+                        <div className="w-[280px] flex-none flex flex-col">
                           <div className="font-semibold mb-2">Rear</div>
                           {renderFace(rack, "rear")}
                         </div>

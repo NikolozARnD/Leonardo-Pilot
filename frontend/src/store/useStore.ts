@@ -125,10 +125,16 @@ export const useStore = create<State>((set) => ({
   messages: [],
   addMessage: (msg) => set((state) => ({ messages: [...state.messages, msg] })),
   clearMessages: () => set(() => ({ messages: [] })),
-  isLeftPanelCollapsed: false,
-  isRightPanelCollapsed: false,
-  setLeftPanelCollapsed: (collapsed) => set(() => ({ isLeftPanelCollapsed: collapsed })),
-  setRightPanelCollapsed: (collapsed) => set(() => ({ isRightPanelCollapsed: collapsed })),
+  isLeftPanelCollapsed: initialUiState.isLeftPanelCollapsed ?? false,
+  isRightPanelCollapsed: initialUiState.isRightPanelCollapsed ?? false,
+  setLeftPanelCollapsed: (collapsed) => set((state) => ({
+    isLeftPanelCollapsed: collapsed,
+    ui: { ...state.ui, isLeftPanelCollapsed: collapsed },
+  })),
+  setRightPanelCollapsed: (collapsed) => set((state) => ({
+    isRightPanelCollapsed: collapsed,
+    ui: { ...state.ui, isRightPanelCollapsed: collapsed },
+  })),
   ui: initialUiState,
   setActiveLayer: (layer) =>
     set((state) => ({ ui: { ...state.ui, activeLayer: layer } })),
