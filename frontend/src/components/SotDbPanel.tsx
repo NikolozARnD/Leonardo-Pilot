@@ -49,6 +49,7 @@ import {
   deleteSotRearPort,
   deleteSotFrontPort,
   deleteSotCable,
+  updateSotRole,
   type SotSite,
   type SotLocation,
   type SotRack,
@@ -179,6 +180,13 @@ export default function SotDbPanel({ open, onClose }: Props) {
   const [selectedNetworkDeviceId, setSelectedNetworkDeviceId] = useState<string | null>(null);
   const [showExcelImport, setShowExcelImport] = useState(false);
 
+  // Multi-select state for bulk operations
+  const [selectedIds, setSelectedIds] = useState<Set<number>>(new Set());
+
+  // Role color editing state
+  const [editingRoleColor, setEditingRoleColor] = useState<number | null>(null);
+  const editRoleColorRef = useRef<HTMLDivElement | null>(null);
+
   // Interfaces and Ports state
   const [interfaces, setInterfaces] = useState<SotInterfaceType[]>([]);
   const [rearPorts, setRearPorts] = useState<SotRearPortType[]>([]);
@@ -305,6 +313,65 @@ export default function SotDbPanel({ open, onClose }: Props) {
   };
 
   const removePortRow = (id: string) => setPortRows((prev) => prev.filter((row) => row.id !== id));
+
+  // Multi-select helpers
+  const toggleSelect = (id: number, ctrlKey: boolean) => {
+    setSelectedIds((prev) => {
+      const next = new Set(ctrlKey ? prev : []);
+      if (next.has(id)) {
+        next.delete(id);
+      } else {
+        next.add(id);
+      }
+      return next;
+    });
+  };
+
+  const selectAll = (ids: number[]) => setSelectedIds(new Set(ids));
+  const clearSelection = () => setSelectedIds(new Set());
+
+  const handleBulkDelete = async (type: string, ids: Set<number>, reloadFn: () => Promise<void>) => {
+    if (ids.size === 0) return;
+    if (!confirm(`Delete ${ids.size} selected ${type}(s)? This action cannot be undone.`)) return;
+    setLoading(true);
+    try {
+      for (const id of ids) {
+        switch (type) {
+          case "site": await deleteSotSite(id); break;
+          case "location": await deleteSotLocation(id); break;
+          case "rack": await deleteSotRack(id); break;
+          case "manufacturer": await deleteSotManufacturer(id); break;
+          case "role": await deleteSotRole(id); break;
+          case "device-type": await deleteSotDeviceType(id); break;
+          case "device": await deleteSotDevice(id); break;
+          case "interface": await deleteSotInterface(id); break;
+          case "rear-port": await deleteSotRearPort(id); break;
+          case "front-port": await deleteSotFrontPort(id); break;
+          case "cable": await deleteSotCable(id); break;
+        }
+      }
+      clearSelection();
+      await reloadFn();
+      setError(null);
+    } catch (e: any) {
+      setError(e.message);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  // Handle role color update
+  const handleRoleColorChange = async (roleId: number, newColor: string) => {
+    try {
+      await updateSotRole(roleId, { color: newColor });
+      setRoles((prev) =>
+        prev.map((r) => (r.id === roleId ? { ...r, color: newColor } : r)),
+      );
+      setEditingRoleColor(null);
+    } catch (e: any) {
+      setError(e.message);
+    }
+  };
 
   const loadStats = useCallback(async () => {
     try {
@@ -689,6 +756,33 @@ export default function SotDbPanel({ open, onClose }: Props) {
     return () => window.removeEventListener("mousedown", handler);
   }, [roleColorDropdownOpen]);
 
+  // Close role color edit dropdown when clicking outside
+  useEffect(() => {
+    if (editingRoleColor === null) return;
+    const handler = (e: MouseEvent) => {
+      if (!editRoleColorRef.current) return;
+      if (!editRoleColorRef.current.contains(e.target as Node)) {
+        setEditingRoleColor(null);
+      }
+    };
+    window.addEventListener("mousedown", handler);
+    return () => window.removeEventListener("mousedown", handler);
+  }, [editingRoleColor]);
+
+  // Load color choices when opening role color editor
+  useEffect(() => {
+    if (editingRoleColor !== null && roleColorChoices.length === 0) {
+      fetchSotChoices()
+        .then((choices: any) => {
+          const colors = choices.role_colors || [];
+          setRoleColorChoices(colors.length ? colors : ["9e9e9e", "607d8b", "795548", "f44336", "e91e63", "9c27b0", "673ab7", "3f51b5", "2196f3", "03a9f4", "00bcd4", "009688", "4caf50", "8bc34a", "cddc39", "ffeb3b", "ffc107", "ff9800", "ff5722"]);
+        })
+        .catch(() => {
+          setRoleColorChoices(["9e9e9e", "607d8b", "795548", "f44336", "e91e63", "9c27b0", "673ab7", "3f51b5", "2196f3", "03a9f4", "00bcd4", "009688", "4caf50", "8bc34a", "cddc39", "ffeb3b", "ffc107", "ff9800", "ff5722"]);
+        });
+    }
+  }, [editingRoleColor]);
+
   const handleCreate = async () => {
     setLoading(true);
     try {
@@ -962,6 +1056,7 @@ export default function SotDbPanel({ open, onClose }: Props) {
                 setActiveTab(tab.key);
                 setShowCreateForm(false);
                 setCreateFormData({});
+                clearSelection();
               }}
               style={{
                 padding: "6px 12px",
@@ -1069,21 +1164,46 @@ export default function SotDbPanel({ open, onClose }: Props) {
           {activeTab === "sites" && (
             <div>
               <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 16 }}>
-                <h3 style={{ color: "#e2e8f0", margin: 0 }}>Sites ({sites.length})</h3>
-                <button
-                  onClick={() => setShowCreateForm(!showCreateForm)}
-                  style={{
-                    padding: "6px 12px",
-                    borderRadius: 6,
-                    border: "none",
-                    background: "#22c55e",
-                    color: "#fff",
-                    cursor: "pointer",
-                    fontSize: 13,
-                  }}
-                >
-                  + Add Site
-                </button>
+                <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
+                  <h3 style={{ color: "#e2e8f0", margin: 0 }}>Sites ({sites.length})</h3>
+                  {selectedIds.size > 0 && (
+                    <span style={{ color: "#60a5fa", fontSize: 13 }}>{selectedIds.size} selected</span>
+                  )}
+                </div>
+                <div style={{ display: "flex", gap: 8 }}>
+                  {selectedIds.size > 0 && (
+                    <>
+                      <button
+                        onClick={() => handleBulkDelete("site", selectedIds, loadSites)}
+                        style={{ padding: "6px 12px", borderRadius: 6, border: "none", background: "#991b1b", color: "#fff", cursor: "pointer", fontSize: 13 }}
+                      >
+                        Delete {selectedIds.size} Selected
+                      </button>
+                      <button onClick={clearSelection} style={{ padding: "6px 12px", borderRadius: 6, border: "1px solid #475569", background: "transparent", color: "#94a3b8", cursor: "pointer", fontSize: 13 }}>
+                        Clear
+                      </button>
+                    </>
+                  )}
+                  {selectedIds.size === 0 && sites.length > 0 && (
+                    <button onClick={() => selectAll(sites.map((s) => s.id))} style={{ padding: "6px 12px", borderRadius: 6, border: "1px solid #475569", background: "transparent", color: "#94a3b8", cursor: "pointer", fontSize: 13 }}>
+                      Select All
+                    </button>
+                  )}
+                  <button
+                    onClick={() => setShowCreateForm(!showCreateForm)}
+                    style={{
+                      padding: "6px 12px",
+                      borderRadius: 6,
+                      border: "none",
+                      background: "#22c55e",
+                      color: "#fff",
+                      cursor: "pointer",
+                      fontSize: 13,
+                    }}
+                  >
+                    + Add Site
+                  </button>
+                </div>
               </div>
 
               {showCreateForm && (
@@ -1160,7 +1280,15 @@ export default function SotDbPanel({ open, onClose }: Props) {
                 </thead>
                 <tbody>
                   {sites.map((site) => (
-                    <tr key={site.id} style={{ borderBottom: "1px solid #1e293b" }}>
+                    <tr
+                      key={site.id}
+                      onClick={(e) => toggleSelect(site.id, e.ctrlKey || e.metaKey)}
+                      style={{
+                        borderBottom: "1px solid #1e293b",
+                        cursor: "pointer",
+                        background: selectedIds.has(site.id) ? "#1e3a5f" : "transparent",
+                      }}
+                    >
                       <td style={{ padding: 8, color: "#e2e8f0" }}>{site.name}</td>
                       <td style={{ padding: 8, color: "#64748b" }}>{site.slug}</td>
                       <td style={{ padding: 8 }}>
@@ -1178,7 +1306,7 @@ export default function SotDbPanel({ open, onClose }: Props) {
                       </td>
                       <td style={{ padding: 8, textAlign: "right" }}>
                         <button
-                          onClick={() => handleDelete("site", site.id)}
+                          onClick={(e) => { e.stopPropagation(); handleDelete("site", site.id); }}
                           style={{
                             padding: "4px 8px",
                             borderRadius: 4,
@@ -1208,21 +1336,46 @@ export default function SotDbPanel({ open, onClose }: Props) {
           {activeTab === "manufacturers" && (
             <div>
               <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 16 }}>
-                <h3 style={{ color: "#e2e8f0", margin: 0 }}>Manufacturers ({manufacturers.length})</h3>
-                <button
-                  onClick={() => setShowCreateForm(!showCreateForm)}
-                  style={{
-                    padding: "6px 12px",
-                    borderRadius: 6,
-                    border: "none",
-                    background: "#22c55e",
-                    color: "#fff",
-                    cursor: "pointer",
-                    fontSize: 13,
-                  }}
-                >
-                  + Add Manufacturer
-                </button>
+                <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
+                  <h3 style={{ color: "#e2e8f0", margin: 0 }}>Manufacturers ({manufacturers.length})</h3>
+                  {selectedIds.size > 0 && (
+                    <span style={{ color: "#60a5fa", fontSize: 13 }}>{selectedIds.size} selected</span>
+                  )}
+                </div>
+                <div style={{ display: "flex", gap: 8 }}>
+                  {selectedIds.size > 0 && (
+                    <>
+                      <button
+                        onClick={() => handleBulkDelete("manufacturer", selectedIds, loadManufacturers)}
+                        style={{ padding: "6px 12px", borderRadius: 6, border: "none", background: "#991b1b", color: "#fff", cursor: "pointer", fontSize: 13 }}
+                      >
+                        Delete {selectedIds.size} Selected
+                      </button>
+                      <button onClick={clearSelection} style={{ padding: "6px 12px", borderRadius: 6, border: "1px solid #475569", background: "transparent", color: "#94a3b8", cursor: "pointer", fontSize: 13 }}>
+                        Clear
+                      </button>
+                    </>
+                  )}
+                  {selectedIds.size === 0 && manufacturers.length > 0 && (
+                    <button onClick={() => selectAll(manufacturers.map((m) => m.id))} style={{ padding: "6px 12px", borderRadius: 6, border: "1px solid #475569", background: "transparent", color: "#94a3b8", cursor: "pointer", fontSize: 13 }}>
+                      Select All
+                    </button>
+                  )}
+                  <button
+                    onClick={() => setShowCreateForm(!showCreateForm)}
+                    style={{
+                      padding: "6px 12px",
+                      borderRadius: 6,
+                      border: "none",
+                      background: "#22c55e",
+                      color: "#fff",
+                      cursor: "pointer",
+                      fontSize: 13,
+                    }}
+                  >
+                    + Add Manufacturer
+                  </button>
+                </div>
               </div>
 
               {showCreateForm && (
@@ -1298,12 +1451,20 @@ export default function SotDbPanel({ open, onClose }: Props) {
                 </thead>
                 <tbody>
                   {manufacturers.map((mfr) => (
-                    <tr key={mfr.id} style={{ borderBottom: "1px solid #1e293b" }}>
+                    <tr
+                      key={mfr.id}
+                      onClick={(e) => toggleSelect(mfr.id, e.ctrlKey || e.metaKey)}
+                      style={{
+                        borderBottom: "1px solid #1e293b",
+                        cursor: "pointer",
+                        background: selectedIds.has(mfr.id) ? "#1e3a5f" : "transparent",
+                      }}
+                    >
                       <td style={{ padding: 8, color: "#e2e8f0" }}>{mfr.name}</td>
                       <td style={{ padding: 8, color: "#64748b" }}>{mfr.slug}</td>
                       <td style={{ padding: 8, textAlign: "right" }}>
                         <button
-                          onClick={() => handleDelete("manufacturer", mfr.id)}
+                          onClick={(e) => { e.stopPropagation(); handleDelete("manufacturer", mfr.id); }}
                           style={{
                             padding: "4px 8px",
                             borderRadius: 4,
@@ -1333,21 +1494,46 @@ export default function SotDbPanel({ open, onClose }: Props) {
           {activeTab === "roles" && (
             <div>
               <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 16 }}>
-                <h3 style={{ color: "#e2e8f0", margin: 0 }}>Device Roles ({roles.length})</h3>
-                <button
-                  onClick={() => setShowCreateForm(!showCreateForm)}
-                  style={{
-                    padding: "6px 12px",
-                    borderRadius: 6,
-                    border: "none",
-                    background: "#22c55e",
-                    color: "#fff",
-                    cursor: "pointer",
-                    fontSize: 13,
-                  }}
-                >
-                  + Add Role
-                </button>
+                <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
+                  <h3 style={{ color: "#e2e8f0", margin: 0 }}>Device Roles ({roles.length})</h3>
+                  {selectedIds.size > 0 && (
+                    <span style={{ color: "#60a5fa", fontSize: 13 }}>{selectedIds.size} selected</span>
+                  )}
+                </div>
+                <div style={{ display: "flex", gap: 8 }}>
+                  {selectedIds.size > 0 && (
+                    <>
+                      <button
+                        onClick={() => handleBulkDelete("role", selectedIds, loadRoles)}
+                        style={{ padding: "6px 12px", borderRadius: 6, border: "none", background: "#991b1b", color: "#fff", cursor: "pointer", fontSize: 13 }}
+                      >
+                        Delete {selectedIds.size} Selected
+                      </button>
+                      <button onClick={clearSelection} style={{ padding: "6px 12px", borderRadius: 6, border: "1px solid #475569", background: "transparent", color: "#94a3b8", cursor: "pointer", fontSize: 13 }}>
+                        Clear
+                      </button>
+                    </>
+                  )}
+                  {selectedIds.size === 0 && roles.length > 0 && (
+                    <button onClick={() => selectAll(roles.map((r) => r.id))} style={{ padding: "6px 12px", borderRadius: 6, border: "1px solid #475569", background: "transparent", color: "#94a3b8", cursor: "pointer", fontSize: 13 }}>
+                      Select All
+                    </button>
+                  )}
+                  <button
+                    onClick={() => setShowCreateForm(!showCreateForm)}
+                    style={{
+                      padding: "6px 12px",
+                      borderRadius: 6,
+                      border: "none",
+                      background: "#22c55e",
+                      color: "#fff",
+                      cursor: "pointer",
+                      fontSize: 13,
+                    }}
+                  >
+                    + Add Role
+                  </button>
+                </div>
               </div>
 
               {showCreateForm && (
@@ -1517,22 +1703,79 @@ export default function SotDbPanel({ open, onClose }: Props) {
                 </thead>
                 <tbody>
                   {roles.map((role) => (
-                    <tr key={role.id} style={{ borderBottom: "1px solid #1e293b" }}>
-                      <td style={{ padding: 8 }}>
+                    <tr
+                      key={role.id}
+                      onClick={(e) => toggleSelect(role.id, e.ctrlKey || e.metaKey)}
+                      style={{
+                        borderBottom: "1px solid #1e293b",
+                        cursor: "pointer",
+                        background: selectedIds.has(role.id) ? "#1e3a5f" : "transparent",
+                      }}
+                    >
+                      <td style={{ padding: 8, position: "relative" }}>
                         <div
-                          style={{
-                            width: 24,
-                            height: 24,
-                            borderRadius: 4,
-                            background: `#${role.color}`,
-                          }}
-                        />
+                          ref={editingRoleColor === role.id ? editRoleColorRef : undefined}
+                          style={{ position: "relative", display: "inline-block" }}
+                        >
+                          <div
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setEditingRoleColor(editingRoleColor === role.id ? null : role.id);
+                            }}
+                            title="Click to change color"
+                            style={{
+                              width: 24,
+                              height: 24,
+                              borderRadius: 4,
+                              background: `#${role.color}`,
+                              cursor: "pointer",
+                              border: editingRoleColor === role.id ? "2px solid #60a5fa" : "2px solid transparent",
+                              transition: "border-color 0.15s",
+                            }}
+                          />
+                          {editingRoleColor === role.id && (
+                            <div
+                              style={{
+                                position: "absolute",
+                                top: 30,
+                                left: 0,
+                                zIndex: 60,
+                                padding: 8,
+                                background: "#0f172a",
+                                border: "1px solid #334155",
+                                borderRadius: 8,
+                                boxShadow: "0 8px 24px rgba(0,0,0,0.4)",
+                                display: "flex",
+                                flexWrap: "wrap",
+                                gap: 4,
+                                width: 200,
+                              }}
+                              onClick={(e) => e.stopPropagation()}
+                            >
+                              {roleColorChoices.map((c) => (
+                                <div
+                                  key={c}
+                                  onClick={() => handleRoleColorChange(role.id, c)}
+                                  style={{
+                                    width: 24,
+                                    height: 24,
+                                    borderRadius: 4,
+                                    background: `#${c.replace(/^#/, "")}`,
+                                    cursor: "pointer",
+                                    border: role.color === c ? "2px solid #fff" : "2px solid transparent",
+                                  }}
+                                  title={`#${c}`}
+                                />
+                              ))}
+                            </div>
+                          )}
+                        </div>
                       </td>
-                      <td style={{ padding: 8, color: "#e2e8f0" }}>{role.name}</td>
+                      <td style={{ padding: 8, color: "#e2e8f0", fontWeight: 500 }}>{role.name}</td>
                       <td style={{ padding: 8, color: "#64748b" }}>{role.slug}</td>
                       <td style={{ padding: 8, textAlign: "right" }}>
                         <button
-                          onClick={() => handleDelete("role", role.id)}
+                          onClick={(e) => { e.stopPropagation(); handleDelete("role", role.id); }}
                           style={{
                             padding: "4px 8px",
                             borderRadius: 4,
@@ -1562,21 +1805,46 @@ export default function SotDbPanel({ open, onClose }: Props) {
           {activeTab === "device-types" && (
             <div>
               <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 16 }}>
-                <h3 style={{ color: "#e2e8f0", margin: 0 }}>Device Types ({deviceTypes.length})</h3>
-                <button
-                  onClick={() => setShowCreateForm(!showCreateForm)}
-                  style={{
-                    padding: "6px 12px",
-                    borderRadius: 6,
-                    border: "none",
-                    background: "#22c55e",
-                    color: "#fff",
-                    cursor: "pointer",
-                    fontSize: 13,
-                  }}
-                >
-                  + Add Device Type
-                </button>
+                <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
+                  <h3 style={{ color: "#e2e8f0", margin: 0 }}>Device Types ({deviceTypes.length})</h3>
+                  {selectedIds.size > 0 && (
+                    <span style={{ color: "#60a5fa", fontSize: 13 }}>{selectedIds.size} selected</span>
+                  )}
+                </div>
+                <div style={{ display: "flex", gap: 8 }}>
+                  {selectedIds.size > 0 && (
+                    <>
+                      <button
+                        onClick={() => handleBulkDelete("device-type", selectedIds, loadDeviceTypes)}
+                        style={{ padding: "6px 12px", borderRadius: 6, border: "none", background: "#991b1b", color: "#fff", cursor: "pointer", fontSize: 13 }}
+                      >
+                        Delete {selectedIds.size} Selected
+                      </button>
+                      <button onClick={clearSelection} style={{ padding: "6px 12px", borderRadius: 6, border: "1px solid #475569", background: "transparent", color: "#94a3b8", cursor: "pointer", fontSize: 13 }}>
+                        Clear
+                      </button>
+                    </>
+                  )}
+                  {selectedIds.size === 0 && deviceTypes.length > 0 && (
+                    <button onClick={() => selectAll(deviceTypes.map((dt) => dt.id))} style={{ padding: "6px 12px", borderRadius: 6, border: "1px solid #475569", background: "transparent", color: "#94a3b8", cursor: "pointer", fontSize: 13 }}>
+                      Select All
+                    </button>
+                  )}
+                  <button
+                    onClick={() => setShowCreateForm(!showCreateForm)}
+                    style={{
+                      padding: "6px 12px",
+                      borderRadius: 6,
+                      border: "none",
+                      background: "#22c55e",
+                      color: "#fff",
+                      cursor: "pointer",
+                      fontSize: 13,
+                    }}
+                  >
+                    + Add Device Type
+                  </button>
+                </div>
               </div>
 
               {showCreateForm && (
@@ -1672,13 +1940,21 @@ export default function SotDbPanel({ open, onClose }: Props) {
                 </thead>
                 <tbody>
                   {deviceTypes.map((dt) => (
-                    <tr key={dt.id} style={{ borderBottom: "1px solid #1e293b" }}>
-                      <td style={{ padding: 8, color: "#e2e8f0" }}>{dt.model}</td>
+                    <tr
+                      key={dt.id}
+                      onClick={(e) => toggleSelect(dt.id, e.ctrlKey || e.metaKey)}
+                      style={{
+                        borderBottom: "1px solid #1e293b",
+                        cursor: "pointer",
+                        background: selectedIds.has(dt.id) ? "#1e3a5f" : "transparent",
+                      }}
+                    >
+                      <td style={{ padding: 8, color: "#e2e8f0", fontWeight: 500 }}>{dt.model}</td>
                       <td style={{ padding: 8, color: "#64748b" }}>{dt.manufacturer?.name || "-"}</td>
                       <td style={{ padding: 8, color: "#64748b" }}>{dt.u_height}U</td>
                       <td style={{ padding: 8, textAlign: "right" }}>
                         <button
-                          onClick={() => handleDelete("device-type", dt.id)}
+                          onClick={(e) => { e.stopPropagation(); handleDelete("device-type", dt.id); }}
                           style={{
                             padding: "4px 8px",
                             borderRadius: 4,
@@ -1707,9 +1983,12 @@ export default function SotDbPanel({ open, onClose }: Props) {
           {/* Locations Tab */}
           {activeTab === "locations" && (
             <div>
-              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 16 }}>
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 16, flexWrap: "wrap", gap: 8 }}>
                 <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
                   <h3 style={{ color: "#e2e8f0", margin: 0 }}>Locations ({locations.length})</h3>
+                  {selectedIds.size > 0 && (
+                    <span style={{ color: "#60a5fa", fontSize: 13 }}>{selectedIds.size} selected</span>
+                  )}
                   <select
                     value={selectedSite || ""}
                     onChange={(e) => setSelectedSite(e.target.value ? Number(e.target.value) : null)}
@@ -1730,20 +2009,40 @@ export default function SotDbPanel({ open, onClose }: Props) {
                     ))}
                   </select>
                 </div>
-                <button
-                  onClick={() => setShowCreateForm(!showCreateForm)}
-                  style={{
-                    padding: "6px 12px",
-                    borderRadius: 6,
-                    border: "none",
-                    background: "#22c55e",
-                    color: "#fff",
-                    cursor: "pointer",
-                    fontSize: 13,
-                  }}
-                >
-                  + Add Location
-                </button>
+                <div style={{ display: "flex", gap: 8 }}>
+                  {selectedIds.size > 0 && (
+                    <>
+                      <button
+                        onClick={() => handleBulkDelete("location", selectedIds, loadLocations)}
+                        style={{ padding: "6px 12px", borderRadius: 6, border: "none", background: "#991b1b", color: "#fff", cursor: "pointer", fontSize: 13 }}
+                      >
+                        Delete {selectedIds.size} Selected
+                      </button>
+                      <button onClick={clearSelection} style={{ padding: "6px 12px", borderRadius: 6, border: "1px solid #475569", background: "transparent", color: "#94a3b8", cursor: "pointer", fontSize: 13 }}>
+                        Clear
+                      </button>
+                    </>
+                  )}
+                  {selectedIds.size === 0 && locations.length > 0 && (
+                    <button onClick={() => selectAll(locations.map((l) => l.id))} style={{ padding: "6px 12px", borderRadius: 6, border: "1px solid #475569", background: "transparent", color: "#94a3b8", cursor: "pointer", fontSize: 13 }}>
+                      Select All
+                    </button>
+                  )}
+                  <button
+                    onClick={() => setShowCreateForm(!showCreateForm)}
+                    style={{
+                      padding: "6px 12px",
+                      borderRadius: 6,
+                      border: "none",
+                      background: "#22c55e",
+                      color: "#fff",
+                      cursor: "pointer",
+                      fontSize: 13,
+                    }}
+                  >
+                    + Add Location
+                  </button>
+                </div>
               </div>
 
               {showCreateForm && (
@@ -1838,13 +2137,21 @@ export default function SotDbPanel({ open, onClose }: Props) {
                 </thead>
                 <tbody>
                   {locations.map((loc) => (
-                    <tr key={loc.id} style={{ borderBottom: "1px solid #1e293b" }}>
+                    <tr
+                      key={loc.id}
+                      onClick={(e) => toggleSelect(loc.id, e.ctrlKey || e.metaKey)}
+                      style={{
+                        borderBottom: "1px solid #1e293b",
+                        cursor: "pointer",
+                        background: selectedIds.has(loc.id) ? "#1e3a5f" : "transparent",
+                      }}
+                    >
                       <td style={{ padding: 8, color: "#e2e8f0" }}>{loc.name}</td>
                       <td style={{ padding: 8, color: "#64748b" }}>{loc.site?.name || "-"}</td>
                       <td style={{ padding: 8, color: "#64748b" }}>{loc.slug}</td>
                       <td style={{ padding: 8, textAlign: "right" }}>
                         <button
-                          onClick={() => handleDelete("location", loc.id)}
+                          onClick={(e) => { e.stopPropagation(); handleDelete("location", loc.id); }}
                           style={{
                             padding: "4px 8px",
                             borderRadius: 4,
@@ -1873,9 +2180,12 @@ export default function SotDbPanel({ open, onClose }: Props) {
           {/* Racks Tab */}
           {activeTab === "racks" && (
             <div>
-              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 16 }}>
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 16, flexWrap: "wrap", gap: 8 }}>
                 <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
                   <h3 style={{ color: "#e2e8f0", margin: 0 }}>Racks ({racks.length})</h3>
+                  {selectedIds.size > 0 && (
+                    <span style={{ color: "#60a5fa", fontSize: 13 }}>{selectedIds.size} selected</span>
+                  )}
                   <select
                     value={selectedSite || ""}
                     onChange={(e) => {
@@ -1899,20 +2209,40 @@ export default function SotDbPanel({ open, onClose }: Props) {
                     ))}
                   </select>
                 </div>
-                <button
-                  onClick={() => setShowCreateForm(!showCreateForm)}
-                  style={{
-                    padding: "6px 12px",
-                    borderRadius: 6,
-                    border: "none",
-                    background: "#22c55e",
-                    color: "#fff",
-                    cursor: "pointer",
-                    fontSize: 13,
-                  }}
-                >
-                  + Add Rack
-                </button>
+                <div style={{ display: "flex", gap: 8 }}>
+                  {selectedIds.size > 0 && (
+                    <>
+                      <button
+                        onClick={() => handleBulkDelete("rack", selectedIds, loadRacks)}
+                        style={{ padding: "6px 12px", borderRadius: 6, border: "none", background: "#991b1b", color: "#fff", cursor: "pointer", fontSize: 13 }}
+                      >
+                        Delete {selectedIds.size} Selected
+                      </button>
+                      <button onClick={clearSelection} style={{ padding: "6px 12px", borderRadius: 6, border: "1px solid #475569", background: "transparent", color: "#94a3b8", cursor: "pointer", fontSize: 13 }}>
+                        Clear
+                      </button>
+                    </>
+                  )}
+                  {selectedIds.size === 0 && racks.length > 0 && (
+                    <button onClick={() => selectAll(racks.map((r) => r.id))} style={{ padding: "6px 12px", borderRadius: 6, border: "1px solid #475569", background: "transparent", color: "#94a3b8", cursor: "pointer", fontSize: 13 }}>
+                      Select All
+                    </button>
+                  )}
+                  <button
+                    onClick={() => setShowCreateForm(!showCreateForm)}
+                    style={{
+                      padding: "6px 12px",
+                      borderRadius: 6,
+                      border: "none",
+                      background: "#22c55e",
+                      color: "#fff",
+                      cursor: "pointer",
+                      fontSize: 13,
+                    }}
+                  >
+                    + Add Rack
+                  </button>
+                </div>
               </div>
 
               {showCreateForm && (
@@ -2029,14 +2359,22 @@ export default function SotDbPanel({ open, onClose }: Props) {
                 </thead>
                 <tbody>
                   {racks.map((rack) => (
-                    <tr key={rack.id} style={{ borderBottom: "1px solid #1e293b" }}>
+                    <tr
+                      key={rack.id}
+                      onClick={(e) => toggleSelect(rack.id, e.ctrlKey || e.metaKey)}
+                      style={{
+                        borderBottom: "1px solid #1e293b",
+                        cursor: "pointer",
+                        background: selectedIds.has(rack.id) ? "#1e3a5f" : "transparent",
+                      }}
+                    >
                       <td style={{ padding: 8, color: "#e2e8f0" }}>{rack.name}</td>
                       <td style={{ padding: 8, color: "#64748b" }}>{rack.site?.name || "-"}</td>
                       <td style={{ padding: 8, color: "#64748b" }}>{rack.location?.name || "-"}</td>
                       <td style={{ padding: 8, color: "#64748b" }}>{rack.u_height}U</td>
                       <td style={{ padding: 8, textAlign: "right" }}>
                         <button
-                          onClick={() => handleDelete("rack", rack.id)}
+                          onClick={(e) => { e.stopPropagation(); handleDelete("rack", rack.id); }}
                           style={{
                             padding: "4px 8px",
                             borderRadius: 4,
@@ -2065,9 +2403,12 @@ export default function SotDbPanel({ open, onClose }: Props) {
           {/* Devices Tab */}
           {activeTab === "devices" && (
             <div>
-              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 16 }}>
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 16, flexWrap: "wrap", gap: 8 }}>
                 <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
                   <h3 style={{ color: "#e2e8f0", margin: 0 }}>Devices ({devices.length})</h3>
+                  {selectedIds.size > 0 && (
+                    <span style={{ color: "#60a5fa", fontSize: 13 }}>{selectedIds.size} selected</span>
+                  )}
                   <select
                     value={selectedSite || ""}
                     onChange={(e) => setSelectedSite(e.target.value ? Number(e.target.value) : null)}
@@ -2088,20 +2429,40 @@ export default function SotDbPanel({ open, onClose }: Props) {
                     ))}
                   </select>
                 </div>
-                <button
-                  onClick={() => setShowCreateForm(!showCreateForm)}
-                  style={{
-                    padding: "6px 12px",
-                    borderRadius: 6,
-                    border: "none",
-                    background: "#22c55e",
-                    color: "#fff",
-                    cursor: "pointer",
-                    fontSize: 13,
-                  }}
-                >
-                  + Add Device
-                </button>
+                <div style={{ display: "flex", gap: 8 }}>
+                  {selectedIds.size > 0 && (
+                    <>
+                      <button
+                        onClick={() => handleBulkDelete("device", selectedIds, loadDevices)}
+                        style={{ padding: "6px 12px", borderRadius: 6, border: "none", background: "#991b1b", color: "#fff", cursor: "pointer", fontSize: 13 }}
+                      >
+                        Delete {selectedIds.size} Selected
+                      </button>
+                      <button onClick={clearSelection} style={{ padding: "6px 12px", borderRadius: 6, border: "1px solid #475569", background: "transparent", color: "#94a3b8", cursor: "pointer", fontSize: 13 }}>
+                        Clear
+                      </button>
+                    </>
+                  )}
+                  {selectedIds.size === 0 && devices.length > 0 && (
+                    <button onClick={() => selectAll(devices.map((d) => d.id))} style={{ padding: "6px 12px", borderRadius: 6, border: "1px solid #475569", background: "transparent", color: "#94a3b8", cursor: "pointer", fontSize: 13 }}>
+                      Select All
+                    </button>
+                  )}
+                  <button
+                    onClick={() => setShowCreateForm(!showCreateForm)}
+                    style={{
+                      padding: "6px 12px",
+                      borderRadius: 6,
+                      border: "none",
+                      background: "#22c55e",
+                      color: "#fff",
+                      cursor: "pointer",
+                      fontSize: 13,
+                    }}
+                  >
+                    + Add Device
+                  </button>
+                </div>
               </div>
 
               {showCreateForm && (
@@ -2441,7 +2802,15 @@ export default function SotDbPanel({ open, onClose }: Props) {
                 </thead>
                 <tbody>
                   {devices.map((device) => (
-                    <tr key={device.id} style={{ borderBottom: "1px solid #1e293b" }}>
+                    <tr
+                      key={device.id}
+                      onClick={(e) => toggleSelect(device.id, e.ctrlKey || e.metaKey)}
+                      style={{
+                        borderBottom: "1px solid #1e293b",
+                        cursor: "pointer",
+                        background: selectedIds.has(device.id) ? "#1e3a5f" : "transparent",
+                      }}
+                    >
                       <td style={{ padding: 8, color: "#e2e8f0" }}>{device.name}</td>
                       <td style={{ padding: 8, color: "#64748b" }}>
                         {device.device_type?.manufacturer?.name} {device.device_type?.model}
@@ -2471,7 +2840,7 @@ export default function SotDbPanel({ open, onClose }: Props) {
                       <td style={{ padding: 8, color: "#64748b" }}>{device.rack?.name || "-"}</td>
                       <td style={{ padding: 8, textAlign: "right" }}>
                         <button
-                          onClick={() => handleDelete("device", device.id)}
+                          onClick={(e) => { e.stopPropagation(); handleDelete("device", device.id); }}
                           style={{
                             padding: "4px 8px",
                             borderRadius: 4,
@@ -2501,27 +2870,41 @@ export default function SotDbPanel({ open, onClose }: Props) {
           {/* Interfaces & Ports Tab */}
           {activeTab === "interfaces-ports" && (
             <div>
-              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 16 }}>
-                <h3 style={{ color: "#e2e8f0", margin: 0 }}>
-                  Interfaces & Ports ({interfaces.length + rearPorts.length + frontPorts.length})
-                </h3>
-                <button
-                  onClick={() => {
-                    setShowCreateForm(!showCreateForm);
-                    setCreateFormData({ _portKind: "interface" });
-                  }}
-                  style={{
-                    padding: "6px 12px",
-                    borderRadius: 6,
-                    border: "none",
-                    background: "#22c55e",
-                    color: "#fff",
-                    cursor: "pointer",
-                    fontSize: 13,
-                  }}
-                >
-                  + Add Interface / Port
-                </button>
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 16, flexWrap: "wrap", gap: 8 }}>
+                <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
+                  <h3 style={{ color: "#e2e8f0", margin: 0 }}>
+                    Interfaces & Ports ({interfaces.length + rearPorts.length + frontPorts.length})
+                  </h3>
+                  {selectedIds.size > 0 && (
+                    <span style={{ color: "#60a5fa", fontSize: 13 }}>{selectedIds.size} selected</span>
+                  )}
+                </div>
+                <div style={{ display: "flex", gap: 8 }}>
+                  {selectedIds.size > 0 && (
+                    <>
+                      <button onClick={clearSelection} style={{ padding: "6px 12px", borderRadius: 6, border: "1px solid #475569", background: "transparent", color: "#94a3b8", cursor: "pointer", fontSize: 13 }}>
+                        Clear Selection
+                      </button>
+                    </>
+                  )}
+                  <button
+                    onClick={() => {
+                      setShowCreateForm(!showCreateForm);
+                      setCreateFormData({ _portKind: "interface" });
+                    }}
+                    style={{
+                      padding: "6px 12px",
+                      borderRadius: 6,
+                      border: "none",
+                      background: "#22c55e",
+                      color: "#fff",
+                      cursor: "pointer",
+                      fontSize: 13,
+                    }}
+                  >
+                    + Add Interface / Port
+                  </button>
+                </div>
               </div>
 
               {/* Device Filter */}
@@ -2678,7 +3061,15 @@ export default function SotDbPanel({ open, onClose }: Props) {
                     </thead>
                     <tbody>
                       {interfaces.map((iface) => (
-                        <tr key={iface.id} style={{ borderBottom: "1px solid #1e293b" }}>
+                        <tr
+                          key={iface.id}
+                          onClick={(e) => toggleSelect(iface.id, e.ctrlKey || e.metaKey)}
+                          style={{
+                            borderBottom: "1px solid #1e293b",
+                            cursor: "pointer",
+                            background: selectedIds.has(iface.id) ? "#1e3a5f" : "transparent",
+                          }}
+                        >
                           <td style={{ padding: 8, color: "#e2e8f0", fontWeight: 500 }}>{iface.name}</td>
                           <td style={{ padding: 8, color: "#64748b" }}>{iface.device?.name || `#${iface.device_id}`}</td>
                           <td style={{ padding: 8, color: "#64748b" }}>{iface.type}</td>
@@ -2687,7 +3078,7 @@ export default function SotDbPanel({ open, onClose }: Props) {
                           <td style={{ padding: 8, color: "#64748b", fontSize: 12 }}>{iface.description || "—"}</td>
                           <td style={{ padding: 8, textAlign: "right" }}>
                             <button
-                              onClick={() => handleDelete("interface", iface.id)}
+                              onClick={(e) => { e.stopPropagation(); handleDelete("interface", iface.id); }}
                               style={{ padding: "3px 8px", borderRadius: 4, border: "none", background: "#991b1b", color: "#fff", cursor: "pointer", fontSize: 11 }}
                             >
                               Delete
@@ -2718,7 +3109,15 @@ export default function SotDbPanel({ open, onClose }: Props) {
                     </thead>
                     <tbody>
                       {rearPorts.map((rp) => (
-                        <tr key={rp.id} style={{ borderBottom: "1px solid #1e293b" }}>
+                        <tr
+                          key={rp.id}
+                          onClick={(e) => toggleSelect(rp.id, e.ctrlKey || e.metaKey)}
+                          style={{
+                            borderBottom: "1px solid #1e293b",
+                            cursor: "pointer",
+                            background: selectedIds.has(rp.id) ? "#1e3a5f" : "transparent",
+                          }}
+                        >
                           <td style={{ padding: 8, color: "#e2e8f0", fontWeight: 500 }}>{rp.name}</td>
                           <td style={{ padding: 8, color: "#64748b" }}>{rp.device?.name || `#${rp.device_id}`}</td>
                           <td style={{ padding: 8, color: "#64748b" }}>{rp.type}</td>
@@ -2727,7 +3126,7 @@ export default function SotDbPanel({ open, onClose }: Props) {
                           <td style={{ padding: 8, color: "#64748b", fontSize: 12 }}>{rp.description || "—"}</td>
                           <td style={{ padding: 8, textAlign: "right" }}>
                             <button
-                              onClick={() => handleDelete("rear-port", rp.id)}
+                              onClick={(e) => { e.stopPropagation(); handleDelete("rear-port", rp.id); }}
                               style={{ padding: "3px 8px", borderRadius: 4, border: "none", background: "#991b1b", color: "#fff", cursor: "pointer", fontSize: 11 }}
                             >
                               Delete
@@ -2758,7 +3157,15 @@ export default function SotDbPanel({ open, onClose }: Props) {
                     </thead>
                     <tbody>
                       {frontPorts.map((fp) => (
-                        <tr key={fp.id} style={{ borderBottom: "1px solid #1e293b" }}>
+                        <tr
+                          key={fp.id}
+                          onClick={(e) => toggleSelect(fp.id, e.ctrlKey || e.metaKey)}
+                          style={{
+                            borderBottom: "1px solid #1e293b",
+                            cursor: "pointer",
+                            background: selectedIds.has(fp.id) ? "#1e3a5f" : "transparent",
+                          }}
+                        >
                           <td style={{ padding: 8, color: "#e2e8f0", fontWeight: 500 }}>{fp.name}</td>
                           <td style={{ padding: 8, color: "#64748b" }}>{fp.device?.name || `#${fp.device_id}`}</td>
                           <td style={{ padding: 8, color: "#64748b" }}>{fp.type}</td>
@@ -2767,7 +3174,7 @@ export default function SotDbPanel({ open, onClose }: Props) {
                           <td style={{ padding: 8, color: "#64748b", fontSize: 12 }}>{fp.description || "—"}</td>
                           <td style={{ padding: 8, textAlign: "right" }}>
                             <button
-                              onClick={() => handleDelete("front-port", fp.id)}
+                              onClick={(e) => { e.stopPropagation(); handleDelete("front-port", fp.id); }}
                               style={{ padding: "3px 8px", borderRadius: 4, border: "none", background: "#991b1b", color: "#fff", cursor: "pointer", fontSize: 11 }}
                             >
                               Delete
@@ -2792,24 +3199,49 @@ export default function SotDbPanel({ open, onClose }: Props) {
           {activeTab === "cables" && (
             <div>
               <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 16 }}>
-                <h3 style={{ color: "#e2e8f0", margin: 0 }}>Cables ({cables.length})</h3>
-                <button
-                  onClick={() => {
-                    setShowCreateForm(!showCreateForm);
-                    setCreateFormData({ status: "connected", termination_a_type: "interface", termination_b_type: "interface" });
-                  }}
-                  style={{
-                    padding: "6px 12px",
-                    borderRadius: 6,
-                    border: "none",
-                    background: "#22c55e",
-                    color: "#fff",
-                    cursor: "pointer",
-                    fontSize: 13,
-                  }}
-                >
-                  + Add Cable
-                </button>
+                <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
+                  <h3 style={{ color: "#e2e8f0", margin: 0 }}>Cables ({cables.length})</h3>
+                  {selectedIds.size > 0 && (
+                    <span style={{ color: "#60a5fa", fontSize: 13 }}>{selectedIds.size} selected</span>
+                  )}
+                </div>
+                <div style={{ display: "flex", gap: 8 }}>
+                  {selectedIds.size > 0 && (
+                    <>
+                      <button
+                        onClick={() => handleBulkDelete("cable", selectedIds, loadCables)}
+                        style={{ padding: "6px 12px", borderRadius: 6, border: "none", background: "#991b1b", color: "#fff", cursor: "pointer", fontSize: 13 }}
+                      >
+                        Delete {selectedIds.size} Selected
+                      </button>
+                      <button onClick={clearSelection} style={{ padding: "6px 12px", borderRadius: 6, border: "1px solid #475569", background: "transparent", color: "#94a3b8", cursor: "pointer", fontSize: 13 }}>
+                        Clear
+                      </button>
+                    </>
+                  )}
+                  {selectedIds.size === 0 && cables.length > 0 && (
+                    <button onClick={() => selectAll(cables.map((c) => c.id))} style={{ padding: "6px 12px", borderRadius: 6, border: "1px solid #475569", background: "transparent", color: "#94a3b8", cursor: "pointer", fontSize: 13 }}>
+                      Select All
+                    </button>
+                  )}
+                  <button
+                    onClick={() => {
+                      setShowCreateForm(!showCreateForm);
+                      setCreateFormData({ status: "connected", termination_a_type: "interface", termination_b_type: "interface" });
+                    }}
+                    style={{
+                      padding: "6px 12px",
+                      borderRadius: 6,
+                      border: "none",
+                      background: "#22c55e",
+                      color: "#fff",
+                      cursor: "pointer",
+                      fontSize: 13,
+                    }}
+                  >
+                    + Add Cable
+                  </button>
+                </div>
               </div>
 
               {/* Create Cable Form */}
@@ -2985,7 +3417,15 @@ export default function SotDbPanel({ open, onClose }: Props) {
                   </thead>
                   <tbody>
                     {cables.map((cable) => (
-                      <tr key={cable.id} style={{ borderBottom: "1px solid #1e293b" }}>
+                      <tr
+                        key={cable.id}
+                        onClick={(e) => toggleSelect(cable.id, e.ctrlKey || e.metaKey)}
+                        style={{
+                          borderBottom: "1px solid #1e293b",
+                          cursor: "pointer",
+                          background: selectedIds.has(cable.id) ? "#1e3a5f" : "transparent",
+                        }}
+                      >
                         <td style={{ padding: 8, color: "#e2e8f0" }}>#{cable.id}</td>
                         <td style={{ padding: 8, color: "#e2e8f0" }}>{cable.label || "—"}</td>
                         <td style={{ padding: 8, color: "#64748b" }}>{cable.type || "—"}</td>
@@ -3013,7 +3453,7 @@ export default function SotDbPanel({ open, onClose }: Props) {
                         </td>
                         <td style={{ padding: 8, textAlign: "right" }}>
                           <button
-                            onClick={() => handleDelete("cable", cable.id)}
+                            onClick={(e) => { e.stopPropagation(); handleDelete("cable", cable.id); }}
                             style={{ padding: "3px 8px", borderRadius: 4, border: "none", background: "#991b1b", color: "#fff", cursor: "pointer", fontSize: 11 }}
                           >
                             Delete
