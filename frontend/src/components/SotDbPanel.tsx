@@ -18,6 +18,11 @@ import {
   fetchSotDeviceTypes,
   fetchSotDevices,
   fetchSotDbStats,
+  fetchSotInterfaces,
+  fetchSotRearPorts,
+  fetchSotFrontPorts,
+  fetchSotCables,
+  fetchSotChoices,
   createSotSite,
   createSotLocation,
   createSotRack,
@@ -28,6 +33,11 @@ import {
   createSotInterface,
   createSotRearPort,
   createSotFrontPort,
+  createSotCable,
+  updateSotInterface,
+  updateSotRearPort,
+  updateSotFrontPort,
+  updateSotCable,
   deleteSotSite,
   deleteSotLocation,
   deleteSotRack,
@@ -35,6 +45,10 @@ import {
   deleteSotRole,
   deleteSotDeviceType,
   deleteSotDevice,
+  deleteSotInterface,
+  deleteSotRearPort,
+  deleteSotFrontPort,
+  deleteSotCable,
   type SotSite,
   type SotLocation,
   type SotRack,
@@ -43,8 +57,13 @@ import {
   type SotDeviceType,
   type SotDevice,
   type SotStats,
+  type SotInterface as SotInterfaceType,
+  type SotRearPort as SotRearPortType,
+  type SotFrontPort as SotFrontPortType,
+  type SotCable,
+  type SotChoices,
 } from "../lib/sotdb";
-import { fetchNetboxRoleColors, fetchNetboxChoices } from "../lib/api";
+import { fetchNetboxRoleColors } from "../lib/api";
 
 type PortKind = "interface" | "rear_port" | "front_port";
 
@@ -117,7 +136,7 @@ const FALLBACK_REAR_PORT_TYPES = [
 // Front port types are the same as rear port types in NetBox
 const FALLBACK_FRONT_PORT_TYPES = FALLBACK_REAR_PORT_TYPES;
 
-type Tab = "overview" | "sites" | "locations" | "racks" | "manufacturers" | "roles" | "device-types" | "devices" | "network-switches";
+type Tab = "overview" | "sites" | "locations" | "racks" | "manufacturers" | "roles" | "device-types" | "devices" | "interfaces-ports" | "cables" | "network-switches";
 
 // Network switch designation type
 interface NetworkSwitch {
@@ -157,6 +176,16 @@ export default function SotDbPanel({ open, onClose }: Props) {
   const [devices, setDevices] = useState<SotDevice[]>([]);
   const [networkSwitches, setNetworkSwitches] = useState<NetworkSwitch[]>([]);
   const [selectedNetworkDeviceId, setSelectedNetworkDeviceId] = useState<string | null>(null);
+
+  // Interfaces and Ports state
+  const [interfaces, setInterfaces] = useState<SotInterfaceType[]>([]);
+  const [rearPorts, setRearPorts] = useState<SotRearPortType[]>([]);
+  const [frontPorts, setFrontPorts] = useState<SotFrontPortType[]>([]);
+  const [cables, setCables] = useState<SotCable[]>([]);
+  const [selectedDeviceFilter, setSelectedDeviceFilter] = useState<number | null>(null);
+
+  // SoT-DB choices (port/cable types) - independent from NetBox
+  const [sotChoices, setSotChoices] = useState<SotChoices | null>(null);
 
   // Filter state
   const [selectedSite, setSelectedSite] = useState<number | null>(null);
@@ -400,6 +429,61 @@ export default function SotDbPanel({ open, onClose }: Props) {
     }
   }, []);
 
+  const loadInterfaces = useCallback(async () => {
+    setLoading(true);
+    try {
+      const params = selectedDeviceFilter ? { device_id: selectedDeviceFilter } : undefined;
+      const data = await fetchSotInterfaces(params);
+      setInterfaces(data);
+      setError(null);
+    } catch (e: any) {
+      setError(e.message);
+    } finally {
+      setLoading(false);
+    }
+  }, [selectedDeviceFilter]);
+
+  const loadRearPorts = useCallback(async () => {
+    setLoading(true);
+    try {
+      const params = selectedDeviceFilter ? { device_id: selectedDeviceFilter } : undefined;
+      const data = await fetchSotRearPorts(params);
+      setRearPorts(data);
+      setError(null);
+    } catch (e: any) {
+      setError(e.message);
+    } finally {
+      setLoading(false);
+    }
+  }, [selectedDeviceFilter]);
+
+  const loadFrontPorts = useCallback(async () => {
+    setLoading(true);
+    try {
+      const params = selectedDeviceFilter ? { device_id: selectedDeviceFilter } : undefined;
+      const data = await fetchSotFrontPorts(params);
+      setFrontPorts(data);
+      setError(null);
+    } catch (e: any) {
+      setError(e.message);
+    } finally {
+      setLoading(false);
+    }
+  }, [selectedDeviceFilter]);
+
+  const loadCables = useCallback(async () => {
+    setLoading(true);
+    try {
+      const data = await fetchSotCables();
+      setCables(data);
+      setError(null);
+    } catch (e: any) {
+      setError(e.message);
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
   const handleDesignateSwitch = useCallback(async () => {
     if (!selectedNetworkDeviceId) return;
 
@@ -489,6 +573,19 @@ export default function SotDbPanel({ open, onClose }: Props) {
         loadDeviceTypes();
         loadDevices();
         break;
+      case "interfaces-ports":
+        loadDevices();
+        loadInterfaces();
+        loadRearPorts();
+        loadFrontPorts();
+        break;
+      case "cables":
+        loadDevices();
+        loadInterfaces();
+        loadRearPorts();
+        loadFrontPorts();
+        loadCables();
+        break;
       case "network-switches":
         loadNetworkSwitches();
         loadDevices(); // Load devices for designation form
@@ -503,6 +600,15 @@ export default function SotDbPanel({ open, onClose }: Props) {
     if (activeTab === "devices") loadDevices();
   }, [selectedSite, selectedLocation]);
 
+  // Reload interfaces/ports when device filter changes
+  useEffect(() => {
+    if (activeTab === "interfaces-ports") {
+      loadInterfaces();
+      loadRearPorts();
+      loadFrontPorts();
+    }
+  }, [selectedDeviceFilter]);
+
   // Load locations for rack creation form when site_id changes
   useEffect(() => {
     if (activeTab === "racks" && showCreateForm && createFormData.site_id) {
@@ -514,30 +620,51 @@ export default function SotDbPanel({ open, onClose }: Props) {
     }
   }, [activeTab, showCreateForm, createFormData.site_id]);
 
-  // Fetch NetBox color choices for role creation
+  // Fetch color choices for role creation (from SoT-DB, independent of NetBox)
   useEffect(() => {
     if (activeTab === "roles" && showCreateForm && roleColorChoices.length === 0) {
-      fetchNetboxRoleColors()
-        .then((colors) => {
-          setRoleColorChoices(colors || []);
-          if (!createFormData.color && colors?.length) {
-            setCreateFormData((prev) => ({ ...prev, color: colors[0] }));
+      fetchSotChoices()
+        .then((choices: any) => {
+          const colors = choices.role_colors || [];
+          setRoleColorChoices(colors);
+          if (!createFormData.color && colors.length) {
+            setCreateFormData((prev: any) => ({ ...prev, color: colors[0] }));
           }
         })
-        .catch((err) => console.warn("Failed to load role colors", err));
+        .catch((err: any) => {
+          console.warn("Failed to load role colors from SoT-DB, trying NetBox fallback", err);
+          // Fallback to NetBox if SoT-DB doesn't have colors
+          fetchNetboxRoleColors()
+            .then((colors) => {
+              setRoleColorChoices(colors || []);
+              if (!createFormData.color && colors?.length) {
+                setCreateFormData((prev: any) => ({ ...prev, color: colors[0] }));
+              }
+            })
+            .catch(() => {
+              // Use hardcoded defaults
+              const defaults = ["9e9e9e", "607d8b", "795548", "f44336", "e91e63", "9c27b0", "673ab7", "3f51b5", "2196f3", "03a9f4"];
+              setRoleColorChoices(defaults);
+            });
+        });
     }
   }, [activeTab, showCreateForm, roleColorChoices.length, createFormData.color]);
 
-  // Fetch NetBox port type choices for device creation
+  // Fetch port type choices from SoT-DB (independent of NetBox)
   useEffect(() => {
-    if (activeTab === "devices" && showCreateForm && !portTypeChoices) {
-      fetchNetboxChoices()
+    if ((activeTab === "devices" || activeTab === "interfaces-ports" || activeTab === "cables") && !sotChoices) {
+      fetchSotChoices()
         .then((choices) => {
-          setPortTypeChoices(choices);
+          setSotChoices(choices);
+          // Also populate portTypeChoices for backward compatibility
+          setPortTypeChoices({
+            interface_types: choices.interface_types,
+            rear_port_types: choices.rear_port_types,
+            front_port_types: choices.front_port_types,
+          });
         })
         .catch((err) => {
-          console.warn("Failed to load port type choices, using fallbacks", err);
-          // Use fallbacks if fetch fails
+          console.warn("Failed to load SoT choices, using fallbacks", err);
           setPortTypeChoices({
             interface_types: FALLBACK_INTERFACE_TYPES,
             rear_port_types: FALLBACK_REAR_PORT_TYPES,
@@ -545,7 +672,7 @@ export default function SotDbPanel({ open, onClose }: Props) {
           });
         });
     }
-  }, [activeTab, showCreateForm, portTypeChoices]);
+  }, [activeTab, sotChoices]);
 
   // Close role color dropdown when clicking outside
   useEffect(() => {
@@ -628,6 +755,55 @@ export default function SotDbPanel({ open, onClose }: Props) {
           await loadDevices();
           break;
         }
+        case "interfaces-ports": {
+          const kind = createFormData._portKind || "interface";
+          if (kind === "interface") {
+            await createSotInterface({
+              device_id: createFormData.device_id,
+              name: createFormData.name,
+              type: createFormData.type || "other",
+              label: createFormData.label,
+              description: createFormData.description,
+            });
+            await loadInterfaces();
+          } else if (kind === "rear_port") {
+            await createSotRearPort({
+              device_id: createFormData.device_id,
+              name: createFormData.name,
+              type: createFormData.type || "other",
+              positions: createFormData.positions || 1,
+              label: createFormData.label,
+              description: createFormData.description,
+            });
+            await loadRearPorts();
+          } else if (kind === "front_port") {
+            await createSotFrontPort({
+              device_id: createFormData.device_id,
+              name: createFormData.name,
+              type: createFormData.type || "other",
+              label: createFormData.label,
+              description: createFormData.description,
+            });
+            await loadFrontPorts();
+          }
+          break;
+        }
+        case "cables":
+          await createSotCable({
+            termination_a_type: createFormData.termination_a_type,
+            termination_a_id: createFormData.termination_a_id,
+            termination_b_type: createFormData.termination_b_type,
+            termination_b_id: createFormData.termination_b_id,
+            label: createFormData.label,
+            type: createFormData.type,
+            status: createFormData.status || "connected",
+            color: createFormData.color,
+            length: createFormData.length ? parseFloat(createFormData.length) : undefined,
+            length_unit: createFormData.length_unit,
+            description: createFormData.description,
+          });
+          await loadCables();
+          break;
       }
       setShowCreateForm(false);
       setCreateFormData({});
@@ -672,6 +848,22 @@ export default function SotDbPanel({ open, onClose }: Props) {
           await deleteSotDevice(id);
           await loadDevices();
           break;
+        case "interface":
+          await deleteSotInterface(id);
+          await loadInterfaces();
+          break;
+        case "rear-port":
+          await deleteSotRearPort(id);
+          await loadRearPorts();
+          break;
+        case "front-port":
+          await deleteSotFrontPort(id);
+          await loadFrontPorts();
+          break;
+        case "cable":
+          await deleteSotCable(id);
+          await loadCables();
+          break;
       }
       setError(null);
     } catch (e: any) {
@@ -692,6 +884,8 @@ export default function SotDbPanel({ open, onClose }: Props) {
     { key: "roles", label: "Device Roles" },
     { key: "device-types", label: "Device Types" },
     { key: "devices", label: "Devices" },
+    { key: "interfaces-ports", label: "Interfaces & Ports" },
+    { key: "cables", label: "Cables" },
     { key: "network-switches", label: "Network Switches" },
   ];
 
@@ -819,6 +1013,10 @@ export default function SotDbPanel({ open, onClose }: Props) {
                   { label: "Device Roles", value: stats.device_roles, color: "#10b981" },
                   { label: "Device Types", value: stats.device_types, color: "#ec4899" },
                   { label: "Devices", value: stats.devices, color: "#ef4444" },
+                  { label: "Interfaces", value: stats.interfaces ?? 0, color: "#14b8a6" },
+                  { label: "Rear Ports", value: stats.rear_ports ?? 0, color: "#a855f7" },
+                  { label: "Front Ports", value: stats.front_ports ?? 0, color: "#f97316" },
+                  { label: "Cables", value: stats.cables ?? 0, color: "#64748b" },
                 ].map((stat) => (
                   <div
                     key={stat.label}
@@ -2280,6 +2478,541 @@ export default function SotDbPanel({ open, onClose }: Props) {
           )}
 
           {/* Network Switches Tab */}
+          {/* Interfaces & Ports Tab */}
+          {activeTab === "interfaces-ports" && (
+            <div>
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 16 }}>
+                <h3 style={{ color: "#e2e8f0", margin: 0 }}>
+                  Interfaces & Ports ({interfaces.length + rearPorts.length + frontPorts.length})
+                </h3>
+                <button
+                  onClick={() => {
+                    setShowCreateForm(!showCreateForm);
+                    setCreateFormData({ _portKind: "interface" });
+                  }}
+                  style={{
+                    padding: "6px 12px",
+                    borderRadius: 6,
+                    border: "none",
+                    background: "#22c55e",
+                    color: "#fff",
+                    cursor: "pointer",
+                    fontSize: 13,
+                  }}
+                >
+                  + Add Interface / Port
+                </button>
+              </div>
+
+              {/* Device Filter */}
+              <div style={{ marginBottom: 16, display: "flex", gap: 12, alignItems: "center" }}>
+                <label style={{ color: "#94a3b8", fontSize: 12 }}>Filter by Device:</label>
+                <select
+                  value={selectedDeviceFilter ?? ""}
+                  onChange={(e) => setSelectedDeviceFilter(e.target.value ? parseInt(e.target.value) : null)}
+                  style={{
+                    padding: "6px 12px",
+                    background: "#0f172a",
+                    border: "1px solid #334155",
+                    borderRadius: 6,
+                    color: "#e2e8f0",
+                    fontSize: 13,
+                  }}
+                >
+                  <option value="">All Devices</option>
+                  {devices.map((d) => (
+                    <option key={d.id} value={d.id}>{d.name}</option>
+                  ))}
+                </select>
+              </div>
+
+              {/* Create Form */}
+              {showCreateForm && (
+                <div style={{ marginBottom: 16, padding: 12, background: "#1e293b", borderRadius: 8 }}>
+                  <div style={{ marginBottom: 12 }}>
+                    <label style={{ color: "#94a3b8", fontSize: 12 }}>Port Kind</label>
+                    <div style={{ display: "flex", gap: 8, marginTop: 4 }}>
+                      {(["interface", "rear_port", "front_port"] as PortKind[]).map((k) => (
+                        <button
+                          key={k}
+                          onClick={() => setCreateFormData({ ...createFormData, _portKind: k })}
+                          style={{
+                            padding: "4px 12px",
+                            borderRadius: 4,
+                            border: "none",
+                            background: createFormData._portKind === k ? "#3b82f6" : "#1e293b",
+                            color: createFormData._portKind === k ? "#fff" : "#94a3b8",
+                            cursor: "pointer",
+                            fontSize: 12,
+                          }}
+                        >
+                          {k === "interface" ? "Interface" : k === "rear_port" ? "Rear Port" : "Front Port"}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                  <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12, marginBottom: 12 }}>
+                    <div>
+                      <label style={{ display: "block", color: "#94a3b8", fontSize: 12, marginBottom: 4 }}>Device</label>
+                      <select
+                        value={createFormData.device_id || ""}
+                        onChange={(e) => setCreateFormData({ ...createFormData, device_id: parseInt(e.target.value) })}
+                        style={{ width: "100%", padding: "8px 12px", background: "#0f172a", border: "1px solid #334155", borderRadius: 6, color: "#e2e8f0" }}
+                      >
+                        <option value="">Select device</option>
+                        {devices.map((d) => (
+                          <option key={d.id} value={d.id}>{d.name}</option>
+                        ))}
+                      </select>
+                    </div>
+                    <div>
+                      <label style={{ display: "block", color: "#94a3b8", fontSize: 12, marginBottom: 4 }}>Name</label>
+                      <input
+                        placeholder="Port name"
+                        value={createFormData.name || ""}
+                        onChange={(e) => setCreateFormData({ ...createFormData, name: e.target.value })}
+                        style={{ width: "100%", padding: "8px 12px", background: "#0f172a", border: "1px solid #334155", borderRadius: 6, color: "#e2e8f0" }}
+                      />
+                    </div>
+                    <div>
+                      <label style={{ display: "block", color: "#94a3b8", fontSize: 12, marginBottom: 4 }}>Type</label>
+                      <select
+                        value={createFormData.type || ""}
+                        onChange={(e) => setCreateFormData({ ...createFormData, type: e.target.value })}
+                        style={{ width: "100%", padding: "8px 12px", background: "#0f172a", border: "1px solid #334155", borderRadius: 6, color: "#e2e8f0" }}
+                      >
+                        <option value="">Select type</option>
+                        {getPortTypeOptions(createFormData._portKind || "interface").map((t: { value: string; label: string }) => (
+                          <option key={t.value} value={t.value}>{t.label}</option>
+                        ))}
+                      </select>
+                    </div>
+                    <div>
+                      <label style={{ display: "block", color: "#94a3b8", fontSize: 12, marginBottom: 4 }}>Label (optional)</label>
+                      <input
+                        placeholder="Label"
+                        value={createFormData.label || ""}
+                        onChange={(e) => setCreateFormData({ ...createFormData, label: e.target.value })}
+                        style={{ width: "100%", padding: "8px 12px", background: "#0f172a", border: "1px solid #334155", borderRadius: 6, color: "#e2e8f0" }}
+                      />
+                    </div>
+                    {createFormData._portKind === "rear_port" && (
+                      <div>
+                        <label style={{ display: "block", color: "#94a3b8", fontSize: 12, marginBottom: 4 }}>Positions</label>
+                        <input
+                          type="number"
+                          min={1}
+                          value={createFormData.positions || 1}
+                          onChange={(e) => setCreateFormData({ ...createFormData, positions: parseInt(e.target.value) || 1 })}
+                          style={{ width: "100%", padding: "8px 12px", background: "#0f172a", border: "1px solid #334155", borderRadius: 6, color: "#e2e8f0" }}
+                        />
+                      </div>
+                    )}
+                    <div style={{ gridColumn: "1 / -1" }}>
+                      <label style={{ display: "block", color: "#94a3b8", fontSize: 12, marginBottom: 4 }}>Description (optional)</label>
+                      <input
+                        placeholder="Description"
+                        value={createFormData.description || ""}
+                        onChange={(e) => setCreateFormData({ ...createFormData, description: e.target.value })}
+                        style={{ width: "100%", padding: "8px 12px", background: "#0f172a", border: "1px solid #334155", borderRadius: 6, color: "#e2e8f0" }}
+                      />
+                    </div>
+                  </div>
+                  <div style={{ display: "flex", gap: 8 }}>
+                    <button
+                      onClick={handleCreate}
+                      disabled={!createFormData.device_id || !createFormData.name || !createFormData.type}
+                      style={{
+                        padding: "6px 12px", borderRadius: 6, border: "none",
+                        background: createFormData.device_id && createFormData.name && createFormData.type ? "#22c55e" : "#475569",
+                        color: "#fff", cursor: createFormData.device_id && createFormData.name && createFormData.type ? "pointer" : "not-allowed", fontSize: 13,
+                      }}
+                    >
+                      Create
+                    </button>
+                    <button
+                      onClick={() => { setShowCreateForm(false); setCreateFormData({}); }}
+                      style={{ padding: "6px 12px", borderRadius: 6, border: "1px solid #475569", background: "transparent", color: "#94a3b8", cursor: "pointer", fontSize: 13 }}
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {/* Interfaces Section */}
+              {interfaces.length > 0 && (
+                <div style={{ marginBottom: 24 }}>
+                  <h4 style={{ color: "#14b8a6", margin: "0 0 8px", fontSize: 14 }}>Interfaces ({interfaces.length})</h4>
+                  <table style={{ width: "100%", borderCollapse: "collapse" }}>
+                    <thead>
+                      <tr style={{ borderBottom: "1px solid #334155" }}>
+                        <th style={{ textAlign: "left", padding: 8, color: "#94a3b8", fontSize: 12 }}>Name</th>
+                        <th style={{ textAlign: "left", padding: 8, color: "#94a3b8", fontSize: 12 }}>Device</th>
+                        <th style={{ textAlign: "left", padding: 8, color: "#94a3b8", fontSize: 12 }}>Type</th>
+                        <th style={{ textAlign: "left", padding: 8, color: "#94a3b8", fontSize: 12 }}>Enabled</th>
+                        <th style={{ textAlign: "left", padding: 8, color: "#94a3b8", fontSize: 12 }}>Label</th>
+                        <th style={{ textAlign: "left", padding: 8, color: "#94a3b8", fontSize: 12 }}>Description</th>
+                        <th style={{ textAlign: "right", padding: 8, color: "#94a3b8", fontSize: 12 }}>Actions</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {interfaces.map((iface) => (
+                        <tr key={iface.id} style={{ borderBottom: "1px solid #1e293b" }}>
+                          <td style={{ padding: 8, color: "#e2e8f0", fontWeight: 500 }}>{iface.name}</td>
+                          <td style={{ padding: 8, color: "#64748b" }}>{iface.device?.name || `#${iface.device_id}`}</td>
+                          <td style={{ padding: 8, color: "#64748b" }}>{iface.type}</td>
+                          <td style={{ padding: 8, color: iface.enabled ? "#22c55e" : "#ef4444" }}>{iface.enabled ? "Yes" : "No"}</td>
+                          <td style={{ padding: 8, color: "#64748b" }}>{iface.label || "—"}</td>
+                          <td style={{ padding: 8, color: "#64748b", fontSize: 12 }}>{iface.description || "—"}</td>
+                          <td style={{ padding: 8, textAlign: "right" }}>
+                            <button
+                              onClick={() => handleDelete("interface", iface.id)}
+                              style={{ padding: "3px 8px", borderRadius: 4, border: "none", background: "#991b1b", color: "#fff", cursor: "pointer", fontSize: 11 }}
+                            >
+                              Delete
+                            </button>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+
+              {/* Rear Ports Section */}
+              {rearPorts.length > 0 && (
+                <div style={{ marginBottom: 24 }}>
+                  <h4 style={{ color: "#a855f7", margin: "0 0 8px", fontSize: 14 }}>Rear Ports ({rearPorts.length})</h4>
+                  <table style={{ width: "100%", borderCollapse: "collapse" }}>
+                    <thead>
+                      <tr style={{ borderBottom: "1px solid #334155" }}>
+                        <th style={{ textAlign: "left", padding: 8, color: "#94a3b8", fontSize: 12 }}>Name</th>
+                        <th style={{ textAlign: "left", padding: 8, color: "#94a3b8", fontSize: 12 }}>Device</th>
+                        <th style={{ textAlign: "left", padding: 8, color: "#94a3b8", fontSize: 12 }}>Type</th>
+                        <th style={{ textAlign: "left", padding: 8, color: "#94a3b8", fontSize: 12 }}>Positions</th>
+                        <th style={{ textAlign: "left", padding: 8, color: "#94a3b8", fontSize: 12 }}>Label</th>
+                        <th style={{ textAlign: "left", padding: 8, color: "#94a3b8", fontSize: 12 }}>Description</th>
+                        <th style={{ textAlign: "right", padding: 8, color: "#94a3b8", fontSize: 12 }}>Actions</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {rearPorts.map((rp) => (
+                        <tr key={rp.id} style={{ borderBottom: "1px solid #1e293b" }}>
+                          <td style={{ padding: 8, color: "#e2e8f0", fontWeight: 500 }}>{rp.name}</td>
+                          <td style={{ padding: 8, color: "#64748b" }}>{rp.device?.name || `#${rp.device_id}`}</td>
+                          <td style={{ padding: 8, color: "#64748b" }}>{rp.type}</td>
+                          <td style={{ padding: 8, color: "#64748b" }}>{rp.positions}</td>
+                          <td style={{ padding: 8, color: "#64748b" }}>{rp.label || "—"}</td>
+                          <td style={{ padding: 8, color: "#64748b", fontSize: 12 }}>{rp.description || "—"}</td>
+                          <td style={{ padding: 8, textAlign: "right" }}>
+                            <button
+                              onClick={() => handleDelete("rear-port", rp.id)}
+                              style={{ padding: "3px 8px", borderRadius: 4, border: "none", background: "#991b1b", color: "#fff", cursor: "pointer", fontSize: 11 }}
+                            >
+                              Delete
+                            </button>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+
+              {/* Front Ports Section */}
+              {frontPorts.length > 0 && (
+                <div style={{ marginBottom: 24 }}>
+                  <h4 style={{ color: "#f97316", margin: "0 0 8px", fontSize: 14 }}>Front Ports ({frontPorts.length})</h4>
+                  <table style={{ width: "100%", borderCollapse: "collapse" }}>
+                    <thead>
+                      <tr style={{ borderBottom: "1px solid #334155" }}>
+                        <th style={{ textAlign: "left", padding: 8, color: "#94a3b8", fontSize: 12 }}>Name</th>
+                        <th style={{ textAlign: "left", padding: 8, color: "#94a3b8", fontSize: 12 }}>Device</th>
+                        <th style={{ textAlign: "left", padding: 8, color: "#94a3b8", fontSize: 12 }}>Type</th>
+                        <th style={{ textAlign: "left", padding: 8, color: "#94a3b8", fontSize: 12 }}>Rear Port</th>
+                        <th style={{ textAlign: "left", padding: 8, color: "#94a3b8", fontSize: 12 }}>Label</th>
+                        <th style={{ textAlign: "left", padding: 8, color: "#94a3b8", fontSize: 12 }}>Description</th>
+                        <th style={{ textAlign: "right", padding: 8, color: "#94a3b8", fontSize: 12 }}>Actions</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {frontPorts.map((fp) => (
+                        <tr key={fp.id} style={{ borderBottom: "1px solid #1e293b" }}>
+                          <td style={{ padding: 8, color: "#e2e8f0", fontWeight: 500 }}>{fp.name}</td>
+                          <td style={{ padding: 8, color: "#64748b" }}>{fp.device?.name || `#${fp.device_id}`}</td>
+                          <td style={{ padding: 8, color: "#64748b" }}>{fp.type}</td>
+                          <td style={{ padding: 8, color: "#64748b" }}>{fp.rear_port_id ? `#${fp.rear_port_id}` : "—"}</td>
+                          <td style={{ padding: 8, color: "#64748b" }}>{fp.label || "—"}</td>
+                          <td style={{ padding: 8, color: "#64748b", fontSize: 12 }}>{fp.description || "—"}</td>
+                          <td style={{ padding: 8, textAlign: "right" }}>
+                            <button
+                              onClick={() => handleDelete("front-port", fp.id)}
+                              style={{ padding: "3px 8px", borderRadius: 4, border: "none", background: "#991b1b", color: "#fff", cursor: "pointer", fontSize: 11 }}
+                            >
+                              Delete
+                            </button>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+
+              {interfaces.length === 0 && rearPorts.length === 0 && frontPorts.length === 0 && !loading && (
+                <div style={{ textAlign: "center", padding: 24, color: "#64748b" }}>
+                  No interfaces or ports found. Create some using the button above.
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* Cables Tab */}
+          {activeTab === "cables" && (
+            <div>
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 16 }}>
+                <h3 style={{ color: "#e2e8f0", margin: 0 }}>Cables ({cables.length})</h3>
+                <button
+                  onClick={() => {
+                    setShowCreateForm(!showCreateForm);
+                    setCreateFormData({ status: "connected", termination_a_type: "interface", termination_b_type: "interface" });
+                  }}
+                  style={{
+                    padding: "6px 12px",
+                    borderRadius: 6,
+                    border: "none",
+                    background: "#22c55e",
+                    color: "#fff",
+                    cursor: "pointer",
+                    fontSize: 13,
+                  }}
+                >
+                  + Add Cable
+                </button>
+              </div>
+
+              {/* Create Cable Form */}
+              {showCreateForm && (
+                <div style={{ marginBottom: 16, padding: 12, background: "#1e293b", borderRadius: 8 }}>
+                  <h4 style={{ color: "#e2e8f0", margin: "0 0 12px" }}>New Cable</h4>
+                  <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12, marginBottom: 12 }}>
+                    {/* Side A */}
+                    <div>
+                      <label style={{ display: "block", color: "#94a3b8", fontSize: 12, marginBottom: 4 }}>Side A Type</label>
+                      <select
+                        value={createFormData.termination_a_type || "interface"}
+                        onChange={(e) => setCreateFormData({ ...createFormData, termination_a_type: e.target.value, termination_a_id: "" })}
+                        style={{ width: "100%", padding: "8px 12px", background: "#0f172a", border: "1px solid #334155", borderRadius: 6, color: "#e2e8f0" }}
+                      >
+                        <option value="interface">Interface</option>
+                        <option value="rear_port">Rear Port</option>
+                        <option value="front_port">Front Port</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label style={{ display: "block", color: "#94a3b8", fontSize: 12, marginBottom: 4 }}>Side A Endpoint</label>
+                      <select
+                        value={createFormData.termination_a_id || ""}
+                        onChange={(e) => setCreateFormData({ ...createFormData, termination_a_id: parseInt(e.target.value) })}
+                        style={{ width: "100%", padding: "8px 12px", background: "#0f172a", border: "1px solid #334155", borderRadius: 6, color: "#e2e8f0" }}
+                      >
+                        <option value="">Select endpoint</option>
+                        {(createFormData.termination_a_type === "rear_port" ? rearPorts : createFormData.termination_a_type === "front_port" ? frontPorts : interfaces).map((ep: any) => (
+                          <option key={ep.id} value={ep.id}>{ep.device?.name ? `${ep.device.name} / ` : ""}{ep.name}</option>
+                        ))}
+                      </select>
+                    </div>
+                    {/* Side B */}
+                    <div>
+                      <label style={{ display: "block", color: "#94a3b8", fontSize: 12, marginBottom: 4 }}>Side B Type</label>
+                      <select
+                        value={createFormData.termination_b_type || "interface"}
+                        onChange={(e) => setCreateFormData({ ...createFormData, termination_b_type: e.target.value, termination_b_id: "" })}
+                        style={{ width: "100%", padding: "8px 12px", background: "#0f172a", border: "1px solid #334155", borderRadius: 6, color: "#e2e8f0" }}
+                      >
+                        <option value="interface">Interface</option>
+                        <option value="rear_port">Rear Port</option>
+                        <option value="front_port">Front Port</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label style={{ display: "block", color: "#94a3b8", fontSize: 12, marginBottom: 4 }}>Side B Endpoint</label>
+                      <select
+                        value={createFormData.termination_b_id || ""}
+                        onChange={(e) => setCreateFormData({ ...createFormData, termination_b_id: parseInt(e.target.value) })}
+                        style={{ width: "100%", padding: "8px 12px", background: "#0f172a", border: "1px solid #334155", borderRadius: 6, color: "#e2e8f0" }}
+                      >
+                        <option value="">Select endpoint</option>
+                        {(createFormData.termination_b_type === "rear_port" ? rearPorts : createFormData.termination_b_type === "front_port" ? frontPorts : interfaces).map((ep: any) => (
+                          <option key={ep.id} value={ep.id}>{ep.device?.name ? `${ep.device.name} / ` : ""}{ep.name}</option>
+                        ))}
+                      </select>
+                    </div>
+                    <div>
+                      <label style={{ display: "block", color: "#94a3b8", fontSize: 12, marginBottom: 4 }}>Cable Type</label>
+                      <select
+                        value={createFormData.type || ""}
+                        onChange={(e) => setCreateFormData({ ...createFormData, type: e.target.value })}
+                        style={{ width: "100%", padding: "8px 12px", background: "#0f172a", border: "1px solid #334155", borderRadius: 6, color: "#e2e8f0" }}
+                      >
+                        <option value="">Select type</option>
+                        {(sotChoices?.cable_types || []).map((t) => (
+                          <option key={t.value} value={t.value}>{t.label}</option>
+                        ))}
+                      </select>
+                    </div>
+                    <div>
+                      <label style={{ display: "block", color: "#94a3b8", fontSize: 12, marginBottom: 4 }}>Label (optional)</label>
+                      <input
+                        placeholder="Cable label"
+                        value={createFormData.label || ""}
+                        onChange={(e) => setCreateFormData({ ...createFormData, label: e.target.value })}
+                        style={{ width: "100%", padding: "8px 12px", background: "#0f172a", border: "1px solid #334155", borderRadius: 6, color: "#e2e8f0" }}
+                      />
+                    </div>
+                    <div>
+                      <label style={{ display: "block", color: "#94a3b8", fontSize: 12, marginBottom: 4 }}>Status</label>
+                      <select
+                        value={createFormData.status || "connected"}
+                        onChange={(e) => setCreateFormData({ ...createFormData, status: e.target.value })}
+                        style={{ width: "100%", padding: "8px 12px", background: "#0f172a", border: "1px solid #334155", borderRadius: 6, color: "#e2e8f0" }}
+                      >
+                        <option value="connected">Connected</option>
+                        <option value="planned">Planned</option>
+                        <option value="decommissioning">Decommissioning</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label style={{ display: "block", color: "#94a3b8", fontSize: 12, marginBottom: 4 }}>Color (hex, optional)</label>
+                      <input
+                        placeholder="e.g., ff0000"
+                        value={createFormData.color || ""}
+                        onChange={(e) => setCreateFormData({ ...createFormData, color: e.target.value })}
+                        style={{ width: "100%", padding: "8px 12px", background: "#0f172a", border: "1px solid #334155", borderRadius: 6, color: "#e2e8f0" }}
+                      />
+                    </div>
+                    <div>
+                      <label style={{ display: "block", color: "#94a3b8", fontSize: 12, marginBottom: 4 }}>Length</label>
+                      <input
+                        type="number"
+                        placeholder="Length"
+                        value={createFormData.length || ""}
+                        onChange={(e) => setCreateFormData({ ...createFormData, length: e.target.value })}
+                        style={{ width: "100%", padding: "8px 12px", background: "#0f172a", border: "1px solid #334155", borderRadius: 6, color: "#e2e8f0" }}
+                      />
+                    </div>
+                    <div>
+                      <label style={{ display: "block", color: "#94a3b8", fontSize: 12, marginBottom: 4 }}>Length Unit</label>
+                      <select
+                        value={createFormData.length_unit || ""}
+                        onChange={(e) => setCreateFormData({ ...createFormData, length_unit: e.target.value })}
+                        style={{ width: "100%", padding: "8px 12px", background: "#0f172a", border: "1px solid #334155", borderRadius: 6, color: "#e2e8f0" }}
+                      >
+                        <option value="">—</option>
+                        <option value="m">Meters</option>
+                        <option value="cm">Centimeters</option>
+                        <option value="ft">Feet</option>
+                        <option value="in">Inches</option>
+                      </select>
+                    </div>
+                    <div style={{ gridColumn: "1 / -1" }}>
+                      <label style={{ display: "block", color: "#94a3b8", fontSize: 12, marginBottom: 4 }}>Description (optional)</label>
+                      <input
+                        placeholder="Description"
+                        value={createFormData.description || ""}
+                        onChange={(e) => setCreateFormData({ ...createFormData, description: e.target.value })}
+                        style={{ width: "100%", padding: "8px 12px", background: "#0f172a", border: "1px solid #334155", borderRadius: 6, color: "#e2e8f0" }}
+                      />
+                    </div>
+                  </div>
+                  <div style={{ display: "flex", gap: 8 }}>
+                    <button
+                      onClick={handleCreate}
+                      disabled={!createFormData.termination_a_id || !createFormData.termination_b_id}
+                      style={{
+                        padding: "6px 12px", borderRadius: 6, border: "none",
+                        background: createFormData.termination_a_id && createFormData.termination_b_id ? "#22c55e" : "#475569",
+                        color: "#fff", cursor: createFormData.termination_a_id && createFormData.termination_b_id ? "pointer" : "not-allowed", fontSize: 13,
+                      }}
+                    >
+                      Create Cable
+                    </button>
+                    <button
+                      onClick={() => { setShowCreateForm(false); setCreateFormData({}); }}
+                      style={{ padding: "6px 12px", borderRadius: 6, border: "1px solid #475569", background: "transparent", color: "#94a3b8", cursor: "pointer", fontSize: 13 }}
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {/* Cables Table */}
+              {cables.length > 0 && (
+                <table style={{ width: "100%", borderCollapse: "collapse" }}>
+                  <thead>
+                    <tr style={{ borderBottom: "1px solid #334155" }}>
+                      <th style={{ textAlign: "left", padding: 8, color: "#94a3b8", fontSize: 12 }}>ID</th>
+                      <th style={{ textAlign: "left", padding: 8, color: "#94a3b8", fontSize: 12 }}>Label</th>
+                      <th style={{ textAlign: "left", padding: 8, color: "#94a3b8", fontSize: 12 }}>Type</th>
+                      <th style={{ textAlign: "left", padding: 8, color: "#94a3b8", fontSize: 12 }}>Side A</th>
+                      <th style={{ textAlign: "left", padding: 8, color: "#94a3b8", fontSize: 12 }}>Side B</th>
+                      <th style={{ textAlign: "left", padding: 8, color: "#94a3b8", fontSize: 12 }}>Status</th>
+                      <th style={{ textAlign: "left", padding: 8, color: "#94a3b8", fontSize: 12 }}>Length</th>
+                      <th style={{ textAlign: "right", padding: 8, color: "#94a3b8", fontSize: 12 }}>Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {cables.map((cable) => (
+                      <tr key={cable.id} style={{ borderBottom: "1px solid #1e293b" }}>
+                        <td style={{ padding: 8, color: "#e2e8f0" }}>#{cable.id}</td>
+                        <td style={{ padding: 8, color: "#e2e8f0" }}>{cable.label || "—"}</td>
+                        <td style={{ padding: 8, color: "#64748b" }}>{cable.type || "—"}</td>
+                        <td style={{ padding: 8, color: "#64748b", fontSize: 12 }}>
+                          {cable.termination_a_type} #{cable.termination_a_id}
+                        </td>
+                        <td style={{ padding: 8, color: "#64748b", fontSize: 12 }}>
+                          {cable.termination_b_type} #{cable.termination_b_id}
+                        </td>
+                        <td style={{ padding: 8 }}>
+                          <span
+                            style={{
+                              padding: "2px 8px",
+                              borderRadius: 4,
+                              fontSize: 11,
+                              background: cable.status === "connected" ? "#064e3b" : "#1e293b",
+                              color: cable.status === "connected" ? "#34d399" : "#94a3b8",
+                            }}
+                          >
+                            {cable.status}
+                          </span>
+                        </td>
+                        <td style={{ padding: 8, color: "#64748b" }}>
+                          {cable.length ? `${cable.length} ${cable.length_unit || ""}` : "—"}
+                        </td>
+                        <td style={{ padding: 8, textAlign: "right" }}>
+                          <button
+                            onClick={() => handleDelete("cable", cable.id)}
+                            style={{ padding: "3px 8px", borderRadius: 4, border: "none", background: "#991b1b", color: "#fff", cursor: "pointer", fontSize: 11 }}
+                          >
+                            Delete
+                          </button>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              )}
+
+              {cables.length === 0 && !loading && (
+                <div style={{ textAlign: "center", padding: 24, color: "#64748b" }}>
+                  No cables found. Create a cable connection using the button above.
+                </div>
+              )}
+            </div>
+          )}
+
           {activeTab === "network-switches" && (
             <div>
               <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 16 }}>

@@ -30,6 +30,7 @@ from .models import (
     SotRearPort,
     SotRearPortTemplate,
     SotSite,
+    NetworkSwitch,
 )
 
 logger = logging.getLogger("leonardo.sotdb.repository")
@@ -657,14 +658,141 @@ class SotDbRepository:
         return True
 
     # =====================
+    # Interface Templates
+    # =====================
+
+    def list_interface_templates(self, session: Session, device_type_id: Optional[int] = None) -> List[dict]:
+        stmt = select(SotInterfaceTemplate)
+        if device_type_id:
+            stmt = stmt.where(SotInterfaceTemplate.device_type_id == device_type_id)
+        stmt = stmt.order_by(SotInterfaceTemplate.name)
+        rows = session.scalars(stmt).all()
+        return [{"id": it.id, "device_type_id": it.device_type_id, "name": it.name, "label": it.label, "type": it.type, "description": it.description} for it in rows]
+
+    def get_interface_template(self, session: Session, template_id: int) -> Optional[dict]:
+        it = session.get(SotInterfaceTemplate, template_id)
+        if not it:
+            return None
+        return {"id": it.id, "device_type_id": it.device_type_id, "name": it.name, "label": it.label, "type": it.type, "description": it.description}
+
+    # =====================
+    # Rear Port Templates
+    # =====================
+
+    def list_rear_port_templates(self, session: Session, device_type_id: Optional[int] = None) -> List[dict]:
+        stmt = select(SotRearPortTemplate)
+        if device_type_id:
+            stmt = stmt.where(SotRearPortTemplate.device_type_id == device_type_id)
+        stmt = stmt.order_by(SotRearPortTemplate.name)
+        rows = session.scalars(stmt).all()
+        return [{"id": rpt.id, "device_type_id": rpt.device_type_id, "name": rpt.name, "label": rpt.label, "type": rpt.type, "positions": rpt.positions, "description": rpt.description} for rpt in rows]
+
+    def get_rear_port_template(self, session: Session, template_id: int) -> Optional[dict]:
+        rpt = session.get(SotRearPortTemplate, template_id)
+        if not rpt:
+            return None
+        return {"id": rpt.id, "device_type_id": rpt.device_type_id, "name": rpt.name, "label": rpt.label, "type": rpt.type, "positions": rpt.positions, "description": rpt.description}
+
+    # =====================
+    # Front Port Templates
+    # =====================
+
+    def list_front_port_templates(self, session: Session, device_type_id: Optional[int] = None) -> List[dict]:
+        stmt = select(SotFrontPortTemplate)
+        if device_type_id:
+            stmt = stmt.where(SotFrontPortTemplate.device_type_id == device_type_id)
+        stmt = stmt.order_by(SotFrontPortTemplate.name)
+        rows = session.scalars(stmt).all()
+        return [{"id": fpt.id, "device_type_id": fpt.device_type_id, "name": fpt.name, "label": fpt.label, "type": fpt.type, "rear_port_template_id": fpt.rear_port_template_id, "rear_port_position": fpt.rear_port_position, "description": fpt.description} for fpt in rows]
+
+    def get_front_port_template(self, session: Session, template_id: int) -> Optional[dict]:
+        fpt = session.get(SotFrontPortTemplate, template_id)
+        if not fpt:
+            return None
+        return {"id": fpt.id, "device_type_id": fpt.device_type_id, "name": fpt.name, "label": fpt.label, "type": fpt.type, "rear_port_template_id": fpt.rear_port_template_id, "rear_port_position": fpt.rear_port_position, "description": fpt.description}
+
+    # =====================
+    # Device Bay Templates
+    # =====================
+
+    def list_device_bay_templates(self, session: Session, device_type_id: Optional[int] = None) -> List[dict]:
+        stmt = select(SotDeviceBayTemplate)
+        if device_type_id:
+            stmt = stmt.where(SotDeviceBayTemplate.device_type_id == device_type_id)
+        stmt = stmt.order_by(SotDeviceBayTemplate.name)
+        rows = session.scalars(stmt).all()
+        return [{"id": db.id, "device_type_id": db.device_type_id, "name": db.name, "label": db.label, "position": db.position, "description": db.description} for db in rows]
+
+    def create_device_bay_template(self, session: Session, device_type_id: int, name: str, **kwargs) -> dict:
+        dbt = SotDeviceBayTemplate(device_type_id=device_type_id, name=name, **kwargs)
+        session.add(dbt)
+        session.flush()
+        return {"id": dbt.id, "device_type_id": dbt.device_type_id, "name": dbt.name, "label": dbt.label, "position": dbt.position, "description": dbt.description}
+
+    def delete_device_bay_template(self, session: Session, template_id: int) -> bool:
+        dbt = session.get(SotDeviceBayTemplate, template_id)
+        if not dbt:
+            return False
+        session.delete(dbt)
+        return True
+
+    # =====================
+    # Module Bay Templates
+    # =====================
+
+    def list_module_bay_templates(self, session: Session, device_type_id: Optional[int] = None) -> List[dict]:
+        stmt = select(SotModuleBayTemplate)
+        if device_type_id:
+            stmt = stmt.where(SotModuleBayTemplate.device_type_id == device_type_id)
+        stmt = stmt.order_by(SotModuleBayTemplate.name)
+        rows = session.scalars(stmt).all()
+        return [{"id": mb.id, "device_type_id": mb.device_type_id, "name": mb.name, "label": mb.label, "position": mb.position, "description": mb.description} for mb in rows]
+
+    def create_module_bay_template(self, session: Session, device_type_id: int, name: str, **kwargs) -> dict:
+        mbt = SotModuleBayTemplate(device_type_id=device_type_id, name=name, **kwargs)
+        session.add(mbt)
+        session.flush()
+        return {"id": mbt.id, "device_type_id": mbt.device_type_id, "name": mbt.name, "label": mbt.label, "position": mbt.position, "description": mbt.description}
+
+    def delete_module_bay_template(self, session: Session, template_id: int) -> bool:
+        mbt = session.get(SotModuleBayTemplate, template_id)
+        if not mbt:
+            return False
+        session.delete(mbt)
+        return True
+
+    # =====================
     # Device Interfaces (instances)
     # =====================
+
+    def list_interfaces(self, session: Session, device_id: Optional[int] = None) -> List[dict]:
+        stmt = select(SotInterface).options(joinedload(SotInterface.device))
+        if device_id:
+            stmt = stmt.where(SotInterface.device_id == device_id)
+        stmt = stmt.order_by(SotInterface.name)
+        rows = session.scalars(stmt).unique().all()
+        return [self._interface_to_dict(i) for i in rows]
+
+    def get_interface(self, session: Session, interface_id: int) -> Optional[dict]:
+        stmt = select(SotInterface).options(joinedload(SotInterface.device)).where(SotInterface.id == interface_id)
+        row = session.scalar(stmt)
+        return self._interface_to_dict(row) if row else None
 
     def create_interface(self, session: Session, device_id: int, name: str, type: str, **kwargs) -> dict:
         iface = SotInterface(device_id=device_id, name=name, type=type, **kwargs)
         session.add(iface)
         session.flush()
-        return {"id": iface.id, "name": iface.name, "label": iface.label, "type": iface.type, "enabled": iface.enabled}
+        return {"id": iface.id, "device_id": iface.device_id, "name": iface.name, "label": iface.label, "type": iface.type, "enabled": iface.enabled, "description": iface.description}
+
+    def update_interface(self, session: Session, interface_id: int, **kwargs) -> Optional[dict]:
+        iface = session.get(SotInterface, interface_id)
+        if not iface:
+            return None
+        for key, value in kwargs.items():
+            if hasattr(iface, key) and value is not None:
+                setattr(iface, key, value)
+        session.flush()
+        return self._interface_to_dict(iface)
 
     def delete_interface(self, session: Session, interface_id: int) -> bool:
         iface = session.get(SotInterface, interface_id)
@@ -673,15 +801,53 @@ class SotDbRepository:
         session.delete(iface)
         return True
 
+    def _interface_to_dict(self, iface: SotInterface) -> dict:
+        device_dict = None
+        if iface.device:
+            device_dict = {"id": iface.device.id, "name": iface.device.name}
+        return {
+            "id": iface.id,
+            "device_id": iface.device_id,
+            "device": device_dict,
+            "name": iface.name,
+            "label": iface.label,
+            "type": iface.type,
+            "enabled": iface.enabled,
+            "description": iface.description,
+        }
+
     # =====================
     # Device Rear Ports (instances)
     # =====================
+
+    def list_rear_ports(self, session: Session, device_id: Optional[int] = None) -> List[dict]:
+        stmt = select(SotRearPort).options(joinedload(SotRearPort.device))
+        if device_id:
+            stmt = stmt.where(SotRearPort.device_id == device_id)
+        stmt = stmt.order_by(SotRearPort.name)
+        rows = session.scalars(stmt).unique().all()
+        return [self._rear_port_to_dict(rp) for rp in rows]
+
+    def get_rear_port(self, session: Session, rear_port_id: int) -> Optional[dict]:
+        stmt = select(SotRearPort).options(joinedload(SotRearPort.device)).where(SotRearPort.id == rear_port_id)
+        row = session.scalar(stmt)
+        return self._rear_port_to_dict(row) if row else None
 
     def create_rear_port(self, session: Session, device_id: int, name: str, type: str, positions: int = 1, **kwargs) -> dict:
         rp = SotRearPort(device_id=device_id, name=name, type=type, positions=positions, **kwargs)
         session.add(rp)
         session.flush()
-        return {"id": rp.id, "name": rp.name, "label": rp.label, "type": rp.type, "positions": rp.positions}
+        return {"id": rp.id, "device_id": rp.device_id, "name": rp.name, "label": rp.label, "type": rp.type, "positions": rp.positions, "description": rp.description}
+
+    def update_rear_port(self, session: Session, rear_port_id: int, **kwargs) -> Optional[dict]:
+        rp = session.get(SotRearPort, rear_port_id)
+        if not rp:
+            return None
+        for key, value in kwargs.items():
+            if hasattr(rp, key) and value is not None:
+                setattr(rp, key, value)
+        session.flush()
+        return self._rear_port_to_dict(rp)
 
     def delete_rear_port(self, session: Session, rear_port_id: int) -> bool:
         rp = session.get(SotRearPort, rear_port_id)
@@ -690,15 +856,53 @@ class SotDbRepository:
         session.delete(rp)
         return True
 
+    def _rear_port_to_dict(self, rp: SotRearPort) -> dict:
+        device_dict = None
+        if rp.device:
+            device_dict = {"id": rp.device.id, "name": rp.device.name}
+        return {
+            "id": rp.id,
+            "device_id": rp.device_id,
+            "device": device_dict,
+            "name": rp.name,
+            "label": rp.label,
+            "type": rp.type,
+            "positions": rp.positions,
+            "description": rp.description,
+        }
+
     # =====================
     # Device Front Ports (instances)
     # =====================
+
+    def list_front_ports(self, session: Session, device_id: Optional[int] = None) -> List[dict]:
+        stmt = select(SotFrontPort).options(joinedload(SotFrontPort.device))
+        if device_id:
+            stmt = stmt.where(SotFrontPort.device_id == device_id)
+        stmt = stmt.order_by(SotFrontPort.name)
+        rows = session.scalars(stmt).unique().all()
+        return [self._front_port_to_dict(fp) for fp in rows]
+
+    def get_front_port(self, session: Session, front_port_id: int) -> Optional[dict]:
+        stmt = select(SotFrontPort).options(joinedload(SotFrontPort.device)).where(SotFrontPort.id == front_port_id)
+        row = session.scalar(stmt)
+        return self._front_port_to_dict(row) if row else None
 
     def create_front_port(self, session: Session, device_id: int, name: str, type: str, **kwargs) -> dict:
         fp = SotFrontPort(device_id=device_id, name=name, type=type, **kwargs)
         session.add(fp)
         session.flush()
-        return {"id": fp.id, "name": fp.name, "label": fp.label, "type": fp.type, "rear_port_id": fp.rear_port_id}
+        return {"id": fp.id, "device_id": fp.device_id, "name": fp.name, "label": fp.label, "type": fp.type, "rear_port_id": fp.rear_port_id, "description": fp.description}
+
+    def update_front_port(self, session: Session, front_port_id: int, **kwargs) -> Optional[dict]:
+        fp = session.get(SotFrontPort, front_port_id)
+        if not fp:
+            return None
+        for key, value in kwargs.items():
+            if hasattr(fp, key) and value is not None:
+                setattr(fp, key, value)
+        session.flush()
+        return self._front_port_to_dict(fp)
 
     def delete_front_port(self, session: Session, front_port_id: int) -> bool:
         fp = session.get(SotFrontPort, front_port_id)
@@ -706,6 +910,22 @@ class SotDbRepository:
             return False
         session.delete(fp)
         return True
+
+    def _front_port_to_dict(self, fp: SotFrontPort) -> dict:
+        device_dict = None
+        if fp.device:
+            device_dict = {"id": fp.device.id, "name": fp.device.name}
+        return {
+            "id": fp.id,
+            "device_id": fp.device_id,
+            "device": device_dict,
+            "name": fp.name,
+            "label": fp.label,
+            "type": fp.type,
+            "rear_port_id": fp.rear_port_id,
+            "rear_port_position": fp.rear_port_position,
+            "description": fp.description,
+        }
 
     # =====================
     # Cables
@@ -787,4 +1007,8 @@ class SotDbRepository:
             "device_roles": session.scalar(select(func.count()).select_from(SotDeviceRole)) or 0,
             "device_types": session.scalar(select(func.count()).select_from(SotDeviceType)) or 0,
             "devices": session.scalar(select(func.count()).select_from(SotDevice)) or 0,
+            "interfaces": session.scalar(select(func.count()).select_from(SotInterface)) or 0,
+            "rear_ports": session.scalar(select(func.count()).select_from(SotRearPort)) or 0,
+            "front_ports": session.scalar(select(func.count()).select_from(SotFrontPort)) or 0,
+            "cables": session.scalar(select(func.count()).select_from(SotCable)) or 0,
         }
