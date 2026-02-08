@@ -8,16 +8,18 @@
  * 3. Commit — select site, choose what to create, commit to SoT-DB
  */
 
-import React, { useCallback, useRef, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   parseEquipmentExcel,
   aiEnrichProducts,
   commitImport,
   fetchSotSites,
+  fetchSotRoles,
   type ExcelParseResult,
   type EnrichedProduct,
   type ImportCommitResult,
   type SotSite,
+  type SotDeviceRole,
 } from "../../lib/sotdb";
 
 type Props = {
@@ -56,6 +58,30 @@ export default function ExcelImportModal({
     null,
   );
   const [commitError, setCommitError] = useState<string | null>(null);
+
+  // Role colors from SoT-DB
+  const [roleColors, setRoleColors] = useState<Record<string, string>>({});
+
+  // Expanded port detail row
+  const [expandedRow, setExpandedRow] = useState<number | null>(null);
+
+  // Load role colors when enrichment step is active
+  useEffect(() => {
+    if (step === "enrich" && Object.keys(roleColors).length === 0) {
+      fetchSotRoles()
+        .then((roles: SotDeviceRole[]) => {
+          const map: Record<string, string> = {};
+          for (const r of roles) {
+            map[r.slug] = r.color;
+            map[r.name] = r.color;
+          }
+          setRoleColors(map);
+        })
+        .catch(() => {
+          // non-fatal, colors won't show
+        });
+    }
+  }, [step]);
 
   if (!isOpen) return null;
 
@@ -193,12 +219,13 @@ export default function ExcelImportModal({
     >
       <div
         style={{
-          width: 860,
-          maxHeight: "90vh",
+          width: "92vw",
+          maxWidth: 1200,
+          maxHeight: "92vh",
           background: "#0b1220",
           border: "1px solid #26324b",
           borderRadius: 12,
-          padding: 24,
+          padding: 28,
           display: "flex",
           flexDirection: "column",
           overflow: "hidden",
@@ -213,7 +240,7 @@ export default function ExcelImportModal({
             marginBottom: 20,
           }}
         >
-          <h2 style={{ color: "#e2e8f0", margin: 0, fontSize: 18 }}>
+          <h2 style={{ color: "#e2e8f0", margin: 0, fontSize: 22 }}>
             Import Equipment from Excel
           </h2>
           <button
@@ -245,7 +272,7 @@ export default function ExcelImportModal({
                 flex: 1,
                 padding: "8px 0",
                 textAlign: "center",
-                fontSize: 13,
+                fontSize: 15,
                 fontWeight: step === s ? 600 : 400,
                 color: step === s ? "#fff" : "#64748b",
                 borderBottom: `2px solid ${step === s ? "#2563eb" : "#1e293b"}`,
@@ -452,7 +479,7 @@ export default function ExcelImportModal({
                   marginBottom: 12,
                 }}
               >
-                <span style={{ color: "#e2e8f0", fontSize: 14 }}>
+                <span style={{ color: "#e2e8f0", fontSize: 16 }}>
                   {selectedCount} of {enriched.length} products selected
                 </span>
                 <button
@@ -474,7 +501,7 @@ export default function ExcelImportModal({
 
               <div
                 style={{
-                  maxHeight: 400,
+                  maxHeight: 500,
                   overflowY: "auto",
                   borderRadius: 8,
                   border: "1px solid #1e293b",
@@ -484,7 +511,7 @@ export default function ExcelImportModal({
                   style={{
                     width: "100%",
                     borderCollapse: "collapse",
-                    fontSize: 12,
+                    fontSize: 13,
                   }}
                 >
                   <thead>
@@ -493,6 +520,7 @@ export default function ExcelImportModal({
                         background: "#1e293b",
                         position: "sticky",
                         top: 0,
+                        zIndex: 2,
                       }}
                     >
                       <th style={thStyle}></th>
@@ -506,80 +534,176 @@ export default function ExcelImportModal({
                     </tr>
                   </thead>
                   <tbody>
-                    {enriched.map((p, i) => (
-                      <tr
-                        key={i}
-                        style={{
-                          background: i % 2 === 0 ? "#0f172a" : "#131c2e",
-                          opacity: p._selected === false ? 0.4 : 1,
-                        }}
-                      >
-                        <td style={tdStyle}>
-                          <input
-                            type="checkbox"
-                            checked={p._selected !== false}
-                            onChange={() => toggleProduct(i)}
-                          />
-                        </td>
-                        <td style={tdStyle}>
-                          {p.ai_manufacturer_normalized || p.manufacturer || "-"}
-                        </td>
-                        <td style={tdStyle}>{p.model_code || "-"}</td>
-                        <td style={tdStyle}>
-                          <select
-                            value={p.ai_role || "other"}
-                            onChange={(e) =>
-                              updateProductField(i, "ai_role", e.target.value)
-                            }
-                            style={inlineSelectStyle}
-                          >
-                            {ROLE_OPTIONS.map((r) => (
-                              <option key={r} value={r}>
-                                {r}
-                              </option>
-                            ))}
-                          </select>
-                        </td>
-                        <td style={tdStyle}>
-                          <input
-                            type="number"
-                            min={0}
-                            max={50}
-                            value={p.ai_u_height ?? 1}
-                            onChange={(e) =>
-                              updateProductField(
-                                i,
-                                "ai_u_height",
-                                parseInt(e.target.value) || 0,
-                              )
-                            }
+                    {enriched.map((p, i) => {
+                      const roleColor = roleColors[p.ai_role || "other"] || roleColors[p.ai_role || ""] || "";
+                      const portCount = p.ai_ports?.length ?? 0;
+                      const interfaces = p.ai_ports?.filter((pt) => pt.direction === "interface" || pt.type?.includes("base") || pt.type === "virtual" || pt.type === "other") || [];
+                      const rearPorts = p.ai_ports?.filter((pt) => pt.direction === "rear" || pt.type?.includes("p8c") || pt.type?.includes("bnc") || pt.type?.includes("lc") || pt.type?.includes("fc") || pt.type?.includes("sc") || pt.type === "8p8c") || [];
+                      // If no clear categorization, show all as generic ports
+                      const hasCategories = interfaces.length > 0 || rearPorts.length > 0;
+                      const isExpanded = expandedRow === i;
+                      return (
+                        <React.Fragment key={i}>
+                          <tr
                             style={{
-                              ...inlineSelectStyle,
-                              width: 44,
-                              textAlign: "center",
+                              background: i % 2 === 0 ? "#0f172a" : "#131c2e",
+                              opacity: p._selected === false ? 0.4 : 1,
                             }}
-                          />
-                        </td>
-                        <td style={tdStyle}>
-                          {(p.ai_ports?.length ?? 0) > 0
-                            ? `${p.ai_ports!.length} ports`
-                            : "-"}
-                        </td>
-                        <td
-                          style={{
-                            ...tdStyle,
-                            maxWidth: 200,
-                            overflow: "hidden",
-                            textOverflow: "ellipsis",
-                            whiteSpace: "nowrap",
-                          }}
-                          title={p.ai_description || p.description || ""}
-                        >
-                          {p.ai_description || p.description || "-"}
-                        </td>
-                        <td style={tdStyle}>{p.quantity ?? 1}</td>
-                      </tr>
-                    ))}
+                          >
+                            <td style={tdStyle}>
+                              <input
+                                type="checkbox"
+                                checked={p._selected !== false}
+                                onChange={() => toggleProduct(i)}
+                                style={{ width: 16, height: 16 }}
+                              />
+                            </td>
+                            <td style={{ ...tdStyle, fontWeight: 500 }}>
+                              {p.ai_manufacturer_normalized || p.manufacturer || "-"}
+                            </td>
+                            <td style={{ ...tdStyle, fontWeight: 600 }}>{p.model_code || "-"}</td>
+                            <td style={tdStyle}>
+                              <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                                <span
+                                  style={{
+                                    display: "inline-block",
+                                    width: 14,
+                                    height: 14,
+                                    borderRadius: 3,
+                                    background: roleColor ? `#${roleColor.replace(/^#/, "")}` : "#64748b",
+                                    border: "1px solid #475569",
+                                    flexShrink: 0,
+                                  }}
+                                />
+                                <select
+                                  value={p.ai_role || "other"}
+                                  onChange={(e) =>
+                                    updateProductField(i, "ai_role", e.target.value)
+                                  }
+                                  style={inlineSelectStyle}
+                                >
+                                  {ROLE_OPTIONS.map((r) => (
+                                    <option key={r} value={r}>
+                                      {r}
+                                    </option>
+                                  ))}
+                                </select>
+                              </div>
+                            </td>
+                            <td style={tdStyle}>
+                              <input
+                                type="number"
+                                min={0}
+                                max={50}
+                                value={p.ai_u_height ?? 1}
+                                onChange={(e) =>
+                                  updateProductField(
+                                    i,
+                                    "ai_u_height",
+                                    parseInt(e.target.value) || 0,
+                                  )
+                                }
+                                style={{
+                                  ...inlineSelectStyle,
+                                  width: 48,
+                                  textAlign: "center",
+                                }}
+                              />
+                            </td>
+                            <td style={tdStyle}>
+                              {portCount > 0 ? (
+                                <button
+                                  onClick={() => setExpandedRow(isExpanded ? null : i)}
+                                  style={{
+                                    background: "none",
+                                    border: "1px solid #334155",
+                                    borderRadius: 4,
+                                    color: "#60a5fa",
+                                    cursor: "pointer",
+                                    fontSize: 12,
+                                    padding: "2px 8px",
+                                    display: "flex",
+                                    alignItems: "center",
+                                    gap: 4,
+                                  }}
+                                >
+                                  <span>{portCount} port{portCount > 1 ? "s" : ""}</span>
+                                  <span style={{ fontSize: 10 }}>{isExpanded ? "\u25B2" : "\u25BC"}</span>
+                                </button>
+                              ) : (
+                                <span style={{ color: "#64748b" }}>-</span>
+                              )}
+                            </td>
+                            <td
+                              style={{
+                                ...tdStyle,
+                                maxWidth: 220,
+                                overflow: "hidden",
+                                textOverflow: "ellipsis",
+                                whiteSpace: "nowrap",
+                              }}
+                              title={p.ai_description || p.description || ""}
+                            >
+                              {p.ai_description || p.description || "-"}
+                            </td>
+                            <td style={{ ...tdStyle, textAlign: "center" }}>{p.quantity ?? 1}</td>
+                          </tr>
+                          {/* Expanded port detail row */}
+                          {isExpanded && portCount > 0 && (
+                            <tr style={{ background: "#0a1628" }}>
+                              <td colSpan={8} style={{ padding: "8px 16px 12px 40px", borderBottom: "1px solid #1e293b" }}>
+                                <div style={{ fontSize: 12, color: "#94a3b8", marginBottom: 6, fontWeight: 600 }}>
+                                  Port Details for {p.model_code || "this product"}
+                                </div>
+                                <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 12 }}>
+                                  <thead>
+                                    <tr style={{ borderBottom: "1px solid #1e293b" }}>
+                                      <th style={{ textAlign: "left", padding: "4px 8px", color: "#64748b", fontSize: 11, fontWeight: 500 }}>Name</th>
+                                      <th style={{ textAlign: "left", padding: "4px 8px", color: "#64748b", fontSize: 11, fontWeight: 500 }}>Type</th>
+                                      <th style={{ textAlign: "left", padding: "4px 8px", color: "#64748b", fontSize: 11, fontWeight: 500 }}>Direction / Kind</th>
+                                    </tr>
+                                  </thead>
+                                  <tbody>
+                                    {p.ai_ports!.map((port, pi) => (
+                                      <tr key={pi} style={{ borderBottom: "1px solid #141d2e" }}>
+                                        <td style={{ padding: "4px 8px", color: "#e2e8f0", fontFamily: "monospace" }}>{port.name}</td>
+                                        <td style={{ padding: "4px 8px" }}>
+                                          <span style={{
+                                            padding: "1px 6px",
+                                            borderRadius: 3,
+                                            background: "#1e293b",
+                                            color: "#93c5fd",
+                                            fontSize: 11,
+                                          }}>
+                                            {port.type || "other"}
+                                          </span>
+                                        </td>
+                                        <td style={{ padding: "4px 8px" }}>
+                                          <span style={{
+                                            padding: "1px 6px",
+                                            borderRadius: 3,
+                                            background: port.direction === "OUT" ? "#1a1a2e" : port.direction === "IN" ? "#0f2a1a" : "#1e293b",
+                                            color: port.direction === "OUT" ? "#f87171" : port.direction === "IN" ? "#4ade80" : "#94a3b8",
+                                            fontSize: 11,
+                                          }}>
+                                            {port.direction || "interface"}
+                                          </span>
+                                        </td>
+                                      </tr>
+                                    ))}
+                                  </tbody>
+                                </table>
+                                {!hasCategories && (
+                                  <div style={{ marginTop: 4, color: "#64748b", fontSize: 11, fontStyle: "italic" }}>
+                                    All ports listed as generic interface ports. Port types will be determined during commit.
+                                  </div>
+                                )}
+                              </td>
+                            </tr>
+                          )}
+                        </React.Fragment>
+                      );
+                    })}
                   </tbody>
                 </table>
               </div>
@@ -901,17 +1025,17 @@ const ROLE_OPTIONS = [
 // ---------- Shared Inline Styles ----------
 
 const thStyle: React.CSSProperties = {
-  padding: "8px 10px",
+  padding: "10px 12px",
   textAlign: "left",
   color: "#94a3b8",
   fontWeight: 600,
-  fontSize: 11,
+  fontSize: 12,
   textTransform: "uppercase",
   letterSpacing: "0.05em",
 };
 
 const tdStyle: React.CSSProperties = {
-  padding: "6px 10px",
+  padding: "8px 12px",
   color: "#e2e8f0",
   borderBottom: "1px solid #1e293b",
 };
@@ -942,6 +1066,6 @@ const inlineSelectStyle: React.CSSProperties = {
   border: "1px solid #334155",
   borderRadius: 4,
   color: "#e2e8f0",
-  fontSize: 11,
-  padding: "2px 4px",
+  fontSize: 12,
+  padding: "4px 6px",
 };
