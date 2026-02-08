@@ -34,6 +34,15 @@ export type GenerateResponse = {
 /* =========================
    Low-level fetch helper
 ========================= */
+
+const inflightRequests = new Map<string, Promise<any>>();
+
+function getInflightKey(path: string, init?: RequestInit): string | null {
+  const method = (init?.method || "GET").toUpperCase();
+  if (method !== "GET") return null;
+  return `${method}:${path}`;
+}
+
 async function http<T = Json>(path: string, init?: RequestInit): Promise<T> {
   const baseHeaders = new Headers(init?.headers || undefined);
   if (typeof init?.body === "string" && !baseHeaders.has("Content-Type")) {
@@ -44,17 +53,36 @@ async function http<T = Json>(path: string, init?: RequestInit): Promise<T> {
     baseHeaders.set("X-Project-Id", projectId);
   }
 
-  const res = await fetch(`${API_ROOT}${path}`, {
-    ...init,
-    headers: authHeaders(baseHeaders),
-  });
-  if (!res.ok) {
-    const text = await res.text().catch(() => "");
-    throw new Error(`HTTP ${res.status} ${res.statusText}: ${text}`);
+  const inflightKey = getInflightKey(path, init);
+
+  if (inflightKey) {
+    const existing = inflightRequests.get(inflightKey);
+    if (existing) {
+      perfMonitor.recordCacheHit(`inflight:${path}`);
+      return existing as Promise<T>;
+    }
   }
-  // Some endpoints (e.g., plain "OK") might be empty
-  if (res.status === 204) return {} as T;
-  return (await res.json()) as T;
+
+  const request = (async () => {
+    const res = await fetch(`${API_ROOT}${path}`, {
+      ...init,
+      headers: authHeaders(baseHeaders),
+    });
+    if (!res.ok) {
+      const text = await res.text().catch(() => "");
+      throw new Error(`HTTP ${res.status} ${res.statusText}: ${text}`);
+    }
+    // Some endpoints (e.g., plain "OK") might be empty
+    if (res.status === 204) return {} as T;
+    return (await res.json()) as T;
+  })();
+
+  if (inflightKey) {
+    inflightRequests.set(inflightKey, request);
+    request.finally(() => inflightRequests.delete(inflightKey));
+  }
+
+  return request;
 }
 
 function qs(params?: Record<string, any>): string {
@@ -358,6 +386,16 @@ export type FrontPortInput = {
    NetBox Readers
 ========================= */
 export async function fetchNetboxSites(limit = 200, name_ic?: string): Promise<NetboxSite[]> {
+  const cacheKey = !name_ic ? "netbox:sites" : null;
+  if (cacheKey) {
+    const cached = await cacheManager.get<NetboxSite[]>(cacheKey);
+    if (cached) {
+      perfMonitor.recordCacheHit(cacheKey);
+      return cached;
+    }
+    perfMonitor.recordCacheMiss(cacheKey);
+  }
+
   const q = new URLSearchParams({ limit: String(limit) });
   if (name_ic) q.set("name_ic", name_ic);
 
@@ -365,10 +403,24 @@ export async function fetchNetboxSites(limit = 200, name_ic?: string): Promise<N
     return http<{ count: number; results: NetboxSite[] }>(`/netbox/sites?${q.toString()}`);
   });
 
-  return data?.results ?? [];
+  const result = data?.results ?? [];
+  if (cacheKey) {
+    await cacheManager.set(cacheKey, result, undefined, 60000);
+  }
+  return result;
 }
 
 export async function fetchNetboxRoles(limit = 200, name_ic?: string): Promise<NetboxRole[]> {
+  const cacheKey = !name_ic ? "netbox:roles" : null;
+  if (cacheKey) {
+    const cached = await cacheManager.get<NetboxRole[]>(cacheKey);
+    if (cached) {
+      perfMonitor.recordCacheHit(cacheKey);
+      return cached;
+    }
+    perfMonitor.recordCacheMiss(cacheKey);
+  }
+
   const q = new URLSearchParams({ limit: String(limit) });
   if (name_ic) q.set("name_ic", name_ic);
 
@@ -376,10 +428,24 @@ export async function fetchNetboxRoles(limit = 200, name_ic?: string): Promise<N
     return http<{ count: number; results: NetboxRole[] }>(`/netbox/roles?${q.toString()}`);
   });
 
-  return data?.results ?? [];
+  const result = data?.results ?? [];
+  if (cacheKey) {
+    await cacheManager.set(cacheKey, result, undefined, 60000);
+  }
+  return result;
 }
 
 export async function fetchNetboxManufacturers(limit = 200, name_ic?: string): Promise<NetboxManufacturer[]> {
+  const cacheKey = !name_ic ? "netbox:manufacturers" : null;
+  if (cacheKey) {
+    const cached = await cacheManager.get<NetboxManufacturer[]>(cacheKey);
+    if (cached) {
+      perfMonitor.recordCacheHit(cacheKey);
+      return cached;
+    }
+    perfMonitor.recordCacheMiss(cacheKey);
+  }
+
   const q = new URLSearchParams({ limit: String(limit) });
   if (name_ic) q.set("name_ic", name_ic);
 
@@ -387,7 +453,11 @@ export async function fetchNetboxManufacturers(limit = 200, name_ic?: string): P
     return http<{ count: number; results: NetboxManufacturer[] }>(`/netbox/manufacturers?${q.toString()}`);
   });
 
-  return data?.results ?? [];
+  const result = data?.results ?? [];
+  if (cacheKey) {
+    await cacheManager.set(cacheKey, result, undefined, 60000);
+  }
+  return result;
 }
 
 export async function fetchNetboxRacks(
@@ -400,14 +470,27 @@ export async function fetchNetboxRacks(
 ): Promise<NetboxRack[]> {
   const limit = params.limit ?? 200;
   const siteKey = (params.site || "").split(":")[0].trim();
+  const cacheKey = !opts?.signal ? `netbox:racks:${siteKey}:${params.location_id ?? "all"}` : null;
+  if (cacheKey) {
+    const cached = await cacheManager.get<NetboxRack[]>(cacheKey);
+    if (cached) {
+      perfMonitor.recordCacheHit(cacheKey);
+      return cached;
+    }
+    perfMonitor.recordCacheMiss(cacheKey);
+  }
+
   const q = new URLSearchParams({ limit: String(limit), site: siteKey });
   if (params.location_id != null) q.set("location_id", String(params.location_id));
   const data = await http<{ count: number; results: NetboxRack[] } | NetboxRack[]>(
     `/netbox/racks?${q.toString()}`,
     { signal: opts?.signal }
   );
-  if (Array.isArray(data)) return data;
-  return data?.results ?? [];
+  const result = Array.isArray(data) ? data : (data?.results ?? []);
+  if (cacheKey) {
+    await cacheManager.set(cacheKey, result, undefined, 60000);
+  }
+  return result;
 }
 
 export async function fetchNetboxDeviceTypes(params?: {
@@ -831,6 +914,16 @@ export async function fetchNetboxLocations(
   signal?: AbortSignal
 ): Promise<NetboxLocation[]> {
   const siteKey = (siteSlugOrName || "").split(":")[0].trim();
+  const cacheKey = !signal ? `netbox:locations:${siteKey || "all"}` : null;
+  if (cacheKey) {
+    const cached = await cacheManager.get<NetboxLocation[]>(cacheKey);
+    if (cached) {
+      perfMonitor.recordCacheHit(cacheKey);
+      return cached;
+    }
+    perfMonitor.recordCacheMiss(cacheKey);
+  }
+
   const params = new URLSearchParams({ limit: String(limit) });
   if (siteKey) params.set("site", siteKey);
   const res = await fetch(
@@ -839,8 +932,11 @@ export async function fetchNetboxLocations(
   );
   if (!res.ok) throw new Error(`fetchNetboxLocations failed: ${res.status}`);
   const data = await res.json();
-  // handle either {results: [...]} or plain array
-  return (data?.results ?? data ?? []) as NetboxLocation[];
+  const result = (data?.results ?? data ?? []) as NetboxLocation[];
+  if (cacheKey) {
+    await cacheManager.set(cacheKey, result, undefined, 60000);
+  }
+  return result;
 }
 
 export async function createNetboxLocation(input: {
@@ -1214,6 +1310,7 @@ export async function netboxSync(options?: {
   // Invalidate caches after sync since data may have changed
   await cacheManager.invalidateByPattern("deviceTypes");
   await cacheManager.delete("deviceCatalog");
+  await cacheManager.invalidateByPattern("netbox:");
 
   return result;
 }
