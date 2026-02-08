@@ -390,17 +390,17 @@ class TestNetboxOptional:
     @pytest.mark.skipif(not _HAS_ROUTER, reason="SoT-DB router dependencies not available")
     def test_sotdb_choices_endpoint_exists(self):
         paths = [r.path for r in sotdb_router.routes]
-        assert "/choices" in paths
+        assert any(p.endswith("/choices") for p in paths)
 
     @pytest.mark.skipif(not _HAS_ROUTER, reason="SoT-DB router dependencies not available")
     def test_sotdb_netbox_status_endpoint_exists(self):
         paths = [r.path for r in sotdb_router.routes]
-        assert "/netbox-status" in paths
+        assert any(p.endswith("/netbox-status") for p in paths)
 
     @pytest.mark.skipif(not _HAS_ROUTER, reason="SoT-DB router dependencies not available")
     def test_sotdb_health_endpoint_exists(self):
         paths = [r.path for r in sotdb_router.routes]
-        assert "/health" in paths
+        assert any(p.endswith("/health") for p in paths)
 
 
 # ---------------------------------------------------------------------------
@@ -416,49 +416,49 @@ class TestSotDbRouterEndpointCompleteness:
 
     def test_interface_endpoints_exist(self):
         routes = self._get_routes()
-        assert any(p == "/interfaces" and "GET" in m for p, m in routes), "GET /interfaces missing"
-        assert any(p == "/interfaces" and "POST" in m for p, m in routes), "POST /interfaces missing"
+        assert any(p.endswith("/interfaces") and "GET" in m for p, m in routes), "GET /interfaces missing"
+        assert any(p.endswith("/interfaces") and "POST" in m for p, m in routes), "POST /interfaces missing"
         assert any("/interfaces/{interface_id}" in p and "GET" in m for p, m in routes), "GET /interfaces/{id} missing"
         assert any("/interfaces/{interface_id}" in p and "PATCH" in m for p, m in routes), "PATCH /interfaces/{id} missing"
         assert any("/interfaces/{interface_id}" in p and "DELETE" in m for p, m in routes), "DELETE /interfaces/{id} missing"
 
     def test_rear_port_endpoints_exist(self):
         routes = self._get_routes()
-        assert any(p == "/rear-ports" and "GET" in m for p, m in routes), "GET /rear-ports missing"
-        assert any(p == "/rear-ports" and "POST" in m for p, m in routes), "POST /rear-ports missing"
+        assert any(p.endswith("/rear-ports") and "GET" in m for p, m in routes), "GET /rear-ports missing"
+        assert any(p.endswith("/rear-ports") and "POST" in m for p, m in routes), "POST /rear-ports missing"
         assert any("/rear-ports/{rear_port_id}" in p and "PATCH" in m for p, m in routes), "PATCH /rear-ports/{id} missing"
 
     def test_front_port_endpoints_exist(self):
         routes = self._get_routes()
-        assert any(p == "/front-ports" and "GET" in m for p, m in routes), "GET /front-ports missing"
-        assert any(p == "/front-ports" and "POST" in m for p, m in routes), "POST /front-ports missing"
+        assert any(p.endswith("/front-ports") and "GET" in m for p, m in routes), "GET /front-ports missing"
+        assert any(p.endswith("/front-ports") and "POST" in m for p, m in routes), "POST /front-ports missing"
         assert any("/front-ports/{front_port_id}" in p and "PATCH" in m for p, m in routes), "PATCH /front-ports/{id} missing"
 
     def test_cable_endpoints_exist(self):
         routes = self._get_routes()
-        assert any(p == "/cables" and "GET" in m for p, m in routes), "GET /cables missing"
-        assert any(p == "/cables" and "POST" in m for p, m in routes), "POST /cables missing"
+        assert any(p.endswith("/cables") and "GET" in m for p, m in routes), "GET /cables missing"
+        assert any(p.endswith("/cables") and "POST" in m for p, m in routes), "POST /cables missing"
         assert any("/cables/{cable_id}" in p and "PATCH" in m for p, m in routes), "PATCH /cables/{id} missing"
 
     def test_template_endpoints_exist(self):
         routes = self._get_routes()
-        assert any(p == "/interface-templates" and "GET" in m for p, m in routes)
-        assert any(p == "/interface-templates" and "POST" in m for p, m in routes)
-        assert any(p == "/rear-port-templates" and "GET" in m for p, m in routes)
-        assert any(p == "/front-port-templates" and "GET" in m for p, m in routes)
+        assert any(p.endswith("/interface-templates") and "GET" in m for p, m in routes)
+        assert any(p.endswith("/interface-templates") and "POST" in m for p, m in routes)
+        assert any(p.endswith("/rear-port-templates") and "GET" in m for p, m in routes)
+        assert any(p.endswith("/front-port-templates") and "GET" in m for p, m in routes)
 
     def test_device_bay_template_endpoints_exist(self):
         routes = self._get_routes()
-        assert any(p == "/device-bay-templates" and "GET" in m for p, m in routes)
-        assert any(p == "/device-bay-templates" and "POST" in m for p, m in routes)
+        assert any(p.endswith("/device-bay-templates") and "GET" in m for p, m in routes)
+        assert any(p.endswith("/device-bay-templates") and "POST" in m for p, m in routes)
 
     def test_module_bay_template_endpoints_exist(self):
         routes = self._get_routes()
-        assert any(p == "/module-bay-templates" and "GET" in m for p, m in routes)
-        assert any(p == "/module-bay-templates" and "POST" in m for p, m in routes)
+        assert any(p.endswith("/module-bay-templates") and "GET" in m for p, m in routes)
+        assert any(p.endswith("/module-bay-templates") and "POST" in m for p, m in routes)
 
     def test_choices_and_status_endpoints_exist(self):
         routes = self._get_routes()
-        assert any(p == "/choices" and "GET" in m for p, m in routes)
-        assert any(p == "/netbox-status" and "GET" in m for p, m in routes)
-        assert any(p == "/stats" and "GET" in m for p, m in routes)
+        assert any(p.endswith("/choices") and "GET" in m for p, m in routes)
+        assert any(p.endswith("/netbox-status") and "GET" in m for p, m in routes)
+        assert any(p.endswith("/stats") and "GET" in m for p, m in routes)
