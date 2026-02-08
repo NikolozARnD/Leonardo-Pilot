@@ -29,7 +29,21 @@ from .generation_orchestrator import (
 from .logging_utils import setup_logging
 from .middleware import RequestIDMiddleware
 from .model_runner import get_graph_model_runner, warmup_model
-from .netbox import NetBoxError, collect_netbox_diagnostics, router as netbox_router
+NETBOX_ENABLED = os.getenv("NETBOX_ENABLED", "true").lower() in ("1", "true", "yes", "on")
+
+if NETBOX_ENABLED:
+    try:
+        from .netbox import NetBoxError, collect_netbox_diagnostics, router as netbox_router
+    except Exception as _netbox_import_err:
+        import logging as _log
+        _log.getLogger("leonardo.main").warning(
+            "NetBox module could not be imported; NetBox features disabled: %s", _netbox_import_err
+        )
+        NETBOX_ENABLED = False
+        netbox_router = None  # type: ignore[assignment]
+else:
+    netbox_router = None  # type: ignore[assignment]
+
 from .sotdb import router as sotdb_router
 from .network_config import router as network_config_router
 from .layout_engine import compute_layout
@@ -259,7 +273,8 @@ async def bom_endpoint(body: GraphValidateIn):
 app.include_router(projects.router)
 app.include_router(local_projects_router)
 app.include_router(users_api.router)
-app.include_router(netbox_router)  # exposes /api/netbox/*
+if NETBOX_ENABLED and netbox_router:
+    app.include_router(netbox_router)  # exposes /api/netbox/*
 app.include_router(sotdb_router)   # exposes /api/sotdb/*
 app.include_router(network_config_router)  # exposes /api/generate-ansible, /api/validate-network-config
 
@@ -274,13 +289,14 @@ def get_audit_entries(
     return [entry.model_dump() for entry in entries]
 
 
-@app.exception_handler(NetBoxError)
-async def netbox_error_handler(request: Request, exc: NetBoxError):
-    """Ensure NetBox errors are logged consistently before returning to caller."""
+if NETBOX_ENABLED:
+    @app.exception_handler(NetBoxError)
+    async def netbox_error_handler(request: Request, exc: NetBoxError):
+        """Ensure NetBox errors are logged consistently before returning to caller."""
 
-    context = {"event": "netbox_error", **exc.context, "status_code": exc.status_code}
-    logging.getLogger("leonardo.netbox").error(exc.detail, extra=context)
-    return JSONResponse(status_code=exc.status_code, content={"detail": exc.detail})
+        context = {"event": "netbox_error", **exc.context, "status_code": exc.status_code}
+        logging.getLogger("leonardo.netbox").error(exc.detail, extra=context)
+        return JSONResponse(status_code=exc.status_code, content={"detail": exc.detail})
 
 
 @app.on_event("startup")
@@ -296,11 +312,17 @@ async def startup_warmup_model() -> None:  # pragma: no cover - startup hook
 
 @app.on_event("startup")
 async def startup_diagnostics():  # pragma: no cover - startup hook
-    diagnostics = collect_netbox_diagnostics()
-    logger.info(
-        "Startup diagnostics",
-        extra={"event": "startup", **diagnostics},
-    )
+    if NETBOX_ENABLED:
+        diagnostics = collect_netbox_diagnostics()
+        logger.info(
+            "Startup diagnostics",
+            extra={"event": "startup", **diagnostics},
+        )
+    else:
+        logger.info(
+            "Startup: NetBox disabled - running in standalone mode",
+            extra={"event": "startup", "netbox_enabled": False},
+        )
 
 
 @app.on_event("startup")

@@ -120,6 +120,51 @@ export type SotStats = {
   device_roles: number;
   device_types: number;
   devices: number;
+  interfaces: number;
+  rear_ports: number;
+  front_ports: number;
+  cables: number;
+};
+
+export type SotInterface = {
+  id: number;
+  device_id: number;
+  device?: { id: number; name: string } | null;
+  name: string;
+  label?: string | null;
+  type: string;
+  enabled: boolean;
+  description?: string | null;
+};
+
+export type SotRearPort = {
+  id: number;
+  device_id: number;
+  device?: { id: number; name: string } | null;
+  name: string;
+  label?: string | null;
+  type: string;
+  positions: number;
+  description?: string | null;
+};
+
+export type SotFrontPort = {
+  id: number;
+  device_id: number;
+  device?: { id: number; name: string } | null;
+  name: string;
+  label?: string | null;
+  type: string;
+  rear_port_id?: number | null;
+  rear_port_position?: number;
+  description?: string | null;
+};
+
+export type SotChoices = {
+  interface_types: Array<{ value: string; label: string }>;
+  rear_port_types: Array<{ value: string; label: string }>;
+  front_port_types: Array<{ value: string; label: string }>;
+  cable_types: Array<{ value: string; label: string }>;
 };
 
 export type SotCable = {
@@ -178,6 +223,10 @@ function qs(params?: Record<string, any>): string {
 
 export async function fetchSotDbHealth(): Promise<{ ok: boolean; service: string }> {
   return http("/sotdb/health");
+}
+
+export async function fetchNetboxStatus(): Promise<{ netbox_enabled: boolean }> {
+  return http("/sotdb/netbox-status");
 }
 
 export async function fetchSotDbStats(): Promise<SotStats> {
@@ -714,4 +763,103 @@ export async function updateSotCable(
 
 export async function deleteSotCable(cableId: number): Promise<{ ok: boolean }> {
   return http(`/sotdb/cables/${cableId}`, { method: "DELETE" });
+}
+
+// ==================
+// Interfaces (list / get / update)
+// ==================
+
+export async function fetchSotInterfaces(params?: {
+  device_id?: number;
+}): Promise<SotInterface[]> {
+  return http(`/sotdb/interfaces${qs(params)}`);
+}
+
+export async function fetchSotInterface(interfaceId: number): Promise<SotInterface> {
+  return http(`/sotdb/interfaces/${interfaceId}`);
+}
+
+export async function updateSotInterface(
+  interfaceId: number,
+  data: Partial<{
+    name: string;
+    label: string;
+    type: string;
+    enabled: boolean;
+    description: string;
+  }>
+): Promise<SotInterface> {
+  return http(`/sotdb/interfaces/${interfaceId}`, {
+    method: "PATCH",
+    body: JSON.stringify(data),
+  });
+}
+
+// ==================
+// Rear Ports (list / get / update)
+// ==================
+
+export async function fetchSotRearPorts(params?: {
+  device_id?: number;
+}): Promise<SotRearPort[]> {
+  return http(`/sotdb/rear-ports${qs(params)}`);
+}
+
+export async function fetchSotRearPort(rearPortId: number): Promise<SotRearPort> {
+  return http(`/sotdb/rear-ports/${rearPortId}`);
+}
+
+export async function updateSotRearPort(
+  rearPortId: number,
+  data: Partial<{
+    name: string;
+    label: string;
+    type: string;
+    positions: number;
+    description: string;
+  }>
+): Promise<SotRearPort> {
+  return http(`/sotdb/rear-ports/${rearPortId}`, {
+    method: "PATCH",
+    body: JSON.stringify(data),
+  });
+}
+
+// ==================
+// Front Ports (list / get / update)
+// ==================
+
+export async function fetchSotFrontPorts(params?: {
+  device_id?: number;
+}): Promise<SotFrontPort[]> {
+  return http(`/sotdb/front-ports${qs(params)}`);
+}
+
+export async function fetchSotFrontPort(frontPortId: number): Promise<SotFrontPort> {
+  return http(`/sotdb/front-ports/${frontPortId}`);
+}
+
+export async function updateSotFrontPort(
+  frontPortId: number,
+  data: Partial<{
+    name: string;
+    label: string;
+    type: string;
+    rear_port_id: number;
+    rear_port_position: number;
+    description: string;
+  }>
+): Promise<SotFrontPort> {
+  return http(`/sotdb/front-ports/${frontPortId}`, {
+    method: "PATCH",
+    body: JSON.stringify(data),
+  });
+}
+
+// ==================
+// Choices (port types - NetBox independent)
+// ==================
+
+export async function fetchSotChoices(): Promise<SotChoices> {
+  return http("/sotdb/choices");
 }
