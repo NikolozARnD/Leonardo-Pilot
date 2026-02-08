@@ -548,3 +548,490 @@ def test_sotdb_template_lifecycle(api_client):
             if res in ids:
                 try: api_client.delete(f"/api/sotdb/{ep}/{ids[res]}")
                 except Exception: pass
+
+
+# ---------------------------------------------------------------------------
+# Network switch tests
+# ---------------------------------------------------------------------------
+
+@pytest.mark.integration
+def test_sotdb_network_switch_lifecycle(api_client):
+    """Test network switch designation: create, list, get, update, delete."""
+    suffix = uuid.uuid4().hex[:8]
+    device_id = f"ns-device-{suffix}"
+
+    try:
+        # Designate as network switch
+        resp = api_client.post(
+            "/api/sotdb/network-switches",
+            json={"deviceId": device_id, "projectId": "default"},
+        )
+        assert resp.status_code in (200, 201), f"Designate switch failed: {resp.text}"
+        assert resp.json().get("device_id") == device_id
+
+        # Duplicate designation should be idempotent
+        resp = api_client.post(
+            "/api/sotdb/network-switches",
+            json={"deviceId": device_id, "projectId": "default"},
+        )
+        assert resp.status_code in (200, 201)
+        assert "already" in resp.json().get("message", "").lower()
+
+        # List switches
+        resp = api_client.get("/api/sotdb/network-switches")
+        assert resp.status_code == 200
+        switches = resp.json().get("switches", [])
+        assert any(s.get("device_id") == device_id for s in switches)
+
+        # List with project filter
+        resp = api_client.get("/api/sotdb/network-switches?project_id=default")
+        assert resp.status_code == 200
+        switches = resp.json().get("switches", [])
+        assert any(s.get("device_id") == device_id for s in switches)
+
+        # Get single switch
+        resp = api_client.get(f"/api/sotdb/network-switches/{device_id}")
+        assert resp.status_code == 200
+        switch = resp.json()
+        assert switch.get("device_id") == device_id
+        assert switch.get("status") == "pending"
+
+        # Update switch
+        resp = api_client.patch(
+            f"/api/sotdb/network-switches/{device_id}",
+            json={"management_ip": "10.0.0.1", "gateway": "10.0.0.254", "hostname": "sw-test-01"},
+        )
+        assert resp.status_code == 200
+        updated = resp.json()
+        assert updated.get("management_ip") == "10.0.0.1"
+
+        # Delete switch
+        resp = api_client.delete(f"/api/sotdb/network-switches/{device_id}")
+        assert resp.status_code == 200
+        assert resp.json().get("device_id") == device_id
+
+        # Verify deleted
+        resp = api_client.get(f"/api/sotdb/network-switches/{device_id}")
+        assert resp.status_code == 404
+
+    finally:
+        try:
+            api_client.delete(f"/api/sotdb/network-switches/{device_id}")
+        except Exception:
+            pass
+
+
+@pytest.mark.integration
+def test_sotdb_network_switch_not_found(api_client):
+    """Test 404 for non-existent network switch."""
+    resp = api_client.get("/api/sotdb/network-switches/nonexistent-device-9999")
+    assert resp.status_code == 404
+
+    resp = api_client.patch(
+        "/api/sotdb/network-switches/nonexistent-device-9999",
+        json={"management_ip": "10.0.0.1"},
+    )
+    assert resp.status_code == 404
+
+    resp = api_client.delete("/api/sotdb/network-switches/nonexistent-device-9999")
+    assert resp.status_code == 404
+
+
+@pytest.mark.integration
+def test_sotdb_network_switch_empty_update_rejected(api_client):
+    """PATCH with no fields should return 400."""
+    suffix = uuid.uuid4().hex[:8]
+    device_id = f"ns-empty-{suffix}"
+
+    try:
+        api_client.post("/api/sotdb/network-switches", json={"deviceId": device_id})
+
+        resp = api_client.patch(
+            f"/api/sotdb/network-switches/{device_id}",
+            json={},
+        )
+        assert resp.status_code == 400
+
+    finally:
+        try:
+            api_client.delete(f"/api/sotdb/network-switches/{device_id}")
+        except Exception:
+            pass
+
+
+# ---------------------------------------------------------------------------
+# 404 response tests for CRUD endpoints
+# ---------------------------------------------------------------------------
+
+@pytest.mark.integration
+def test_sotdb_get_nonexistent_site(api_client):
+    resp = api_client.get("/api/sotdb/sites/999999")
+    assert resp.status_code == 404
+
+
+@pytest.mark.integration
+def test_sotdb_get_nonexistent_location(api_client):
+    resp = api_client.get("/api/sotdb/locations/999999")
+    assert resp.status_code == 404
+
+
+@pytest.mark.integration
+def test_sotdb_get_nonexistent_rack(api_client):
+    resp = api_client.get("/api/sotdb/racks/999999")
+    assert resp.status_code == 404
+
+
+@pytest.mark.integration
+def test_sotdb_get_nonexistent_manufacturer(api_client):
+    resp = api_client.get("/api/sotdb/manufacturers/999999")
+    assert resp.status_code == 404
+
+
+@pytest.mark.integration
+def test_sotdb_get_nonexistent_role(api_client):
+    resp = api_client.get("/api/sotdb/roles/999999")
+    assert resp.status_code == 404
+
+
+@pytest.mark.integration
+def test_sotdb_get_nonexistent_device_type(api_client):
+    resp = api_client.get("/api/sotdb/device-types/999999")
+    assert resp.status_code == 404
+
+
+@pytest.mark.integration
+def test_sotdb_get_nonexistent_device(api_client):
+    resp = api_client.get("/api/sotdb/devices/999999")
+    assert resp.status_code == 404
+
+
+@pytest.mark.integration
+def test_sotdb_get_nonexistent_interface(api_client):
+    resp = api_client.get("/api/sotdb/interfaces/999999")
+    assert resp.status_code == 404
+
+
+@pytest.mark.integration
+def test_sotdb_get_nonexistent_cable(api_client):
+    resp = api_client.get("/api/sotdb/cables/999999")
+    assert resp.status_code == 404
+
+
+# ---------------------------------------------------------------------------
+# Update (PATCH) tests
+# ---------------------------------------------------------------------------
+
+@pytest.mark.integration
+def test_sotdb_site_update(api_client):
+    """Test updating site fields."""
+    suffix = uuid.uuid4().hex[:8]
+    site_id = None
+
+    try:
+        resp = api_client.post(
+            "/api/sotdb/sites",
+            json={"name": f"Update-Site-{suffix}", "slug": f"upd-{suffix}"},
+        )
+        assert resp.status_code in (200, 201)
+        site_id = resp.json()["id"]
+
+        # Update name and description
+        resp = api_client.patch(
+            f"/api/sotdb/sites/{site_id}",
+            json={"name": f"Updated-Site-{suffix}", "description": "Updated desc"},
+        )
+        assert resp.status_code == 200
+        data = resp.json()
+        assert data["name"] == f"Updated-Site-{suffix}"
+        assert data["description"] == "Updated desc"
+
+        # Verify with GET
+        resp = api_client.get(f"/api/sotdb/sites/{site_id}")
+        assert resp.status_code == 200
+        assert resp.json()["description"] == "Updated desc"
+
+    finally:
+        if site_id:
+            try:
+                api_client.delete(f"/api/sotdb/sites/{site_id}")
+            except Exception:
+                pass
+
+
+@pytest.mark.integration
+def test_sotdb_manufacturer_update(api_client):
+    """Test updating manufacturer fields."""
+    suffix = uuid.uuid4().hex[:8]
+    mfr_id = None
+
+    try:
+        resp = api_client.post(
+            "/api/sotdb/manufacturers",
+            json={"name": f"Mfr-{suffix}", "slug": f"mfr-{suffix}"},
+        )
+        assert resp.status_code in (200, 201)
+        mfr_id = resp.json()["id"]
+
+        resp = api_client.patch(
+            f"/api/sotdb/manufacturers/{mfr_id}",
+            json={"description": "Updated description"},
+        )
+        assert resp.status_code == 200
+        assert resp.json()["description"] == "Updated description"
+
+    finally:
+        if mfr_id:
+            try:
+                api_client.delete(f"/api/sotdb/manufacturers/{mfr_id}")
+            except Exception:
+                pass
+
+
+@pytest.mark.integration
+def test_sotdb_device_role_update(api_client):
+    """Test updating device role fields."""
+    suffix = uuid.uuid4().hex[:8]
+    role_id = None
+
+    try:
+        resp = api_client.post(
+            "/api/sotdb/roles",
+            json={"name": f"Role-{suffix}", "slug": f"role-{suffix}", "color": "ff0000"},
+        )
+        assert resp.status_code in (200, 201)
+        role_id = resp.json()["id"]
+
+        resp = api_client.patch(
+            f"/api/sotdb/roles/{role_id}",
+            json={"color": "00ff00", "description": "Updated"},
+        )
+        assert resp.status_code == 200
+        assert resp.json()["color"] == "00ff00"
+        assert resp.json()["description"] == "Updated"
+
+    finally:
+        if role_id:
+            try:
+                api_client.delete(f"/api/sotdb/roles/{role_id}")
+            except Exception:
+                pass
+
+
+@pytest.mark.integration
+def test_sotdb_device_update(api_client):
+    """Test updating device fields."""
+    suffix = uuid.uuid4().hex[:8]
+    ids = {}
+
+    try:
+        resp = api_client.post("/api/sotdb/sites", json={"name": f"Dev-Upd-Site-{suffix}", "slug": f"dev-upd-site-{suffix}"})
+        assert resp.status_code in (200, 201)
+        ids["site"] = resp.json()["id"]
+
+        resp = api_client.post("/api/sotdb/manufacturers", json={"name": f"Dev-Upd-Mfg-{suffix}", "slug": f"dev-upd-mfg-{suffix}"})
+        assert resp.status_code in (200, 201)
+        ids["manufacturer"] = resp.json()["id"]
+
+        resp = api_client.post("/api/sotdb/roles", json={"name": f"Dev-Upd-Role-{suffix}", "slug": f"dev-upd-role-{suffix}"})
+        assert resp.status_code in (200, 201)
+        ids["role"] = resp.json()["id"]
+
+        resp = api_client.post("/api/sotdb/device-types", json={"model": f"Dev-Upd-DT-{suffix}", "slug": f"dev-upd-dt-{suffix}", "manufacturer_id": ids["manufacturer"]})
+        assert resp.status_code in (200, 201)
+        ids["device_type"] = resp.json()["id"]
+
+        resp = api_client.post("/api/sotdb/devices", json={
+            "name": f"Dev-Upd-{suffix}", "site_id": ids["site"],
+            "device_type_id": ids["device_type"], "role_id": ids["role"],
+        })
+        assert resp.status_code in (200, 201)
+        ids["device"] = resp.json()["id"]
+
+        # Update device
+        resp = api_client.patch(
+            f"/api/sotdb/devices/{ids['device']}",
+            json={"serial": "SN-123", "status": "staged", "description": "Updated device"},
+        )
+        assert resp.status_code == 200
+        data = resp.json()
+        assert data["serial"] == "SN-123"
+        assert data["status"] == "staged"
+        assert data["description"] == "Updated device"
+
+    finally:
+        for resource in ("device", "device_type", "role", "manufacturer", "site"):
+            if resource in ids:
+                endpoint_map = {"device": "devices", "device_type": "device-types", "role": "roles", "manufacturer": "manufacturers", "site": "sites"}
+                try:
+                    api_client.delete(f"/api/sotdb/{endpoint_map[resource]}/{ids[resource]}")
+                except Exception:
+                    pass
+
+
+# ---------------------------------------------------------------------------
+# Filtering tests
+# ---------------------------------------------------------------------------
+
+@pytest.mark.integration
+def test_sotdb_list_devices_filtered_by_site(api_client):
+    """Test listing devices filtered by site_slug."""
+    suffix = uuid.uuid4().hex[:8]
+    ids = {}
+
+    try:
+        resp = api_client.post("/api/sotdb/sites", json={"name": f"Filter-Site-{suffix}", "slug": f"filter-site-{suffix}"})
+        assert resp.status_code in (200, 201)
+        ids["site"] = resp.json()["id"]
+        site_slug = resp.json()["slug"]
+
+        resp = api_client.post("/api/sotdb/manufacturers", json={"name": f"Filter-Mfg-{suffix}", "slug": f"filter-mfg-{suffix}"})
+        assert resp.status_code in (200, 201)
+        ids["manufacturer"] = resp.json()["id"]
+
+        resp = api_client.post("/api/sotdb/roles", json={"name": f"Filter-Role-{suffix}", "slug": f"filter-role-{suffix}"})
+        assert resp.status_code in (200, 201)
+        ids["role"] = resp.json()["id"]
+
+        resp = api_client.post("/api/sotdb/device-types", json={"model": f"Filter-DT-{suffix}", "slug": f"filter-dt-{suffix}", "manufacturer_id": ids["manufacturer"]})
+        assert resp.status_code in (200, 201)
+        ids["device_type"] = resp.json()["id"]
+
+        resp = api_client.post("/api/sotdb/devices", json={
+            "name": f"Filter-Dev-{suffix}", "site_id": ids["site"],
+            "device_type_id": ids["device_type"], "role_id": ids["role"],
+        })
+        assert resp.status_code in (200, 201)
+        ids["device"] = resp.json()["id"]
+
+        # Filter by site_slug
+        resp = api_client.get(f"/api/sotdb/devices?site_slug={site_slug}")
+        assert resp.status_code == 200
+        devices = resp.json()
+        assert len(devices) >= 1
+        assert all(d["site"]["slug"] == site_slug for d in devices if d.get("site"))
+
+    finally:
+        for resource in ("device", "device_type", "role", "manufacturer", "site"):
+            if resource in ids:
+                endpoint_map = {"device": "devices", "device_type": "device-types", "role": "roles", "manufacturer": "manufacturers", "site": "sites"}
+                try:
+                    api_client.delete(f"/api/sotdb/{endpoint_map[resource]}/{ids[resource]}")
+                except Exception:
+                    pass
+
+
+@pytest.mark.integration
+def test_sotdb_list_locations_filtered_by_site(api_client):
+    """Test listing locations filtered by site_id."""
+    suffix = uuid.uuid4().hex[:8]
+    ids = {}
+
+    try:
+        resp = api_client.post("/api/sotdb/sites", json={"name": f"Loc-Filter-Site-{suffix}", "slug": f"loc-filter-{suffix}"})
+        assert resp.status_code in (200, 201)
+        ids["site"] = resp.json()["id"]
+
+        resp = api_client.post("/api/sotdb/locations", json={
+            "name": f"Loc-{suffix}", "slug": f"loc-{suffix}", "site_id": ids["site"],
+        })
+        assert resp.status_code in (200, 201)
+        ids["location"] = resp.json()["id"]
+
+        # Filter by site_id
+        resp = api_client.get(f"/api/sotdb/locations?site_id={ids['site']}")
+        assert resp.status_code == 200
+        locs = resp.json()
+        assert len(locs) >= 1
+        assert all(l["site_id"] == ids["site"] for l in locs)
+
+    finally:
+        for res, ep in [("location", "locations"), ("site", "sites")]:
+            if res in ids:
+                try:
+                    api_client.delete(f"/api/sotdb/{ep}/{ids[res]}")
+                except Exception:
+                    pass
+
+
+@pytest.mark.integration
+def test_sotdb_list_racks_filtered_by_site(api_client):
+    """Test listing racks filtered by site_id."""
+    suffix = uuid.uuid4().hex[:8]
+    ids = {}
+
+    try:
+        resp = api_client.post("/api/sotdb/sites", json={"name": f"Rack-Filter-Site-{suffix}", "slug": f"rack-filter-{suffix}"})
+        assert resp.status_code in (200, 201)
+        ids["site"] = resp.json()["id"]
+
+        resp = api_client.post("/api/sotdb/racks", json={
+            "name": f"Rack-{suffix}", "site_id": ids["site"],
+        })
+        assert resp.status_code in (200, 201)
+        ids["rack"] = resp.json()["id"]
+
+        # Filter by site_id
+        resp = api_client.get(f"/api/sotdb/racks?site_id={ids['site']}")
+        assert resp.status_code == 200
+        racks = resp.json()
+        assert len(racks) >= 1
+        assert all(r["site_id"] == ids["site"] for r in racks)
+
+    finally:
+        for res, ep in [("rack", "racks"), ("site", "sites")]:
+            if res in ids:
+                try:
+                    api_client.delete(f"/api/sotdb/{ep}/{ids[res]}")
+                except Exception:
+                    pass
+
+
+# ---------------------------------------------------------------------------
+# Health endpoint test
+# ---------------------------------------------------------------------------
+
+@pytest.mark.integration
+def test_sotdb_health_endpoint(api_client):
+    """Test that /api/sotdb/health returns ok."""
+    resp = api_client.get("/api/sotdb/health")
+    assert resp.status_code == 200
+    data = resp.json()
+    assert data.get("status") == "ok" or "ok" in str(data).lower()
+
+
+# ---------------------------------------------------------------------------
+# Delete cascade verification
+# ---------------------------------------------------------------------------
+
+@pytest.mark.integration
+def test_sotdb_delete_site_cascades_to_location(api_client):
+    """Deleting a site should cascade-delete its locations."""
+    suffix = uuid.uuid4().hex[:8]
+    site_id = None
+
+    try:
+        resp = api_client.post("/api/sotdb/sites", json={"name": f"Cascade-Site-{suffix}", "slug": f"cascade-{suffix}"})
+        assert resp.status_code in (200, 201)
+        site_id = resp.json()["id"]
+
+        resp = api_client.post("/api/sotdb/locations", json={
+            "name": f"Cascade-Loc-{suffix}", "slug": f"cascade-loc-{suffix}", "site_id": site_id,
+        })
+        assert resp.status_code in (200, 201)
+        loc_id = resp.json()["id"]
+
+        # Delete site
+        resp = api_client.delete(f"/api/sotdb/sites/{site_id}")
+        assert resp.status_code in (200, 204)
+        site_id = None  # Don't try to clean up
+
+        # Location should be gone
+        resp = api_client.get(f"/api/sotdb/locations/{loc_id}")
+        assert resp.status_code == 404
+
+    finally:
+        if site_id:
+            try:
+                api_client.delete(f"/api/sotdb/sites/{site_id}")
+            except Exception:
+                pass
