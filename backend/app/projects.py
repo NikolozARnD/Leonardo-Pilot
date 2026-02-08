@@ -127,6 +127,11 @@ class ProjectState(BaseModel):
     rackLayout: Optional[Dict[str, Any]] = None
     ui: Optional[Dict[str, Any]] = None
 
+    # 3D canvas and drawings state (must be present so model_dump() preserves
+    # them during full-state replacement and response serialization)
+    canvas3D: Optional[Dict[str, Any]] = None
+    drawings: Optional[Dict[str, Any]] = None
+
 class ProjectCreate(BaseModel):
     name: Optional[str] = None
     state: Optional[ProjectState] = None

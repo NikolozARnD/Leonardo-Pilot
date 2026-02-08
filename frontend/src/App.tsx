@@ -1155,6 +1155,37 @@ function LeonardoApp({
     return () => clearTimeout(id);
   }, [graph]);
 
+  // Flush pending dirty state to the server on page close/refresh.
+  // This prevents data loss (e.g. rack layout) when Docker rebuilds cause
+  // a page reload before the debounced auto-save has fired.
+  useEffect(() => {
+    const handleBeforeUnload = () => {
+      const projectId = currentProjectRef.current?.id;
+      if (!projectId) return;
+
+      const dirty = dirtyStateRef.current;
+      if (isDirtyStateEmpty(dirty)) return;
+
+      // Build the payload synchronously (we're about to unload).
+      // Use keepalive so the request completes after the page closes.
+      try {
+        const payload = buildProjectStatePayload();
+        fetch(`${API_ROOT}/projects/${projectId}`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ state: payload }),
+          keepalive: true,
+        });
+        console.debug("[BeforeUnload] Flushed pending state via keepalive fetch");
+      } catch (e) {
+        console.warn("[BeforeUnload] Failed to flush state:", e);
+      }
+    };
+
+    window.addEventListener("beforeunload", handleBeforeUnload);
+    return () => window.removeEventListener("beforeunload", handleBeforeUnload);
+  }, []);
+
   // DISABLED: HTTP presence polling removed - WebSocket handles presence via user_joined/user_left events
   // This eliminates HTTP requests every 30 seconds, reducing network traffic significantly
   const presencePollingEnabled = false; // Was: Boolean(currentProjectId && user && projectStorage === "remote" && !isAnyModalOpen)
@@ -2580,6 +2611,14 @@ function LeonardoApp({
     }
     if (dirty.deletedVertexIds.size > 0) {
       partial.deletedVertexIds = Array.from(dirty.deletedVertexIds);
+    }
+
+    // Scalar fields: include if dirty
+    if (dirty.routeStyleDirty) {
+      partial.routeStyle = masterGraph.routeStyle ?? DEFAULT_ROUTE_STYLE;
+    }
+    if (dirty.policyDirty) {
+      partial.policy = masterGraph.policy || "mixed-allowed";
     }
 
     // Complex fields: include full replacement if dirty
