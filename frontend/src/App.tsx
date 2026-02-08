@@ -109,6 +109,20 @@ import {
 } from "./lib/editor";
 import { getDeviceUiName } from "./lib/deviceDisplay";
 import { normalizeHexColor } from "./lib/colors";
+import {
+  updateSotDevice,
+  updateSotDeviceType,
+  fetchSotDevice,
+  createSotInterface,
+  deleteSotInterface,
+  createSotRearPort,
+  deleteSotRearPort,
+  createSotFrontPort,
+  deleteSotFrontPort,
+  fetchSotInterfaces,
+  fetchSotRearPorts,
+  fetchSotFrontPorts,
+} from "./lib/sotdb";
 import { DEFAULT_ROUTE_STYLE, RouteAnchor, RoutePoint, RouteShape, RouteStyle } from "./lib/routes";
 import { createEmptyRackLayout, type Rack, type RackLayoutState } from "./lib/racks";
 import { portDirectionFromText } from "./lib/portDirection";
@@ -729,6 +743,8 @@ function LeonardoApp({
   const [draftDeviceName, setDraftDeviceName] = useState("");
   const [isEditingDeviceName, setIsEditingDeviceName] = useState(false);
   const [deviceNameEdited, setDeviceNameEdited] = useState(false);
+  const [syncingWithDb, setSyncingWithDb] = useState(false);
+  const [syncResult, setSyncResult] = useState<{ ok: boolean; message: string } | null>(null);
 
   const [zoom, setZoom] = useState(() => {
     const vp = loadViewportState();
@@ -4718,6 +4734,141 @@ function LeonardoApp({
     [deviceNameEdited, draftDeviceName, updateGraph]
   );
 
+  /** Sync device changes (name, height, ports) to Leonardo SoT-DB */
+  const handleSyncWithSotDb = useCallback(
+    async (device: any) => {
+      const sotDbDeviceId: number | undefined = device.sotDbDeviceId;
+      if (!sotDbDeviceId) {
+        setSyncResult({ ok: false, message: "Device has no SoT-DB link." });
+        return;
+      }
+      setSyncingWithDb(true);
+      setSyncResult(null);
+      try {
+        // 1. Sync device name
+        const deviceName = (device.customName || device.name || "").trim();
+        if (deviceName) {
+          await updateSotDevice(sotDbDeviceId, { name: deviceName });
+        }
+
+        // 2. Sync unit height on the device type if available
+        const uHeight = device.uHeight ?? device.unitHeight ?? device.u_height ?? null;
+        const deviceTypeId = device.sotDbMeta?.deviceType?.id;
+        if (deviceTypeId && typeof uHeight === "number" && uHeight > 0) {
+          await updateSotDeviceType(deviceTypeId, { u_height: uHeight });
+        }
+
+        // 3. Sync rack position if set
+        const rackId = device.netbox?.rackId ?? device.sotDbMeta?.rack?.id ?? null;
+        const position = device.netbox?.position ?? device.sotDbMeta?.position ?? null;
+        const face = device.netbox?.face ?? device.sotDbMeta?.face ?? null;
+        const positionPatch: Record<string, any> = {};
+        if (rackId != null) positionPatch.rack_id = Number(rackId);
+        if (typeof position === "number") positionPatch.position = position;
+        if (face) positionPatch.face = face;
+        if (Object.keys(positionPatch).length > 0) {
+          await updateSotDevice(sotDbDeviceId, positionPatch);
+        }
+
+        // 4. Sync ports - compare canvas ports with SoT-DB ports
+        const canvasPorts = device.ports || [];
+        const [dbInterfaces, dbRearPorts, dbFrontPorts] = await Promise.all([
+          fetchSotInterfaces({ device_id: sotDbDeviceId }),
+          fetchSotRearPorts({ device_id: sotDbDeviceId }),
+          fetchSotFrontPorts({ device_id: sotDbDeviceId }),
+        ]);
+
+        // Build sets of existing DB port names for comparison
+        const dbIfaceNames = new Set(dbInterfaces.map((i) => i.name));
+        const dbRearNames = new Set(dbRearPorts.map((r) => r.name));
+        const dbFrontNames = new Set(dbFrontPorts.map((f) => f.name));
+        const canvasPortNames = new Set(canvasPorts.map((p: any) => p.name));
+
+        // Create new ports that exist on canvas but not in DB
+        for (const port of canvasPorts) {
+          const kind = port.kind || "interface";
+          if (kind === "rear_port" || kind === "rearport") {
+            if (!dbRearNames.has(port.name)) {
+              await createSotRearPort({
+                device_id: sotDbDeviceId,
+                name: port.name,
+                type: (port.type || "other").toLowerCase(),
+              });
+            }
+          } else if (kind === "front_port" || kind === "frontport") {
+            if (!dbFrontNames.has(port.name)) {
+              await createSotFrontPort({
+                device_id: sotDbDeviceId,
+                name: port.name,
+                type: (port.type || "other").toLowerCase(),
+              });
+            }
+          } else {
+            // Default to interface
+            if (!dbIfaceNames.has(port.name)) {
+              await createSotInterface({
+                device_id: sotDbDeviceId,
+                name: port.name,
+                type: (port.type || "other").toLowerCase(),
+              });
+            }
+          }
+        }
+
+        // Delete DB ports that are no longer on canvas
+        for (const iface of dbInterfaces) {
+          if (!canvasPortNames.has(iface.name)) {
+            await deleteSotInterface(iface.id);
+          }
+        }
+        for (const rp of dbRearPorts) {
+          if (!canvasPortNames.has(rp.name)) {
+            await deleteSotRearPort(rp.id);
+          }
+        }
+        for (const fp of dbFrontPorts) {
+          if (!canvasPortNames.has(fp.name)) {
+            await deleteSotFrontPort(fp.id);
+          }
+        }
+
+        // 5. Refresh sotDbMeta from the updated DB record
+        const refreshed = await fetchSotDevice(sotDbDeviceId);
+        updateGraph((g) => ({
+          ...g,
+          devices: g.devices.map((d) => {
+            if (d.id !== device.id) return d;
+            return {
+              ...d,
+              sotDbMeta: {
+                site: refreshed.site ? { id: refreshed.site.id, name: refreshed.site.name, slug: refreshed.site.slug } : (d as any).sotDbMeta?.site,
+                location: refreshed.location ? { id: refreshed.location.id, name: refreshed.location.name, slug: refreshed.location.slug } : (d as any).sotDbMeta?.location,
+                role: refreshed.role ?? refreshed.device_role ?? (d as any).sotDbMeta?.role,
+                deviceType: refreshed.device_type ? {
+                  id: refreshed.device_type.id,
+                  model: refreshed.device_type.model,
+                  slug: refreshed.device_type.slug,
+                  u_height: refreshed.device_type.u_height,
+                  manufacturer: refreshed.device_type.manufacturer ?? null,
+                } : (d as any).sotDbMeta?.deviceType,
+                rack: refreshed.rack ?? (d as any).sotDbMeta?.rack,
+                position: refreshed.position ?? (d as any).sotDbMeta?.position,
+                face: refreshed.face ?? (d as any).sotDbMeta?.face,
+              },
+            } as any;
+          }),
+        }));
+
+        setSyncResult({ ok: true, message: "Synced successfully." });
+      } catch (err: any) {
+        setSyncResult({ ok: false, message: err?.message || "Sync failed." });
+      } finally {
+        setSyncingWithDb(false);
+      }
+    },
+    [updateGraph],
+  );
+
   const handleUpdateDevice = useCallback(
     (deviceId: string, updates: Record<string, unknown>) => {
       updateGraph((g) => ({
@@ -6133,9 +6284,9 @@ function LeonardoApp({
 
                   return (
                     <div className="space-y-3">
-                      {/* Device name (NetBox name) */}
+                      {/* Device Name / ID */}
                       <label className="block">
-                        <div className="text-xs text-slate-400">Device name (NetBox name)</div>
+                        <div className="text-xs text-slate-400">Device Name / ID</div>
                         <input
                           className="w-full mt-1 bg-slate-800 border border-slate-700 rounded px-2 py-1"
                           value={draftDeviceName}
@@ -6160,7 +6311,7 @@ function LeonardoApp({
                       </label>
 
                       {/* Color */}
-                      <label className="block">
+                      <div className="block">
                         <div className="text-xs text-slate-400">Color</div>
                         <div className="flex items-center gap-2 mt-1">
                           <input
@@ -6187,8 +6338,38 @@ function LeonardoApp({
                             }}
                             className="flex-1 bg-slate-800 border border-slate-700 rounded px-2 py-1 text-xs"
                           />
+                          {/* Role color toggle */}
+                          {(() => {
+                            const roleColor =
+                              normalizeHexColor((dev as any).sotDbRoleColor) ??
+                              normalizeHexColor((dev as any).sotDbMeta?.role?.color) ??
+                              normalizeHexColor((dev as any).netboxRoleColor) ??
+                              normalizeHexColor(devNetbox?.role?.color ?? devNetbox?.role?.colour ?? null);
+                            if (!roleColor) return null;
+                            return (
+                              <button
+                                type="button"
+                                className="flex items-center gap-1 px-2 py-1 rounded text-[10px] font-medium border border-slate-600 hover:border-slate-400 bg-slate-800 hover:bg-slate-700 transition-colors"
+                                title="Use role color from database"
+                                onClick={() => {
+                                  updateGraph((g) => ({
+                                    ...g,
+                                    devices: g.devices.map((d) =>
+                                      d.id === dev.id ? { ...d, color: roleColor } : d
+                                    ),
+                                  }));
+                                }}
+                              >
+                                <span
+                                  className="inline-block w-3 h-3 rounded-sm border border-slate-500"
+                                  style={{ backgroundColor: roleColor }}
+                                />
+                                <span className="whitespace-nowrap text-slate-300">Role</span>
+                              </button>
+                            );
+                          })()}
                         </div>
-                      </label>
+                      </div>
 
                       {/* NetBox mapping */}
                       <div className="rounded border border-slate-700 p-2">
@@ -6468,6 +6649,41 @@ function LeonardoApp({
                               </span>
                             </div>
                           </div>
+                        </div>
+                      )}
+
+                      {/* Sync with database button - shown for SoT-DB devices */}
+                      {(dev as any).source === "sotdb" && (dev as any).sotDbDeviceId && (
+                        <div className="mt-3">
+                          <button
+                            type="button"
+                            disabled={syncingWithDb}
+                            className="w-full rounded bg-emerald-600 hover:bg-emerald-500 disabled:bg-emerald-800 disabled:cursor-wait px-3 py-2 text-sm font-semibold text-white transition-colors"
+                            onClick={() => handleSyncWithSotDb(dev)}
+                          >
+                            {syncingWithDb ? (
+                              <span className="flex items-center justify-center gap-2">
+                                <svg className="animate-spin h-4 w-4" viewBox="0 0 24 24" fill="none">
+                                  <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
+                                  <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" />
+                                </svg>
+                                Syncing…
+                              </span>
+                            ) : (
+                              "Sync with database"
+                            )}
+                          </button>
+                          {syncResult && (
+                            <div
+                              className={`mt-1 text-xs px-2 py-1 rounded ${
+                                syncResult.ok
+                                  ? "text-emerald-300 bg-emerald-900/40"
+                                  : "text-red-300 bg-red-900/40"
+                              }`}
+                            >
+                              {syncResult.message}
+                            </div>
+                          )}
                         </div>
                       )}
 
