@@ -1,0 +1,354 @@
+/**
+ * Unit tests for the "Sync with database" feature.
+ *
+ * Tests the logic that syncs device changes (name, height, rack position, ports)
+ * from the canvas to the Leonardo SoT-DB.
+ *
+ * Run with:
+ *   npx vitest run src/__tests__/syncWithSotDb.test.ts
+ */
+import { describe, it, expect, vi, beforeEach } from "vitest";
+
+// Mock the sotdb module
+vi.mock("../lib/sotdb", () => ({
+  updateSotDevice: vi.fn().mockResolvedValue({}),
+  updateSotDeviceType: vi.fn().mockResolvedValue({}),
+  fetchSotDevice: vi.fn().mockResolvedValue({
+    id: 42,
+    name: "UPDATED-DEVICE",
+    site: { id: 1, name: "Studio A", slug: "studio-a" },
+    location: null,
+    role: { id: 2, name: "converter", slug: "converter", color: "0ea5e9" },
+    device_type: { id: 10, model: "CAPTUREDVB-T", slug: "capturedvb-t", u_height: 2, manufacturer: { id: 5, name: "Actus", slug: "actus" } },
+    rack: { id: 3, name: "RACK.01" },
+    rack_id: 3,
+    position: 11,
+    face: "front",
+  }),
+  fetchSotInterfaces: vi.fn().mockResolvedValue([]),
+  fetchSotRearPorts: vi.fn().mockResolvedValue([]),
+  fetchSotFrontPorts: vi.fn().mockResolvedValue([]),
+  createSotInterface: vi.fn().mockResolvedValue({ id: 100, name: "DVB-T In", type: "other", enabled: true }),
+  createSotRearPort: vi.fn().mockResolvedValue({ id: 101, name: "RearPort1", type: "other", positions: 1 }),
+  createSotFrontPort: vi.fn().mockResolvedValue({ id: 102, name: "FrontPort1", type: "other" }),
+  deleteSotInterface: vi.fn().mockResolvedValue({ ok: true }),
+  deleteSotRearPort: vi.fn().mockResolvedValue({ ok: true }),
+  deleteSotFrontPort: vi.fn().mockResolvedValue({ ok: true }),
+}));
+
+import {
+  updateSotDevice,
+  updateSotDeviceType,
+  fetchSotDevice,
+  fetchSotInterfaces,
+  fetchSotRearPorts,
+  fetchSotFrontPorts,
+  createSotInterface,
+  createSotRearPort,
+  createSotFrontPort,
+  deleteSotInterface,
+  deleteSotRearPort,
+  deleteSotFrontPort,
+} from "../lib/sotdb";
+
+/**
+ * Extracted sync logic matching handleSyncWithSotDb in App.tsx.
+ * This mirrors the sync handler so we can test the business logic
+ * independently of React state management.
+ */
+async function syncDeviceWithSotDb(
+  device: any,
+  placement?: { rackId?: string | number; uStart?: number; face?: string } | null,
+): Promise<{ ok: boolean; message: string; refreshed?: any }> {
+  const sotDbDeviceId: number | undefined = device.sotDbDeviceId;
+  if (!sotDbDeviceId) {
+    return { ok: false, message: "Device has no SoT-DB link." };
+  }
+
+  try {
+  // 1. Sync device name
+  const deviceName = (device.customName || device.name || "").trim();
+  if (deviceName) {
+    await updateSotDevice(sotDbDeviceId, { name: deviceName });
+  }
+
+  // 2. Sync unit height on the device type if available
+  const uHeight = device.uHeight ?? device.unitHeight ?? device.u_height ?? null;
+  const deviceTypeId = device.sotDbMeta?.deviceType?.id;
+  if (deviceTypeId && typeof uHeight === "number" && uHeight > 0) {
+    await updateSotDeviceType(deviceTypeId, { u_height: uHeight });
+  }
+
+  // 3. Sync rack position - prefer live placement from rack layout
+  const placementRackId = placement?.rackId ?? device.netbox?.rackId ?? device.sotDbMeta?.rack?.id ?? null;
+  const placementPosition = placement?.uStart ?? (typeof device.netbox?.position === "number" ? device.netbox.position : null) ?? device.sotDbMeta?.position ?? null;
+  const placementFace = placement?.face ?? device.netbox?.face ?? device.sotDbMeta?.face ?? null;
+  const positionPatch: Record<string, any> = {};
+  if (placementRackId != null) positionPatch.rack_id = Number(placementRackId);
+  if (typeof placementPosition === "number") positionPatch.position = placementPosition;
+  if (placementFace) positionPatch.face = placementFace;
+  if (Object.keys(positionPatch).length > 0) {
+    await updateSotDevice(sotDbDeviceId, positionPatch);
+  }
+
+  // 4. Sync ports
+  const canvasPorts = device.ports || [];
+  const [dbInterfaces, dbRearPorts, dbFrontPorts] = await Promise.all([
+    fetchSotInterfaces({ device_id: sotDbDeviceId }),
+    fetchSotRearPorts({ device_id: sotDbDeviceId }),
+    fetchSotFrontPorts({ device_id: sotDbDeviceId }),
+  ]);
+
+  const dbIfaceNames = new Set(dbInterfaces.map((i: any) => i.name));
+  const dbRearNames = new Set(dbRearPorts.map((r: any) => r.name));
+  const dbFrontNames = new Set(dbFrontPorts.map((f: any) => f.name));
+  const canvasPortNames = new Set(canvasPorts.map((p: any) => p.name));
+
+  for (const port of canvasPorts) {
+    const kind = port.kind || "interface";
+    if (kind === "rear_port" || kind === "rearport") {
+      if (!dbRearNames.has(port.name)) {
+        await createSotRearPort({ device_id: sotDbDeviceId, name: port.name, type: (port.type || "other").toLowerCase() });
+      }
+    } else if (kind === "front_port" || kind === "frontport") {
+      if (!dbFrontNames.has(port.name)) {
+        await createSotFrontPort({ device_id: sotDbDeviceId, name: port.name, type: (port.type || "other").toLowerCase() });
+      }
+    } else {
+      if (!dbIfaceNames.has(port.name)) {
+        await createSotInterface({ device_id: sotDbDeviceId, name: port.name, type: (port.type || "other").toLowerCase() });
+      }
+    }
+  }
+
+  for (const iface of dbInterfaces) {
+    if (!canvasPortNames.has(iface.name)) await deleteSotInterface(iface.id);
+  }
+  for (const rp of dbRearPorts) {
+    if (!canvasPortNames.has(rp.name)) await deleteSotRearPort(rp.id);
+  }
+  for (const fp of dbFrontPorts) {
+    if (!canvasPortNames.has(fp.name)) await deleteSotFrontPort(fp.id);
+  }
+
+  // 5. Refresh
+  const refreshed = await fetchSotDevice(sotDbDeviceId);
+  return { ok: true, message: "Synced successfully.", refreshed };
+  } catch (err: any) {
+    return { ok: false, message: err?.message || "Sync failed." };
+  }
+}
+
+// ────────────────────────────────────────────────────────
+// Tests
+// ────────────────────────────────────────────────────────
+
+beforeEach(() => {
+  vi.clearAllMocks();
+});
+
+describe("syncDeviceWithSotDb", () => {
+  const baseDevice = {
+    id: "sotdb-device-42-1234",
+    sotDbDeviceId: 42,
+    source: "sotdb",
+    name: "CAPTUREDVB-T",
+    customName: "MY-DEVICE",
+    uHeight: 2,
+    ports: [
+      { id: "p1", name: "DVB-T In", type: "OTHER", kind: "interface" },
+      { id: "p2", name: "Ethernet", type: "ETHERNET", kind: "interface" },
+    ],
+    sotDbMeta: {
+      site: { id: 1, name: "Studio A", slug: "studio-a" },
+      role: { id: 2, name: "converter", slug: "converter", color: "0ea5e9" },
+      deviceType: { id: 10, model: "CAPTUREDVB-T", slug: "capturedvb-t", u_height: 1 },
+      rack: { id: 3, name: "RACK.01" },
+      position: 11,
+      face: "front",
+    },
+    netbox: {},
+  };
+
+  it("returns error when device has no SoT-DB link", async () => {
+    const result = await syncDeviceWithSotDb({ id: "local-device", ports: [] });
+    expect(result.ok).toBe(false);
+    expect(result.message).toBe("Device has no SoT-DB link.");
+    expect(updateSotDevice).not.toHaveBeenCalled();
+  });
+
+  it("syncs device name using customName", async () => {
+    await syncDeviceWithSotDb(baseDevice);
+    expect(updateSotDevice).toHaveBeenCalledWith(42, { name: "MY-DEVICE" });
+  });
+
+  it("falls back to device.name when customName is empty", async () => {
+    const dev = { ...baseDevice, customName: "" };
+    await syncDeviceWithSotDb(dev);
+    expect(updateSotDevice).toHaveBeenCalledWith(42, { name: "CAPTUREDVB-T" });
+  });
+
+  it("syncs unit height to device type", async () => {
+    await syncDeviceWithSotDb(baseDevice);
+    expect(updateSotDeviceType).toHaveBeenCalledWith(10, { u_height: 2 });
+  });
+
+  it("skips unit height sync when no device type ID", async () => {
+    const dev = { ...baseDevice, sotDbMeta: { ...baseDevice.sotDbMeta, deviceType: null } };
+    await syncDeviceWithSotDb(dev);
+    expect(updateSotDeviceType).not.toHaveBeenCalled();
+  });
+
+  it("skips unit height sync when height is not positive", async () => {
+    const dev = { ...baseDevice, uHeight: 0 };
+    await syncDeviceWithSotDb(dev);
+    expect(updateSotDeviceType).not.toHaveBeenCalled();
+  });
+
+  it("syncs rack position from placement parameter", async () => {
+    const placement = { rackId: 7, uStart: 15, face: "rear" };
+    await syncDeviceWithSotDb(baseDevice, placement);
+    // Second call should be position patch (first is name)
+    expect(updateSotDevice).toHaveBeenCalledWith(42, { rack_id: 7, position: 15, face: "rear" });
+  });
+
+  it("syncs rack position from sotDbMeta when no placement provided", async () => {
+    await syncDeviceWithSotDb(baseDevice, null);
+    expect(updateSotDevice).toHaveBeenCalledWith(42, { rack_id: 3, position: 11, face: "front" });
+  });
+
+  it("prefers placement rackId over sotDbMeta rack", async () => {
+    const placement = { rackId: 99 };
+    await syncDeviceWithSotDb(baseDevice, placement);
+    expect(updateSotDevice).toHaveBeenCalledWith(42, expect.objectContaining({ rack_id: 99 }));
+  });
+
+  it("skips rack sync when no rack info available", async () => {
+    const dev = {
+      ...baseDevice,
+      sotDbMeta: { ...baseDevice.sotDbMeta, rack: null, position: null, face: null },
+      netbox: {},
+    };
+    await syncDeviceWithSotDb(dev, null);
+    // Only the name call should happen, not a position call
+    const calls = (updateSotDevice as any).mock.calls;
+    expect(calls.length).toBe(1);
+    expect(calls[0]).toEqual([42, { name: "MY-DEVICE" }]);
+  });
+
+  it("creates new ports that don't exist in DB", async () => {
+    // DB has no ports, canvas has 2 interfaces
+    await syncDeviceWithSotDb(baseDevice);
+    expect(createSotInterface).toHaveBeenCalledTimes(2);
+    expect(createSotInterface).toHaveBeenCalledWith({ device_id: 42, name: "DVB-T In", type: "other" });
+    expect(createSotInterface).toHaveBeenCalledWith({ device_id: 42, name: "Ethernet", type: "ethernet" });
+  });
+
+  it("does not create ports that already exist in DB", async () => {
+    vi.mocked(fetchSotInterfaces).mockResolvedValueOnce([
+      { id: 200, device_id: 42, name: "DVB-T In", type: "other", enabled: true },
+      { id: 201, device_id: 42, name: "Ethernet", type: "ethernet", enabled: true },
+    ]);
+    await syncDeviceWithSotDb(baseDevice);
+    expect(createSotInterface).not.toHaveBeenCalled();
+  });
+
+  it("deletes DB ports that are no longer on canvas", async () => {
+    vi.mocked(fetchSotInterfaces).mockResolvedValueOnce([
+      { id: 200, device_id: 42, name: "DVB-T In", type: "other", enabled: true },
+      { id: 201, device_id: 42, name: "Ethernet", type: "ethernet", enabled: true },
+      { id: 202, device_id: 42, name: "OLD-PORT", type: "other", enabled: true },
+    ]);
+    await syncDeviceWithSotDb(baseDevice);
+    expect(deleteSotInterface).toHaveBeenCalledWith(202);
+    expect(deleteSotInterface).toHaveBeenCalledTimes(1);
+  });
+
+  it("handles rear port creation correctly", async () => {
+    const dev = {
+      ...baseDevice,
+      ports: [{ id: "rp1", name: "RearPort1", type: "BNC", kind: "rear_port" }],
+    };
+    await syncDeviceWithSotDb(dev);
+    expect(createSotRearPort).toHaveBeenCalledWith({ device_id: 42, name: "RearPort1", type: "bnc" });
+    expect(createSotInterface).not.toHaveBeenCalled();
+  });
+
+  it("handles front port creation correctly", async () => {
+    const dev = {
+      ...baseDevice,
+      ports: [{ id: "fp1", name: "FrontPort1", type: "LC", kind: "front_port" }],
+    };
+    await syncDeviceWithSotDb(dev);
+    expect(createSotFrontPort).toHaveBeenCalledWith({ device_id: 42, name: "FrontPort1", type: "lc" });
+    expect(createSotInterface).not.toHaveBeenCalled();
+  });
+
+  it("deletes rear and front ports no longer on canvas", async () => {
+    vi.mocked(fetchSotRearPorts).mockResolvedValueOnce([
+      { id: 300, device_id: 42, name: "OldRear", type: "bnc", positions: 1 },
+    ]);
+    vi.mocked(fetchSotFrontPorts).mockResolvedValueOnce([
+      { id: 400, device_id: 42, name: "OldFront", type: "lc" },
+    ]);
+    const dev = { ...baseDevice, ports: [] };
+    await syncDeviceWithSotDb(dev);
+    expect(deleteSotRearPort).toHaveBeenCalledWith(300);
+    expect(deleteSotFrontPort).toHaveBeenCalledWith(400);
+  });
+
+  it("refreshes device data from DB after sync", async () => {
+    const result = await syncDeviceWithSotDb(baseDevice);
+    expect(fetchSotDevice).toHaveBeenCalledWith(42);
+    expect(result.ok).toBe(true);
+    expect(result.refreshed).toBeDefined();
+    expect(result.refreshed.name).toBe("UPDATED-DEVICE");
+    expect(result.refreshed.rack?.name).toBe("RACK.01");
+    expect(result.refreshed.position).toBe(11);
+  });
+
+  it("returns error message when API call fails", async () => {
+    vi.mocked(updateSotDevice).mockRejectedValueOnce(new Error("HTTP 500 Internal Server Error"));
+    const result = await syncDeviceWithSotDb(baseDevice);
+    expect(result.ok).toBe(false);
+    expect(result.message).toBe("HTTP 500 Internal Server Error");
+  });
+
+  it("handles device with empty ports list", async () => {
+    const dev = { ...baseDevice, ports: [] };
+    await syncDeviceWithSotDb(dev);
+    expect(createSotInterface).not.toHaveBeenCalled();
+    expect(createSotRearPort).not.toHaveBeenCalled();
+    expect(createSotFrontPort).not.toHaveBeenCalled();
+  });
+
+  it("defaults port kind to interface when kind is missing", async () => {
+    const dev = {
+      ...baseDevice,
+      ports: [{ id: "x1", name: "UnknownPort", type: "OTHER" }], // no kind field
+    };
+    await syncDeviceWithSotDb(dev);
+    expect(createSotInterface).toHaveBeenCalledWith({ device_id: 42, name: "UnknownPort", type: "other" });
+  });
+
+  it("performs full sync workflow in correct order", async () => {
+    const callOrder: string[] = [];
+    vi.mocked(updateSotDevice).mockImplementation(async () => { callOrder.push("updateDevice"); return {} as any; });
+    vi.mocked(updateSotDeviceType).mockImplementation(async () => { callOrder.push("updateDeviceType"); return {} as any; });
+    vi.mocked(fetchSotInterfaces).mockImplementation(async () => { callOrder.push("fetchInterfaces"); return []; });
+    vi.mocked(fetchSotRearPorts).mockImplementation(async () => { callOrder.push("fetchRearPorts"); return []; });
+    vi.mocked(fetchSotFrontPorts).mockImplementation(async () => { callOrder.push("fetchFrontPorts"); return []; });
+    vi.mocked(createSotInterface).mockImplementation(async () => { callOrder.push("createInterface"); return {} as any; });
+    vi.mocked(fetchSotDevice).mockImplementation(async () => { callOrder.push("fetchDevice"); return {} as any; });
+
+    await syncDeviceWithSotDb(baseDevice);
+
+    // Verify order: name sync → height sync → position sync → fetch ports → create ports → refresh
+    expect(callOrder[0]).toBe("updateDevice");       // name
+    expect(callOrder[1]).toBe("updateDeviceType");   // height
+    expect(callOrder[2]).toBe("updateDevice");       // position
+    expect(callOrder).toContain("fetchInterfaces");
+    expect(callOrder).toContain("createInterface");
+    expect(callOrder[callOrder.length - 1]).toBe("fetchDevice"); // refresh is last
+  });
+});
