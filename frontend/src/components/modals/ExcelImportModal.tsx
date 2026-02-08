@@ -15,6 +15,8 @@ import {
   commitImport,
   fetchSotSites,
   fetchSotRoles,
+  fetchSotChoices,
+  updateSotRole,
   type ExcelParseResult,
   type EnrichedProduct,
   type ImportCommitResult,
@@ -61,6 +63,9 @@ export default function ExcelImportModal({
 
   // Role colors from SoT-DB
   const [roleColors, setRoleColors] = useState<Record<string, string>>({});
+
+  // Role color editing in enrichment step
+  const [editingColorIdx, setEditingColorIdx] = useState<number | null>(null);
 
   // Expanded port detail row
   const [expandedRow, setExpandedRow] = useState<number | null>(null);
@@ -192,7 +197,7 @@ export default function ExcelImportModal({
     setCommitting(true);
     setCommitError(null);
     try {
-      const result = await commitImport(selected, selectedSiteId, createDevices);
+      const result = await commitImport(selected, selectedSiteId, createDevices, roleColors);
       setCommitResult(result);
     } catch (err: any) {
       setCommitError(err.message || "Commit failed");
@@ -447,7 +452,7 @@ export default function ExcelImportModal({
                   <div style={{ marginTop: 16, textAlign: "right" }}>
                     <button onClick={handleEnrich} disabled={enriching} style={primaryBtnStyle}>
                       {enriching
-                        ? "AI is analyzing..."
+                        ? `AI is analyzing ${parseResult.total_rows} products (in batches of 30)...`
                         : `Enrich ${parseResult.total_rows} products with AI`}
                     </button>
                   </div>
@@ -563,18 +568,67 @@ export default function ExcelImportModal({
                             </td>
                             <td style={{ ...tdStyle, fontWeight: 600 }}>{p.model_code || "-"}</td>
                             <td style={tdStyle}>
-                              <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                              <div style={{ display: "flex", alignItems: "center", gap: 6, position: "relative" }}>
                                 <span
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    setEditingColorIdx(editingColorIdx === i ? null : i);
+                                  }}
+                                  title="Click to change color"
                                   style={{
                                     display: "inline-block",
                                     width: 14,
                                     height: 14,
                                     borderRadius: 3,
                                     background: roleColor ? `#${roleColor.replace(/^#/, "")}` : "#64748b",
-                                    border: "1px solid #475569",
+                                    border: editingColorIdx === i ? "2px solid #60a5fa" : "1px solid #475569",
                                     flexShrink: 0,
+                                    cursor: "pointer",
                                   }}
                                 />
+                                {editingColorIdx === i && (
+                                  <div
+                                    style={{
+                                      position: "absolute",
+                                      top: 22,
+                                      left: 0,
+                                      zIndex: 60,
+                                      padding: 8,
+                                      background: "#0f172a",
+                                      border: "1px solid #334155",
+                                      borderRadius: 8,
+                                      boxShadow: "0 8px 24px rgba(0,0,0,0.4)",
+                                      display: "flex",
+                                      flexWrap: "wrap",
+                                      gap: 4,
+                                      width: 200,
+                                    }}
+                                    onClick={(e) => e.stopPropagation()}
+                                  >
+                                    {ROLE_COLOR_PALETTE.map((c) => (
+                                      <div
+                                        key={c}
+                                        onClick={() => {
+                                          const role = p.ai_role || "other";
+                                          setRoleColors((prev) => ({
+                                            ...prev,
+                                            [role]: c,
+                                          }));
+                                          setEditingColorIdx(null);
+                                        }}
+                                        style={{
+                                          width: 20,
+                                          height: 20,
+                                          borderRadius: 3,
+                                          background: `#${c.replace(/^#/, "")}`,
+                                          cursor: "pointer",
+                                          border: roleColor === c ? "2px solid #fff" : "2px solid transparent",
+                                        }}
+                                        title={`#${c}`}
+                                      />
+                                    ))}
+                                  </div>
+                                )}
                                 <select
                                   value={p.ai_role || "other"}
                                   onChange={(e) =>
@@ -1020,6 +1074,15 @@ const ROLE_OPTIONS = [
   "audio_mixer",
   "intercom",
   "other",
+];
+
+// NetBox-compatible color palette for role colors
+const ROLE_COLOR_PALETTE = [
+  "9e9e9e", "607d8b", "795548", "f44336", "e91e63",
+  "9c27b0", "673ab7", "3f51b5", "2196f3", "03a9f4",
+  "00bcd4", "009688", "4caf50", "8bc34a", "cddc39",
+  "ffeb3b", "ffc107", "ff9800", "ff5722", "aa1409",
+  "c4122f", "2f6a31", "3f51b5", "0277bd", "d32f2f",
 ];
 
 // ---------- Shared Inline Styles ----------

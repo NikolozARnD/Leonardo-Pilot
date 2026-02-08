@@ -182,6 +182,7 @@ export default function SotDbPanel({ open, onClose }: Props) {
 
   // Multi-select state for bulk operations
   const [selectedIds, setSelectedIds] = useState<Set<number>>(new Set());
+  const lastSelectedRef = useRef<{ id: number; list: number[] } | null>(null);
 
   // Role color editing state
   const [editingRoleColor, setEditingRoleColor] = useState<number | null>(null);
@@ -314,8 +315,29 @@ export default function SotDbPanel({ open, onClose }: Props) {
 
   const removePortRow = (id: string) => setPortRows((prev) => prev.filter((row) => row.id !== id));
 
-  // Multi-select helpers
-  const toggleSelect = (id: number, ctrlKey: boolean) => {
+  // Multi-select helpers (supports Ctrl-click and Shift-click range)
+  const toggleSelect = (id: number, ctrlKey: boolean, shiftKey: boolean = false, visibleIds: number[] = []) => {
+    if (shiftKey && lastSelectedRef.current && visibleIds.length > 0) {
+      // Shift-click: select range between last selected and current
+      const list = visibleIds;
+      const lastIdx = list.indexOf(lastSelectedRef.current.id);
+      const curIdx = list.indexOf(id);
+      if (lastIdx !== -1 && curIdx !== -1) {
+        const start = Math.min(lastIdx, curIdx);
+        const end = Math.max(lastIdx, curIdx);
+        const rangeIds = list.slice(start, end + 1);
+        setSelectedIds((prev) => {
+          const next = new Set(prev);
+          for (const rid of rangeIds) {
+            next.add(rid);
+          }
+          return next;
+        });
+        lastSelectedRef.current = { id, list };
+        return;
+      }
+    }
+
     setSelectedIds((prev) => {
       const next = new Set(ctrlKey ? prev : []);
       if (next.has(id)) {
@@ -325,6 +347,7 @@ export default function SotDbPanel({ open, onClose }: Props) {
       }
       return next;
     });
+    lastSelectedRef.current = { id, list: visibleIds };
   };
 
   const selectAll = (ids: number[]) => setSelectedIds(new Set(ids));
@@ -1282,7 +1305,7 @@ export default function SotDbPanel({ open, onClose }: Props) {
                   {sites.map((site) => (
                     <tr
                       key={site.id}
-                      onClick={(e) => toggleSelect(site.id, e.ctrlKey || e.metaKey)}
+                      onClick={(e) => toggleSelect(site.id, e.ctrlKey || e.metaKey, e.shiftKey, sites.map((s) => s.id))}
                       style={{
                         borderBottom: "1px solid #1e293b",
                         cursor: "pointer",
@@ -1453,7 +1476,7 @@ export default function SotDbPanel({ open, onClose }: Props) {
                   {manufacturers.map((mfr) => (
                     <tr
                       key={mfr.id}
-                      onClick={(e) => toggleSelect(mfr.id, e.ctrlKey || e.metaKey)}
+                      onClick={(e) => toggleSelect(mfr.id, e.ctrlKey || e.metaKey, e.shiftKey, manufacturers.map((m) => m.id))}
                       style={{
                         borderBottom: "1px solid #1e293b",
                         cursor: "pointer",
@@ -1705,7 +1728,7 @@ export default function SotDbPanel({ open, onClose }: Props) {
                   {roles.map((role) => (
                     <tr
                       key={role.id}
-                      onClick={(e) => toggleSelect(role.id, e.ctrlKey || e.metaKey)}
+                      onClick={(e) => toggleSelect(role.id, e.ctrlKey || e.metaKey, e.shiftKey, roles.map((r) => r.id))}
                       style={{
                         borderBottom: "1px solid #1e293b",
                         cursor: "pointer",
@@ -1942,7 +1965,7 @@ export default function SotDbPanel({ open, onClose }: Props) {
                   {deviceTypes.map((dt) => (
                     <tr
                       key={dt.id}
-                      onClick={(e) => toggleSelect(dt.id, e.ctrlKey || e.metaKey)}
+                      onClick={(e) => toggleSelect(dt.id, e.ctrlKey || e.metaKey, e.shiftKey, deviceTypes.map((d) => d.id))}
                       style={{
                         borderBottom: "1px solid #1e293b",
                         cursor: "pointer",
@@ -2139,7 +2162,7 @@ export default function SotDbPanel({ open, onClose }: Props) {
                   {locations.map((loc) => (
                     <tr
                       key={loc.id}
-                      onClick={(e) => toggleSelect(loc.id, e.ctrlKey || e.metaKey)}
+                      onClick={(e) => toggleSelect(loc.id, e.ctrlKey || e.metaKey, e.shiftKey, locations.map((l) => l.id))}
                       style={{
                         borderBottom: "1px solid #1e293b",
                         cursor: "pointer",
@@ -2361,7 +2384,7 @@ export default function SotDbPanel({ open, onClose }: Props) {
                   {racks.map((rack) => (
                     <tr
                       key={rack.id}
-                      onClick={(e) => toggleSelect(rack.id, e.ctrlKey || e.metaKey)}
+                      onClick={(e) => toggleSelect(rack.id, e.ctrlKey || e.metaKey, e.shiftKey, racks.map((r) => r.id))}
                       style={{
                         borderBottom: "1px solid #1e293b",
                         cursor: "pointer",
@@ -2804,7 +2827,7 @@ export default function SotDbPanel({ open, onClose }: Props) {
                   {devices.map((device) => (
                     <tr
                       key={device.id}
-                      onClick={(e) => toggleSelect(device.id, e.ctrlKey || e.metaKey)}
+                      onClick={(e) => toggleSelect(device.id, e.ctrlKey || e.metaKey, e.shiftKey, devices.map((d) => d.id))}
                       style={{
                         borderBottom: "1px solid #1e293b",
                         cursor: "pointer",
@@ -3063,7 +3086,7 @@ export default function SotDbPanel({ open, onClose }: Props) {
                       {interfaces.map((iface) => (
                         <tr
                           key={iface.id}
-                          onClick={(e) => toggleSelect(iface.id, e.ctrlKey || e.metaKey)}
+                          onClick={(e) => toggleSelect(iface.id, e.ctrlKey || e.metaKey, e.shiftKey, interfaces.map((i) => i.id))}
                           style={{
                             borderBottom: "1px solid #1e293b",
                             cursor: "pointer",
@@ -3111,7 +3134,7 @@ export default function SotDbPanel({ open, onClose }: Props) {
                       {rearPorts.map((rp) => (
                         <tr
                           key={rp.id}
-                          onClick={(e) => toggleSelect(rp.id, e.ctrlKey || e.metaKey)}
+                          onClick={(e) => toggleSelect(rp.id, e.ctrlKey || e.metaKey, e.shiftKey, rearPorts.map((r) => r.id))}
                           style={{
                             borderBottom: "1px solid #1e293b",
                             cursor: "pointer",
@@ -3159,7 +3182,7 @@ export default function SotDbPanel({ open, onClose }: Props) {
                       {frontPorts.map((fp) => (
                         <tr
                           key={fp.id}
-                          onClick={(e) => toggleSelect(fp.id, e.ctrlKey || e.metaKey)}
+                          onClick={(e) => toggleSelect(fp.id, e.ctrlKey || e.metaKey, e.shiftKey, frontPorts.map((f) => f.id))}
                           style={{
                             borderBottom: "1px solid #1e293b",
                             cursor: "pointer",
@@ -3419,7 +3442,7 @@ export default function SotDbPanel({ open, onClose }: Props) {
                     {cables.map((cable) => (
                       <tr
                         key={cable.id}
-                        onClick={(e) => toggleSelect(cable.id, e.ctrlKey || e.metaKey)}
+                        onClick={(e) => toggleSelect(cable.id, e.ctrlKey || e.metaKey, e.shiftKey, cables.map((c) => c.id))}
                         style={{
                           borderBottom: "1px solid #1e293b",
                           cursor: "pointer",
