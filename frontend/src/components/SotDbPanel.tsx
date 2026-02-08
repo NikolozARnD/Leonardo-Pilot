@@ -535,9 +535,14 @@ export default function SotDbPanel({ open, onClose }: Props) {
     const siteOpts = sites.map((s) => ({ label: s.name, value: s.id }));
     const roleOpts = roles.map((r) => ({ label: r.name, value: r.id }));
     const rackOpts = racks.map((r) => ({ label: r.name, value: r.id }));
+    const dtOpts = deviceTypes.map((dt) => ({
+      label: `${dt.manufacturer?.name || ""} ${dt.model}`.trim(),
+      value: dt.id,
+    }));
     openEditModal("Edit Device", [
       { key: "name", label: "Name", type: "text", required: true },
       { key: "status", label: "Status", type: "select", options: STATUS_OPTIONS },
+      { key: "device_type_id", label: "Device Type", type: "select", options: dtOpts },
       { key: "site_id", label: "Site", type: "select", options: siteOpts },
       { key: "role_id", label: "Role", type: "select", options: roleOpts },
       { key: "rack_id", label: "Rack", type: "select", options: [{ label: "(none)", value: "" }, ...rackOpts] },
@@ -3168,7 +3173,15 @@ export default function SotDbPanel({ open, onClose }: Props) {
                       }}
                     >
                       <td style={{ padding: 8, color: "#e2e8f0" }}>{device.name}</td>
-                      <td style={{ padding: 8, color: "#64748b" }}>
+                      <td
+                        style={{ padding: 8, color: "#60a5fa", cursor: "pointer", textDecoration: "underline", textDecorationStyle: "dotted" }}
+                        title="Click to edit device type"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          const dt = deviceTypes.find((t) => t.id === device.device_type_id);
+                          if (dt) handleEditDeviceType(dt);
+                        }}
+                      >
                         {device.device_type?.manufacturer?.name} {device.device_type?.model}
                       </td>
                       <td style={{ padding: 8 }}>
