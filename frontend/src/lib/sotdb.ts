@@ -919,7 +919,7 @@ export async function parseEquipmentExcel(
   const form = new FormData();
   form.append("file", file);
   // Do NOT set Content-Type — browser sets multipart boundary automatically
-  const res = await fetch(`${API_ROOT}/api/sotdb/import/parse-excel`, {
+  const res = await fetch(`${API_ROOT}/sotdb/import/parse-excel`, {
     method: "POST",
     headers: authHeaders(),
     body: form,
@@ -931,7 +931,7 @@ export async function parseEquipmentExcel(
 export async function aiEnrichProducts(
   products: ExcelProductRow[],
 ): Promise<{ enriched: EnrichedProduct[]; total: number }> {
-  const res = await fetch(`${API_ROOT}/api/sotdb/import/ai-enrich`, {
+  const res = await fetch(`${API_ROOT}/sotdb/import/ai-enrich`, {
     method: "POST",
     headers: { ...authHeaders(), "Content-Type": "application/json" },
     body: JSON.stringify({ products }),
@@ -945,7 +945,7 @@ export async function commitImport(
   siteId: number | null,
   createDevices: boolean,
 ): Promise<ImportCommitResult> {
-  const res = await fetch(`${API_ROOT}/api/sotdb/import/commit`, {
+  const res = await fetch(`${API_ROOT}/sotdb/import/commit`, {
     method: "POST",
     headers: { ...authHeaders(), "Content-Type": "application/json" },
     body: JSON.stringify({
