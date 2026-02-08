@@ -1800,3 +1800,346 @@ def remove_network_switch(
             return {"message": "Network switch designation removed", "device_id": device_id}
         else:
             raise HTTPException(status_code=404, detail="Network switch not found")
+
+
+# ==================
+# Excel Import
+# ==================
+
+from fastapi import File, UploadFile
+
+
+@router.post("/import/parse-excel")
+async def parse_excel_upload(
+    file: UploadFile = File(...),
+    sheet_name: Optional[str] = Query(None),
+    user: User = Depends(get_current_user),
+):
+    """
+    Parse an uploaded equipment proposal Excel file.
+    Returns structured product data for preview before AI-assisted import.
+    """
+    from .excel_import import parse_equipment_excel
+
+    if not file.filename or not file.filename.lower().endswith((".xlsx", ".xls")):
+        raise HTTPException(status_code=400, detail="Only .xlsx / .xls files are supported")
+
+    contents = await file.read()
+    if len(contents) > 20 * 1024 * 1024:  # 20MB limit
+        raise HTTPException(status_code=400, detail="File too large (max 20MB)")
+
+    result = parse_equipment_excel(contents, sheet_name)
+    return result.model_dump()
+
+
+@router.post("/import/ai-enrich")
+async def ai_enrich_products(
+    body: dict,
+    user: User = Depends(get_current_user),
+):
+    """
+    Send parsed product rows to AI (OpenAI/Anthropic) to enrich with:
+    - Device role classification
+    - Port/interface specifications
+    - U height estimation
+    - Corrected manufacturer names
+
+    Expects: { "products": [...ExcelProductRow], "site_id": int }
+    Returns: { "enriched": [...enriched product dicts with ai_* fields] }
+    """
+    import json as _json
+    import os
+
+    import httpx
+
+    products = body.get("products", [])
+    if not products:
+        raise HTTPException(status_code=400, detail="No products to enrich")
+
+    # Limit batch size to prevent token overflow
+    MAX_BATCH = 30
+    batch = products[:MAX_BATCH]
+
+    # Build the AI prompt
+    product_lines = []
+    for i, p in enumerate(batch):
+        product_lines.append(
+            f"{i+1}. Manufacturer: {p.get('manufacturer','?')} | "
+            f"Model: {p.get('model_code','?')} | "
+            f"Description: {p.get('description') or p.get('description_en') or '?'} | "
+            f"Weight: {p.get('weight','?')} | Height: {p.get('height','?')} | "
+            f"Width: {p.get('width','?')} | Power: {p.get('power','?')}"
+        )
+
+    system_prompt = (
+        "You are a broadcast systems engineer assistant. You receive a list of broadcast/AV "
+        "equipment from a supplier proposal. For each product, determine:\n\n"
+        '1. "role" — the device role. Use ONLY one of: camera, switcher, router, monitor, '
+        "recorder, encoder, decoder, embedder, distribution_amp, ccu, multiviewer, sync, "
+        "framesync, converter, patch_panel, power_supply, server, network_switch, audio_mixer, "
+        "intercom, other\n"
+        '2. "u_height" — estimated rack unit height (integer, 0 for non-rack items, 1-4 typical). '
+        "Use physical dimensions or your knowledge of the product.\n"
+        '3. "ports" — array of port specifications the device typically has. Each port: '
+        '{"name": "SDI Out 1", "type": "sdi", "direction": "output"}. Port types: sdi, hdsdi, '
+        "3gsdi, 12gsdi, hdmi, displayport, vga, dvi, fiber, ethernet, xlr_analog, xlr_aes, bnc, "
+        "rj45, usb, serial, gpio, coax, other. Directions: input, output, bidirectional. "
+        "Only include the MOST COMMON/PRIMARY ports, max 12 per device.\n"
+        '4. "manufacturer_normalized" — corrected/full manufacturer name '
+        '(e.g., "Blackmagic Design" not "BMD")\n'
+        '5. "is_full_depth" — boolean, whether the device is full rack depth\n'
+        '6. "description_enriched" — a clean 1-line English description if the original is '
+        "missing or in another language\n\n"
+        "Respond with ONLY a JSON array where index matches the input numbering (0-indexed). "
+        "No prose, no markdown fences."
+    )
+
+    user_prompt = "Equipment list:\n" + "\n".join(product_lines)
+
+    # Try OpenAI first, fall back to Anthropic
+    api_key = os.getenv("OPENAI_API_KEY", "")
+    anthropic_key = os.getenv("ANTHROPIC_API_KEY", "")
+
+    enriched = []
+    try:
+        async with httpx.AsyncClient(timeout=120.0) as client:
+            if api_key and api_key.startswith("sk-"):
+                resp = await client.post(
+                    "https://api.openai.com/v1/chat/completions",
+                    headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
+                    json={
+                        "model": "gpt-4o",
+                        "temperature": 0.1,
+                        "messages": [
+                            {"role": "system", "content": system_prompt},
+                            {"role": "user", "content": user_prompt},
+                        ],
+                    },
+                )
+                resp.raise_for_status()
+                content = resp.json()["choices"][0]["message"]["content"]
+            elif anthropic_key:
+                resp = await client.post(
+                    "https://api.anthropic.com/v1/messages",
+                    headers={
+                        "x-api-key": anthropic_key,
+                        "anthropic-version": "2023-06-01",
+                        "Content-Type": "application/json",
+                    },
+                    json={
+                        "model": "claude-sonnet-4-20250514",
+                        "max_tokens": 4096,
+                        "temperature": 0.1,
+                        "system": system_prompt,
+                        "messages": [{"role": "user", "content": user_prompt}],
+                    },
+                )
+                resp.raise_for_status()
+                content = resp.json()["content"][0]["text"]
+            else:
+                raise HTTPException(
+                    status_code=503,
+                    detail="No AI API key configured (set OPENAI_API_KEY or ANTHROPIC_API_KEY)",
+                )
+
+            # Parse AI response — strip markdown fences if present
+            content = content.strip()
+            if content.startswith("```"):
+                content = content.split("\n", 1)[1] if "\n" in content else content[3:]
+            if content.endswith("```"):
+                content = content[:-3]
+            content = content.strip()
+
+            ai_results = _json.loads(content)
+            if not isinstance(ai_results, list):
+                ai_results = [ai_results]
+
+            # Merge AI enrichment back into product data
+            for idx, product in enumerate(batch):
+                merged = {**product}
+                if idx < len(ai_results) and isinstance(ai_results[idx], dict):
+                    ai = ai_results[idx]
+                    merged["ai_role"] = ai.get("role", "other")
+                    merged["ai_u_height"] = ai.get("u_height", 1)
+                    merged["ai_ports"] = ai.get("ports", [])
+                    merged["ai_manufacturer_normalized"] = ai.get(
+                        "manufacturer_normalized", product.get("manufacturer")
+                    )
+                    merged["ai_is_full_depth"] = ai.get("is_full_depth", False)
+                    merged["ai_description"] = ai.get(
+                        "description_enriched", product.get("description")
+                    )
+                else:
+                    merged["ai_role"] = "other"
+                    merged["ai_u_height"] = 1
+                    merged["ai_ports"] = []
+                    merged["ai_manufacturer_normalized"] = product.get("manufacturer")
+                    merged["ai_is_full_depth"] = False
+                    merged["ai_description"] = product.get("description")
+                enriched.append(merged)
+
+    except httpx.HTTPStatusError as exc:
+        logger.error("AI API error: %s", exc.response.text)
+        raise HTTPException(status_code=502, detail=f"AI API error: {exc.response.status_code}")
+    except _json.JSONDecodeError as exc:
+        logger.error("Failed to parse AI response as JSON: %s", exc)
+        # Return products without enrichment rather than failing
+        for product in batch:
+            enriched.append({
+                **product,
+                "ai_role": "other",
+                "ai_u_height": 1,
+                "ai_ports": [],
+                "ai_manufacturer_normalized": product.get("manufacturer"),
+                "ai_is_full_depth": False,
+                "ai_description": product.get("description"),
+            })
+
+    return {"enriched": enriched, "total": len(enriched)}
+
+
+@router.post("/import/commit")
+def commit_import(
+    body: dict,
+    session: Session = Depends(get_session),
+    repo: SotDbRepository = Depends(get_repo),
+    user: User = Depends(get_current_user),
+):
+    """
+    Commit AI-enriched products into SoT-DB.
+
+    For each product:
+    1. Find-or-create Manufacturer
+    2. Find-or-create DeviceRole
+    3. Find-or-create DeviceType (with interface templates from AI ports)
+    4. Optionally create Device instance if site_id is provided
+
+    Expects: { "products": [...enriched products], "site_id": int | null, "create_devices": bool }
+    Returns: { "created": { ... }, "errors": [...] }
+    """
+    products = body.get("products", [])
+    site_id = body.get("site_id")
+    create_devices = body.get("create_devices", False)
+
+    if not products:
+        raise HTTPException(status_code=400, detail="No products to commit")
+
+    stats = {"manufacturers": 0, "roles": 0, "device_types": 0, "devices": 0}
+    errors: list[str] = []
+
+    # Caches to avoid duplicate lookups within this batch
+    mfr_cache: dict[str, int] = {}
+    role_cache: dict[str, int] = {}
+    dt_cache: dict[str, int] = {}
+
+    # Pre-load existing manufacturers and roles for matching
+    all_manufacturers = repo.list_manufacturers(session)
+    for m in all_manufacturers:
+        mfr_cache[m["name"].lower().strip()] = m["id"]
+
+    all_roles = repo.list_device_roles(session)
+    for r in all_roles:
+        role_cache[r["name"].lower().strip()] = r["id"]
+
+    for idx, product in enumerate(products):
+        try:
+            manufacturer_name = (
+                product.get("ai_manufacturer_normalized")
+                or product.get("manufacturer")
+                or "Unknown"
+            )
+            model_code = product.get("model_code") or "Unknown"
+            role_name = product.get("ai_role") or "other"
+            u_height = product.get("ai_u_height", 1) or 1
+            ai_ports = product.get("ai_ports") or []
+            is_full_depth = product.get("ai_is_full_depth", False)
+            description = product.get("ai_description") or product.get("description") or ""
+            quantity = product.get("quantity", 1) or 1
+
+            # 1. Find-or-create Manufacturer
+            mfr_key = manufacturer_name.lower().strip()
+            if mfr_key not in mfr_cache:
+                created_mfr = repo.create_manufacturer(session, name=manufacturer_name)
+                mfr_cache[mfr_key] = created_mfr["id"]
+                stats["manufacturers"] += 1
+            mfr_id = mfr_cache[mfr_key]
+
+            # 2. Find-or-create DeviceRole
+            role_key = role_name.lower().strip()
+            if role_key not in role_cache:
+                created_role = repo.create_device_role(
+                    session, name=role_name, color="0ea5e9"
+                )
+                role_cache[role_key] = created_role["id"]
+                stats["roles"] += 1
+            role_id = role_cache[role_key]
+
+            # 3. Find-or-create DeviceType
+            dt_key = f"{mfr_id}:{model_code.lower().strip()}"
+            if dt_key not in dt_cache:
+                # Check existing device types for this manufacturer
+                existing_dts = repo.list_device_types(session, manufacturer_id=mfr_id)
+                found_dt = None
+                for dt in existing_dts:
+                    if dt.get("model", "").lower().strip() == model_code.lower().strip():
+                        found_dt = dt
+                        break
+
+                if found_dt:
+                    dt_cache[dt_key] = found_dt["id"]
+                else:
+                    created_dt = repo.create_device_type(
+                        session,
+                        manufacturer_id=mfr_id,
+                        model=model_code,
+                        u_height=u_height,
+                        is_full_depth=is_full_depth,
+                        part_number=product.get("part_number") or product.get("material_id"),
+                        description=description,
+                    )
+                    dt_cache[dt_key] = created_dt["id"]
+                    stats["device_types"] += 1
+
+                    # Create interface templates from AI ports
+                    for port in ai_ports:
+                        port_name = port.get("name", "Port")
+                        port_type = port.get("type", "other")
+                        try:
+                            repo.create_interface_template(
+                                session,
+                                device_type_id=created_dt["id"],
+                                name=port_name,
+                                type=port_type,
+                            )
+                        except Exception as port_exc:
+                            logger.warning(
+                                "Failed to create interface template %s: %s",
+                                port_name,
+                                port_exc,
+                            )
+            dt_id = dt_cache[dt_key]
+
+            # 4. Optionally create Device instances
+            if create_devices and site_id:
+                for q in range(quantity):
+                    suffix = f".{q+1:02d}" if quantity > 1 else ""
+                    device_name = f"{model_code}{suffix}"
+                    try:
+                        repo.create_device(
+                            session,
+                            name=device_name,
+                            device_type_id=dt_id,
+                            role_id=role_id,
+                            site_id=site_id,
+                            description=description,
+                        )
+                        stats["devices"] += 1
+                    except Exception as dev_exc:
+                        logger.warning("Failed to create device %s: %s", device_name, dev_exc)
+                        errors.append(f"Device '{device_name}': {dev_exc}")
+
+        except Exception as exc:
+            errors.append(f"Product #{idx+1} ({product.get('model_code', '?')}): {exc}")
+            logger.warning("Import error for product %d: %s", idx, exc)
+
+    return {"created": stats, "errors": errors}

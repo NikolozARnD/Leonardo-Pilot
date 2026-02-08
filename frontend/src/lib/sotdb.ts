@@ -863,3 +863,97 @@ export async function updateSotFrontPort(
 export async function fetchSotChoices(): Promise<SotChoices> {
   return http("/sotdb/choices");
 }
+
+// ==================
+// Excel Import API
+// ==================
+
+export type ExcelProductRow = {
+  row_number: number;
+  supplier?: string | null;
+  manufacturer?: string | null;
+  model_code?: string | null;
+  description?: string | null;
+  description_en?: string | null;
+  quantity?: number;
+  weight?: string | null;
+  height?: string | null;
+  power?: string | null;
+  material_id?: string | null;
+};
+
+export type ExcelParseResult = {
+  ok: boolean;
+  sheet_name?: string | null;
+  total_rows: number;
+  products: ExcelProductRow[];
+  errors: string[];
+  unique_manufacturers: string[];
+  unique_suppliers: string[];
+};
+
+export type EnrichedProduct = ExcelProductRow & {
+  ai_role?: string;
+  ai_u_height?: number;
+  ai_ports?: Array<{ name: string; type: string; direction: string }>;
+  ai_manufacturer_normalized?: string;
+  ai_is_full_depth?: boolean;
+  ai_description?: string;
+  // User can override before commit
+  _selected?: boolean;
+};
+
+export type ImportCommitResult = {
+  created: {
+    manufacturers: number;
+    roles: number;
+    device_types: number;
+    devices: number;
+  };
+  errors: string[];
+};
+
+export async function parseEquipmentExcel(
+  file: File,
+): Promise<ExcelParseResult> {
+  const form = new FormData();
+  form.append("file", file);
+  // Do NOT set Content-Type — browser sets multipart boundary automatically
+  const res = await fetch(`${API_ROOT}/api/sotdb/import/parse-excel`, {
+    method: "POST",
+    headers: authHeaders(),
+    body: form,
+  });
+  if (!res.ok) throw new Error(`Parse failed: ${res.status}`);
+  return res.json();
+}
+
+export async function aiEnrichProducts(
+  products: ExcelProductRow[],
+): Promise<{ enriched: EnrichedProduct[]; total: number }> {
+  const res = await fetch(`${API_ROOT}/api/sotdb/import/ai-enrich`, {
+    method: "POST",
+    headers: { ...authHeaders(), "Content-Type": "application/json" },
+    body: JSON.stringify({ products }),
+  });
+  if (!res.ok) throw new Error(`AI enrich failed: ${res.status}`);
+  return res.json();
+}
+
+export async function commitImport(
+  products: EnrichedProduct[],
+  siteId: number | null,
+  createDevices: boolean,
+): Promise<ImportCommitResult> {
+  const res = await fetch(`${API_ROOT}/api/sotdb/import/commit`, {
+    method: "POST",
+    headers: { ...authHeaders(), "Content-Type": "application/json" },
+    body: JSON.stringify({
+      products,
+      site_id: siteId,
+      create_devices: createDevices,
+    }),
+  });
+  if (!res.ok) throw new Error(`Commit failed: ${res.status}`);
+  return res.json();
+}
