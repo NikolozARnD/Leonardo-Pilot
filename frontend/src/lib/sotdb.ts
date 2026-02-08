@@ -944,6 +944,7 @@ export async function commitImport(
   products: EnrichedProduct[],
   siteId: number | null,
   createDevices: boolean,
+  roleColors?: Record<string, string>,
 ): Promise<ImportCommitResult> {
   const res = await fetch(`${API_ROOT}/sotdb/import/commit`, {
     method: "POST",
@@ -952,6 +953,7 @@ export async function commitImport(
       products,
       site_id: siteId,
       create_devices: createDevices,
+      role_colors: roleColors,
     }),
   });
   if (!res.ok) throw new Error(`Commit failed: ${res.status}`);

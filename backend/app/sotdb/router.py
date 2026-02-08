@@ -1856,20 +1856,8 @@ async def ai_enrich_products(
     if not products:
         raise HTTPException(status_code=400, detail="No products to enrich")
 
-    # Limit batch size to prevent token overflow
+    # Process all products in batches to avoid token overflow
     MAX_BATCH = 30
-    batch = products[:MAX_BATCH]
-
-    # Build the AI prompt
-    product_lines = []
-    for i, p in enumerate(batch):
-        product_lines.append(
-            f"{i+1}. Manufacturer: {p.get('manufacturer','?')} | "
-            f"Model: {p.get('model_code','?')} | "
-            f"Description: {p.get('description') or p.get('description_en') or '?'} | "
-            f"Weight: {p.get('weight','?')} | Height: {p.get('height','?')} | "
-            f"Width: {p.get('width','?')} | Power: {p.get('power','?')}"
-        )
 
     system_prompt = (
         "You are a broadcast systems engineer assistant. You receive a list of broadcast/AV "
@@ -1894,108 +1882,126 @@ async def ai_enrich_products(
         "No prose, no markdown fences."
     )
 
-    user_prompt = "Equipment list:\n" + "\n".join(product_lines)
-
     # Try OpenAI first, fall back to Anthropic
     api_key = os.getenv("OPENAI_API_KEY", "")
     anthropic_key = os.getenv("ANTHROPIC_API_KEY", "")
 
+    if not (api_key and api_key.startswith("sk-")) and not anthropic_key:
+        raise HTTPException(
+            status_code=503,
+            detail="No AI API key configured (set OPENAI_API_KEY or ANTHROPIC_API_KEY)",
+        )
+
     enriched = []
-    try:
-        async with httpx.AsyncClient(timeout=120.0) as client:
-            if api_key and api_key.startswith("sk-"):
-                resp = await client.post(
-                    "https://api.openai.com/v1/chat/completions",
-                    headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
-                    json={
-                        "model": "gpt-4o",
-                        "temperature": 0.1,
-                        "messages": [
-                            {"role": "system", "content": system_prompt},
-                            {"role": "user", "content": user_prompt},
-                        ],
-                    },
-                )
-                resp.raise_for_status()
-                content = resp.json()["choices"][0]["message"]["content"]
-            elif anthropic_key:
-                resp = await client.post(
-                    "https://api.anthropic.com/v1/messages",
-                    headers={
-                        "x-api-key": anthropic_key,
-                        "anthropic-version": "2023-06-01",
-                        "Content-Type": "application/json",
-                    },
-                    json={
-                        "model": "claude-sonnet-4-20250514",
-                        "max_tokens": 4096,
-                        "temperature": 0.1,
-                        "system": system_prompt,
-                        "messages": [{"role": "user", "content": user_prompt}],
-                    },
-                )
-                resp.raise_for_status()
-                content = resp.json()["content"][0]["text"]
-            else:
-                raise HTTPException(
-                    status_code=503,
-                    detail="No AI API key configured (set OPENAI_API_KEY or ANTHROPIC_API_KEY)",
-                )
+    batch_errors = []
 
-            # Parse AI response — strip markdown fences if present
-            content = content.strip()
-            if content.startswith("```"):
-                content = content.split("\n", 1)[1] if "\n" in content else content[3:]
-            if content.endswith("```"):
-                content = content[:-3]
-            content = content.strip()
+    async with httpx.AsyncClient(timeout=120.0) as client:
+        for batch_start in range(0, len(products), MAX_BATCH):
+            batch = products[batch_start : batch_start + MAX_BATCH]
 
-            ai_results = _json.loads(content)
-            if not isinstance(ai_results, list):
-                ai_results = [ai_results]
+            # Build the AI prompt for this batch
+            product_lines = []
+            for i, p in enumerate(batch):
+                product_lines.append(
+                    f"{i+1}. Manufacturer: {p.get('manufacturer','?')} | "
+                    f"Model: {p.get('model_code','?')} | "
+                    f"Description: {p.get('description') or p.get('description_en') or '?'} | "
+                    f"Weight: {p.get('weight','?')} | Height: {p.get('height','?')} | "
+                    f"Width: {p.get('width','?')} | Power: {p.get('power','?')}"
+                )
+            user_prompt = "Equipment list:\n" + "\n".join(product_lines)
 
-            # Merge AI enrichment back into product data
-            for idx, product in enumerate(batch):
-                merged = {**product}
-                if idx < len(ai_results) and isinstance(ai_results[idx], dict):
-                    ai = ai_results[idx]
-                    merged["ai_role"] = ai.get("role", "other")
-                    merged["ai_u_height"] = ai.get("u_height", 1)
-                    merged["ai_ports"] = ai.get("ports", [])
-                    merged["ai_manufacturer_normalized"] = ai.get(
-                        "manufacturer_normalized", product.get("manufacturer")
+            try:
+                if api_key and api_key.startswith("sk-"):
+                    resp = await client.post(
+                        "https://api.openai.com/v1/chat/completions",
+                        headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
+                        json={
+                            "model": "gpt-4o",
+                            "temperature": 0.1,
+                            "messages": [
+                                {"role": "system", "content": system_prompt},
+                                {"role": "user", "content": user_prompt},
+                            ],
+                        },
                     )
-                    merged["ai_is_full_depth"] = ai.get("is_full_depth", False)
-                    merged["ai_description"] = ai.get(
-                        "description_enriched", product.get("description")
-                    )
+                    resp.raise_for_status()
+                    content = resp.json()["choices"][0]["message"]["content"]
                 else:
-                    merged["ai_role"] = "other"
-                    merged["ai_u_height"] = 1
-                    merged["ai_ports"] = []
-                    merged["ai_manufacturer_normalized"] = product.get("manufacturer")
-                    merged["ai_is_full_depth"] = False
-                    merged["ai_description"] = product.get("description")
-                enriched.append(merged)
+                    resp = await client.post(
+                        "https://api.anthropic.com/v1/messages",
+                        headers={
+                            "x-api-key": anthropic_key,
+                            "anthropic-version": "2023-06-01",
+                            "Content-Type": "application/json",
+                        },
+                        json={
+                            "model": "claude-sonnet-4-20250514",
+                            "max_tokens": 4096,
+                            "temperature": 0.1,
+                            "system": system_prompt,
+                            "messages": [{"role": "user", "content": user_prompt}],
+                        },
+                    )
+                    resp.raise_for_status()
+                    content = resp.json()["content"][0]["text"]
 
-    except httpx.HTTPStatusError as exc:
-        logger.error("AI API error: %s", exc.response.text)
-        raise HTTPException(status_code=502, detail=f"AI API error: {exc.response.status_code}")
-    except _json.JSONDecodeError as exc:
-        logger.error("Failed to parse AI response as JSON: %s", exc)
-        # Return products without enrichment rather than failing
-        for product in batch:
-            enriched.append({
-                **product,
-                "ai_role": "other",
-                "ai_u_height": 1,
-                "ai_ports": [],
-                "ai_manufacturer_normalized": product.get("manufacturer"),
-                "ai_is_full_depth": False,
-                "ai_description": product.get("description"),
-            })
+                # Parse AI response — strip markdown fences if present
+                content = content.strip()
+                if content.startswith("```"):
+                    content = content.split("\n", 1)[1] if "\n" in content else content[3:]
+                if content.endswith("```"):
+                    content = content[:-3]
+                content = content.strip()
 
-    return {"enriched": enriched, "total": len(enriched)}
+                ai_results = _json.loads(content)
+                if not isinstance(ai_results, list):
+                    ai_results = [ai_results]
+
+                # Merge AI enrichment back into product data
+                for idx, product in enumerate(batch):
+                    merged = {**product}
+                    if idx < len(ai_results) and isinstance(ai_results[idx], dict):
+                        ai = ai_results[idx]
+                        merged["ai_role"] = ai.get("role", "other")
+                        merged["ai_u_height"] = ai.get("u_height", 1)
+                        merged["ai_ports"] = ai.get("ports", [])
+                        merged["ai_manufacturer_normalized"] = ai.get(
+                            "manufacturer_normalized", product.get("manufacturer")
+                        )
+                        merged["ai_is_full_depth"] = ai.get("is_full_depth", False)
+                        merged["ai_description"] = ai.get(
+                            "description_enriched", product.get("description")
+                        )
+                    else:
+                        merged["ai_role"] = "other"
+                        merged["ai_u_height"] = 1
+                        merged["ai_ports"] = []
+                        merged["ai_manufacturer_normalized"] = product.get("manufacturer")
+                        merged["ai_is_full_depth"] = False
+                        merged["ai_description"] = product.get("description")
+                    enriched.append(merged)
+
+            except (httpx.HTTPStatusError, _json.JSONDecodeError) as exc:
+                logger.error("AI batch %d-%d error: %s", batch_start, batch_start + len(batch), exc)
+                batch_errors.append(f"Batch {batch_start+1}-{batch_start+len(batch)}: {exc}")
+                # Return products from this batch without enrichment rather than failing
+                for product in batch:
+                    enriched.append({
+                        **product,
+                        "ai_role": "other",
+                        "ai_u_height": 1,
+                        "ai_ports": [],
+                        "ai_manufacturer_normalized": product.get("manufacturer"),
+                        "ai_is_full_depth": False,
+                        "ai_description": product.get("description"),
+                    })
+
+    return {
+        "enriched": enriched,
+        "total": len(enriched),
+        "batch_errors": batch_errors,
+    }
 
 
 @router.post("/import/commit")
@@ -2020,6 +2026,7 @@ def commit_import(
     products = body.get("products", [])
     site_id = body.get("site_id")
     create_devices = body.get("create_devices", False)
+    role_colors = body.get("role_colors") or {}  # role_name/slug -> hex color
 
     if not products:
         raise HTTPException(status_code=400, detail="No products to commit")
@@ -2031,6 +2038,11 @@ def commit_import(
     mfr_cache: dict[str, int] = {}
     role_cache: dict[str, int] = {}
     dt_cache: dict[str, int] = {}
+
+    # Track device names already used in this import batch (per site) to avoid
+    # UniqueViolation on the (site_id, name) constraint when multiple products
+    # share the same model code.
+    used_device_names: dict[str, int] = {}  # "site:name" -> count of times used
 
     # Pre-load existing manufacturers and roles for matching
     all_manufacturers = repo.list_manufacturers(session)
@@ -2067,8 +2079,14 @@ def commit_import(
             # 2. Find-or-create DeviceRole
             role_key = role_name.lower().strip()
             if role_key not in role_cache:
+                # Use custom color from user if provided, otherwise default
+                role_color = (
+                    role_colors.get(role_name)
+                    or role_colors.get(role_key)
+                    or "0ea5e9"
+                )
                 created_role = repo.create_device_role(
-                    session, name=role_name, color="0ea5e9"
+                    session, name=role_name, color=role_color
                 )
                 role_cache[role_key] = created_role["id"]
                 stats["roles"] += 1
@@ -2123,8 +2141,22 @@ def commit_import(
             if create_devices and site_id:
                 for q in range(quantity):
                     suffix = f".{q+1:02d}" if quantity > 1 else ""
-                    device_name = f"{model_code}{suffix}"
+                    base_name = f"{model_code}{suffix}"
+
+                    # Deduplicate: if this name was already used for this site
+                    # (by a previous product in the same import), append #N
+                    name_key = f"{site_id}:{base_name.lower()}"
+                    if name_key in used_device_names:
+                        used_device_names[name_key] += 1
+                        device_name = f"{base_name} #{used_device_names[name_key]}"
+                    else:
+                        used_device_names[name_key] = 1
+                        device_name = base_name
+
                     try:
+                        # Use a savepoint so that a single device failure
+                        # does not invalidate the entire session/transaction
+                        nested = session.begin_nested()
                         repo.create_device(
                             session,
                             name=device_name,
@@ -2135,6 +2167,7 @@ def commit_import(
                         )
                         stats["devices"] += 1
                     except Exception as dev_exc:
+                        nested.rollback()
                         logger.warning("Failed to create device %s: %s", device_name, dev_exc)
                         errors.append(f"Device '{device_name}': {dev_exc}")
 
