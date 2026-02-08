@@ -4736,7 +4736,7 @@ function LeonardoApp({
 
   /** Sync device changes (name, height, ports) to Leonardo SoT-DB */
   const handleSyncWithSotDb = useCallback(
-    async (device: any) => {
+    async (device: any, placement?: { rackId?: string | number; uStart?: number; face?: string } | null) => {
       const sotDbDeviceId: number | undefined = device.sotDbDeviceId;
       if (!sotDbDeviceId) {
         setSyncResult({ ok: false, message: "Device has no SoT-DB link." });
@@ -4758,14 +4758,14 @@ function LeonardoApp({
           await updateSotDeviceType(deviceTypeId, { u_height: uHeight });
         }
 
-        // 3. Sync rack position if set
-        const rackId = device.netbox?.rackId ?? device.sotDbMeta?.rack?.id ?? null;
-        const position = device.netbox?.position ?? device.sotDbMeta?.position ?? null;
-        const face = device.netbox?.face ?? device.sotDbMeta?.face ?? null;
+        // 3. Sync rack position - prefer live placement from rack layout, fallback to netbox/meta
+        const placementRackId = placement?.rackId ?? device.netbox?.rackId ?? device.sotDbMeta?.rack?.id ?? null;
+        const placementPosition = placement?.uStart ?? (typeof device.netbox?.position === "number" ? device.netbox.position : null) ?? device.sotDbMeta?.position ?? null;
+        const placementFace = placement?.face ?? device.netbox?.face ?? device.sotDbMeta?.face ?? null;
         const positionPatch: Record<string, any> = {};
-        if (rackId != null) positionPatch.rack_id = Number(rackId);
-        if (typeof position === "number") positionPatch.position = position;
-        if (face) positionPatch.face = face;
+        if (placementRackId != null) positionPatch.rack_id = Number(placementRackId);
+        if (typeof placementPosition === "number") positionPatch.position = placementPosition;
+        if (placementFace) positionPatch.face = placementFace;
         if (Object.keys(positionPatch).length > 0) {
           await updateSotDevice(sotDbDeviceId, positionPatch);
         }
@@ -4832,14 +4832,23 @@ function LeonardoApp({
           }
         }
 
-        // 5. Refresh sotDbMeta from the updated DB record
+        // 5. Refresh sotDbMeta and netbox metadata from the updated DB record
         const refreshed = await fetchSotDevice(sotDbDeviceId);
         updateGraph((g) => ({
           ...g,
           devices: g.devices.map((d) => {
             if (d.id !== device.id) return d;
+            const prevNetbox = (d as any).netbox ?? {};
             return {
               ...d,
+              // Update netbox metadata with synced rack/position so Control tab reflects changes
+              netbox: {
+                ...prevNetbox,
+                rackId: refreshed.rack_id ?? refreshed.rack?.id ?? prevNetbox.rackId,
+                rackName: refreshed.rack?.name ?? prevNetbox.rackName,
+                position: refreshed.position ?? prevNetbox.position,
+                face: refreshed.face ?? prevNetbox.face,
+              },
               sotDbMeta: {
                 site: refreshed.site ? { id: refreshed.site.id, name: refreshed.site.name, slug: refreshed.site.slug } : (d as any).sotDbMeta?.site,
                 location: refreshed.location ? { id: refreshed.location.id, name: refreshed.location.name, slug: refreshed.location.slug } : (d as any).sotDbMeta?.location,
@@ -6659,7 +6668,7 @@ function LeonardoApp({
                             type="button"
                             disabled={syncingWithDb}
                             className="w-full rounded bg-emerald-600 hover:bg-emerald-500 disabled:bg-emerald-800 disabled:cursor-wait px-3 py-2 text-sm font-semibold text-white transition-colors"
-                            onClick={() => handleSyncWithSotDb(dev)}
+                            onClick={() => handleSyncWithSotDb(dev, selectedDevicePlacement)}
                           >
                             {syncingWithDb ? (
                               <span className="flex items-center justify-center gap-2">

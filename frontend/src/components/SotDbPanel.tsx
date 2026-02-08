@@ -215,6 +215,7 @@ export default function SotDbPanel({ open, onClose }: Props) {
   // Filter state
   const [selectedSite, setSelectedSite] = useState<number | null>(null);
   const [selectedLocation, setSelectedLocation] = useState<number | null>(null);
+  const [tabFilterText, setTabFilterText] = useState("");
 
   // Create form state
   const [showCreateForm, setShowCreateForm] = useState(false);
@@ -252,6 +253,29 @@ export default function SotDbPanel({ open, onClose }: Props) {
     }
     return FALLBACK_INTERFACE_TYPES;
   };
+
+  const filterInputStyle: React.CSSProperties = {
+    width: "100%",
+    padding: "8px 12px",
+    background: "#0f172a",
+    border: "1px solid #334155",
+    borderRadius: 6,
+    color: "#e2e8f0",
+    fontSize: 13,
+    marginBottom: 12,
+  };
+
+  const fl = tabFilterText.toLowerCase();
+
+  const filteredSites = fl ? sites.filter((s) => (s.name + " " + s.slug + " " + (s.status || "")).toLowerCase().includes(fl)) : sites;
+  const filteredManufacturers = fl ? manufacturers.filter((m) => (m.name + " " + m.slug).toLowerCase().includes(fl)) : manufacturers;
+  const filteredRoles = fl ? roles.filter((r) => (r.name + " " + r.slug).toLowerCase().includes(fl)) : roles;
+  const filteredDeviceTypes = fl ? deviceTypes.filter((dt) => (dt.model + " " + (dt.manufacturer?.name || "") + " " + dt.slug).toLowerCase().includes(fl)) : deviceTypes;
+  const filteredDevices = fl ? devices.filter((d) => (d.name + " " + (d.device_type?.model || "") + " " + (d.device_type?.manufacturer?.name || "") + " " + (d.role?.name || "") + " " + (d.site?.name || "") + " " + (d.rack?.name || "")).toLowerCase().includes(fl)) : devices;
+  const filteredCables = fl ? cables.filter((c) => ((c.label || "") + " " + (c.type || "") + " " + c.status + " " + c.termination_a_type + " " + c.termination_b_type).toLowerCase().includes(fl)) : cables;
+  const filteredNetworkSwitches = fl ? networkSwitches.filter((sw) => ((sw.device_name || "") + " " + (sw.management_ip || "") + " " + (sw.status || "") + " " + (sw.hostname || "")).toLowerCase().includes(fl)) : networkSwitches;
+  const filteredLocations = fl ? locations.filter((l) => (l.name + " " + l.slug + " " + (l.site?.name || "")).toLowerCase().includes(fl)) : locations;
+  const filteredRacks = fl ? racks.filter((r) => (r.name + " " + r.slug + " " + (r.site?.name || "") + " " + (r.location?.name || "")).toLowerCase().includes(fl)) : racks;
 
   const mkRowId = () =>
     typeof crypto !== "undefined" && (crypto as any).randomUUID
@@ -1294,6 +1318,7 @@ export default function SotDbPanel({ open, onClose }: Props) {
                 setShowCreateForm(false);
                 setCreateFormData({});
                 clearSelection();
+                setTabFilterText("");
               }}
               style={{
                 padding: "6px 12px",
@@ -1402,7 +1427,7 @@ export default function SotDbPanel({ open, onClose }: Props) {
             <div>
               <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 16 }}>
                 <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
-                  <h3 style={{ color: "#e2e8f0", margin: 0 }}>Sites ({sites.length})</h3>
+                  <h3 style={{ color: "#e2e8f0", margin: 0 }}>Sites ({filteredSites.length})</h3>
                   {selectedIds.size > 0 && (
                     <span style={{ color: "#60a5fa", fontSize: 13 }}>{selectedIds.size} selected</span>
                   )}
@@ -1506,6 +1531,13 @@ export default function SotDbPanel({ open, onClose }: Props) {
                 </div>
               )}
 
+              <input
+                placeholder="Filter by name, slug..."
+                value={tabFilterText}
+                onChange={(e) => setTabFilterText(e.target.value)}
+                style={filterInputStyle}
+              />
+
               <table style={{ width: "100%", borderCollapse: "collapse" }}>
                 <thead>
                   <tr style={{ borderBottom: "1px solid #334155" }}>
@@ -1516,10 +1548,10 @@ export default function SotDbPanel({ open, onClose }: Props) {
                   </tr>
                 </thead>
                 <tbody>
-                  {sites.map((site) => (
+                  {filteredSites.map((site) => (
                     <tr
                       key={site.id}
-                      onClick={(e) => toggleSelect(site.id, e.ctrlKey || e.metaKey, e.shiftKey, sites.map((s) => s.id))}
+                      onClick={(e) => toggleSelect(site.id, e.ctrlKey || e.metaKey, e.shiftKey, filteredSites.map((s) => s.id))}
                       style={{
                         borderBottom: "1px solid #1e293b",
                         cursor: "pointer",
@@ -1576,9 +1608,9 @@ export default function SotDbPanel({ open, onClose }: Props) {
                   ))}
                 </tbody>
               </table>
-              {sites.length === 0 && !loading && (
+              {filteredSites.length === 0 && !loading && (
                 <div style={{ textAlign: "center", padding: 24, color: "#64748b" }}>
-                  No sites found. Click "Add Site" to create one.
+                  {fl ? "No sites match the filter." : "No sites found. Click \"Add Site\" to create one."}
                 </div>
               )}
             </div>
@@ -1589,7 +1621,7 @@ export default function SotDbPanel({ open, onClose }: Props) {
             <div>
               <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 16 }}>
                 <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
-                  <h3 style={{ color: "#e2e8f0", margin: 0 }}>Manufacturers ({manufacturers.length})</h3>
+                  <h3 style={{ color: "#e2e8f0", margin: 0 }}>Manufacturers ({filteredManufacturers.length})</h3>
                   {selectedIds.size > 0 && (
                     <span style={{ color: "#60a5fa", fontSize: 13 }}>{selectedIds.size} selected</span>
                   )}
@@ -1693,6 +1725,13 @@ export default function SotDbPanel({ open, onClose }: Props) {
                 </div>
               )}
 
+              <input
+                placeholder="Filter by name, slug..."
+                value={tabFilterText}
+                onChange={(e) => setTabFilterText(e.target.value)}
+                style={filterInputStyle}
+              />
+
               <table style={{ width: "100%", borderCollapse: "collapse" }}>
                 <thead>
                   <tr style={{ borderBottom: "1px solid #334155" }}>
@@ -1702,10 +1741,10 @@ export default function SotDbPanel({ open, onClose }: Props) {
                   </tr>
                 </thead>
                 <tbody>
-                  {manufacturers.map((mfr) => (
+                  {filteredManufacturers.map((mfr) => (
                     <tr
                       key={mfr.id}
-                      onClick={(e) => toggleSelect(mfr.id, e.ctrlKey || e.metaKey, e.shiftKey, manufacturers.map((m) => m.id))}
+                      onClick={(e) => toggleSelect(mfr.id, e.ctrlKey || e.metaKey, e.shiftKey, filteredManufacturers.map((m) => m.id))}
                       style={{
                         borderBottom: "1px solid #1e293b",
                         cursor: "pointer",
@@ -1740,9 +1779,9 @@ export default function SotDbPanel({ open, onClose }: Props) {
                   ))}
                 </tbody>
               </table>
-              {manufacturers.length === 0 && !loading && (
+              {filteredManufacturers.length === 0 && !loading && (
                 <div style={{ textAlign: "center", padding: 24, color: "#64748b" }}>
-                  No manufacturers found. Click "Add Manufacturer" to create one.
+                  {fl ? "No manufacturers match the filter." : "No manufacturers found. Click \"Add Manufacturer\" to create one."}
                 </div>
               )}
             </div>
@@ -1753,7 +1792,7 @@ export default function SotDbPanel({ open, onClose }: Props) {
             <div>
               <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 16 }}>
                 <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
-                  <h3 style={{ color: "#e2e8f0", margin: 0 }}>Device Roles ({roles.length})</h3>
+                  <h3 style={{ color: "#e2e8f0", margin: 0 }}>Device Roles ({filteredRoles.length})</h3>
                   {selectedIds.size > 0 && (
                     <span style={{ color: "#60a5fa", fontSize: 13 }}>{selectedIds.size} selected</span>
                   )}
@@ -1950,6 +1989,13 @@ export default function SotDbPanel({ open, onClose }: Props) {
                 </div>
               )}
 
+              <input
+                placeholder="Filter by name, slug..."
+                value={tabFilterText}
+                onChange={(e) => setTabFilterText(e.target.value)}
+                style={filterInputStyle}
+              />
+
               <table style={{ width: "100%", borderCollapse: "collapse" }}>
                 <thead>
                   <tr style={{ borderBottom: "1px solid #334155" }}>
@@ -1960,10 +2006,10 @@ export default function SotDbPanel({ open, onClose }: Props) {
                   </tr>
                 </thead>
                 <tbody>
-                  {roles.map((role) => (
+                  {filteredRoles.map((role) => (
                     <tr
                       key={role.id}
-                      onClick={(e) => toggleSelect(role.id, e.ctrlKey || e.metaKey, e.shiftKey, roles.map((r) => r.id))}
+                      onClick={(e) => toggleSelect(role.id, e.ctrlKey || e.metaKey, e.shiftKey, filteredRoles.map((r) => r.id))}
                       style={{
                         borderBottom: "1px solid #1e293b",
                         cursor: "pointer",
@@ -2070,7 +2116,7 @@ export default function SotDbPanel({ open, onClose }: Props) {
             <div>
               <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 16 }}>
                 <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
-                  <h3 style={{ color: "#e2e8f0", margin: 0 }}>Device Types ({deviceTypes.length})</h3>
+                  <h3 style={{ color: "#e2e8f0", margin: 0 }}>Device Types ({filteredDeviceTypes.length})</h3>
                   {selectedIds.size > 0 && (
                     <span style={{ color: "#60a5fa", fontSize: 13 }}>{selectedIds.size} selected</span>
                   )}
@@ -2193,6 +2239,13 @@ export default function SotDbPanel({ open, onClose }: Props) {
                 </div>
               )}
 
+              <input
+                placeholder="Filter by model, manufacturer..."
+                value={tabFilterText}
+                onChange={(e) => setTabFilterText(e.target.value)}
+                style={filterInputStyle}
+              />
+
               <table style={{ width: "100%", borderCollapse: "collapse" }}>
                 <thead>
                   <tr style={{ borderBottom: "1px solid #334155" }}>
@@ -2203,10 +2256,10 @@ export default function SotDbPanel({ open, onClose }: Props) {
                   </tr>
                 </thead>
                 <tbody>
-                  {deviceTypes.map((dt) => (
+                  {filteredDeviceTypes.map((dt) => (
                     <tr
                       key={dt.id}
-                      onClick={(e) => toggleSelect(dt.id, e.ctrlKey || e.metaKey, e.shiftKey, deviceTypes.map((d) => d.id))}
+                      onClick={(e) => toggleSelect(dt.id, e.ctrlKey || e.metaKey, e.shiftKey, filteredDeviceTypes.map((d) => d.id))}
                       style={{
                         borderBottom: "1px solid #1e293b",
                         cursor: "pointer",
@@ -2242,9 +2295,9 @@ export default function SotDbPanel({ open, onClose }: Props) {
                   ))}
                 </tbody>
               </table>
-              {deviceTypes.length === 0 && !loading && (
+              {filteredDeviceTypes.length === 0 && !loading && (
                 <div style={{ textAlign: "center", padding: 24, color: "#64748b" }}>
-                  No device types found. Click "Add Device Type" to create one.
+                  {fl ? "No device types match the filter." : "No device types found. Click \"Add Device Type\" to create one."}
                 </div>
               )}
             </div>
@@ -2255,7 +2308,7 @@ export default function SotDbPanel({ open, onClose }: Props) {
             <div>
               <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 16, flexWrap: "wrap", gap: 8 }}>
                 <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
-                  <h3 style={{ color: "#e2e8f0", margin: 0 }}>Locations ({locations.length})</h3>
+                  <h3 style={{ color: "#e2e8f0", margin: 0 }}>Locations ({filteredLocations.length})</h3>
                   {selectedIds.size > 0 && (
                     <span style={{ color: "#60a5fa", fontSize: 13 }}>{selectedIds.size} selected</span>
                   )}
@@ -2396,6 +2449,13 @@ export default function SotDbPanel({ open, onClose }: Props) {
                 </div>
               )}
 
+              <input
+                placeholder="Filter by name, site, slug..."
+                value={tabFilterText}
+                onChange={(e) => setTabFilterText(e.target.value)}
+                style={filterInputStyle}
+              />
+
               <table style={{ width: "100%", borderCollapse: "collapse" }}>
                 <thead>
                   <tr style={{ borderBottom: "1px solid #334155" }}>
@@ -2406,10 +2466,10 @@ export default function SotDbPanel({ open, onClose }: Props) {
                   </tr>
                 </thead>
                 <tbody>
-                  {locations.map((loc) => (
+                  {filteredLocations.map((loc) => (
                     <tr
                       key={loc.id}
-                      onClick={(e) => toggleSelect(loc.id, e.ctrlKey || e.metaKey, e.shiftKey, locations.map((l) => l.id))}
+                      onClick={(e) => toggleSelect(loc.id, e.ctrlKey || e.metaKey, e.shiftKey, filteredLocations.map((l) => l.id))}
                       style={{
                         borderBottom: "1px solid #1e293b",
                         cursor: "pointer",
@@ -2445,9 +2505,9 @@ export default function SotDbPanel({ open, onClose }: Props) {
                   ))}
                 </tbody>
               </table>
-              {locations.length === 0 && !loading && (
+              {filteredLocations.length === 0 && !loading && (
                 <div style={{ textAlign: "center", padding: 24, color: "#64748b" }}>
-                  No locations found. Click "Add Location" to create one.
+                  {fl ? "No locations match the filter." : "No locations found. Click \"Add Location\" to create one."}
                 </div>
               )}
             </div>
@@ -2458,7 +2518,7 @@ export default function SotDbPanel({ open, onClose }: Props) {
             <div>
               <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 16, flexWrap: "wrap", gap: 8 }}>
                 <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
-                  <h3 style={{ color: "#e2e8f0", margin: 0 }}>Racks ({racks.length})</h3>
+                  <h3 style={{ color: "#e2e8f0", margin: 0 }}>Racks ({filteredRacks.length})</h3>
                   {selectedIds.size > 0 && (
                     <span style={{ color: "#60a5fa", fontSize: 13 }}>{selectedIds.size} selected</span>
                   )}
@@ -2623,6 +2683,13 @@ export default function SotDbPanel({ open, onClose }: Props) {
                 </div>
               )}
 
+              <input
+                placeholder="Filter by name, site, location..."
+                value={tabFilterText}
+                onChange={(e) => setTabFilterText(e.target.value)}
+                style={filterInputStyle}
+              />
+
               <table style={{ width: "100%", borderCollapse: "collapse" }}>
                 <thead>
                   <tr style={{ borderBottom: "1px solid #334155" }}>
@@ -2634,10 +2701,10 @@ export default function SotDbPanel({ open, onClose }: Props) {
                   </tr>
                 </thead>
                 <tbody>
-                  {racks.map((rack) => (
+                  {filteredRacks.map((rack) => (
                     <tr
                       key={rack.id}
-                      onClick={(e) => toggleSelect(rack.id, e.ctrlKey || e.metaKey, e.shiftKey, racks.map((r) => r.id))}
+                      onClick={(e) => toggleSelect(rack.id, e.ctrlKey || e.metaKey, e.shiftKey, filteredRacks.map((r) => r.id))}
                       style={{
                         borderBottom: "1px solid #1e293b",
                         cursor: "pointer",
@@ -2674,9 +2741,9 @@ export default function SotDbPanel({ open, onClose }: Props) {
                   ))}
                 </tbody>
               </table>
-              {racks.length === 0 && !loading && (
+              {filteredRacks.length === 0 && !loading && (
                 <div style={{ textAlign: "center", padding: 24, color: "#64748b" }}>
-                  No racks found. Click "Add Rack" to create one.
+                  {fl ? "No racks match the filter." : "No racks found. Click \"Add Rack\" to create one."}
                 </div>
               )}
             </div>
@@ -2687,7 +2754,7 @@ export default function SotDbPanel({ open, onClose }: Props) {
             <div>
               <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 16, flexWrap: "wrap", gap: 8 }}>
                 <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
-                  <h3 style={{ color: "#e2e8f0", margin: 0 }}>Devices ({devices.length})</h3>
+                  <h3 style={{ color: "#e2e8f0", margin: 0 }}>Devices ({filteredDevices.length})</h3>
                   {selectedIds.size > 0 && (
                     <span style={{ color: "#60a5fa", fontSize: 13 }}>{selectedIds.size} selected</span>
                   )}
@@ -3071,6 +3138,13 @@ export default function SotDbPanel({ open, onClose }: Props) {
                 </div>
               )}
 
+              <input
+                placeholder="Filter by ID, type, role..."
+                value={tabFilterText}
+                onChange={(e) => setTabFilterText(e.target.value)}
+                style={filterInputStyle}
+              />
+
               <table style={{ width: "100%", borderCollapse: "collapse" }}>
                 <thead>
                   <tr style={{ borderBottom: "1px solid #334155" }}>
@@ -3083,10 +3157,10 @@ export default function SotDbPanel({ open, onClose }: Props) {
                   </tr>
                 </thead>
                 <tbody>
-                  {devices.map((device) => (
+                  {filteredDevices.map((device) => (
                     <tr
                       key={device.id}
-                      onClick={(e) => toggleSelect(device.id, e.ctrlKey || e.metaKey, e.shiftKey, devices.map((d) => d.id))}
+                      onClick={(e) => toggleSelect(device.id, e.ctrlKey || e.metaKey, e.shiftKey, filteredDevices.map((d) => d.id))}
                       style={{
                         borderBottom: "1px solid #1e293b",
                         cursor: "pointer",
@@ -3146,9 +3220,9 @@ export default function SotDbPanel({ open, onClose }: Props) {
                   ))}
                 </tbody>
               </table>
-              {devices.length === 0 && !loading && (
+              {filteredDevices.length === 0 && !loading && (
                 <div style={{ textAlign: "center", padding: 24, color: "#64748b" }}>
-                  No devices found. Click "Add Device" to create one.
+                  {fl ? "No devices match the filter." : "No devices found. Click \"Add Device\" to create one."}
                 </div>
               )}
             </div>
@@ -3216,6 +3290,13 @@ export default function SotDbPanel({ open, onClose }: Props) {
                   ))}
                 </select>
               </div>
+
+              <input
+                placeholder="Filter by port name, type..."
+                value={tabFilterText}
+                onChange={(e) => setTabFilterText(e.target.value)}
+                style={filterInputStyle}
+              />
 
               {/* Create Form */}
               {showCreateForm && (
@@ -3348,7 +3429,7 @@ export default function SotDbPanel({ open, onClose }: Props) {
                       </tr>
                     </thead>
                     <tbody>
-                      {interfaces.map((iface) => (
+                      {(fl ? interfaces.filter((i) => (i.name + " " + i.type + " " + (i.label || "") + " " + (i.device?.name || "")).toLowerCase().includes(fl)) : interfaces).map((iface) => (
                         <tr
                           key={iface.id}
                           onClick={(e) => toggleSelect(iface.id, e.ctrlKey || e.metaKey, e.shiftKey, interfaces.map((i) => i.id))}
@@ -3402,7 +3483,7 @@ export default function SotDbPanel({ open, onClose }: Props) {
                       </tr>
                     </thead>
                     <tbody>
-                      {rearPorts.map((rp) => (
+                      {(fl ? rearPorts.filter((r) => (r.name + " " + r.type + " " + (r.label || "") + " " + (r.device?.name || "")).toLowerCase().includes(fl)) : rearPorts).map((rp) => (
                         <tr
                           key={rp.id}
                           onClick={(e) => toggleSelect(rp.id, e.ctrlKey || e.metaKey, e.shiftKey, rearPorts.map((r) => r.id))}
@@ -3456,7 +3537,7 @@ export default function SotDbPanel({ open, onClose }: Props) {
                       </tr>
                     </thead>
                     <tbody>
-                      {frontPorts.map((fp) => (
+                      {(fl ? frontPorts.filter((f) => (f.name + " " + f.type + " " + (f.label || "") + " " + (f.device?.name || "")).toLowerCase().includes(fl)) : frontPorts).map((fp) => (
                         <tr
                           key={fp.id}
                           onClick={(e) => toggleSelect(fp.id, e.ctrlKey || e.metaKey, e.shiftKey, frontPorts.map((f) => f.id))}
@@ -3506,7 +3587,7 @@ export default function SotDbPanel({ open, onClose }: Props) {
             <div>
               <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 16 }}>
                 <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
-                  <h3 style={{ color: "#e2e8f0", margin: 0 }}>Cables ({cables.length})</h3>
+                  <h3 style={{ color: "#e2e8f0", margin: 0 }}>Cables ({filteredCables.length})</h3>
                   {selectedIds.size > 0 && (
                     <span style={{ color: "#60a5fa", fontSize: 13 }}>{selectedIds.size} selected</span>
                   )}
@@ -3706,8 +3787,15 @@ export default function SotDbPanel({ open, onClose }: Props) {
                 </div>
               )}
 
+              <input
+                placeholder="Filter by label, type, status..."
+                value={tabFilterText}
+                onChange={(e) => setTabFilterText(e.target.value)}
+                style={filterInputStyle}
+              />
+
               {/* Cables Table */}
-              {cables.length > 0 && (
+              {filteredCables.length > 0 && (
                 <table style={{ width: "100%", borderCollapse: "collapse" }}>
                   <thead>
                     <tr style={{ borderBottom: "1px solid #334155" }}>
@@ -3722,10 +3810,10 @@ export default function SotDbPanel({ open, onClose }: Props) {
                     </tr>
                   </thead>
                   <tbody>
-                    {cables.map((cable) => (
+                    {filteredCables.map((cable) => (
                       <tr
                         key={cable.id}
-                        onClick={(e) => toggleSelect(cable.id, e.ctrlKey || e.metaKey, e.shiftKey, cables.map((c) => c.id))}
+                        onClick={(e) => toggleSelect(cable.id, e.ctrlKey || e.metaKey, e.shiftKey, filteredCables.map((c) => c.id))}
                         style={{
                           borderBottom: "1px solid #1e293b",
                           cursor: "pointer",
@@ -3777,9 +3865,9 @@ export default function SotDbPanel({ open, onClose }: Props) {
                 </table>
               )}
 
-              {cables.length === 0 && !loading && (
+              {filteredCables.length === 0 && !loading && (
                 <div style={{ textAlign: "center", padding: 24, color: "#64748b" }}>
-                  No cables found. Create a cable connection using the button above.
+                  {fl ? "No cables match the filter." : "No cables found. Create a cable connection using the button above."}
                 </div>
               )}
             </div>
@@ -3825,6 +3913,13 @@ export default function SotDbPanel({ open, onClose }: Props) {
                 configuration in the Network Configurator Tool.
               </div>
 
+              <input
+                placeholder="Filter by device name, IP, status..."
+                value={tabFilterText}
+                onChange={(e) => setTabFilterText(e.target.value)}
+                style={filterInputStyle}
+              />
+
               {/* Network Switches Table */}
               <table style={{ width: "100%", borderCollapse: "collapse" }}>
                 <thead>
@@ -3838,7 +3933,7 @@ export default function SotDbPanel({ open, onClose }: Props) {
                   </tr>
                 </thead>
                 <tbody>
-                  {networkSwitches.map((sw) => (
+                  {filteredNetworkSwitches.map((sw) => (
                     <tr key={sw.id} style={{ borderBottom: "1px solid #1e293b" }}>
                       <td style={{ padding: 8, color: "#e2e8f0" }}>{sw.device_name || sw.device_id}</td>
                       <td style={{ padding: 8, color: "#64748b" }}>{sw.management_ip || "—"}</td>
@@ -3897,9 +3992,9 @@ export default function SotDbPanel({ open, onClose }: Props) {
                 </tbody>
               </table>
 
-              {networkSwitches.length === 0 && !loading && (
+              {filteredNetworkSwitches.length === 0 && !loading && (
                 <div style={{ textAlign: "center", padding: 24, color: "#64748b" }}>
-                  No network switches designated. Click "Designate Device as Switch" to begin.
+                  {fl ? "No network switches match the filter." : "No network switches designated. Click \"Designate Device as Switch\" to begin."}
                 </div>
               )}
 
