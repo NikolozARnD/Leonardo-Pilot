@@ -7,6 +7,8 @@
  */
 
 import { API_ROOT, authHeaders } from "../components/lib/auth";
+import { cacheManager } from "./cacheManager";
+import { perfMonitor } from "./performanceMonitor";
 
 type Json = Record<string, any>;
 
@@ -186,24 +188,51 @@ export type SotCable = {
 // HTTP Helper
 // ==================
 
+const inflightRequests = new Map<string, Promise<any>>();
+
+function getInflightKey(path: string, init?: RequestInit): string | null {
+  const method = (init?.method || "GET").toUpperCase();
+  if (method !== "GET") return null;
+  return `${method}:${path}`;
+}
+
 async function http<T = Json>(path: string, init?: RequestInit): Promise<T> {
   const baseHeaders = new Headers(init?.headers || undefined);
   if (typeof init?.body === "string" && !baseHeaders.has("Content-Type")) {
     baseHeaders.set("Content-Type", "application/json");
   }
 
-  const res = await fetch(`${API_ROOT}${path}`, {
-    ...init,
-    headers: authHeaders(baseHeaders),
-  });
+  const inflightKey = getInflightKey(path, init);
 
-  if (!res.ok) {
-    const text = await res.text().catch(() => "");
-    throw new Error(`HTTP ${res.status} ${res.statusText}: ${text}`);
+  if (inflightKey) {
+    const existing = inflightRequests.get(inflightKey);
+    if (existing) {
+      perfMonitor.recordCacheHit(`inflight:${path}`);
+      return existing as Promise<T>;
+    }
   }
 
-  if (res.status === 204) return {} as T;
-  return (await res.json()) as T;
+  const request = (async () => {
+    const res = await fetch(`${API_ROOT}${path}`, {
+      ...init,
+      headers: authHeaders(baseHeaders),
+    });
+
+    if (!res.ok) {
+      const text = await res.text().catch(() => "");
+      throw new Error(`HTTP ${res.status} ${res.statusText}: ${text}`);
+    }
+
+    if (res.status === 204) return {} as T;
+    return (await res.json()) as T;
+  })();
+
+  if (inflightKey) {
+    inflightRequests.set(inflightKey, request);
+    request.finally(() => inflightRequests.delete(inflightKey));
+  }
+
+  return request;
 }
 
 function qs(params?: Record<string, any>): string {
@@ -238,7 +267,17 @@ export async function fetchSotDbStats(): Promise<SotStats> {
 // ==================
 
 export async function fetchSotSites(): Promise<SotSite[]> {
-  return http("/sotdb/sites");
+  const cacheKey = "sotdb:sites";
+  const cached = await cacheManager.get<SotSite[]>(cacheKey);
+  if (cached) {
+    perfMonitor.recordCacheHit(cacheKey);
+    return cached;
+  }
+  perfMonitor.recordCacheMiss(cacheKey);
+
+  const result = await http<SotSite[]>("/sotdb/sites");
+  await cacheManager.set(cacheKey, result, undefined, 30000);
+  return result;
 }
 
 export async function fetchSotSite(siteId: number): Promise<SotSite> {
@@ -252,10 +291,13 @@ export async function createSotSite(data: {
   physical_address?: string;
   status?: string;
 }): Promise<SotSite> {
-  return http("/sotdb/sites", {
+  const result = await http<SotSite>("/sotdb/sites", {
     method: "POST",
     body: JSON.stringify(data),
   });
+  await cacheManager.invalidateByPattern("sotdb:sites");
+  await cacheManager.invalidateByPattern("sotdb:locations");
+  return result;
 }
 
 export async function updateSotSite(
@@ -268,14 +310,20 @@ export async function updateSotSite(
     status: string;
   }>
 ): Promise<SotSite> {
-  return http(`/sotdb/sites/${siteId}`, {
+  const result = await http<SotSite>(`/sotdb/sites/${siteId}`, {
     method: "PATCH",
     body: JSON.stringify(data),
   });
+  await cacheManager.invalidateByPattern("sotdb:sites");
+  await cacheManager.invalidateByPattern("sotdb:locations");
+  return result;
 }
 
 export async function deleteSotSite(siteId: number): Promise<{ ok: boolean }> {
-  return http(`/sotdb/sites/${siteId}`, { method: "DELETE" });
+  const result = await http<{ ok: boolean }>(`/sotdb/sites/${siteId}`, { method: "DELETE" });
+  await cacheManager.invalidateByPattern("sotdb:sites");
+  await cacheManager.invalidateByPattern("sotdb:locations");
+  return result;
 }
 
 // ==================
@@ -286,7 +334,17 @@ export async function fetchSotLocations(params?: {
   site_id?: number;
   site?: string;
 }): Promise<SotLocation[]> {
-  return http(`/sotdb/locations${qs(params)}`);
+  const cacheKey = `sotdb:locations:${params?.site_id || "all"}`;
+  const cached = await cacheManager.get<SotLocation[]>(cacheKey);
+  if (cached) {
+    perfMonitor.recordCacheHit(cacheKey);
+    return cached;
+  }
+  perfMonitor.recordCacheMiss(cacheKey);
+
+  const result = await http<SotLocation[]>(`/sotdb/locations${qs(params)}`);
+  await cacheManager.set(cacheKey, result, undefined, 30000);
+  return result;
 }
 
 export async function fetchSotLocation(locationId: number): Promise<SotLocation> {
@@ -301,10 +359,12 @@ export async function createSotLocation(data: {
   description?: string;
   status?: string;
 }): Promise<SotLocation> {
-  return http("/sotdb/locations", {
+  const result = await http<SotLocation>("/sotdb/locations", {
     method: "POST",
     body: JSON.stringify(data),
   });
+  await cacheManager.invalidateByPattern("sotdb:locations");
+  return result;
 }
 
 export async function updateSotLocation(
@@ -317,14 +377,18 @@ export async function updateSotLocation(
     status: string;
   }>
 ): Promise<SotLocation> {
-  return http(`/sotdb/locations/${locationId}`, {
+  const result = await http<SotLocation>(`/sotdb/locations/${locationId}`, {
     method: "PATCH",
     body: JSON.stringify(data),
   });
+  await cacheManager.invalidateByPattern("sotdb:locations");
+  return result;
 }
 
 export async function deleteSotLocation(locationId: number): Promise<{ ok: boolean }> {
-  return http(`/sotdb/locations/${locationId}`, { method: "DELETE" });
+  const result = await http<{ ok: boolean }>(`/sotdb/locations/${locationId}`, { method: "DELETE" });
+  await cacheManager.invalidateByPattern("sotdb:locations");
+  return result;
 }
 
 // ==================
@@ -336,7 +400,17 @@ export async function fetchSotRacks(params?: {
   site?: string;
   location_id?: number;
 }): Promise<SotRack[]> {
-  return http(`/sotdb/racks${qs(params)}`);
+  const cacheKey = `sotdb:racks:${params?.site_id || "all"}:${params?.location_id || "all"}`;
+  const cached = await cacheManager.get<SotRack[]>(cacheKey);
+  if (cached) {
+    perfMonitor.recordCacheHit(cacheKey);
+    return cached;
+  }
+  perfMonitor.recordCacheMiss(cacheKey);
+
+  const result = await http<SotRack[]>(`/sotdb/racks${qs(params)}`);
+  await cacheManager.set(cacheKey, result, undefined, 30000);
+  return result;
 }
 
 export async function fetchSotRack(rackId: number): Promise<SotRack> {
@@ -352,10 +426,12 @@ export async function createSotRack(data: {
   status?: string;
   description?: string;
 }): Promise<SotRack> {
-  return http("/sotdb/racks", {
+  const result = await http<SotRack>("/sotdb/racks", {
     method: "POST",
     body: JSON.stringify(data),
   });
+  await cacheManager.invalidateByPattern("sotdb:racks");
+  return result;
 }
 
 export async function updateSotRack(
@@ -369,14 +445,18 @@ export async function updateSotRack(
     description: string;
   }>
 ): Promise<SotRack> {
-  return http(`/sotdb/racks/${rackId}`, {
+  const result = await http<SotRack>(`/sotdb/racks/${rackId}`, {
     method: "PATCH",
     body: JSON.stringify(data),
   });
+  await cacheManager.invalidateByPattern("sotdb:racks");
+  return result;
 }
 
 export async function deleteSotRack(rackId: number): Promise<{ ok: boolean }> {
-  return http(`/sotdb/racks/${rackId}`, { method: "DELETE" });
+  const result = await http<{ ok: boolean }>(`/sotdb/racks/${rackId}`, { method: "DELETE" });
+  await cacheManager.invalidateByPattern("sotdb:racks");
+  return result;
 }
 
 // ==================
@@ -396,10 +476,12 @@ export async function createSotManufacturer(data: {
   slug?: string;
   description?: string;
 }): Promise<SotManufacturer> {
-  return http("/sotdb/manufacturers", {
+  const result = await http<SotManufacturer>("/sotdb/manufacturers", {
     method: "POST",
     body: JSON.stringify(data),
   });
+  await cacheManager.invalidateByPattern("sotdb:deviceTypes");
+  return result;
 }
 
 export async function updateSotManufacturer(
@@ -410,14 +492,18 @@ export async function updateSotManufacturer(
     description: string;
   }>
 ): Promise<SotManufacturer> {
-  return http(`/sotdb/manufacturers/${manufacturerId}`, {
+  const result = await http<SotManufacturer>(`/sotdb/manufacturers/${manufacturerId}`, {
     method: "PATCH",
     body: JSON.stringify(data),
   });
+  await cacheManager.invalidateByPattern("sotdb:deviceTypes");
+  return result;
 }
 
 export async function deleteSotManufacturer(manufacturerId: number): Promise<{ ok: boolean }> {
-  return http(`/sotdb/manufacturers/${manufacturerId}`, { method: "DELETE" });
+  const result = await http<{ ok: boolean }>(`/sotdb/manufacturers/${manufacturerId}`, { method: "DELETE" });
+  await cacheManager.invalidateByPattern("sotdb:deviceTypes");
+  return result;
 }
 
 // ==================
@@ -425,7 +511,17 @@ export async function deleteSotManufacturer(manufacturerId: number): Promise<{ o
 // ==================
 
 export async function fetchSotRoles(): Promise<SotDeviceRole[]> {
-  return http("/sotdb/roles");
+  const cacheKey = "sotdb:roles";
+  const cached = await cacheManager.get<SotDeviceRole[]>(cacheKey);
+  if (cached) {
+    perfMonitor.recordCacheHit(cacheKey);
+    return cached;
+  }
+  perfMonitor.recordCacheMiss(cacheKey);
+
+  const result = await http<SotDeviceRole[]>("/sotdb/roles");
+  await cacheManager.set(cacheKey, result, undefined, 30000);
+  return result;
 }
 
 export async function fetchSotRole(roleId: number): Promise<SotDeviceRole> {
@@ -438,10 +534,12 @@ export async function createSotRole(data: {
   color?: string;
   description?: string;
 }): Promise<SotDeviceRole> {
-  return http("/sotdb/roles", {
+  const result = await http<SotDeviceRole>("/sotdb/roles", {
     method: "POST",
     body: JSON.stringify(data),
   });
+  await cacheManager.invalidateByPattern("sotdb:roles");
+  return result;
 }
 
 export async function updateSotRole(
@@ -453,14 +551,18 @@ export async function updateSotRole(
     description: string;
   }>
 ): Promise<SotDeviceRole> {
-  return http(`/sotdb/roles/${roleId}`, {
+  const result = await http<SotDeviceRole>(`/sotdb/roles/${roleId}`, {
     method: "PATCH",
     body: JSON.stringify(data),
   });
+  await cacheManager.invalidateByPattern("sotdb:roles");
+  return result;
 }
 
 export async function deleteSotRole(roleId: number): Promise<{ ok: boolean }> {
-  return http(`/sotdb/roles/${roleId}`, { method: "DELETE" });
+  const result = await http<{ ok: boolean }>(`/sotdb/roles/${roleId}`, { method: "DELETE" });
+  await cacheManager.invalidateByPattern("sotdb:roles");
+  return result;
 }
 
 // ==================
@@ -471,7 +573,21 @@ export async function fetchSotDeviceTypes(params?: {
   manufacturer_id?: number;
   manufacturer?: string;
 }): Promise<SotDeviceType[]> {
-  return http(`/sotdb/device-types${qs(params)}`);
+  const cacheKey = "sotdb:deviceTypes";
+  const cached = await cacheManager.get<SotDeviceType[]>(cacheKey);
+  if (cached && !params?.manufacturer_id && !params?.manufacturer) {
+    perfMonitor.recordCacheHit(cacheKey);
+    return cached;
+  }
+  if (!params?.manufacturer_id && !params?.manufacturer) {
+    perfMonitor.recordCacheMiss(cacheKey);
+  }
+
+  const result = await http<SotDeviceType[]>(`/sotdb/device-types${qs(params)}`);
+  if (!params?.manufacturer_id && !params?.manufacturer) {
+    await cacheManager.set(cacheKey, result, undefined, 30000);
+  }
+  return result;
 }
 
 export async function fetchSotDeviceType(deviceTypeId: number): Promise<SotDeviceType> {
@@ -488,10 +604,12 @@ export async function createSotDeviceType(data: {
   subdevice_role?: string;
   description?: string;
 }): Promise<SotDeviceType> {
-  return http("/sotdb/device-types", {
+  const result = await http<SotDeviceType>("/sotdb/device-types", {
     method: "POST",
     body: JSON.stringify(data),
   });
+  await cacheManager.invalidateByPattern("sotdb:deviceTypes");
+  return result;
 }
 
 export async function updateSotDeviceType(
@@ -506,14 +624,18 @@ export async function updateSotDeviceType(
     description: string;
   }>
 ): Promise<SotDeviceType> {
-  return http(`/sotdb/device-types/${deviceTypeId}`, {
+  const result = await http<SotDeviceType>(`/sotdb/device-types/${deviceTypeId}`, {
     method: "PATCH",
     body: JSON.stringify(data),
   });
+  await cacheManager.invalidateByPattern("sotdb:deviceTypes");
+  return result;
 }
 
 export async function deleteSotDeviceType(deviceTypeId: number): Promise<{ ok: boolean }> {
-  return http(`/sotdb/device-types/${deviceTypeId}`, { method: "DELETE" });
+  const result = await http<{ ok: boolean }>(`/sotdb/device-types/${deviceTypeId}`, { method: "DELETE" });
+  await cacheManager.invalidateByPattern("sotdb:deviceTypes");
+  return result;
 }
 
 // ==================
@@ -526,7 +648,21 @@ export async function fetchSotDevices(params?: {
   rack_id?: number;
   role_id?: number;
 }): Promise<SotDevice[]> {
-  return http(`/sotdb/devices${qs(params)}`);
+  const cacheKey = `sotdb:devices:${params?.site_id || "all"}`;
+  const cached = await cacheManager.get<SotDevice[]>(cacheKey);
+  if (cached && !params?.rack_id && !params?.role_id) {
+    perfMonitor.recordCacheHit(cacheKey);
+    return cached;
+  }
+  if (!params?.rack_id && !params?.role_id) {
+    perfMonitor.recordCacheMiss(cacheKey);
+  }
+
+  const result = await http<SotDevice[]>(`/sotdb/devices${qs(params)}`);
+  if (!params?.rack_id && !params?.role_id) {
+    await cacheManager.set(cacheKey, result, undefined, 30000);
+  }
+  return result;
 }
 
 export async function fetchSotDevice(deviceId: number): Promise<SotDevice> {
@@ -547,10 +683,12 @@ export async function createSotDevice(data: {
   asset_tag?: string;
   description?: string;
 }): Promise<SotDevice> {
-  return http("/sotdb/devices", {
+  const result = await http<SotDevice>("/sotdb/devices", {
     method: "POST",
     body: JSON.stringify(data),
   });
+  await cacheManager.invalidateByPattern("sotdb:devices");
+  return result;
 }
 
 export async function updateSotDevice(
@@ -569,14 +707,18 @@ export async function updateSotDevice(
     description: string;
   }>
 ): Promise<SotDevice> {
-  return http(`/sotdb/devices/${deviceId}`, {
+  const result = await http<SotDevice>(`/sotdb/devices/${deviceId}`, {
     method: "PATCH",
     body: JSON.stringify(data),
   });
+  await cacheManager.invalidateByPattern("sotdb:devices");
+  return result;
 }
 
 export async function deleteSotDevice(deviceId: number): Promise<{ ok: boolean }> {
-  return http(`/sotdb/devices/${deviceId}`, { method: "DELETE" });
+  const result = await http<{ ok: boolean }>(`/sotdb/devices/${deviceId}`, { method: "DELETE" });
+  await cacheManager.invalidateByPattern("sotdb:devices");
+  return result;
 }
 
 // ==================
@@ -590,14 +732,18 @@ export async function createSotInterfaceTemplate(data: {
   label?: string;
   description?: string;
 }): Promise<{ id: number; name: string; label?: string | null; type: string }> {
-  return http("/sotdb/interface-templates", {
+  const result = await http<{ id: number; name: string; label?: string | null; type: string }>("/sotdb/interface-templates", {
     method: "POST",
     body: JSON.stringify(data),
   });
+  await cacheManager.invalidateByPattern("sotdb:deviceTypes");
+  return result;
 }
 
 export async function deleteSotInterfaceTemplate(templateId: number): Promise<{ ok: boolean }> {
-  return http(`/sotdb/interface-templates/${templateId}`, { method: "DELETE" });
+  const result = await http<{ ok: boolean }>(`/sotdb/interface-templates/${templateId}`, { method: "DELETE" });
+  await cacheManager.invalidateByPattern("sotdb:deviceTypes");
+  return result;
 }
 
 // ==================
@@ -612,14 +758,18 @@ export async function createSotRearPortTemplate(data: {
   label?: string;
   description?: string;
 }): Promise<{ id: number; name: string; label?: string | null; type: string; positions: number }> {
-  return http("/sotdb/rear-port-templates", {
+  const result = await http<{ id: number; name: string; label?: string | null; type: string; positions: number }>("/sotdb/rear-port-templates", {
     method: "POST",
     body: JSON.stringify(data),
   });
+  await cacheManager.invalidateByPattern("sotdb:deviceTypes");
+  return result;
 }
 
 export async function deleteSotRearPortTemplate(templateId: number): Promise<{ ok: boolean }> {
-  return http(`/sotdb/rear-port-templates/${templateId}`, { method: "DELETE" });
+  const result = await http<{ ok: boolean }>(`/sotdb/rear-port-templates/${templateId}`, { method: "DELETE" });
+  await cacheManager.invalidateByPattern("sotdb:deviceTypes");
+  return result;
 }
 
 // ==================
@@ -635,14 +785,18 @@ export async function createSotFrontPortTemplate(data: {
   label?: string;
   description?: string;
 }): Promise<{ id: number; name: string; label?: string | null; type: string }> {
-  return http("/sotdb/front-port-templates", {
+  const result = await http<{ id: number; name: string; label?: string | null; type: string }>("/sotdb/front-port-templates", {
     method: "POST",
     body: JSON.stringify(data),
   });
+  await cacheManager.invalidateByPattern("sotdb:deviceTypes");
+  return result;
 }
 
 export async function deleteSotFrontPortTemplate(templateId: number): Promise<{ ok: boolean }> {
-  return http(`/sotdb/front-port-templates/${templateId}`, { method: "DELETE" });
+  const result = await http<{ ok: boolean }>(`/sotdb/front-port-templates/${templateId}`, { method: "DELETE" });
+  await cacheManager.invalidateByPattern("sotdb:deviceTypes");
+  return result;
 }
 
 // ==================
@@ -657,14 +811,18 @@ export async function createSotInterface(data: {
   enabled?: boolean;
   description?: string;
 }): Promise<{ id: number; name: string; label?: string | null; type: string; enabled: boolean }> {
-  return http("/sotdb/interfaces", {
+  const result = await http<{ id: number; name: string; label?: string | null; type: string; enabled: boolean }>("/sotdb/interfaces", {
     method: "POST",
     body: JSON.stringify(data),
   });
+  await cacheManager.invalidateByPattern("sotdb:devices");
+  return result;
 }
 
 export async function deleteSotInterface(interfaceId: number): Promise<{ ok: boolean }> {
-  return http(`/sotdb/interfaces/${interfaceId}`, { method: "DELETE" });
+  const result = await http<{ ok: boolean }>(`/sotdb/interfaces/${interfaceId}`, { method: "DELETE" });
+  await cacheManager.invalidateByPattern("sotdb:devices");
+  return result;
 }
 
 // ==================
@@ -679,14 +837,18 @@ export async function createSotRearPort(data: {
   label?: string;
   description?: string;
 }): Promise<{ id: number; name: string; label?: string | null; type: string; positions: number }> {
-  return http("/sotdb/rear-ports", {
+  const result = await http<{ id: number; name: string; label?: string | null; type: string; positions: number }>("/sotdb/rear-ports", {
     method: "POST",
     body: JSON.stringify(data),
   });
+  await cacheManager.invalidateByPattern("sotdb:devices");
+  return result;
 }
 
 export async function deleteSotRearPort(rearPortId: number): Promise<{ ok: boolean }> {
-  return http(`/sotdb/rear-ports/${rearPortId}`, { method: "DELETE" });
+  const result = await http<{ ok: boolean }>(`/sotdb/rear-ports/${rearPortId}`, { method: "DELETE" });
+  await cacheManager.invalidateByPattern("sotdb:devices");
+  return result;
 }
 
 // ==================
@@ -702,14 +864,18 @@ export async function createSotFrontPort(data: {
   label?: string;
   description?: string;
 }): Promise<{ id: number; name: string; label?: string | null; type: string; rear_port_id?: number | null }> {
-  return http("/sotdb/front-ports", {
+  const result = await http<{ id: number; name: string; label?: string | null; type: string; rear_port_id?: number | null }>("/sotdb/front-ports", {
     method: "POST",
     body: JSON.stringify(data),
   });
+  await cacheManager.invalidateByPattern("sotdb:devices");
+  return result;
 }
 
 export async function deleteSotFrontPort(frontPortId: number): Promise<{ ok: boolean }> {
-  return http(`/sotdb/front-ports/${frontPortId}`, { method: "DELETE" });
+  const result = await http<{ ok: boolean }>(`/sotdb/front-ports/${frontPortId}`, { method: "DELETE" });
+  await cacheManager.invalidateByPattern("sotdb:devices");
+  return result;
 }
 
 // ==================
@@ -737,10 +903,12 @@ export async function createSotCable(data: {
   length_unit?: string;
   description?: string;
 }): Promise<SotCable> {
-  return http("/sotdb/cables", {
+  const result = await http<SotCable>("/sotdb/cables", {
     method: "POST",
     body: JSON.stringify(data),
   });
+  await cacheManager.invalidateByPattern("sotdb:devices");
+  return result;
 }
 
 export async function updateSotCable(
@@ -755,14 +923,18 @@ export async function updateSotCable(
     description: string;
   }>
 ): Promise<SotCable> {
-  return http(`/sotdb/cables/${cableId}`, {
+  const result = await http<SotCable>(`/sotdb/cables/${cableId}`, {
     method: "PATCH",
     body: JSON.stringify(data),
   });
+  await cacheManager.invalidateByPattern("sotdb:devices");
+  return result;
 }
 
 export async function deleteSotCable(cableId: number): Promise<{ ok: boolean }> {
-  return http(`/sotdb/cables/${cableId}`, { method: "DELETE" });
+  const result = await http<{ ok: boolean }>(`/sotdb/cables/${cableId}`, { method: "DELETE" });
+  await cacheManager.invalidateByPattern("sotdb:devices");
+  return result;
 }
 
 // ==================
@@ -789,10 +961,12 @@ export async function updateSotInterface(
     description: string;
   }>
 ): Promise<SotInterface> {
-  return http(`/sotdb/interfaces/${interfaceId}`, {
+  const result = await http<SotInterface>(`/sotdb/interfaces/${interfaceId}`, {
     method: "PATCH",
     body: JSON.stringify(data),
   });
+  await cacheManager.invalidateByPattern("sotdb:devices");
+  return result;
 }
 
 // ==================
@@ -819,10 +993,12 @@ export async function updateSotRearPort(
     description: string;
   }>
 ): Promise<SotRearPort> {
-  return http(`/sotdb/rear-ports/${rearPortId}`, {
+  const result = await http<SotRearPort>(`/sotdb/rear-ports/${rearPortId}`, {
     method: "PATCH",
     body: JSON.stringify(data),
   });
+  await cacheManager.invalidateByPattern("sotdb:devices");
+  return result;
 }
 
 // ==================
@@ -850,10 +1026,12 @@ export async function updateSotFrontPort(
     description: string;
   }>
 ): Promise<SotFrontPort> {
-  return http(`/sotdb/front-ports/${frontPortId}`, {
+  const result = await http<SotFrontPort>(`/sotdb/front-ports/${frontPortId}`, {
     method: "PATCH",
     body: JSON.stringify(data),
   });
+  await cacheManager.invalidateByPattern("sotdb:devices");
+  return result;
 }
 
 // ==================

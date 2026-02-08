@@ -181,6 +181,7 @@ import { loadViewportState, saveViewportState } from "./state/uiPersistence";
 import { NetboxRegistryProvider, useNetboxRegistry } from "./hooks/useNetboxRegistry";
 import { loadLastProject, saveLastProject } from "./lib/lastProject";
 import { useProjectPresence } from "./hooks/useProjectPresence";
+import { cacheManager } from "./lib/cacheManager";
 import {
   type DirtyState,
   createEmptyDirtyState,
@@ -1687,6 +1688,9 @@ function LeonardoApp({
 
           // Clear pending operations before applying full state to prevent conflicts
           operationQueue.clear();
+
+          // Invalidate SoT-DB caches so next load picks up any remote changes
+          cacheManager.invalidateByPattern("sotdb:");
 
           const dirty = dirtyStateRef.current;
           const hasLocalDirtyChanges = !isFromSameUser && !isDirtyStateEmpty(dirty);
