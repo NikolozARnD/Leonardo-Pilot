@@ -127,7 +127,6 @@ import {
   fetchSotRearPorts,
   fetchSotFrontPorts,
 } from "./lib/sotdb";
-import SotDbEditModal, { type EditField } from "./components/modals/SotDbEditModal";
 import { DEFAULT_ROUTE_STYLE, RouteAnchor, RoutePoint, RouteShape, RouteStyle } from "./lib/routes";
 import { createEmptyRackLayout, type Rack, type RackLayoutState } from "./lib/racks";
 import { portDirectionFromText } from "./lib/portDirection";
@@ -753,11 +752,6 @@ function LeonardoApp({
   const [syncResult, setSyncResult] = useState<{ ok: boolean; message: string } | null>(null);
 
   // "Edit in database" modal state for Control tab
-  const [sotDbEditModalOpen, setSotDbEditModalOpen] = useState(false);
-  const [sotDbEditFields, setSotDbEditFields] = useState<EditField[]>([]);
-  const [sotDbEditValues, setSotDbEditValues] = useState<Record<string, any>>({});
-  const [sotDbEditTitle, setSotDbEditTitle] = useState("Edit Device");
-  const [sotDbEditSubmit, setSotDbEditSubmit] = useState<((vals: Record<string, any>) => Promise<void>) | null>(null);
 
   const [zoom, setZoom] = useState(() => {
     const vp = loadViewportState();
@@ -4907,111 +4901,18 @@ function LeonardoApp({
     [updateGraphsWithHistory],
   );
 
-  /** Open the SoT-DB edit modal for the selected device from Control tab */
+  /** Open the SoT-DB panel and navigate to the device's entry in the Devices tab */
   const handleEditInDatabase = useCallback(
-    async (device: any) => {
+    (device: any) => {
       const sotDbDeviceId: number | undefined = device.sotDbDeviceId;
       if (!sotDbDeviceId) return;
-      try {
-        // Fetch reference data for dropdowns
-        const [sitesList, rolesList, racksList, deviceTypesList, currentDevice] = await Promise.all([
-          fetchSotSites(),
-          fetchSotRoles(),
-          fetchSotRacks(),
-          fetchSotDeviceTypes(),
-          fetchSotDevice(sotDbDeviceId),
-        ]);
-
-        const STATUS_OPTIONS = [
-          { label: "Active", value: "active" },
-          { label: "Planned", value: "planned" },
-          { label: "Staged", value: "staged" },
-          { label: "Failed", value: "failed" },
-          { label: "Offline", value: "offline" },
-          { label: "Decommissioning", value: "decommissioning" },
-          { label: "Inventory", value: "inventory" },
-        ];
-
-        const siteOpts = sitesList.map((s) => ({ label: s.name, value: s.id }));
-        const roleOpts = rolesList.map((r) => ({ label: r.name, value: r.id }));
-        const rackOpts = racksList.map((r) => ({ label: r.name, value: r.id }));
-        const dtOpts = deviceTypesList.map((dt) => ({
-          label: `${dt.manufacturer?.name || ""} ${dt.model}`.trim(),
-          value: dt.id,
-        }));
-
-        const fields: EditField[] = [
-          { key: "name", label: "Name", type: "text", required: true },
-          { key: "status", label: "Status", type: "select", options: STATUS_OPTIONS },
-          { key: "device_type_id", label: "Device Type", type: "select", options: dtOpts },
-          { key: "site_id", label: "Site", type: "select", options: siteOpts },
-          { key: "role_id", label: "Role", type: "select", options: roleOpts },
-          { key: "rack_id", label: "Rack", type: "select", options: [{ label: "(none)", value: "" }, ...rackOpts] },
-          { key: "position", label: "Position (U)", type: "number" },
-          { key: "face", label: "Face", type: "select", options: [
-            { label: "(none)", value: "" },
-            { label: "Front", value: "front" },
-            { label: "Rear", value: "rear" },
-          ]},
-          { key: "serial", label: "Serial", type: "text" },
-          { key: "asset_tag", label: "Asset Tag", type: "text" },
-          { key: "description", label: "Description", type: "textarea" },
-        ];
-
-        setSotDbEditTitle("Edit Device in SoT-DB");
-        setSotDbEditFields(fields);
-        setSotDbEditValues(currentDevice);
-        setSotDbEditSubmit(() => async (vals: Record<string, any>) => {
-          await updateSotDevice(sotDbDeviceId, vals);
-          // Refresh the device metadata on the canvas
-          const refreshed = await fetchSotDevice(sotDbDeviceId);
-          const deviceId = device.id;
-          const patchGraph = (g: GraphState): GraphState => ({
-            ...g,
-            devices: g.devices.map((d) => {
-              if (d.id !== deviceId) return d;
-              const prevNetbox = (d as any).netbox ?? {};
-              return {
-                ...d,
-                customName: refreshed.name || d.customName,
-                netbox: {
-                  ...prevNetbox,
-                  rackId: refreshed.rack_id ?? refreshed.rack?.id ?? prevNetbox.rackId,
-                  rackName: refreshed.rack?.name ?? prevNetbox.rackName,
-                  position: refreshed.position ?? prevNetbox.position,
-                  face: refreshed.face ?? prevNetbox.face,
-                },
-                sotDbMeta: {
-                  site: refreshed.site ? { id: refreshed.site.id, name: refreshed.site.name, slug: refreshed.site.slug } : (d as any).sotDbMeta?.site,
-                  location: refreshed.location ? { id: refreshed.location.id, name: refreshed.location.name, slug: refreshed.location.slug } : (d as any).sotDbMeta?.location,
-                  role: refreshed.role ?? refreshed.device_role ?? (d as any).sotDbMeta?.role,
-                  deviceType: refreshed.device_type ? {
-                    id: refreshed.device_type.id,
-                    model: refreshed.device_type.model,
-                    slug: refreshed.device_type.slug,
-                    u_height: refreshed.device_type.u_height,
-                    manufacturer: refreshed.device_type.manufacturer ?? null,
-                  } : (d as any).sotDbMeta?.deviceType,
-                  rack: refreshed.rack ?? (d as any).sotDbMeta?.rack,
-                  position: refreshed.position ?? (d as any).sotDbMeta?.position,
-                  face: refreshed.face ?? (d as any).sotDbMeta?.face,
-                },
-              } as any;
-            }),
-          });
-          updateGraphsWithHistory((mc) => ({
-            master: patchGraph(mc.master),
-            layers: Object.fromEntries(
-              Object.entries(mc.layers).map(([k, g]) => [k, patchGraph(g as GraphState)]),
-            ) as MultiCanvasState["layers"],
-          }));
-        });
-        setSotDbEditModalOpen(true);
-      } catch (err: any) {
-        console.error("Failed to open SoT-DB edit modal:", err);
-      }
+      window.dispatchEvent(
+        new CustomEvent("open-sotdb-device", {
+          detail: { deviceId: sotDbDeviceId },
+        }),
+      );
     },
-    [updateGraphsWithHistory],
+    [],
   );
 
   const handleUpdateDevice = useCallback(
@@ -8199,14 +8100,6 @@ function LeonardoApp({
         onClose={() => setHelpModalOpen(false)}
       />
 
-      <SotDbEditModal
-        open={sotDbEditModalOpen}
-        onClose={() => setSotDbEditModalOpen(false)}
-        title={sotDbEditTitle}
-        fields={sotDbEditFields}
-        initialValues={sotDbEditValues}
-        onSubmit={sotDbEditSubmit || (async () => {})}
-      />
     </div>
   );
 }

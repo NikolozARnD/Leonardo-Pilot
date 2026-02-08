@@ -1,5 +1,5 @@
 // frontend/src/components/ProjectToolbar.tsx
-import React, { useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { api } from "../lib/api";
 import { createProject, updateProject, type ProjectDTO, type SourceOfTruth } from "../lib/projects";
@@ -46,8 +46,26 @@ export default function ProjectToolbar({
   const [syncingNetbox, setSyncingNetbox] = useState(false);
   const [syncModalOpen, setSyncModalOpen] = useState(false);
   const [sotDbPanelOpen, setSotDbPanelOpen] = useState(false);
+  const [sotDbNavigateDeviceId, setSotDbNavigateDeviceId] = useState<number | null>(null);
   const toastTimeout = useRef<number | null>(null);
   const currentProjectRef = useRef<ProjectDTO | null>(null);
+
+  // Listen for open-sotdb-device events from App.tsx
+  useEffect(() => {
+    const handler = (e: Event) => {
+      const deviceId = (e as CustomEvent).detail?.deviceId;
+      if (typeof deviceId === "number") {
+        setSotDbNavigateDeviceId(deviceId);
+        setSotDbPanelOpen(true);
+      }
+    };
+    window.addEventListener("open-sotdb-device", handler);
+    return () => window.removeEventListener("open-sotdb-device", handler);
+  }, []);
+
+  const handleSotDbNavigateHandled = useCallback(() => {
+    setSotDbNavigateDeviceId(null);
+  }, []);
 
   useEffect(() => {
     return () => {
@@ -283,7 +301,12 @@ export default function ProjectToolbar({
           }
         }}
       />
-      <SotDbPanel open={sotDbPanelOpen} onClose={() => setSotDbPanelOpen(false)} />
+      <SotDbPanel
+        open={sotDbPanelOpen}
+        onClose={() => setSotDbPanelOpen(false)}
+        navigateToDeviceId={sotDbNavigateDeviceId}
+        onNavigateHandled={handleSotDbNavigateHandled}
+      />
     </div>
   );
 }
