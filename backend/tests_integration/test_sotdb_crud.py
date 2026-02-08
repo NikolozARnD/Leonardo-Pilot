@@ -740,7 +740,7 @@ def test_sotdb_site_update(api_client):
             f"/api/sotdb/sites/{site_id}",
             json={"name": f"Updated-Site-{suffix}", "description": "Updated desc"},
         )
-        assert resp.status_code == 200
+        assert resp.status_code == 200, f"PATCH site/{site_id} failed: {resp.status_code} {resp.text}"
         data = resp.json()
         assert data["name"] == f"Updated-Site-{suffix}"
         assert data["description"] == "Updated desc"
@@ -805,7 +805,7 @@ def test_sotdb_device_role_update(api_client):
             f"/api/sotdb/roles/{role_id}",
             json={"color": "00ff00", "description": "Updated"},
         )
-        assert resp.status_code == 200
+        assert resp.status_code == 200, f"PATCH role/{role_id} failed: {resp.status_code} {resp.text}"
         assert resp.json()["color"] == "00ff00"
         assert resp.json()["description"] == "Updated"
 
@@ -825,26 +825,26 @@ def test_sotdb_device_update(api_client):
 
     try:
         resp = api_client.post("/api/sotdb/sites", json={"name": f"Dev-Upd-Site-{suffix}", "slug": f"dev-upd-site-{suffix}"})
-        assert resp.status_code in (200, 201)
+        assert resp.status_code in (200, 201), f"Create site failed: {resp.status_code} {resp.text}"
         ids["site"] = resp.json()["id"]
 
         resp = api_client.post("/api/sotdb/manufacturers", json={"name": f"Dev-Upd-Mfg-{suffix}", "slug": f"dev-upd-mfg-{suffix}"})
-        assert resp.status_code in (200, 201)
+        assert resp.status_code in (200, 201), f"Create manufacturer failed: {resp.status_code} {resp.text}"
         ids["manufacturer"] = resp.json()["id"]
 
         resp = api_client.post("/api/sotdb/roles", json={"name": f"Dev-Upd-Role-{suffix}", "slug": f"dev-upd-role-{suffix}"})
-        assert resp.status_code in (200, 201)
+        assert resp.status_code in (200, 201), f"Create role failed: {resp.status_code} {resp.text}"
         ids["role"] = resp.json()["id"]
 
         resp = api_client.post("/api/sotdb/device-types", json={"model": f"Dev-Upd-DT-{suffix}", "slug": f"dev-upd-dt-{suffix}", "manufacturer_id": ids["manufacturer"]})
-        assert resp.status_code in (200, 201)
+        assert resp.status_code in (200, 201), f"Create device-type failed: {resp.status_code} {resp.text}"
         ids["device_type"] = resp.json()["id"]
 
         resp = api_client.post("/api/sotdb/devices", json={
             "name": f"Dev-Upd-{suffix}", "site_id": ids["site"],
             "device_type_id": ids["device_type"], "role_id": ids["role"],
         })
-        assert resp.status_code in (200, 201)
+        assert resp.status_code in (200, 201), f"Create device failed: {resp.status_code} {resp.text}"
         ids["device"] = resp.json()["id"]
 
         # Update device
@@ -852,7 +852,7 @@ def test_sotdb_device_update(api_client):
             f"/api/sotdb/devices/{ids['device']}",
             json={"serial": "SN-123", "status": "staged", "description": "Updated device"},
         )
-        assert resp.status_code == 200
+        assert resp.status_code == 200, f"PATCH device/{ids['device']} failed: {resp.status_code} {resp.text}"
         data = resp.json()
         assert data["serial"] == "SN-123"
         assert data["status"] == "staged"
@@ -903,8 +903,8 @@ def test_sotdb_list_devices_filtered_by_site(api_client):
         assert resp.status_code in (200, 201)
         ids["device"] = resp.json()["id"]
 
-        # Filter by site_slug
-        resp = api_client.get(f"/api/sotdb/devices?site_slug={site_slug}")
+        # Filter by site slug (query param alias is "site", not "site_slug")
+        resp = api_client.get(f"/api/sotdb/devices?site={site_slug}")
         assert resp.status_code == 200
         devices = resp.json()
         assert len(devices) >= 1
@@ -1000,6 +1000,161 @@ def test_sotdb_health_endpoint(api_client):
 
 
 # ---------------------------------------------------------------------------
+# Additional PATCH tests for location, rack, device-type
+# ---------------------------------------------------------------------------
+
+@pytest.mark.integration
+def test_sotdb_location_update(api_client):
+    """Test updating location fields."""
+    suffix = uuid.uuid4().hex[:8]
+    ids = {}
+
+    try:
+        resp = api_client.post("/api/sotdb/sites", json={"name": f"Loc-Upd-Site-{suffix}", "slug": f"loc-upd-site-{suffix}"})
+        assert resp.status_code in (200, 201)
+        ids["site"] = resp.json()["id"]
+
+        resp = api_client.post("/api/sotdb/locations", json={
+            "name": f"Loc-Upd-{suffix}", "slug": f"loc-upd-{suffix}", "site_id": ids["site"],
+        })
+        assert resp.status_code in (200, 201)
+        ids["location"] = resp.json()["id"]
+
+        # Update location
+        resp = api_client.patch(
+            f"/api/sotdb/locations/{ids['location']}",
+            json={"name": f"Loc-Updated-{suffix}", "description": "Updated loc desc"},
+        )
+        assert resp.status_code == 200, f"PATCH location/{ids['location']} failed: {resp.status_code} {resp.text}"
+        data = resp.json()
+        assert data["name"] == f"Loc-Updated-{suffix}"
+        assert data["description"] == "Updated loc desc"
+
+        # Verify with GET
+        resp = api_client.get(f"/api/sotdb/locations/{ids['location']}")
+        assert resp.status_code == 200
+        assert resp.json()["description"] == "Updated loc desc"
+
+    finally:
+        for res, ep in [("location", "locations"), ("site", "sites")]:
+            if res in ids:
+                try:
+                    api_client.delete(f"/api/sotdb/{ep}/{ids[res]}")
+                except Exception:
+                    pass
+
+
+@pytest.mark.integration
+def test_sotdb_rack_update(api_client):
+    """Test updating rack fields."""
+    suffix = uuid.uuid4().hex[:8]
+    ids = {}
+
+    try:
+        resp = api_client.post("/api/sotdb/sites", json={"name": f"Rack-Upd-Site-{suffix}", "slug": f"rack-upd-site-{suffix}"})
+        assert resp.status_code in (200, 201)
+        ids["site"] = resp.json()["id"]
+
+        resp = api_client.post("/api/sotdb/racks", json={
+            "name": f"Rack-Upd-{suffix}", "site_id": ids["site"], "u_height": 42,
+        })
+        assert resp.status_code in (200, 201)
+        ids["rack"] = resp.json()["id"]
+
+        # Update rack
+        resp = api_client.patch(
+            f"/api/sotdb/racks/{ids['rack']}",
+            json={"u_height": 24, "description": "Updated rack"},
+        )
+        assert resp.status_code == 200, f"PATCH rack/{ids['rack']} failed: {resp.status_code} {resp.text}"
+        data = resp.json()
+        assert data["u_height"] == 24
+        assert data["description"] == "Updated rack"
+
+    finally:
+        for res, ep in [("rack", "racks"), ("site", "sites")]:
+            if res in ids:
+                try:
+                    api_client.delete(f"/api/sotdb/{ep}/{ids[res]}")
+                except Exception:
+                    pass
+
+
+@pytest.mark.integration
+def test_sotdb_device_type_update(api_client):
+    """Test updating device type fields."""
+    suffix = uuid.uuid4().hex[:8]
+    ids = {}
+
+    try:
+        resp = api_client.post("/api/sotdb/manufacturers", json={"name": f"DT-Upd-Mfg-{suffix}", "slug": f"dt-upd-mfg-{suffix}"})
+        assert resp.status_code in (200, 201)
+        ids["manufacturer"] = resp.json()["id"]
+
+        resp = api_client.post("/api/sotdb/device-types", json={
+            "model": f"DT-Upd-{suffix}", "slug": f"dt-upd-{suffix}", "manufacturer_id": ids["manufacturer"],
+        })
+        assert resp.status_code in (200, 201)
+        ids["device_type"] = resp.json()["id"]
+
+        # Update device type
+        resp = api_client.patch(
+            f"/api/sotdb/device-types/{ids['device_type']}",
+            json={"u_height": 3, "description": "Updated DT", "part_number": "PN-999"},
+        )
+        assert resp.status_code == 200, f"PATCH device-type/{ids['device_type']} failed: {resp.status_code} {resp.text}"
+        data = resp.json()
+        assert data["u_height"] == 3
+        assert data["description"] == "Updated DT"
+        assert data["part_number"] == "PN-999"
+
+    finally:
+        for res, ep in [("device_type", "device-types"), ("manufacturer", "manufacturers")]:
+            if res in ids:
+                try:
+                    api_client.delete(f"/api/sotdb/{ep}/{ids[res]}")
+                except Exception:
+                    pass
+
+
+@pytest.mark.integration
+def test_sotdb_delete_site_cascades_to_rack(api_client):
+    """Deleting a site should cascade-delete its racks."""
+    suffix = uuid.uuid4().hex[:8]
+    site_id = None
+
+    try:
+        resp = api_client.post("/api/sotdb/sites", json={"name": f"Cascade-Rack-Site-{suffix}", "slug": f"cascade-rack-{suffix}"})
+        assert resp.status_code in (200, 201)
+        site_id = resp.json()["id"]
+
+        resp = api_client.post("/api/sotdb/racks", json={
+            "name": f"Cascade-Rack-{suffix}", "site_id": site_id,
+        })
+        assert resp.status_code in (200, 201)
+        rack_id = resp.json()["id"]
+
+        # Delete site
+        resp = api_client.delete(f"/api/sotdb/sites/{site_id}")
+        assert resp.status_code in (200, 204)
+        site_id = None
+
+        # Rack should be gone (cascade delete)
+        resp = api_client.get(f"/api/sotdb/racks/{rack_id}")
+        assert resp.status_code == 404, (
+            f"Rack {rack_id} should have been cascade-deleted with site, "
+            f"but got {resp.status_code}: {resp.text}"
+        )
+
+    finally:
+        if site_id:
+            try:
+                api_client.delete(f"/api/sotdb/sites/{site_id}")
+            except Exception:
+                pass
+
+
+# ---------------------------------------------------------------------------
 # Delete cascade verification
 # ---------------------------------------------------------------------------
 
@@ -1022,12 +1177,15 @@ def test_sotdb_delete_site_cascades_to_location(api_client):
 
         # Delete site
         resp = api_client.delete(f"/api/sotdb/sites/{site_id}")
-        assert resp.status_code in (200, 204)
+        assert resp.status_code in (200, 204), f"Delete site failed: {resp.status_code} {resp.text}"
         site_id = None  # Don't try to clean up
 
-        # Location should be gone
+        # Location should be gone (cascade delete)
         resp = api_client.get(f"/api/sotdb/locations/{loc_id}")
-        assert resp.status_code == 404
+        assert resp.status_code == 404, (
+            f"Location {loc_id} should have been cascade-deleted with site, "
+            f"but got {resp.status_code}: {resp.text}"
+        )
 
     finally:
         if site_id:
