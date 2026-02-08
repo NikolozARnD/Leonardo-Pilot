@@ -341,6 +341,8 @@ function LeonardoApp({
   const [presentUsers, setPresentUsers] = useState<string[]>([]);
   // Remote cursor positions for collaborative editing (userId -> {x, y, lastSeen})
   const [remoteCursors, setRemoteCursors] = useState<Map<string, { x: number; y: number; lastSeen: number }>>(new Map());
+  // Extra layers whose ports should be visible on the current canvas (toggled from Control tab)
+  const [extraVisibleLayers, setExtraVisibleLayers] = useState<Set<LayerId>>(new Set());
   const [graphs, setGraphsRaw] = useState<MultiCanvasState>(() => createInitialMultiCanvas());
   const graphsRef = useRef(graphs);
   // Synchronous wrapper: update the ref immediately so that WebSocket handlers
@@ -440,6 +442,8 @@ function LeonardoApp({
       const normalizedLayer = normalizeLayerId(nextLayer);
       setCanvasKind(nextCanvasKind);
       setActiveLayer(normalizedLayer);
+      // Clear extra visible layers when switching canvas
+      setExtraVisibleLayers(new Set());
       if (currentProjectId) {
         saveUiView(currentProjectId, {
           canvasKind: nextCanvasKind,
@@ -1864,6 +1868,9 @@ function LeonardoApp({
 
         case "cursor":
           // Handle remote cursor position updates - show on canvas
+          // Skip our own cursor to prevent duplication (can happen with
+          // multi-instance Redis relay or stale connections after restart)
+          if (message.userId === user?.id) break;
           setRemoteCursors((prev) => {
             const next = new Map(prev);
             next.set(message.userId, {
@@ -5752,6 +5759,8 @@ function LeonardoApp({
                   // Remote cursors for collaborative editing
                   remoteCursors={remoteCursors}
                   onCursorMove={(pos) => wsClient.sendCursor(pos)}
+                  // Extra layers to show ports from (toggled in Control tab)
+                  extraVisibleLayers={extraVisibleLayers}
                 />
 
                 {/* Drawing Toolbar (only when drawing mode is active) */}
@@ -6006,7 +6015,68 @@ function LeonardoApp({
                 {(() => {
                   const id = Array.from(selectedIds)[0];
                   const devIdx = graph.devices.findIndex((d) => d.id === id);
-                  if (devIdx < 0) return <div className="text-slate-500 text-sm">No device selected.</div>;
+                  if (devIdx < 0) return (
+                    <div className="space-y-3">
+                      <div className="text-slate-500 text-sm">No device selected.</div>
+
+                      {/* Show Ports buttons - toggle visibility of ports from other canvases */}
+                      <div>
+                        <div className="text-xs text-slate-400 mb-2">Show ports from other canvases:</div>
+                        <div className="flex flex-wrap gap-1.5">
+                          {LAYER_META
+                            .filter((meta) => meta.id !== normalizedActiveLayer)
+                            .map((meta) => {
+                              const isActive = extraVisibleLayers.has(meta.id);
+                              return (
+                                <button
+                                  key={meta.id}
+                                  className={`px-2 py-1 text-xs rounded border transition-colors ${
+                                    isActive
+                                      ? "bg-blue-600 border-blue-500 text-white"
+                                      : "bg-slate-800 border-slate-600 text-slate-300 hover:bg-slate-700"
+                                  }`}
+                                  onClick={() => {
+                                    setExtraVisibleLayers((prev) => {
+                                      const next = new Set(prev);
+                                      if (next.has(meta.id)) {
+                                        next.delete(meta.id);
+                                      } else {
+                                        next.add(meta.id);
+                                      }
+                                      return next;
+                                    });
+                                  }}
+                                  title={`${isActive ? "Hide" : "Show"} ${meta.label} ports`}
+                                >
+                                  {meta.label}
+                                </button>
+                              );
+                            })}
+                          <button
+                            className={`px-2 py-1 text-xs rounded border transition-colors ${
+                              extraVisibleLayers.size === LAYER_META.length - 1
+                                ? "bg-green-600 border-green-500 text-white"
+                                : "bg-slate-800 border-slate-600 text-slate-300 hover:bg-slate-700"
+                            }`}
+                            onClick={() => {
+                              const allOtherLayers = LAYER_META
+                                .filter((m) => m.id !== normalizedActiveLayer)
+                                .map((m) => m.id);
+                              setExtraVisibleLayers((prev) => {
+                                if (prev.size === allOtherLayers.length) {
+                                  return new Set();
+                                }
+                                return new Set(allOtherLayers);
+                              });
+                            }}
+                            title="Toggle all ports from all canvases"
+                          >
+                            Show All
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  );
                   const dev = graph.devices[devIdx];
                   const devNetbox = dev.netbox || {};
                   const ports = dev.ports || [];

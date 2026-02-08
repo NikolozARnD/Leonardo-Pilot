@@ -140,6 +140,9 @@ type Props = {
   remoteCursors?: Map<string, { x: number; y: number; lastSeen: number }>;
   /** Callback when local cursor moves on canvas (for broadcasting to other users) */
   onCursorMove?: (position: { x: number; y: number }) => void;
+
+  /** Extra layers whose ports should be visible on the current canvas */
+  extraVisibleLayers?: Set<LayerId>;
 };
 
 const BOX_W = 160;
@@ -450,6 +453,7 @@ export function Canvas({
   bwMode,
   remoteCursors,
   onCursorMove,
+  extraVisibleLayers,
 }: Props) {
   const [connIdsSafe, setConnIdsSafe] = useState<Set<string>>(
     selectedConnIds ?? new Set<string>()
@@ -610,13 +614,20 @@ export function Canvas({
   const visiblePortsByDevice = useMemo(() => {
     const map = new Map<string, Port[]>();
     for (const d of devices) {
-      const ports = (d.ports ?? []).filter((p) =>
-        isFamilyInLayer(p.family || p.type || p.name, activeLayer)
-      );
+      const ports = (d.ports ?? []).filter((p) => {
+        const family = p.family || p.type || p.name;
+        if (isFamilyInLayer(family, activeLayer)) return true;
+        if (extraVisibleLayers && extraVisibleLayers.size > 0) {
+          for (const layer of extraVisibleLayers) {
+            if (isFamilyInLayer(family, layer)) return true;
+          }
+        }
+        return false;
+      });
       map.set(d.id, ports);
     }
     return map;
-  }, [devices, activeLayer]);
+  }, [devices, activeLayer, extraVisibleLayers]);
 
   const visiblePortIds = useMemo(() => {
     const set = new Set<string>();
