@@ -64,6 +64,7 @@ import {
   type SotChoices,
 } from "../lib/sotdb";
 import { fetchNetboxRoleColors } from "../lib/api";
+import ExcelImportModal from "./modals/ExcelImportModal";
 
 type PortKind = "interface" | "rear_port" | "front_port";
 
@@ -176,6 +177,7 @@ export default function SotDbPanel({ open, onClose }: Props) {
   const [devices, setDevices] = useState<SotDevice[]>([]);
   const [networkSwitches, setNetworkSwitches] = useState<NetworkSwitch[]>([]);
   const [selectedNetworkDeviceId, setSelectedNetworkDeviceId] = useState<string | null>(null);
+  const [showExcelImport, setShowExcelImport] = useState(false);
 
   // Interfaces and Ports state
   const [interfaces, setInterfaces] = useState<SotInterfaceType[]>([]);
@@ -1041,6 +1043,24 @@ export default function SotDbPanel({ open, onClose }: Props) {
                   manufacturers, device roles, device types, and devices. All data is stored locally and can
                   be used independently of external NetBox instances.
                 </p>
+              </div>
+
+              <div style={{ marginTop: 16 }}>
+                <button
+                  onClick={() => setShowExcelImport(true)}
+                  style={{
+                    padding: "10px 20px",
+                    background: "#2563eb",
+                    color: "#fff",
+                    border: "none",
+                    borderRadius: 8,
+                    cursor: "pointer",
+                    fontSize: 14,
+                    fontWeight: 600,
+                  }}
+                >
+                  Import Equipment from Excel
+                </button>
               </div>
             </div>
           )}
@@ -3213,6 +3233,16 @@ export default function SotDbPanel({ open, onClose }: Props) {
           )}
         </div>
       </div>
+      {showExcelImport && (
+        <ExcelImportModal
+          isOpen={showExcelImport}
+          onClose={() => setShowExcelImport(false)}
+          onImportComplete={() => {
+            setShowExcelImport(false);
+            loadStats();
+          }}
+        />
+      )}
     </div>
   );
 }

@@ -318,6 +318,14 @@ export default function Chat({ currentUser, currentProjectId, graph, setGraph }:
     const trimmed = input.trim();
     if (!trimmed || isWorking) return;
 
+    // Detect import-related commands and redirect to SoT-DB panel
+    const lowerInput = trimmed.toLowerCase();
+    if (lowerInput.includes("import") && (lowerInput.includes("excel") || lowerInput.includes("spreadsheet") || lowerInput.includes("proposal"))) {
+      pushMessage("assistant", "To import equipment from an Excel proposal, please use the **Import from Excel** button in the SoT-DB panel (accessible from the left sidebar). The import wizard will guide you through uploading, AI enrichment, and committing devices to the database.");
+      setInput("");
+      return;
+    }
+
     setError(null);
     setLastPrompt(trimmed);
     setStatus("Working…");

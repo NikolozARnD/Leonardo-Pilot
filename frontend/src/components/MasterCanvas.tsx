@@ -484,10 +484,10 @@ const MasterCanvasInner: React.FC<Props> = ({
 
   // Data source selection (NetBox vs SoT-DB)
   const [devicesSource, setDevicesSource] = useState<DataSource>(
-    () => initialDataSource?.devicesSource ?? "netbox"
+    () => initialDataSource?.devicesSource ?? "sotdb"
   );
   const [rackSource, setRackSource] = useState<DataSource>(
-    () => initialDataSource?.rackSource ?? "netbox"
+    () => initialDataSource?.rackSource ?? "sotdb"
   );
 
   // SoT-DB data
@@ -3185,21 +3185,6 @@ const MasterCanvasInner: React.FC<Props> = ({
                 <div className="flex gap-1">
                   <button
                     type="button"
-                    onClick={() => setDevicesSource("netbox")}
-                    className={`px-2 py-1 text-xs font-medium rounded transition-colors ${
-                      devicesSource === "netbox"
-                        ? "bg-blue-600 text-white"
-                        : "bg-slate-700 text-slate-300 hover:bg-slate-600"
-                    }`}
-                    title="NetBox Devices"
-                  >
-                    <span className="inline-flex items-center gap-1">
-                      <span className="w-2 h-2 rounded-full bg-blue-400" />
-                      NetBox
-                    </span>
-                  </button>
-                  <button
-                    type="button"
                     onClick={() => setDevicesSource("sotdb")}
                     className={`px-2 py-1 text-xs font-medium rounded transition-colors ${
                       devicesSource === "sotdb"
@@ -3211,6 +3196,21 @@ const MasterCanvasInner: React.FC<Props> = ({
                     <span className="inline-flex items-center gap-1">
                       <span className="w-2 h-2 rounded-full bg-emerald-400" />
                       SoT-DB
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setDevicesSource("netbox")}
+                    className={`px-2 py-1 text-xs font-medium rounded transition-colors ${
+                      devicesSource === "netbox"
+                        ? "bg-blue-600 text-white"
+                        : "bg-slate-700 text-slate-300 hover:bg-slate-600"
+                    }`}
+                    title="NetBox Devices"
+                  >
+                    <span className="inline-flex items-center gap-1">
+                      <span className="w-2 h-2 rounded-full bg-blue-400" />
+                      NetBox
                     </span>
                   </button>
                 </div>
@@ -3415,21 +3415,6 @@ const MasterCanvasInner: React.FC<Props> = ({
                 <div className="flex gap-1">
                   <button
                     type="button"
-                    onClick={() => setRackSource("netbox")}
-                    className={`px-2 py-1 text-xs font-medium rounded transition-colors ${
-                      rackSource === "netbox"
-                        ? "bg-blue-600 text-white"
-                        : "bg-slate-700 text-slate-300 hover:bg-slate-600"
-                    }`}
-                    title="Add Rack from NetBox"
-                  >
-                    <span className="inline-flex items-center gap-1">
-                      <span className="w-2 h-2 rounded-full bg-blue-400" />
-                      NetBox
-                    </span>
-                  </button>
-                  <button
-                    type="button"
                     onClick={() => setRackSource("sotdb")}
                     className={`px-2 py-1 text-xs font-medium rounded transition-colors ${
                       rackSource === "sotdb"
@@ -3441,6 +3426,21 @@ const MasterCanvasInner: React.FC<Props> = ({
                     <span className="inline-flex items-center gap-1">
                       <span className="w-2 h-2 rounded-full bg-emerald-400" />
                       SoT-DB
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setRackSource("netbox")}
+                    className={`px-2 py-1 text-xs font-medium rounded transition-colors ${
+                      rackSource === "netbox"
+                        ? "bg-blue-600 text-white"
+                        : "bg-slate-700 text-slate-300 hover:bg-slate-600"
+                    }`}
+                    title="Add Rack from NetBox"
+                  >
+                    <span className="inline-flex items-center gap-1">
+                      <span className="w-2 h-2 rounded-full bg-blue-400" />
+                      NetBox
                     </span>
                   </button>
                 </div>
