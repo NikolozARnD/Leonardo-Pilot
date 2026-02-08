@@ -59,7 +59,7 @@ import {
 async function syncDeviceWithSotDb(
   device: any,
   placement?: { rackId?: string | number; uStart?: number; face?: string } | null,
-): Promise<{ ok: boolean; message: string; refreshed?: any }> {
+): Promise<{ ok: boolean; message: string; refreshed?: any; deviceName?: string }> {
   const sotDbDeviceId: number | undefined = device.sotDbDeviceId;
   if (!sotDbDeviceId) {
     return { ok: false, message: "Device has no SoT-DB link." };
@@ -133,10 +133,56 @@ async function syncDeviceWithSotDb(
 
   // 5. Refresh
   const refreshed = await fetchSotDevice(sotDbDeviceId);
-  return { ok: true, message: "Synced successfully.", refreshed };
+  return { ok: true, message: "Synced successfully.", refreshed, deviceName };
   } catch (err: any) {
     return { ok: false, message: err?.message || "Sync failed." };
   }
+}
+
+/**
+ * Mirrors the patchGraph helper from handleSyncWithSotDb in App.tsx.
+ * Given sync results, patches a graph's devices with the refreshed metadata
+ * and the synced device name so that ALL canvases stay consistent.
+ */
+function patchGraphAfterSync(
+  graph: { devices: any[] },
+  deviceId: string,
+  deviceName: string,
+  refreshed: any,
+): { devices: any[] } {
+  return {
+    ...graph,
+    devices: graph.devices.map((d: any) => {
+      if (d.id !== deviceId) return d;
+      const prevNetbox = d.netbox ?? {};
+      return {
+        ...d,
+        customName: deviceName || d.customName,
+        netbox: {
+          ...prevNetbox,
+          rackId: refreshed.rack_id ?? refreshed.rack?.id ?? prevNetbox.rackId,
+          rackName: refreshed.rack?.name ?? prevNetbox.rackName,
+          position: refreshed.position ?? prevNetbox.position,
+          face: refreshed.face ?? prevNetbox.face,
+        },
+        sotDbMeta: {
+          site: refreshed.site ? { id: refreshed.site.id, name: refreshed.site.name, slug: refreshed.site.slug } : d.sotDbMeta?.site,
+          location: refreshed.location ? { id: refreshed.location.id, name: refreshed.location.name, slug: refreshed.location.slug } : d.sotDbMeta?.location,
+          role: refreshed.role ?? refreshed.device_role ?? d.sotDbMeta?.role,
+          deviceType: refreshed.device_type ? {
+            id: refreshed.device_type.id,
+            model: refreshed.device_type.model,
+            slug: refreshed.device_type.slug,
+            u_height: refreshed.device_type.u_height,
+            manufacturer: refreshed.device_type.manufacturer ?? null,
+          } : d.sotDbMeta?.deviceType,
+          rack: refreshed.rack ?? d.sotDbMeta?.rack,
+          position: refreshed.position ?? d.sotDbMeta?.position,
+          face: refreshed.face ?? d.sotDbMeta?.face,
+        },
+      };
+    }),
+  };
 }
 
 // ────────────────────────────────────────────────────────
@@ -350,5 +396,111 @@ describe("syncDeviceWithSotDb", () => {
     expect(callOrder).toContain("fetchInterfaces");
     expect(callOrder).toContain("createInterface");
     expect(callOrder[callOrder.length - 1]).toBe("fetchDevice"); // refresh is last
+  });
+
+  it("returns the synced deviceName for cross-canvas propagation", async () => {
+    const result = await syncDeviceWithSotDb(baseDevice);
+    expect(result.ok).toBe(true);
+    expect(result.deviceName).toBe("MY-DEVICE");
+  });
+
+  it("returns fallback name when customName is empty", async () => {
+    const dev = { ...baseDevice, customName: "" };
+    const result = await syncDeviceWithSotDb(dev);
+    expect(result.deviceName).toBe("CAPTUREDVB-T");
+  });
+});
+
+// ────────────────────────────────────────────────────────
+// Tests for patchGraphAfterSync (cross-canvas name propagation)
+// ────────────────────────────────────────────────────────
+
+describe("patchGraphAfterSync", () => {
+  const refreshedDevice = {
+    id: 42,
+    name: "REC.01",
+    site: { id: 1, name: "Studio A", slug: "studio-a" },
+    location: null,
+    role: { id: 2, name: "recorder", slug: "recorder", color: "0ea5e9" },
+    device_type: { id: 10, model: "DR-600", slug: "dr-600", u_height: 3, manufacturer: { id: 5, name: "360 Systems", slug: "360-systems" } },
+    rack: { id: 3, name: "RACK.01" },
+    rack_id: 3,
+    position: 35,
+    face: "front",
+  };
+
+  const masterDevice = {
+    id: "dev-rec-01",
+    customName: "OLD-NAME",
+    netbox: { rackId: 3, rackName: "RACK.01", position: 37, face: "front" },
+    sotDbMeta: {
+      site: { id: 1, name: "Studio A", slug: "studio-a" },
+      role: { id: 2, name: "recorder", slug: "recorder", color: "0ea5e9" },
+      deviceType: { id: 10, model: "DR-600", slug: "dr-600", u_height: 1 },
+      rack: { id: 3, name: "RACK.01" },
+      position: 37,
+      face: "front",
+    },
+  };
+
+  it("updates customName on the matched device", () => {
+    const graph = { devices: [masterDevice] };
+    const patched = patchGraphAfterSync(graph, "dev-rec-01", "REC.01", refreshedDevice);
+    expect(patched.devices[0].customName).toBe("REC.01");
+  });
+
+  it("does not modify devices with different IDs", () => {
+    const otherDevice = { id: "other-device", customName: "OTHER" };
+    const graph = { devices: [masterDevice, otherDevice] };
+    const patched = patchGraphAfterSync(graph, "dev-rec-01", "REC.01", refreshedDevice);
+    expect(patched.devices[1].customName).toBe("OTHER");
+  });
+
+  it("updates netbox metadata from refreshed data", () => {
+    const graph = { devices: [masterDevice] };
+    const patched = patchGraphAfterSync(graph, "dev-rec-01", "REC.01", refreshedDevice);
+    expect(patched.devices[0].netbox.position).toBe(35);
+    expect(patched.devices[0].netbox.rackId).toBe(3);
+    expect(patched.devices[0].netbox.face).toBe("front");
+  });
+
+  it("updates sotDbMeta from refreshed data", () => {
+    const graph = { devices: [masterDevice] };
+    const patched = patchGraphAfterSync(graph, "dev-rec-01", "REC.01", refreshedDevice);
+    expect(patched.devices[0].sotDbMeta.position).toBe(35);
+    expect(patched.devices[0].sotDbMeta.deviceType.u_height).toBe(3);
+    expect(patched.devices[0].sotDbMeta.rack.name).toBe("RACK.01");
+  });
+
+  it("propagates name update across master and layer canvases", () => {
+    const masterGraph = { devices: [{ ...masterDevice }] };
+    const videoGraph = { devices: [{ ...masterDevice, customName: "REC.01" }] };
+    const audioGraph = { devices: [{ ...masterDevice }] };
+
+    // Simulate multi-canvas update: patch ALL canvases
+    const patchedMaster = patchGraphAfterSync(masterGraph, "dev-rec-01", "REC.01", refreshedDevice);
+    const patchedVideo = patchGraphAfterSync(videoGraph, "dev-rec-01", "REC.01", refreshedDevice);
+    const patchedAudio = patchGraphAfterSync(audioGraph, "dev-rec-01", "REC.01", refreshedDevice);
+
+    // All canvases should have the updated name
+    expect(patchedMaster.devices[0].customName).toBe("REC.01");
+    expect(patchedVideo.devices[0].customName).toBe("REC.01");
+    expect(patchedAudio.devices[0].customName).toBe("REC.01");
+  });
+
+  it("preserves existing customName when deviceName is empty", () => {
+    const graph = { devices: [masterDevice] };
+    const patched = patchGraphAfterSync(graph, "dev-rec-01", "", refreshedDevice);
+    expect(patched.devices[0].customName).toBe("OLD-NAME");
+  });
+
+  it("preserves existing sotDbMeta fields when refreshed data is missing", () => {
+    const partialRefreshed = { rack_id: 3, position: 35, face: "front" };
+    const graph = { devices: [masterDevice] };
+    const patched = patchGraphAfterSync(graph, "dev-rec-01", "REC.01", partialRefreshed);
+    // site should be preserved from existing sotDbMeta
+    expect(patched.devices[0].sotDbMeta.site).toEqual({ id: 1, name: "Studio A", slug: "studio-a" });
+    // deviceType should be preserved from existing
+    expect(patched.devices[0].sotDbMeta.deviceType).toEqual(masterDevice.sotDbMeta.deviceType);
   });
 });

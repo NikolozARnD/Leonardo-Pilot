@@ -4834,13 +4834,18 @@ function LeonardoApp({
 
         // 5. Refresh sotDbMeta and netbox metadata from the updated DB record
         const refreshed = await fetchSotDevice(sotDbDeviceId);
-        updateGraph((g) => ({
+        const deviceId = device.id;
+
+        // Patch a single graph's devices with the refreshed metadata + synced name
+        const patchGraph = (g: GraphState): GraphState => ({
           ...g,
           devices: g.devices.map((d) => {
-            if (d.id !== device.id) return d;
+            if (d.id !== deviceId) return d;
             const prevNetbox = (d as any).netbox ?? {};
             return {
               ...d,
+              // Propagate the synced name so rack view, control tab, and all canvases stay consistent
+              customName: deviceName || d.customName,
               // Update netbox metadata with synced rack/position so Control tab reflects changes
               netbox: {
                 ...prevNetbox,
@@ -4866,6 +4871,14 @@ function LeonardoApp({
               },
             } as any;
           }),
+        });
+
+        // Update device across ALL canvases (master + layers) so rack view and control tab reflect changes
+        updateGraphsWithHistory((mc) => ({
+          master: patchGraph(mc.master),
+          layers: Object.fromEntries(
+            Object.entries(mc.layers).map(([k, g]) => [k, patchGraph(g as GraphState)]),
+          ) as MultiCanvasState["layers"],
         }));
 
         setSyncResult({ ok: true, message: "Synced successfully." });
@@ -4875,7 +4888,7 @@ function LeonardoApp({
         setSyncingWithDb(false);
       }
     },
-    [updateGraph],
+    [updateGraphsWithHistory],
   );
 
   const handleUpdateDevice = useCallback(
