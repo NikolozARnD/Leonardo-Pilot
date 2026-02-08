@@ -163,6 +163,7 @@ import { getSessionProjectId, setSessionProjectId } from "./lib/projectSession";
 import { viewportCssTransform } from "./lib/viewport";
 import { safeJsonStringify } from "./lib/assertSerializable";
 import { loadUiView, saveUiView } from "./lib/uiPersistence";
+import { loadViewportState, saveViewportState } from "./state/uiPersistence";
 import { NetboxRegistryProvider, useNetboxRegistry } from "./hooks/useNetboxRegistry";
 import { loadLastProject, saveLastProject } from "./lib/lastProject";
 import { useProjectPresence } from "./hooks/useProjectPresence";
@@ -725,8 +726,14 @@ function LeonardoApp({
   const [isEditingDeviceName, setIsEditingDeviceName] = useState(false);
   const [deviceNameEdited, setDeviceNameEdited] = useState(false);
 
-  const [zoom, setZoom] = useState(1);
-  const [pan, setPan] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
+  const [zoom, setZoom] = useState(() => {
+    const vp = loadViewportState();
+    return vp?.zoom ?? 1;
+  });
+  const [pan, setPan] = useState<{ x: number; y: number }>(() => {
+    const vp = loadViewportState();
+    return vp?.pan ?? { x: 0, y: 0 };
+  });
 
   const lastNonPanTool = useRef<Mode>("selectAll");
   const previousToolBeforePan = useRef<Mode | null>(null);
@@ -5686,8 +5693,11 @@ function LeonardoApp({
                   zoom={zoom}
                   pan={pan}
                   onViewChange={(v) => {
+                    const nextZoom = v.zoom !== undefined ? v.zoom : zoom;
+                    const nextPan = v.pan !== undefined ? v.pan : pan;
                     if (v.zoom !== undefined) setZoom(v.zoom);
                     if (v.pan !== undefined) setPan(v.pan);
+                    saveViewportState({ zoom: nextZoom, pan: nextPan });
                   }}
 
                   snapEnabled={snapEnabled}

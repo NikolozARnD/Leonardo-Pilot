@@ -15,6 +15,8 @@ export interface UiState {
   aiExpanded: boolean;
   showModelOutput: boolean;
   hideVertexLines: boolean;
+  isLeftPanelCollapsed: boolean;
+  isRightPanelCollapsed: boolean;
 }
 
 export const LAYER_META: { id: LayerId; label: string; key: string }[] = [
@@ -35,4 +37,6 @@ export const defaultUiState: UiState = {
   aiExpanded: true,
   showModelOutput: false,
   hideVertexLines: false,
+  isLeftPanelCollapsed: false,
+  isRightPanelCollapsed: false,
 };

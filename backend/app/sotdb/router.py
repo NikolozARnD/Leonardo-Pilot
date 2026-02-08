@@ -2161,7 +2161,7 @@ def commit_import(
                         # Use a savepoint so that a single device failure
                         # does not invalidate the entire session/transaction
                         nested = session.begin_nested()
-                        repo.create_device(
+                        created_dev = repo.create_device(
                             session,
                             name=device_name,
                             device_type_id=dt_id,
@@ -2170,6 +2170,67 @@ def commit_import(
                             description=description,
                         )
                         stats["devices"] += 1
+
+                        # Instantiate interfaces from device-type interface templates
+                        dev_id = created_dev["id"]
+                        iface_templates = repo.list_interface_templates(session, device_type_id=dt_id)
+                        for it in iface_templates:
+                            try:
+                                repo.create_interface(
+                                    session,
+                                    device_id=dev_id,
+                                    name=it["name"],
+                                    type=it.get("type", "other"),
+                                    label=it.get("label") or "",
+                                    description=it.get("description") or "",
+                                )
+                            except Exception as iface_exc:
+                                logger.warning(
+                                    "Failed to create interface %s on device %s: %s",
+                                    it["name"], device_name, iface_exc,
+                                )
+
+                        # Instantiate rear ports from device-type rear port templates
+                        rp_templates = repo.list_rear_port_templates(session, device_type_id=dt_id)
+                        rp_map: dict[int, int] = {}  # template_id -> instance_id
+                        for rpt in rp_templates:
+                            try:
+                                created_rp = repo.create_rear_port(
+                                    session,
+                                    device_id=dev_id,
+                                    name=rpt["name"],
+                                    type=rpt.get("type", "other"),
+                                    positions=rpt.get("positions", 1),
+                                    label=rpt.get("label") or "",
+                                    description=rpt.get("description") or "",
+                                )
+                                rp_map[rpt["id"]] = created_rp["id"]
+                            except Exception as rp_exc:
+                                logger.warning(
+                                    "Failed to create rear port %s on device %s: %s",
+                                    rpt["name"], device_name, rp_exc,
+                                )
+
+                        # Instantiate front ports from device-type front port templates
+                        fp_templates = repo.list_front_port_templates(session, device_type_id=dt_id)
+                        for fpt in fp_templates:
+                            try:
+                                rp_instance_id = rp_map.get(fpt.get("rear_port_template_id"))
+                                repo.create_front_port(
+                                    session,
+                                    device_id=dev_id,
+                                    name=fpt["name"],
+                                    type=fpt.get("type", "other"),
+                                    rear_port_id=rp_instance_id,
+                                    rear_port_position=fpt.get("rear_port_position", 1),
+                                    label=fpt.get("label") or "",
+                                    description=fpt.get("description") or "",
+                                )
+                            except Exception as fp_exc:
+                                logger.warning(
+                                    "Failed to create front port %s on device %s: %s",
+                                    fpt["name"], device_name, fp_exc,
+                                )
                     except Exception as dev_exc:
                         nested.rollback()
                         logger.warning("Failed to create device %s: %s", device_name, dev_exc)
