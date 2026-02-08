@@ -177,6 +177,21 @@ def _normalize_site_payload(row: Any) -> Dict[str, Any]:
     }
 
 
+def _dedupe_sites(rows: Iterable[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """Deduplicate sites by their unique NetBox ID."""
+    seen: set[Any] = set()
+    unique: List[Dict[str, Any]] = []
+    for row in rows or []:
+        if not isinstance(row, dict):
+            continue
+        site_id = row.get("id")
+        if site_id in seen:
+            continue
+        seen.add(site_id)
+        unique.append(row)
+    return unique
+
+
 def _normalize_location_payload(row: Any) -> Dict[str, Any]:
     if not isinstance(row, dict):
         return {}
@@ -1516,7 +1531,8 @@ async def list_sites(
             return cached
         cached_db = _try_cached_registry(lambda session, pid=None: _registry_repo.list_sites(session, pid), project_id)
         if cached_db is not None:
-            payload = {"count": len(cached_db), "results": cached_db}
+            deduped_cached = _dedupe_sites(cached_db)
+            payload = {"count": len(deduped_cached), "results": deduped_cached}
             _metadata_cache_set(cache_key, payload)
             return payload
 
@@ -1534,10 +1550,12 @@ async def list_sites(
             raise
 
     normalized = _normalize_payload_list(result_raw, _normalize_site_payload)
-    _upsert_registry("sites", normalized.get("results") or [], project_id)
+    deduped = _dedupe_sites(normalized.get("results") or [])
+    payload = {"count": len(deduped), "results": deduped}
+    _upsert_registry("sites", payload.get("results") or [], project_id)
     if source != "netbox":
-        _metadata_cache_set(cache_key, normalized)
-    return normalized
+        _metadata_cache_set(cache_key, payload)
+    return payload
 
 
 @router.post("/sites")
