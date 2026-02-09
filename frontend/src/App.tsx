@@ -1224,12 +1224,6 @@ function LeonardoApp({
   // This eliminates HTTP requests every 30 seconds, reducing network traffic significantly
   const presencePollingEnabled = false; // Was: Boolean(currentProjectId && user && projectStorage === "remote" && !isAnyModalOpen)
 
-  useEffect(() => {
-    if (!presencePollingEnabled) {
-      setPresentUsers(user?.id ? [user.id] : []);
-    }
-  }, [presencePollingEnabled, user?.id]);
-
   const updateProjectRemote = useCallback(
     async (
       projectId: string,
@@ -2724,7 +2718,10 @@ function LeonardoApp({
     setSessionProjectId(proj.id);
     saveLastProject(proj.id);
     currentProjectRef.current = { ...proj, storage: "remote" };
-    if (user?.id) setPresentUsers([user.id]);
+    // Note: Do NOT reset presentUsers here. The WebSocket "connected" message
+    // provides the authoritative list of connected users. Resetting to [user.id]
+    // here races with the WebSocket handler and can overwrite the correct list,
+    // causing users to not see each other's presence.
   }
 
   function handleLogout() {
