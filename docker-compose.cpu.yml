@@ -1,0 +1,27 @@
+# CPU-only override — use with:
+#   docker compose -f docker-compose.yml -f docker-compose.cpu.yml up --build -d
+services:
+  leonardo-backend:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile.cpu
+    deploy:
+      resources:
+        reservations:
+          devices: []
+    networks:
+      - default
+      - leonardo-db-network
+
+  leonardo-frontend:
+    networks:
+      - default
+
+  leonardo-test-dashboard:
+    profiles:
+      - disabled
+
+networks:
+  genai_local-genai-network:
+    external: false
+    name: cpu-placeholder-unused

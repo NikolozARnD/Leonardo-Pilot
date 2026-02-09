@@ -9,3 +9,9 @@ __pycache__/
 *.swp
 /frontend/certs/leonardo.crt
 /frontend/certs/leonardo.key
+.env
+.env.local
+.env.*.local
+.env.lithuania
+.env.germany
+backend/.env
