@@ -145,6 +145,24 @@ class ConnectionManager:
 
     async def _register_connection(self, websocket: WebSocket, project_id: str, user_id: str):
         """Internal method to register a WebSocket connection after it's accepted."""
+        # Close stale connections from the SAME user to the SAME project.
+        # This can happen when the browser reconnects (e.g. after sleep/visibility
+        # change) before the server detects the old connection as dead.  Without
+        # this, the user accumulates phantom connections that receive broadcasts
+        # meant for other users, causing issues like snap-back during drag.
+        stale = [
+            ws for ws, (pid, uid) in self.connection_info.items()
+            if pid == project_id and uid == user_id
+        ]
+        for ws in stale:
+            logger.info(f"Closing stale connection for user {user_id} in project {project_id}")
+            self.active_connections[project_id].discard(ws)
+            del self.connection_info[ws]
+            try:
+                await ws.close(code=1000, reason="Replaced by new connection")
+            except Exception:
+                pass  # Already closed / broken
+
         self.active_connections[project_id].add(websocket)
         self.connection_info[websocket] = (project_id, user_id)
         self.project_users[project_id].add(user_id)
@@ -227,6 +245,7 @@ class ConnectionManager:
         project_id: str,
         message: Dict[str, Any],
         exclude: Optional[WebSocket] = None,
+        exclude_set: Optional[Set[WebSocket]] = None,
         local_only: bool = False
     ):
         """
@@ -234,6 +253,10 @@ class ConnectionManager:
         Uses both local connections and Redis pub/sub for multi-instance.
 
         Messages are automatically optimized to strip None values for bandwidth savings.
+
+        Args:
+            exclude: Single WebSocket to exclude (backwards-compatible).
+            exclude_set: Set of WebSockets to exclude (for multi-connection users).
         """
         # Optimize message by stripping None values
         optimized_message = optimize_message(message)
@@ -253,6 +276,8 @@ class ConnectionManager:
 
         for connection in connections:
             if connection == exclude:
+                continue
+            if exclude_set and connection in exclude_set:
                 continue
 
             try:
@@ -293,6 +318,7 @@ class ConnectionManager:
         Called from the operations endpoint after successfully applying an operation.
 
         The operation payload is optimized to strip None values for bandwidth savings.
+        All connections belonging to the sender are excluded (not just the first).
         """
         # Optimize the operation payload
         optimized_operation = optimize_operation(operation)
@@ -308,15 +334,14 @@ class ConnectionManager:
             "newVersion": new_version
         }
 
-        # Find the WebSocket connection for the user who made the operation
+        # Find ALL WebSocket connections for the user who made the operation
         # to exclude them from receiving their own operation
-        exclude_ws = None
+        exclude_ws_set: Set[WebSocket] = set()
         for ws, (pid, uid) in self.connection_info.items():
             if pid == project_id and uid == user_id:
-                exclude_ws = ws
-                break
+                exclude_ws_set.add(ws)
 
-        await self.broadcast_to_project(project_id, message, exclude=exclude_ws)
+        await self.broadcast_to_project(project_id, message, exclude_set=exclude_ws_set)
 
     async def broadcast_state_sync(
         self,
@@ -330,7 +355,10 @@ class ConnectionManager:
         Called from the PATCH endpoint after successfully saving project state.
         This enables cross-tab synchronization when a tab saves changes.
 
-        The sender is excluded to prevent overwriting their own local state.
+        All connections belonging to the sender are excluded to prevent
+        overwriting their own local state.  Previously only the first
+        connection was excluded, which caused snap-back glitches when a
+        user had multiple WebSocket connections (e.g. stale reconnections).
         """
         message = {
             "type": "state_sync",
@@ -340,15 +368,15 @@ class ConnectionManager:
             "timestamp": datetime.now(timezone.utc).isoformat()
         }
 
-        # Find the WebSocket connection(s) for the user who made the save
-        # to exclude them from receiving their own state update
-        exclude_ws = None
+        # Find ALL WebSocket connections for the user who made the save
+        # to exclude them from receiving their own state update.
+        # A user can have multiple connections (stale tabs, reconnections).
+        exclude_ws_set: Set[WebSocket] = set()
         for ws, (pid, uid) in self.connection_info.items():
             if pid == project_id and uid == user_id:
-                exclude_ws = ws
-                break
+                exclude_ws_set.add(ws)
 
-        await self.broadcast_to_project(project_id, message, exclude=exclude_ws)
+        await self.broadcast_to_project(project_id, message, exclude_set=exclude_ws_set)
         logger.info(f"Broadcast state_sync for project {project_id} (version {new_version}) from user {user_id}")
 
     def get_project_users(self, project_id: str) -> Set[str]:

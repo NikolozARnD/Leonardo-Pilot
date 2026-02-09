@@ -5134,7 +5134,20 @@ function LeonardoApp({
           ) : null}
           <ProjectToolbar
             onProjectCleared={() => {
-              // clear canvas state for a brand new project
+              // IMPORTANT: Disconnect WebSocket FIRST, before clearing state.
+              // If we clear the graph first, trackGraphChanges() detects all
+              // devices as deleted and sends transient "device.delete" ops to
+              // other users via the still-open WebSocket.  It can also trigger
+              // an auto-save of empty state before React's batched
+              // setCurrentProjectId(null) actually disconnects the socket.
+              // By disconnecting synchronously upfront, no stale operations or
+              // empty state_sync can leak to collaborators.
+              wsClient.disconnect();
+              setCurrentProjectId(null);
+              setCurrentProjectVersionSync(null);
+              setIsDirty(false);
+
+              // Now safe to clear canvas state — WebSocket is already closed
               undoStack.current = [];
               redoStack.current = [];
               updateGraph({ devices: [], connections: [], policy: "mixed-allowed" }, { skipHistory: true });
@@ -5142,12 +5155,9 @@ function LeonardoApp({
               updateRouteStyle(DEFAULT_ROUTE_STYLE, { skipHistory: true });
               setSelectedIds(new Set());
               setRackLayout(createEmptyRackLayout());
-              setCanvas3D(createEmpty3DCanvas());  // Clear 3D canvas
+              setCanvas3D(createEmpty3DCanvas());
               setProjectName("Untitled Project");
-              setCurrentProjectId(null);
-              setCurrentProjectVersionSync(null);
               setPresentUsers([]);
-              setIsDirty(false);
               setSessionProjectId(null);
               setProjectStorage("remote");
               saveLastProject(null);
