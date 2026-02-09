@@ -2615,6 +2615,7 @@ const MasterCanvasInner: React.FC<Props> = ({
             h: 100,
             ports,
             name: sotDevice.name,
+            customName: sotDevice.name,
             model: sotDevice.device_type?.model,
             manufacturer: sotDevice.device_type?.manufacturer?.name,
             role: sotDevice.role?.slug,

@@ -1471,7 +1471,7 @@ async def mcp_tools():
 @router.get("/mcp/health")
 async def mcp_health():
     """
-    Quick “is MCP alive” check + discover tools.
+    Quick "is MCP alive" check + discover tools.
     Returns: { ok, server, tools_count, sample }
     """
     try:
@@ -1479,6 +1479,9 @@ async def mcp_health():
     except HTTPException as e:
         # Bubble upstream failure for the GUI
         raise
+    except Exception:
+        # MCP server unreachable (e.g. no NetBox configured)
+        return {"ok": False, "server": None, "tools_count": 0, "sample": [], "error": "MCP server unreachable"}
 
     try:
         tools = await mcp_tools()
