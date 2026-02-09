@@ -17,6 +17,7 @@ from fastapi.responses import HTMLResponse, JSONResponse
 from pydantic import BaseModel
 
 BACKEND_DIR = str(Path(__file__).resolve().parent)
+FRONTEND_DIR = str(Path(__file__).resolve().parent.parent / "frontend")
 LEONARDO_BACKEND_URL = os.environ.get("LEONARDO_TEST_URL", "http://localhost:10001")
 
 app = FastAPI(title="Leonardo Test Dashboard")
@@ -35,7 +36,18 @@ SUITE_COMMANDS = {
     "integration-projects": ["python", "-m", "pytest", "tests_integration/test_project_lifecycle.py", "-v", "--tb=short"],
     "integration-pipeline": ["python", "-m", "pytest", "tests_integration/test_pipeline_e2e.py", "-v", "--tb=short"],
     "integration-sotdb": ["python", "-m", "pytest", "tests_integration/test_sotdb_crud.py", "-v", "--tb=short"],
+    # Frontend tests (Vitest)
+    "frontend-all": ["npx", "vitest", "run", "--reporter=verbose"],
+    "frontend-undo-redo": ["npx", "vitest", "run", "src/__tests__/undoRedo.test.ts", "--reporter=verbose"],
+    "frontend-collab-sync": ["npx", "vitest", "run", "src/__tests__/collaborationSync.test.ts", "--reporter=verbose"],
+    "frontend-sot-db-sync": ["npx", "vitest", "run", "src/__tests__/syncWithSotDb.test.ts", "--reporter=verbose"],
+    "frontend-cursor": ["npx", "vitest", "run", "src/__tests__/cursorDuplication.test.ts", "--reporter=verbose"],
+    "frontend-excel-import": ["npx", "vitest", "run", "src/__tests__/excelImport.test.ts", "--reporter=verbose"],
+    "frontend-port-visibility": ["npx", "vitest", "run", "src/__tests__/portLayerVisibility.test.ts", "--reporter=verbose"],
 }
+
+# Suites that must run from the frontend directory instead of the backend directory
+FRONTEND_SUITES = {k for k in SUITE_COMMANDS if k.startswith("frontend-")}
 
 
 @dataclass
@@ -62,9 +74,10 @@ class RunRequest(BaseModel):
 def _parse_summary(lines: List[str]) -> tuple[int, int, int, str]:
     passed = failed = skipped = 0
     summary = ""
+    import re
     for line in reversed(lines):
         if "passed" in line or "failed" in line or "skipped" in line or "error" in line:
-            import re
+            # pytest format: "3 passed, 1 failed"
             p = re.search(r"(\d+)\s+passed", line)
             f = re.search(r"(\d+)\s+failed", line)
             s = re.search(r"(\d+)\s+skipped", line)
@@ -95,9 +108,10 @@ def _run_tests(suite: str) -> None:
         state.timestamp = time.strftime("%Y-%m-%d %H:%M:%S")
 
     try:
+        cwd = FRONTEND_DIR if suite in FRONTEND_SUITES else BACKEND_DIR
         proc = subprocess.Popen(
             cmd,
-            cwd=BACKEND_DIR,
+            cwd=cwd,
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
             text=True,
@@ -252,6 +266,15 @@ body { background: #0f172a; color: #e2e8f0; font-family: 'Segoe UI', system-ui, 
     <button class="btn" onclick="run('integration-pipeline')">Pipeline E2E</button>
     <button class="btn" onclick="run('integration-sotdb')">SoT-DB CRUD</button>
 
+    <h2>Frontend Tests (Vitest)</h2>
+    <button class="btn run-all" onclick="run('frontend-all')">Run All Frontend</button>
+    <button class="btn" onclick="run('frontend-undo-redo')">Undo/Redo</button>
+    <button class="btn" onclick="run('frontend-collab-sync')">Collaboration Sync</button>
+    <button class="btn" onclick="run('frontend-sot-db-sync')">SoT-DB Sync</button>
+    <button class="btn" onclick="run('frontend-cursor')">Cursor Duplication</button>
+    <button class="btn" onclick="run('frontend-excel-import')">Excel Import</button>
+    <button class="btn" onclick="run('frontend-port-visibility')">Port Visibility</button>
+
     <h2>Controls</h2>
     <button class="btn stop" onclick="stopTests()">Stop</button>
   </div>
@@ -269,8 +292,8 @@ function setButtonsDisabled(disabled) {
 }
 
 function colorLine(line) {
-  if (/PASSED/.test(line)) return 'line-passed';
-  if (/FAILED|ERROR/.test(line)) return 'line-failed';
+  if (/PASSED|\\u2713|✓/.test(line)) return 'line-passed';
+  if (/FAILED|ERROR|\\u00d7|×/.test(line)) return 'line-failed';
   if (/SKIPPED|skipped/.test(line)) return 'line-skipped';
   if (/^E /.test(line) || /Error:/.test(line)) return 'line-error';
   if (/^={2,}|^-{2,}|collecting/.test(line)) return 'line-info';
