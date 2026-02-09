@@ -724,20 +724,16 @@ const newCanvasId = (prefix = "id") => {
     .slice(-4)}`;
 };
 
-const sotDbIdentityKeys = new Set([
-  "sotDbDeviceId",
-  "sotDbMeta",
-  "sotDbRoleColor",
-  "source",
-]);
-
 function stripNetboxIdentity(device: Device): Device {
   const cleaned: any = { ...device };
+  // Strip NetBox identity keys
   Object.keys(cleaned).forEach((key) => {
-    if (netboxIdentityKeys.has(key) || netboxDerivedIdentityKeys.has(key) || sotDbIdentityKeys.has(key)) {
+    if (netboxIdentityKeys.has(key) || netboxDerivedIdentityKeys.has(key)) {
       delete cleaned[key];
     }
   });
+  // Strip only the SoT-DB device ID (keep metadata like site/role/device type so clones inherit them)
+  delete cleaned.sotDbDeviceId;
   if (cleaned.netbox && typeof cleaned.netbox === "object") {
     const netbox = { ...cleaned.netbox } as Record<string, unknown>;
     Object.keys(netbox).forEach((key) => {
