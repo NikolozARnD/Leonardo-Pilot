@@ -1945,22 +1945,22 @@ function LeonardoApp({
   }, [remoteCursors.size]);
 
   // ---- Tab Visibility Handler ----
-  // When the browser tab becomes visible after being hidden, only reconnect WebSocket if needed.
-  // WebSocket is the ONLY sync mechanism - no HTTP polling or delta fetches.
-  // The server will send any missed operations when WebSocket reconnects.
+  // When the browser tab becomes visible after being hidden (e.g. after PC
+  // sleep / wake), reconnect the WebSocket if needed.  The wsClient.connect()
+  // method is idempotent – it checks for existing OPEN/CONNECTING sockets,
+  // cancels pending scheduled reconnects, and has a circuit breaker to
+  // prevent rapid reconnection storms.
   useEffect(() => {
     if (!currentProjectId || !user || projectStorage !== "remote") return;
 
     const handleVisibilityChange = () => {
       if (document.visibilityState === "visible") {
-        // Only reconnect if WebSocket was disconnected
-        if (!wsClient.isConnected()) {
-          console.debug("[Visibility] Tab active, WebSocket disconnected - reconnecting...");
-          wsClient.connect(currentProjectId, user.id);
-          // No HTTP fetch - WebSocket will receive any missed operations on reconnect
-        } else {
-          console.debug("[Visibility] Tab active, WebSocket already connected - no action needed");
-        }
+        // wsClient.connect() is safe to call even if already connected – it
+        // will no-op in that case.  Calling it unconditionally is cleaner
+        // than checking isConnected() here, because the socket may be in a
+        // half-dead state (readyState still OPEN but TCP is gone after sleep).
+        console.debug("[Visibility] Tab active - ensuring WebSocket connection...");
+        wsClient.connect(currentProjectId, user.id);
       }
     };
 

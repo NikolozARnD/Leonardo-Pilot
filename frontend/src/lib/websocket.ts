@@ -77,6 +77,12 @@ class WebSocketClient {
   private _connectionStatus: ConnectionStatus = "disconnected";
   // Per-target throttle for high-frequency transient operations (device.move etc.)
   private lastOpSentByTarget: Map<string, number> = new Map();
+  // Circuit breaker: track recent connection timestamps to detect rapid reconnection loops
+  private recentConnectTimestamps: number[] = [];
+  private static readonly CIRCUIT_BREAKER_WINDOW_MS = 30_000; // 30 second window
+  private static readonly CIRCUIT_BREAKER_MAX_CONNECTS = 8; // max connections in window
+  private static readonly CIRCUIT_BREAKER_COOLDOWN_MS = 60_000; // 1 minute cooldown
+  private circuitBreakerUntil = 0; // timestamp until which new connections are blocked
 
   // Configuration
   private config: Required<WebSocketClientConfig> = {
@@ -117,15 +123,21 @@ class WebSocketClient {
    * Connect to a project's WebSocket endpoint.
    */
   connect(projectId: string, userId: string): void {
-    // If already connected to the same project, do nothing
+    // If already connected or connecting to the same project, do nothing
     if (
       this.ws &&
-      this.ws.readyState === WebSocket.OPEN &&
+      (this.ws.readyState === WebSocket.OPEN || this.ws.readyState === WebSocket.CONNECTING) &&
       this.projectId === projectId &&
       this.userId === userId
     ) {
-      console.debug("[WebSocket] Already connected to project", projectId);
+      console.debug("[WebSocket] Already connected/connecting to project", projectId);
       return;
+    }
+
+    // Cancel any pending reconnection – the explicit connect() call takes over
+    if (this.reconnectTimeout) {
+      clearTimeout(this.reconnectTimeout);
+      this.reconnectTimeout = null;
     }
 
     // If connected to a different project, disconnect first
@@ -146,6 +158,49 @@ class WebSocketClient {
       return;
     }
 
+    // Circuit breaker: prevent rapid reconnection loops (e.g. after sleep/wake)
+    const now = Date.now();
+    if (now < this.circuitBreakerUntil) {
+      console.warn(
+        `[WebSocket] Circuit breaker active - cooling down for ${Math.round((this.circuitBreakerUntil - now) / 1000)}s`
+      );
+      this.setConnectionStatus("disconnected");
+      return;
+    }
+
+    // Track connection frequency
+    this.recentConnectTimestamps.push(now);
+    this.recentConnectTimestamps = this.recentConnectTimestamps.filter(
+      (t) => now - t < WebSocketClient.CIRCUIT_BREAKER_WINDOW_MS
+    );
+    if (this.recentConnectTimestamps.length > WebSocketClient.CIRCUIT_BREAKER_MAX_CONNECTS) {
+      console.error(
+        `[WebSocket] Too many connections (${this.recentConnectTimestamps.length}) in ${WebSocketClient.CIRCUIT_BREAKER_WINDOW_MS / 1000}s window - activating circuit breaker`
+      );
+      this.circuitBreakerUntil = now + WebSocketClient.CIRCUIT_BREAKER_COOLDOWN_MS;
+      this.recentConnectTimestamps = [];
+      this.setConnectionStatus("disconnected");
+      return;
+    }
+
+    // Clean up the previous WebSocket if it still exists.
+    // Detach event handlers to prevent its onclose from triggering another reconnect.
+    if (this.ws) {
+      const oldWs = this.ws;
+      oldWs.onopen = null;
+      oldWs.onmessage = null;
+      oldWs.onerror = null;
+      oldWs.onclose = null;
+      this.ws = null;
+      try {
+        if (oldWs.readyState === WebSocket.OPEN || oldWs.readyState === WebSocket.CONNECTING) {
+          oldWs.close(1000, "Superseded by new connection");
+        }
+      } catch {
+        // Already closed / broken – ignore
+      }
+    }
+
     // Set status to connecting (or reconnecting if we have attempts)
     this.setConnectionStatus(this.reconnectAttempts > 0 ? "reconnecting" : "connecting");
 
@@ -155,8 +210,9 @@ class WebSocketClient {
 
     console.debug("[WebSocket] Connecting to", url);
 
+    let ws: WebSocket;
     try {
-      this.ws = new WebSocket(url);
+      ws = new WebSocket(url);
     } catch (error) {
       console.error("[WebSocket] Failed to create WebSocket:", error);
       this.setConnectionStatus("disconnected");
@@ -164,7 +220,11 @@ class WebSocketClient {
       return;
     }
 
-    this.ws.onopen = () => {
+    this.ws = ws;
+
+    ws.onopen = () => {
+      // Guard: if this socket was superseded while connecting, ignore its onopen
+      if (this.ws !== ws) return;
       console.log(
         `[WebSocket] Connected to project ${this.projectId} as user ${this.userId}`
       );
@@ -173,7 +233,9 @@ class WebSocketClient {
       this.startPing();
     };
 
-    this.ws.onmessage = (event) => {
+    ws.onmessage = (event) => {
+      // Guard: only process messages from the current socket
+      if (this.ws !== ws) return;
       try {
         const message: WebSocketMessage = JSON.parse(event.data);
         this.handlers.forEach((handler) => {
@@ -188,24 +250,34 @@ class WebSocketClient {
       }
     };
 
-    this.ws.onerror = (error) => {
+    ws.onerror = (error) => {
       console.error("[WebSocket] Error:", error);
     };
 
-    this.ws.onclose = (event) => {
+    ws.onclose = (event) => {
       console.log(
         "[WebSocket] Connection closed:",
         event.code,
         event.reason || "(no reason)"
       );
+
+      // If this is not the current socket (superseded), do nothing
+      if (this.ws !== ws) return;
+
       this.stopPing();
 
-      // Attempt reconnection if not manually disconnected
-      if (!this.isManualDisconnect) {
+      // Don't reconnect if:
+      // 1. This was a manual disconnect
+      // 2. The server closed the connection because it was replaced by a newer one
+      const replacedByServer = event.reason === "Replaced by new connection";
+      if (this.isManualDisconnect || replacedByServer) {
+        if (replacedByServer) {
+          console.debug("[WebSocket] Closed by server (replaced) - not reconnecting");
+        }
+        this.setConnectionStatus("disconnected");
+      } else {
         this.setConnectionStatus("reconnecting");
         this.scheduleReconnect();
-      } else {
-        this.setConnectionStatus("disconnected");
       }
     };
   }
