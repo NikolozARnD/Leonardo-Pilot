@@ -3,6 +3,9 @@
 #        ./deploy.sh --cpu   (CPU server, no GenAI, no GPU)
 set -euo pipefail
 
+echo "==> Pulling latest code from GitHub..."
+git pull origin main
+
 if [ "${1:-}" = "--cpu" ]; then
   COMPOSE_FILES="-f docker-compose.yml -f docker-compose.cpu.yml"
   echo "==> CPU mode (no GPU, no GenAI network)"
