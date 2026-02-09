@@ -173,6 +173,8 @@ import {
   queueDeviceVertexAdd,
   queueDeviceVertexMove,
   queueDeviceVertexDelete,
+  queueRouteAdd,
+  queueRouteDelete,
   type OperationConflict,
 } from "./lib/operations";
 import { wsClient, type WebSocketMessage, type RemoteOperation } from "./lib/websocket";
@@ -204,6 +206,9 @@ import {
   markCanvas3DDirty,
   markDrawingsDirty,
   markGraphsByCanvasDirty,
+  markRouteDirty,
+  markRouteDeleted,
+  markRouteStyleDirty,
 } from "./lib/dirtyTracking";
 
 // 3D Canvas imports
@@ -3067,6 +3072,53 @@ function LeonardoApp({
         }
       }
     }
+
+    // Detect route changes
+    const prevRoutes = prev.routes ?? [];
+    const nextRoutes2 = next.routes ?? [];
+    const prevRouteIds = new Set(prevRoutes.map((r) => r.id));
+    const nextRouteIds = new Set(nextRoutes2.map((r) => r.id));
+
+    // Detect added routes
+    for (const route of nextRoutes2) {
+      if (!prevRouteIds.has(route.id)) {
+        markRouteDirty(dirty, route.id);
+        if (otReady) {
+          queueRouteAdd(route as Record<string, any>, canvas);
+        } else {
+          wsClient.sendTransientOperation({
+            opType: "route.add",
+            targetId: route.id,
+            payload: { route: route as Record<string, any> },
+            canvas,
+          });
+        }
+      }
+    }
+
+    // Detect deleted routes
+    for (const route of prevRoutes) {
+      if (!nextRouteIds.has(route.id)) {
+        markRouteDeleted(dirty, route.id);
+        if (otReady) {
+          queueRouteDelete(route.id, canvas);
+        } else {
+          wsClient.sendTransientOperation({
+            opType: "route.delete",
+            targetId: route.id,
+            payload: {},
+            canvas,
+          });
+        }
+      }
+    }
+
+    // Detect route style changes
+    const prevRouteStyle = prev.routeStyle;
+    const nextRouteStyle = next.routeStyle;
+    if (JSON.stringify(prevRouteStyle) !== JSON.stringify(nextRouteStyle)) {
+      markRouteStyleDirty(dirty);
+    }
   }
 
   function updateGraph(
@@ -3625,6 +3677,37 @@ function LeonardoApp({
     }));
   }
 
+  /**
+   * After undo/redo restores a snapshot, diff the before/after states across
+   * all canvases and broadcast the changes to other collaborators via
+   * trackGraphChanges (which queues OT operations + marks entities dirty).
+   */
+  function syncUndoRedoChanges(
+    beforeGraphs: MultiCanvasState,
+    afterGraphs: MultiCanvasState
+  ) {
+    const emptyGraph: GraphState = { devices: [], connections: [], deviceVertices: [], routes: [] };
+
+    // Track changes on the master canvas
+    trackGraphChanges(
+      normalizeGraphState(beforeGraphs.master),
+      normalizeGraphState(afterGraphs.master),
+      "master"
+    );
+
+    // Track changes on every layer canvas that existed before or after
+    const allLayerIds = new Set([
+      ...Object.keys(beforeGraphs.layers),
+      ...Object.keys(afterGraphs.layers),
+    ]);
+    for (const layerId of allLayerIds) {
+      const lid = layerId as keyof typeof beforeGraphs.layers;
+      const beforeLayer = normalizeGraphState(beforeGraphs.layers[lid] ?? emptyGraph);
+      const afterLayer = normalizeGraphState(afterGraphs.layers[lid] ?? emptyGraph);
+      trackGraphChanges(beforeLayer, afterLayer, layerId);
+    }
+  }
+
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (isTypingTarget(e.target)) return;
@@ -3633,12 +3716,14 @@ function LeonardoApp({
         e.preventDefault();
         if (undoStack.current.length) {
           const prev = undoStack.current.pop()!;
+          const beforeGraphs = graphsRef.current;
           redoStack.current.push({
-            graphs: cloneMultiCanvasState(graphsRef.current),
+            graphs: cloneMultiCanvasState(beforeGraphs),
             drawings: cloneDrawingsState(drawingsRef.current),
           });
           applyGraphsState(prev.graphs);
           setDrawings(prev.drawings);
+          syncUndoRedoChanges(beforeGraphs, prev.graphs);
         }
         return;
       }
@@ -3649,12 +3734,14 @@ function LeonardoApp({
         e.preventDefault();
         if (redoStack.current.length) {
           const nxt = redoStack.current.pop()!;
+          const beforeGraphs = graphsRef.current;
           undoStack.current.push({
-            graphs: cloneMultiCanvasState(graphsRef.current),
+            graphs: cloneMultiCanvasState(beforeGraphs),
             drawings: cloneDrawingsState(drawingsRef.current),
           });
           applyGraphsState(nxt.graphs);
           setDrawings(nxt.drawings);
+          syncUndoRedoChanges(beforeGraphs, nxt.graphs);
         }
         return;
       }
