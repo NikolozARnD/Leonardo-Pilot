@@ -113,10 +113,7 @@ import {
   updateSotDevice,
   updateSotDeviceType,
   fetchSotDevice,
-  fetchSotSites,
-  fetchSotRoles,
-  fetchSotRacks,
-  fetchSotDeviceTypes,
+  createSotDevice,
   createSotInterface,
   deleteSotInterface,
   createSotRearPort,
@@ -126,8 +123,6 @@ import {
   fetchSotInterfaces,
   fetchSotRearPorts,
   fetchSotFrontPorts,
-  createSotDevice,
-  fetchSotLocations,
 } from "./lib/sotdb";
 import { DEFAULT_ROUTE_STYLE, RouteAnchor, RoutePoint, RouteShape, RouteStyle } from "./lib/routes";
 import { createEmptyRackLayout, type Rack, type RackLayoutState } from "./lib/racks";
@@ -759,11 +754,6 @@ function LeonardoApp({
   const [syncResult, setSyncResult] = useState<{ ok: boolean; message: string } | null>(null);
   const [registeringToDb, setRegisteringToDb] = useState(false);
   const [registerResult, setRegisterResult] = useState<{ ok: boolean; message: string } | null>(null);
-  const [showRegisterForm, setShowRegisterForm] = useState(false);
-  const [registerSites, setRegisterSites] = useState<any[]>([]);
-  const [registerRoles, setRegisterRoles] = useState<any[]>([]);
-  const [registerDeviceTypes, setRegisterDeviceTypes] = useState<any[]>([]);
-  const [registerForm, setRegisterForm] = useState<{ site_id: number | null; role_id: number | null; device_type_id: number | null }>({ site_id: null, role_id: null, device_type_id: null });
 
   // "Edit in database" modal state for Control tab
 
@@ -5034,43 +5024,30 @@ function LeonardoApp({
     [],
   );
 
-  /** Load SoT-DB dropdown data for the register form */
-  const handleOpenRegisterForm = useCallback(async () => {
-    setShowRegisterForm(true);
-    setRegisterResult(null);
-    try {
-      const [sites, roles, deviceTypes] = await Promise.all([
-        fetchSotSites(),
-        fetchSotRoles(),
-        fetchSotDeviceTypes(),
-      ]);
-      setRegisterSites(sites);
-      setRegisterRoles(roles);
-      setRegisterDeviceTypes(deviceTypes);
-    } catch (err) {
-      console.error("Failed to load SoT-DB data for register form", err);
-    }
-  }, []);
-
-  /** Register one or more canvas devices to the SoT-DB */
+  /** Register one or more canvas devices to the SoT-DB using inherited metadata */
   const handleRegisterToSotDb = useCallback(
     async (deviceIds: string[]) => {
-      const { site_id, role_id, device_type_id } = registerForm;
-      if (!site_id || !role_id || !device_type_id) {
-        setRegisterResult({ ok: false, message: "Please select site, role, and device type." });
-        return;
-      }
       setRegisteringToDb(true);
       setRegisterResult(null);
+      let registered = 0;
       try {
         for (const deviceId of deviceIds) {
           const device = graph.devices.find((d) => d.id === deviceId);
           if (!device) continue;
           if ((device as any).sotDbDeviceId) continue; // already registered
 
+          const meta = (device as any).sotDbMeta;
+          const site_id = meta?.site?.id;
+          const role_id = meta?.role?.id;
+          const device_type_id = meta?.deviceType?.id;
+          if (!site_id || !role_id || !device_type_id) {
+            setRegisterResult({ ok: false, message: `Device "${device.customName || device.id}" is missing site, role, or device type metadata.` });
+            continue;
+          }
+
           const deviceName = (device.customName || (device as any).name || device.id).trim();
 
-          // Create the device in SoT-DB
+          // Create the device in SoT-DB with same site/role/device type as original
           const created = await createSotDevice({
             name: deviceName,
             device_type_id,
@@ -5143,17 +5120,19 @@ function LeonardoApp({
               Object.entries(mc.layers).map(([k, g]) => [k, patchGraph(g as GraphState)]),
             ) as MultiCanvasState["layers"],
           }));
+          registered++;
         }
 
-        setRegisterResult({ ok: true, message: `Registered ${deviceIds.length} device(s) to SoT-DB.` });
-        setShowRegisterForm(false);
+        if (registered > 0) {
+          setRegisterResult({ ok: true, message: `Registered ${registered} device(s) to SoT-DB.` });
+        }
       } catch (err: any) {
         setRegisterResult({ ok: false, message: err?.message || "Registration failed." });
       } finally {
         setRegisteringToDb(false);
       }
     },
-    [registerForm, graph.devices, updateGraphsWithHistory],
+    [graph.devices, updateGraphsWithHistory],
   );
 
   const handleUpdateDevice = useCallback(
@@ -6991,87 +6970,34 @@ function LeonardoApp({
                         </div>
                       )}
 
-                      {/* Register to SoT-DB button - shown for devices NOT yet in SoT-DB */}
-                      {(dev as any).source !== "sotdb" && !(dev as any).sotDbDeviceId && (
+                      {/* Register to SoT-DB button - shown for devices with SoT-DB metadata but no device ID (e.g. pasted copies) */}
+                      {!(dev as any).sotDbDeviceId && (dev as any).sotDbMeta && (
                         <div className="mt-3">
-                          {!showRegisterForm ? (
-                            <button
-                              type="button"
-                              className="w-full rounded bg-teal-600 hover:bg-teal-500 px-3 py-2 text-sm font-semibold text-white transition-colors"
-                              onClick={handleOpenRegisterForm}
-                            >
-                              Register to SoT-DB
-                            </button>
-                          ) : (
-                            <div className="space-y-2 bg-slate-800 rounded p-3 border border-slate-600">
-                              <div className="text-xs font-semibold text-teal-300">Register to SoT-DB</div>
-                              <label className="block">
-                                <span className="text-xs text-slate-400">Site</span>
-                                <select
-                                  className="w-full mt-0.5 bg-slate-900 border border-slate-700 rounded px-2 py-1 text-sm"
-                                  value={registerForm.site_id ?? ""}
-                                  onChange={(e) => setRegisterForm((f) => ({ ...f, site_id: e.target.value ? Number(e.target.value) : null }))}
-                                >
-                                  <option value="">-- select --</option>
-                                  {registerSites.map((s: any) => (
-                                    <option key={s.id} value={s.id}>{s.name}</option>
-                                  ))}
-                                </select>
-                              </label>
-                              <label className="block">
-                                <span className="text-xs text-slate-400">Role</span>
-                                <select
-                                  className="w-full mt-0.5 bg-slate-900 border border-slate-700 rounded px-2 py-1 text-sm"
-                                  value={registerForm.role_id ?? ""}
-                                  onChange={(e) => setRegisterForm((f) => ({ ...f, role_id: e.target.value ? Number(e.target.value) : null }))}
-                                >
-                                  <option value="">-- select --</option>
-                                  {registerRoles.map((r: any) => (
-                                    <option key={r.id} value={r.id}>{r.name}</option>
-                                  ))}
-                                </select>
-                              </label>
-                              <label className="block">
-                                <span className="text-xs text-slate-400">Device Type</span>
-                                <select
-                                  className="w-full mt-0.5 bg-slate-900 border border-slate-700 rounded px-2 py-1 text-sm"
-                                  value={registerForm.device_type_id ?? ""}
-                                  onChange={(e) => setRegisterForm((f) => ({ ...f, device_type_id: e.target.value ? Number(e.target.value) : null }))}
-                                >
-                                  <option value="">-- select --</option>
-                                  {registerDeviceTypes.map((dt: any) => (
-                                    <option key={dt.id} value={dt.id}>
-                                      {dt.manufacturer?.name ? `${dt.manufacturer.name} - ` : ""}{dt.model}
-                                    </option>
-                                  ))}
-                                </select>
-                              </label>
-                              <div className="flex gap-2 mt-1">
-                                <button
-                                  type="button"
-                                  disabled={registeringToDb || !registerForm.site_id || !registerForm.role_id || !registerForm.device_type_id}
-                                  className="flex-1 rounded bg-teal-600 hover:bg-teal-500 disabled:bg-teal-800 disabled:cursor-wait px-3 py-1.5 text-xs font-semibold text-white transition-colors"
-                                  onClick={() => {
-                                    const ids = Array.from(selectedIds).filter((id) => {
-                                      const d = graph.devices.find((dd) => dd.id === id);
-                                      return d && (d as any).source !== "sotdb" && !(d as any).sotDbDeviceId;
-                                    });
-                                    if (ids.length === 0) ids.push(dev.id);
-                                    handleRegisterToSotDb(ids);
-                                  }}
-                                >
-                                  {registeringToDb ? "Registering…" : `Register ${selectedIds.size > 1 ? selectedIds.size + " devices" : "device"}`}
-                                </button>
-                                <button
-                                  type="button"
-                                  className="rounded bg-slate-700 hover:bg-slate-600 px-3 py-1.5 text-xs text-slate-300 transition-colors"
-                                  onClick={() => setShowRegisterForm(false)}
-                                >
-                                  Cancel
-                                </button>
-                              </div>
-                            </div>
-                          )}
+                          <button
+                            type="button"
+                            disabled={registeringToDb}
+                            className="w-full rounded bg-teal-600 hover:bg-teal-500 disabled:bg-teal-800 disabled:cursor-wait px-3 py-2 text-sm font-semibold text-white transition-colors"
+                            onClick={() => {
+                              const ids = Array.from(selectedIds).filter((id) => {
+                                const d = graph.devices.find((dd) => dd.id === id);
+                                return d && !(d as any).sotDbDeviceId && (d as any).sotDbMeta;
+                              });
+                              if (ids.length === 0) ids.push(dev.id);
+                              handleRegisterToSotDb(ids);
+                            }}
+                          >
+                            {registeringToDb ? (
+                              <span className="flex items-center justify-center gap-2">
+                                <svg className="animate-spin h-4 w-4" viewBox="0 0 24 24" fill="none">
+                                  <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
+                                  <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" />
+                                </svg>
+                                Registering…
+                              </span>
+                            ) : (
+                              `Register ${selectedIds.size > 1 ? selectedIds.size + " devices" : "device"} to SoT-DB`
+                            )}
+                          </button>
                           {registerResult && (
                             <div
                               className={`mt-1 text-xs px-2 py-1 rounded ${
