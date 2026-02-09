@@ -780,9 +780,9 @@ export function pasteDevices(
   offset = { x: 40, y: 40 }
 ): GraphState {
   let draft = withPortIds({ ...state });
-  const usedNames = new Set(draft.devices.map((d) => d.customName ?? "Device"));
+  const usedNames = new Set(draft.devices.map((d) => d.customName ?? (d as any).name ?? d.id));
   clipboard.forEach((d, i) => {
-    const baseName = d.customName ?? "Device";
+    const baseName = d.customName ?? (d as any).name ?? d.id;
     const nextName = nextDeviceId(baseName, Array.from(usedNames));
     usedNames.add(nextName);
     const cloned = cloneDeviceForCanvas(d, {
