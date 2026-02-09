@@ -3,9 +3,12 @@ FROM pytorch/pytorch:2.3.1-cuda12.1-cudnn8-runtime
 
 WORKDIR /app
 
-# System deps (same as backend)
+# System deps (same as backend) + Node.js for frontend tests
 RUN apt-get update && apt-get install -y --no-install-recommends \
     build-essential \
+    curl \
+ && curl -fsSL https://deb.nodesource.com/setup_20.x | bash - \
+ && apt-get install -y --no-install-recommends nodejs \
  && rm -rf /var/lib/apt/lists/*
 
 # Python deps — app + test
@@ -24,6 +27,14 @@ COPY Test.py ./Test.py
 COPY backend/test_dashboard.py ./backend/test_dashboard.py
 COPY backend/pytest.ini ./backend/pytest.ini
 COPY backend/tests_integration ./backend/tests_integration
+
+# Frontend source + dependencies for Vitest
+COPY frontend/package.json ./frontend/
+COPY frontend/package-lock.json ./frontend/
+RUN cd frontend && npm install --ignore-scripts
+COPY frontend/src ./frontend/src
+COPY frontend/vite.config.mts frontend/tsconfig.json frontend/tsconfig.node.json ./frontend/
+COPY frontend/index.html ./frontend/
 
 EXPOSE 10099
 
