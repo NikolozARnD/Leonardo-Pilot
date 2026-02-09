@@ -6056,7 +6056,31 @@ function LeonardoApp({
             ) : canvasKind === "master" ? (
               <MasterCanvas
                 graphs={graphs}
-                setGraphs={(updater) => updateGraphsWithHistory((prev) => updater(prev))}
+                setGraphs={(updater) => updateGraphsWithHistory((prev) => {
+                  const next = updater(prev);
+                  // Track device changes for partial sync dirty state.
+                  // MasterCanvas may add/remove devices via setGraphs() directly
+                  // (e.g. handleDropDeviceOnRack for SoT-DB devices), bypassing
+                  // updateGraph() which normally calls trackGraphChanges(). Without
+                  // this, new devices are not marked dirty and partial sync omits
+                  // them while the rack layout (which IS marked dirty) references
+                  // their IDs — causing "Device" fallback names after reload.
+                  const dirty = dirtyStateRef.current;
+                  const prevIds = new Set(prev.master.devices.map(d => d.id));
+                  const nextIds = new Set(next.master.devices.map(d => d.id));
+                  const prevMap = new Map(prev.master.devices.map(d => [d.id, d]));
+                  for (const device of next.master.devices) {
+                    if (!prevIds.has(device.id) || prevMap.get(device.id) !== device) {
+                      markDeviceDirty(dirty, device.id);
+                    }
+                  }
+                  for (const device of prev.master.devices) {
+                    if (!nextIds.has(device.id)) {
+                      markDeviceDeleted(dirty, device.id);
+                    }
+                  }
+                  return next;
+                })}
                 rackLayout={rackLayout}
                 setRackLayout={handleRackLayoutChange}
                 focusedRackId={focusedRack.rackId}
