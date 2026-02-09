@@ -22,7 +22,13 @@ services:
       REDIS_URL: redis://leonardo-redis:6379
     ports:
       - "10001:10001"
-    gpus: all
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
     volumes:
       - /opt/Projects:/projects
     depends_on:
