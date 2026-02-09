@@ -962,6 +962,9 @@ function LeonardoApp({
   const redoStack = useRef<HistoryItem[]>([]);
   const historyLocked = useRef(false);
   const pendingHistory = useRef<HistoryItem | null>(null);
+  // Pending undo/redo sync: stores the before/after state so a useEffect can
+  // broadcast the diff to collaborators with current (non-stale) function refs.
+  const pendingUndoRedoSync = useRef<{ before: MultiCanvasState; after: MultiCanvasState } | null>(null);
 
   const [addOpen, setAddOpen] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
@@ -3681,6 +3684,9 @@ function LeonardoApp({
    * After undo/redo restores a snapshot, diff the before/after states across
    * all canvases and broadcast the changes to other collaborators via
    * trackGraphChanges (which queues OT operations + marks entities dirty).
+   *
+   * Called from a useEffect (not the keyboard handler) to ensure we always
+   * have fresh, non-stale function references for trackGraphChanges/wsClient.
    */
   function syncUndoRedoChanges(
     beforeGraphs: MultiCanvasState,
@@ -3708,6 +3714,24 @@ function LeonardoApp({
     }
   }
 
+  // Process pending undo/redo sync AFTER React has applied the state update.
+  // This runs with current (non-stale) function references and ensures
+  // trackGraphChanges correctly marks entities dirty and queues OT operations
+  // so that other collaborators see the undo/redo changes in real-time.
+  useEffect(() => {
+    const sync = pendingUndoRedoSync.current;
+    if (!sync) return;
+    pendingUndoRedoSync.current = null;
+
+    // Broadcast entity-level changes (connections, devices, vertices, routes)
+    syncUndoRedoChanges(sync.before, sync.after);
+
+    // Also mark graphsByCanvas dirty as a failsafe — ensures the next auto-save
+    // includes the full graph state, even if entity-level dirty tracking has a
+    // gap (e.g. due to race with an in-flight save clearing snapshot items).
+    markGraphsByCanvasDirty(dirtyStateRef.current);
+  }, [graphs]);
+
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (isTypingTarget(e.target)) return;
@@ -3716,14 +3740,15 @@ function LeonardoApp({
         e.preventDefault();
         if (undoStack.current.length) {
           const prev = undoStack.current.pop()!;
+          // Capture the state BEFORE undo via ref (always current, no stale closure)
           const beforeGraphs = graphsRef.current;
+          pendingUndoRedoSync.current = { before: beforeGraphs, after: prev.graphs };
           redoStack.current.push({
             graphs: cloneMultiCanvasState(beforeGraphs),
             drawings: cloneDrawingsState(drawingsRef.current),
           });
           applyGraphsState(prev.graphs);
           setDrawings(prev.drawings);
-          syncUndoRedoChanges(beforeGraphs, prev.graphs);
         }
         return;
       }
@@ -3734,14 +3759,15 @@ function LeonardoApp({
         e.preventDefault();
         if (redoStack.current.length) {
           const nxt = redoStack.current.pop()!;
+          // Capture the state BEFORE redo via ref (always current, no stale closure)
           const beforeGraphs = graphsRef.current;
+          pendingUndoRedoSync.current = { before: beforeGraphs, after: nxt.graphs };
           undoStack.current.push({
             graphs: cloneMultiCanvasState(beforeGraphs),
             drawings: cloneDrawingsState(drawingsRef.current),
           });
           applyGraphsState(nxt.graphs);
           setDrawings(nxt.drawings);
-          syncUndoRedoChanges(beforeGraphs, nxt.graphs);
         }
         return;
       }
