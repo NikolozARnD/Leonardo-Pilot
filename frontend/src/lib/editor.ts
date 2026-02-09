@@ -724,10 +724,17 @@ const newCanvasId = (prefix = "id") => {
     .slice(-4)}`;
 };
 
+const sotDbIdentityKeys = new Set([
+  "sotDbDeviceId",
+  "sotDbMeta",
+  "sotDbRoleColor",
+  "source",
+]);
+
 function stripNetboxIdentity(device: Device): Device {
   const cleaned: any = { ...device };
   Object.keys(cleaned).forEach((key) => {
-    if (netboxIdentityKeys.has(key) || netboxDerivedIdentityKeys.has(key)) {
+    if (netboxIdentityKeys.has(key) || netboxDerivedIdentityKeys.has(key) || sotDbIdentityKeys.has(key)) {
       delete cleaned[key];
     }
   });
