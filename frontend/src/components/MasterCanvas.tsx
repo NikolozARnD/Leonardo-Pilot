@@ -641,6 +641,7 @@ const MasterCanvasInner: React.FC<Props> = ({
     uHeight: 42,
   });
   const [syncingRackId, setSyncingRackId] = useState<string | null>(null);
+  const [syncingSotDbRackId, setSyncingSotDbRackId] = useState<string | null>(null);
   const [refreshingRackId, setRefreshingRackId] = useState<string | null>(null);
   const [rackConflict, setRackConflict] = useState<{ rackId: string; currentVersion?: string | null; lastSeen?: string | null } | null>(null);
   const [showRegisterRackModal, setShowRegisterRackModal] = useState(false);
@@ -1497,6 +1498,27 @@ const MasterCanvasInner: React.FC<Props> = ({
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [activeDeviceId, selectedBayChildIds, onAssignDeviceToLayer]);
+
+  // Keyboard Delete/Backspace handler: remove selected device from rack
+  useEffect(() => {
+    function onKeyDownDelete(e: KeyboardEvent) {
+      if (e.key !== "Delete" && e.key !== "Backspace") return;
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === "INPUT" ||
+          target.tagName === "TEXTAREA" ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+      if (!selectedAssignment) return;
+      e.preventDefault();
+      void removeDeviceFromRack(selectedAssignment.rackId, selectedAssignment.deviceId);
+    }
+    window.addEventListener("keydown", onKeyDownDelete);
+    return () => window.removeEventListener("keydown", onKeyDownDelete);
+  }, [selectedAssignment]);
 
   const deviceTypeHeightCache = useRef<Map<string, number | null>>(new Map());
 
@@ -2719,6 +2741,55 @@ const MasterCanvasInner: React.FC<Props> = ({
     showRackNotice("Registered in NetBox", "success");
   };
 
+  const handleSyncSotDbRack = async () => {
+    if (!activeRackId) return;
+    const rack = rackLayout.racks.find((r) => r.id === activeRackId);
+    if (!rack) return;
+
+    const sotDbRackId = (rack as any)?.sotDbRackId as number | undefined;
+    if (!sotDbRackId) {
+      showRackNotice("This rack has no SoT-DB rack link. Add a rack from SoT-DB first.", "error");
+      return;
+    }
+
+    setSyncingSotDbRackId(activeRackId);
+    try {
+      const realSlots = getRealSlotsForRack(rack);
+      let updatedCount = 0;
+      let failedCount = 0;
+
+      for (const slot of realSlots) {
+        const device = devices.find((d) => d.id === slot.deviceId);
+        const sotDbDevId = (device as any)?.sotDbDeviceId;
+        if (!sotDbDevId) continue;
+
+        try {
+          await updateSotDevice(sotDbDevId, {
+            rack_id: sotDbRackId,
+            position: slot.uStart,
+            face: slot.face,
+          });
+          updatedCount++;
+        } catch (err: any) {
+          console.warn(`[SoT-DB] Failed to sync device ${slot.deviceId}:`, err?.message);
+          failedCount++;
+        }
+      }
+
+      if (failedCount > 0) {
+        showRackNotice(`SoT-DB sync: ${updatedCount} updated, ${failedCount} failed`, "error");
+      } else if (updatedCount > 0) {
+        showRackNotice(`SoT-DB sync: ${updatedCount} device(s) updated with rack info`);
+      } else {
+        showRackNotice("No SoT-DB devices in this rack to sync");
+      }
+    } catch (err: any) {
+      showRackNotice(err?.message || "Failed to sync rack to SoT-DB", "error");
+    } finally {
+      setSyncingSotDbRackId(null);
+    }
+  };
+
   const removeRack = () => {
     if (!activeRackId) return;
     const rack = rackLayout.racks.find((r) => r.id === activeRackId);
@@ -2760,19 +2831,48 @@ const MasterCanvasInner: React.FC<Props> = ({
       try {
         await unrackNetboxDevice(Number(netboxDeviceId));
       } catch (e: any) {
-        showRackNotice(e?.message || "Failed to unrack device in NetBox", "error");
-        return;
+        console.warn("[NetBox] Failed to unrack device, continuing with local removal:", e?.message);
       }
     }
+
+    // Check if the device is a frame/holder and remove child cards from the rack too
+    const device = devices.find((d) => d.id === deviceId);
+    const sotDbDevId = (device as any)?.sotDbDeviceId;
+    const childDeviceIds: string[] = [];
+    if (sotDbDevId) {
+      // Find all project devices that are children of this frame/holder in SoT-DB
+      for (const d of devices) {
+        const childSotDbId = (d as any)?.sotDbDeviceId;
+        if (!childSotDbId) continue;
+        const sotDev = sotDevices.find((sd) => sd.id === childSotDbId);
+        if (sotDev && sotDev.parent_device_id === sotDbDevId) {
+          childDeviceIds.push(d.id);
+          // Uninstall child from frame in SoT-DB (set parent_device_id to null)
+          void updateSotDevice(childSotDbId, { parent_device_id: null }).catch((err: any) => {
+            console.warn("[SoT-DB] Failed to uninstall card from frame:", err?.message);
+          });
+        }
+      }
+    }
+
+    const allIdsToRemove = new Set([deviceId, ...childDeviceIds]);
 
     setRackLayout((prev) => ({
       ...prev,
       racks: prev.racks.map((r) =>
-        r.id === rackId ? { ...r, devices: r.devices.filter((d) => d.deviceId !== deviceId) } : r,
+        r.id === rackId ? { ...r, devices: r.devices.filter((d) => !allIdsToRemove.has(d.deviceId)) } : r,
       ),
     }));
 
     clearDeviceRackPlacement(deviceId);
+    for (const childId of childDeviceIds) {
+      clearDeviceRackPlacement(childId);
+    }
+
+    // Refresh bay children if this was a frame/holder
+    if (childDeviceIds.length > 0 && sotBayParentDevice?.id === sotDbDevId) {
+      setSotBayChildren([]);
+    }
   };
 
   function handleDropDeviceOnRack(
@@ -4273,16 +4373,37 @@ const MasterCanvasInner: React.FC<Props> = ({
 
                     {isActiveRack && isManualRack && (
                       <div className="mt-2 flex flex-wrap items-center gap-2 text-sm">
-                        <button
-                          type="button"
-                          className="rounded bg-emerald-700 px-2 py-1 text-xs font-semibold text-white hover:bg-emerald-600"
-                          onClick={handleRegisterActiveRack}
-                        >
-                          Register in NetBox
-                        </button>
-                        <span className="text-xs text-slate-400">
-                          Only manual racks can be registered in NetBox.
-                        </span>
+                        {/* Sync SoT-DB button: shown for racks with a SoT-DB rack link */}
+                        {(rack as any).sotDbRackId && (
+                          <button
+                            type="button"
+                            className="rounded bg-blue-600 px-2 py-1 text-xs font-semibold text-white hover:bg-blue-500 disabled:opacity-60"
+                            onClick={() => void handleSyncSotDbRack()}
+                            disabled={syncingSotDbRackId === rack.id}
+                          >
+                            {syncingSotDbRackId === rack.id ? "Syncing…" : "Sync SoT-DB"}
+                          </button>
+                        )}
+                        {/* Register in NetBox: only shown if rack already has a netbox sync (netboxRackId exists on any rack in layout) */}
+                        {rackLayout.racks.some((r) => r.netboxRackId || r.source === "netbox") && (
+                          <>
+                            <button
+                              type="button"
+                              className="rounded bg-emerald-700 px-2 py-1 text-xs font-semibold text-white hover:bg-emerald-600"
+                              onClick={handleRegisterActiveRack}
+                            >
+                              Register in NetBox
+                            </button>
+                            <span className="text-xs text-slate-400">
+                              Only manual racks can be registered in NetBox.
+                            </span>
+                          </>
+                        )}
+                        {!(rack as any).sotDbRackId && !rackLayout.racks.some((r) => r.netboxRackId || r.source === "netbox") && (
+                          <span className="text-xs text-slate-400">
+                            Manual rack — add from SoT-DB or register in NetBox to enable sync.
+                          </span>
+                        )}
                       </div>
                     )}
 
