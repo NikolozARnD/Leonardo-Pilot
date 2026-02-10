@@ -29,7 +29,7 @@ function SectionHead({ label, count, color = "sky" }: { label: string; count?: n
     <div className={`flex items-center gap-2 mb-1.5 pb-1 border-b ${cls}`}>
       <span className="text-[11px] uppercase tracking-wider font-semibold">{label}</span>
       {count != null && (
-        <span className="ml-auto text-[10px] bg-slate-800 px-1.5 py-0.5 tabular-nums text-slate-300 border border-slate-700" style={{ borderRadius: 0 }}>
+        <span className="ml-auto text-[10px] rounded-full bg-slate-800 px-1.5 py-0.5 tabular-nums text-slate-300 border border-slate-700">
           {count}
         </span>
       )}
@@ -57,7 +57,7 @@ function PanelCard({ children, accent = "slate" }: { children: React.ReactNode; 
     slate:   "border-l-slate-600/60",
   };
   return (
-    <div className={`border border-slate-700/60 bg-gradient-to-br from-slate-800/80 to-slate-900/80 border-l-2 ${borderColors[accent] ?? borderColors.slate} overflow-hidden`} style={{ borderRadius: 0 }}>
+    <div className={`rounded-lg border border-slate-700/60 bg-gradient-to-br from-slate-800/80 to-slate-900/80 border-l-2 ${borderColors[accent] ?? borderColors.slate} overflow-hidden`}>
       {children}
     </div>
   );
@@ -357,11 +357,11 @@ export default function PropertiesTab({
     <div className="flex h-full flex-col gap-4 pb-2">
       {/* ── Device header ── */}
       <div className="px-3 pt-3">
-        <div className="border border-slate-700/60 bg-gradient-to-r from-sky-500/5 via-transparent to-transparent p-3" style={{ borderRadius: 0 }}>
+        <div className="rounded-xl border border-slate-700/60 bg-gradient-to-r from-sky-500/5 via-transparent to-transparent p-3">
           <div className="text-[10px] uppercase tracking-widest text-sky-400/70 font-semibold mb-1">Device</div>
           <div className="text-sm font-bold text-slate-50 truncate">{getDeviceUiName(selectedDevice)}</div>
           {unitHeight != null && (
-            <div className="mt-1 inline-block bg-sky-500/10 text-sky-300 text-[10px] font-semibold px-2 py-0.5 border border-sky-500/20" style={{ borderRadius: 0 }}>
+            <div className="mt-1 inline-block bg-sky-500/10 text-sky-300 text-[10px] font-semibold px-2 py-0.5 rounded-full border border-sky-500/20">
               {unitHeight}U
             </div>
           )}
@@ -381,7 +381,7 @@ export default function PropertiesTab({
                 onBlur={commitCustomManufacturer}
                 onKeyDown={(e) => { if (e.key === "Enter") e.currentTarget.blur(); }}
                 placeholder="e.g. SONY"
-                className="w-full bg-slate-900/60 border border-slate-700/60 px-2.5 py-1.5 text-xs text-slate-100 placeholder:text-slate-600 focus:border-violet-500/40 focus:ring-1 focus:ring-violet-500/20 transition-colors outline-none" style={{ borderRadius: 0 }}
+                className="w-full bg-slate-900/60 border border-slate-700/60 rounded-md px-2.5 py-1.5 text-xs text-slate-100 placeholder:text-slate-600 focus:border-violet-500/40 focus:ring-1 focus:ring-violet-500/20 transition-colors outline-none"
               />
             </label>
             <label className="flex flex-col gap-1">
@@ -392,7 +392,7 @@ export default function PropertiesTab({
                 onBlur={commitCustomDeviceType}
                 onKeyDown={(e) => { if (e.key === "Enter") e.currentTarget.blur(); }}
                 placeholder="e.g. HDC3500"
-                className="w-full bg-slate-900/60 border border-slate-700/60 px-2.5 py-1.5 text-xs text-slate-100 placeholder:text-slate-600 focus:border-violet-500/40 focus:ring-1 focus:ring-violet-500/20 transition-colors outline-none" style={{ borderRadius: 0 }}
+                className="w-full bg-slate-900/60 border border-slate-700/60 rounded-md px-2.5 py-1.5 text-xs text-slate-100 placeholder:text-slate-600 focus:border-violet-500/40 focus:ring-1 focus:ring-violet-500/20 transition-colors outline-none"
               />
             </label>
             <label className="flex flex-col gap-1">
@@ -403,7 +403,7 @@ export default function PropertiesTab({
                 onBlur={commitCustomRole}
                 onKeyDown={(e) => { if (e.key === "Enter") e.currentTarget.blur(); }}
                 placeholder="e.g. Studio Camera"
-                className="w-full bg-slate-900/60 border border-slate-700/60 px-2.5 py-1.5 text-xs text-slate-100 placeholder:text-slate-600 focus:border-violet-500/40 focus:ring-1 focus:ring-violet-500/20 transition-colors outline-none" style={{ borderRadius: 0 }}
+                className="w-full bg-slate-900/60 border border-slate-700/60 rounded-md px-2.5 py-1.5 text-xs text-slate-100 placeholder:text-slate-600 focus:border-violet-500/40 focus:ring-1 focus:ring-violet-500/20 transition-colors outline-none"
               />
             </label>
           </div>
