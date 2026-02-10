@@ -805,7 +805,8 @@ export function Canvas({
   );
 
   const vertexCrosspoints = useMemo(() => {
-    if (!hideVertexLines) return null;
+    // Show crosspoint labels when vertex lines are globally hidden OR
+    // when specific connections are auto-hidden (source right of target).
     const elements: React.ReactNode[] = [];
     deviceVertices.forEach((vertex) => {
       const dev = deviceMap.get(vertex.deviceId);
@@ -822,6 +823,11 @@ export function Canvas({
         const fromPort = findPort(fromDev, conn.from);
         const toPort = findPort(toDev, conn.to);
         if (!fromDev || !toDev || !fromPort || !toPort) return;
+
+        // Only show crosspoint labels when lines are hidden for this connection
+        const hasVertex = Boolean(conn.sourceVertexId || conn.targetVertexId);
+        const sourceRightOfTarget = hasVertex && fromDev.x + fromDev.w / 2 > toDev.x + toDev.w / 2;
+        if (!hideVertexLines && !sourceRightOfTarget) return;
 
         const isSourceSide = conn.sourceVertexId === vertex.id;
 
@@ -946,10 +952,11 @@ export function Canvas({
       });
     });
 
-    return elements;
+    return elements.length > 0 ? elements : null;
     }, [
       deviceVertices,
       deviceMap,
+      devices,
       hideVertexLines,
       focusedPortSet,
       clearVertexSelection,
@@ -1080,7 +1087,14 @@ export function Canvas({
       ? { point: { x: toVertex.x, y: B.y }, side: toVertex.side }
       : null;
 
-    if (hideVertexLines && hasVertexRouting) {
+    // Auto-hide vertex lines when source device is to the right of the target.
+    // This mimics the "vertex lines hidden" behaviour per-connection:
+    // when the OUT device sits on the right and the IN device on the left,
+    // the cross-vertex segment is hidden so cables are not drawn backwards.
+    const sourceRightOfTarget =
+      hasVertexRouting && Adev.x + Adev.w / 2 > Bdev.x + Bdev.w / 2;
+
+    if ((hideVertexLines || sourceRightOfTarget) && hasVertexRouting) {
       const paths: ConnectionPath[] = [];
       if (fromVertex) {
         paths.push({

@@ -181,6 +181,7 @@ class DeviceCreate(BaseModel):
     serial: Optional[str] = None
     asset_tag: Optional[str] = None
     description: Optional[str] = None
+    parent_device_id: Optional[int] = None
 
 
 class DeviceUpdate(BaseModel):
@@ -195,6 +196,7 @@ class DeviceUpdate(BaseModel):
     serial: Optional[str] = None
     asset_tag: Optional[str] = None
     description: Optional[str] = None
+    parent_device_id: Optional[int] = None
 
 
 class InterfaceTemplateCreate(BaseModel):
@@ -812,7 +814,11 @@ def update_device(
     user: User = Depends(get_current_user),
 ):
     """Update an existing device."""
-    update_data = {k: v for k, v in body.model_dump().items() if v is not None}
+    # Allow nullable FK fields to be explicitly set to None (clearing them)
+    _nullable_fields = {"rack_id", "location_id", "position", "face", "parent_device_id"}
+    raw = body.model_dump()
+    # Include all explicitly provided fields; for nullable FKs include even None
+    update_data = {k: v for k, v in raw.items() if v is not None or k in _nullable_fields}
     device = repo.update_device(session, device_id, **update_data)
     if not device:
         raise HTTPException(status_code=404, detail="Device not found")

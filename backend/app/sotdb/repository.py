@@ -532,22 +532,31 @@ class SotDbRepository:
         return self._device_to_dict(device)
 
     def update_device(self, session: Session, device_id: int, **kwargs) -> Optional[dict]:
-        stmt = select(SotDevice).options(
-            joinedload(SotDevice.device_type).joinedload(SotDeviceType.manufacturer),
-            joinedload(SotDevice.role),
-            joinedload(SotDevice.site),
-            joinedload(SotDevice.rack),
-            joinedload(SotDevice.location),
-        ).where(SotDevice.id == device_id)
+        stmt = select(SotDevice).where(SotDevice.id == device_id)
         device = session.scalar(stmt)
         if not device:
             return None
+        # Allow nullable FK fields to be cleared (set to None)
+        _nullable_fk_fields = {"rack_id", "location_id", "parent_device_id", "position", "face"}
         for key, value in kwargs.items():
-            if hasattr(device, key) and value is not None:
-                setattr(device, key, value)
+            if hasattr(device, key):
+                if value is not None or key in _nullable_fk_fields:
+                    setattr(device, key, value)
         device.updated_at = datetime.utcnow()
         session.flush()
-        return self._device_to_dict(device)
+        # Expire and re-fetch with eager-loaded relationships so _device_to_dict
+        # returns fresh data (e.g. rack name after rack_id was just changed).
+        session.expire(device)
+        fresh = session.scalar(
+            select(SotDevice).options(
+                joinedload(SotDevice.device_type).joinedload(SotDeviceType.manufacturer),
+                joinedload(SotDevice.role),
+                joinedload(SotDevice.site),
+                joinedload(SotDevice.rack),
+                joinedload(SotDevice.location),
+            ).where(SotDevice.id == device_id)
+        )
+        return self._device_to_dict(fresh) if fresh else None
 
     def delete_device(self, session: Session, device_id: int) -> bool:
         device = session.scalar(select(SotDevice).where(SotDevice.id == device_id))

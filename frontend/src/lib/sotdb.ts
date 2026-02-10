@@ -683,6 +683,7 @@ export async function createSotDevice(data: {
   serial?: string;
   asset_tag?: string;
   description?: string;
+  parent_device_id?: number;
 }): Promise<SotDevice> {
   const result = await http<SotDevice>("/sotdb/devices", {
     method: "POST",
@@ -1033,6 +1034,86 @@ export async function updateSotFrontPort(
     body: JSON.stringify(data),
   });
   await cacheManager.invalidateByPattern("sotdb:devices");
+  return result;
+}
+
+// ==================
+// Device Bay Templates
+// ==================
+
+export type SotDeviceBayTemplate = {
+  id: number;
+  name: string;
+  device_type_id: number;
+  label?: string | null;
+  position?: number | null;
+  description?: string | null;
+};
+
+export async function fetchSotDeviceBayTemplates(params?: {
+  device_type_id?: number;
+}): Promise<SotDeviceBayTemplate[]> {
+  return http(`/sotdb/device-bay-templates${qs(params)}`);
+}
+
+export async function createSotDeviceBayTemplate(data: {
+  device_type_id: number;
+  name: string;
+  label?: string;
+  position?: number;
+  description?: string;
+}): Promise<SotDeviceBayTemplate> {
+  const result = await http<SotDeviceBayTemplate>("/sotdb/device-bay-templates", {
+    method: "POST",
+    body: JSON.stringify(data),
+  });
+  await cacheManager.invalidateByPattern("sotdb:deviceTypes");
+  return result;
+}
+
+export async function deleteSotDeviceBayTemplate(templateId: number): Promise<{ ok: boolean }> {
+  const result = await http<{ ok: boolean }>(`/sotdb/device-bay-templates/${templateId}`, { method: "DELETE" });
+  await cacheManager.invalidateByPattern("sotdb:deviceTypes");
+  return result;
+}
+
+// ==================
+// Module Bay Templates
+// ==================
+
+export type SotModuleBayTemplate = {
+  id: number;
+  name: string;
+  device_type_id: number;
+  label?: string | null;
+  position?: number | null;
+  description?: string | null;
+};
+
+export async function fetchSotModuleBayTemplates(params?: {
+  device_type_id?: number;
+}): Promise<SotModuleBayTemplate[]> {
+  return http(`/sotdb/module-bay-templates${qs(params)}`);
+}
+
+export async function createSotModuleBayTemplate(data: {
+  device_type_id: number;
+  name: string;
+  label?: string;
+  position?: number;
+  description?: string;
+}): Promise<SotModuleBayTemplate> {
+  const result = await http<SotModuleBayTemplate>("/sotdb/module-bay-templates", {
+    method: "POST",
+    body: JSON.stringify(data),
+  });
+  await cacheManager.invalidateByPattern("sotdb:deviceTypes");
+  return result;
+}
+
+export async function deleteSotModuleBayTemplate(templateId: number): Promise<{ ok: boolean }> {
+  const result = await http<{ ok: boolean }>(`/sotdb/module-bay-templates/${templateId}`, { method: "DELETE" });
+  await cacheManager.invalidateByPattern("sotdb:deviceTypes");
   return result;
 }
 

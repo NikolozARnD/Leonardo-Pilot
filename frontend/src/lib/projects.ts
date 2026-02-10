@@ -37,6 +37,8 @@ export type ProjectDTO = {
   storage?: "remote" | "local";
   filename?: string;
   sourceOfTruth?: SourceOfTruth;
+  sotdbSiteId?: number | null;
+  sotdbLocationIds?: number[] | null;
 };
 
 export type ProjectSummary = {
@@ -171,13 +173,22 @@ async function sendPendingProjectUpdate(id: string, pending: PendingProjectUpdat
 export async function createProject(
   name?: string,
   state?: any,
-  sourceOfTruth: SourceOfTruth = "netbox"
+  sourceOfTruth: SourceOfTruth = "netbox",
+  opts?: { sotdbSiteId?: number; sotdbLocationIds?: number[] }
 ): Promise<ProjectDTO> {
   const normalizedName = name?.trim();
-  const payload: { name?: string; state?: any; sourceOfTruth?: SourceOfTruth } = {};
+  const payload: {
+    name?: string;
+    state?: any;
+    sourceOfTruth?: SourceOfTruth;
+    sotdbSiteId?: number;
+    sotdbLocationIds?: number[];
+  } = {};
   if (normalizedName) payload.name = normalizedName;
   if (state !== undefined) payload.state = sanitizeProjectStateForApi(state);
   payload.sourceOfTruth = sourceOfTruth;
+  if (opts?.sotdbSiteId) payload.sotdbSiteId = opts.sotdbSiteId;
+  if (opts?.sotdbLocationIds?.length) payload.sotdbLocationIds = opts.sotdbLocationIds;
 
   const res = await fetch(BASE, {
     method: "POST",
