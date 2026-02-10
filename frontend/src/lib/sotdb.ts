@@ -1274,6 +1274,7 @@ export async function commitImport(
   siteId: number | null,
   createDevices: boolean,
   roleColors?: Record<string, string>,
+  netboxSynced?: boolean,
 ): Promise<ImportCommitResult> {
   const res = await fetch(`${API_ROOT}/sotdb/import/commit`, {
     method: "POST",
@@ -1283,6 +1284,7 @@ export async function commitImport(
       site_id: siteId,
       create_devices: createDevices,
       role_colors: roleColors,
+      netbox_synced: netboxSynced ?? false,
     }),
   });
   if (!res.ok) throw new Error(`Commit failed: ${res.status}`);

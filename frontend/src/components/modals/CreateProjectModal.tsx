@@ -24,6 +24,7 @@ import {
   type EnrichedProduct,
   type ImportCommitResult,
 } from "../../lib/sotdb";
+import { useStore } from "../../store/useStore";
 
 export type SourceOfTruth = "netbox" | "sotdb";
 
@@ -81,6 +82,7 @@ export default function CreateProjectModal({
   onConfirm,
   defaultName = "Untitled Project",
 }: Props) {
+  const netboxActivated = useStore((s) => s.ui.netboxActivated);
   // Step 1 state
   const [name, setName] = useState(defaultName);
 
@@ -225,7 +227,7 @@ export default function CreateProjectModal({
     setCommitError(null);
     try {
       const selected = enriched.filter((p) => p._selected !== false);
-      const result = await commitImport(selected, selectedSiteId, true, {});
+      const result = await commitImport(selected, selectedSiteId, true, {}, netboxActivated);
       setCommitResult(result);
     } catch (e: any) {
       setCommitError(e?.message || "Import commit failed");

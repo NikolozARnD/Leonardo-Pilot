@@ -863,6 +863,7 @@ export function addConnection(
     type?: string | null;
     sourceVertexId?: string | null;
     targetVertexId?: string | null;
+    forceConnect?: boolean;
   }
 ): GraphState {
   const fromDev = state.devices.find((d) => d.id === from.deviceId);
@@ -874,9 +875,9 @@ export function addConnection(
   if (!fromPort || !toPort) return state;
   if (!(fromPort.direction === "OUT" && toPort.direction === "IN")) return state;
 
-  // Port physical compatibility check — reject incompatible connector types
+  // Port physical compatibility check — reject incompatible connector types (unless forced)
   const compat = checkPortCompatibility(fromPort, toPort);
-  if (!compat.compatible) {
+  if (!compat.compatible && !meta?.forceConnect) {
     console.warn(
       `[Leonardo] Connection blocked: ${compat.reason}`,
       { from: fromPort.type, to: toPort.type }
