@@ -6154,6 +6154,7 @@ function LeonardoApp({
                 netboxSelection={netboxSelection}
                 onNetboxSelectionChange={handleNetboxSelectionChange}
                 onProjectRefresh={refreshProjectFromServer}
+                projectSotdbSiteId={currentProjectRef.current?.sotdbSiteId ?? null}
               />
             ) : (
               <>

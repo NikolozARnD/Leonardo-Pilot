@@ -72,7 +72,9 @@ export default function SotDbEditModal({
           // For selects with numeric option values (e.g. FK ids), send number or null
           const hasNumericOptions = f.options?.some((o) => typeof o.value === "number");
           if (newVal === "" || newVal == null) {
-            payload[f.key] = null;
+            // Send empty string for string selects (e.g. subdevice_role) so the
+            // backend can clear the value; send null for numeric FK selects.
+            payload[f.key] = hasNumericOptions ? null : "";
           } else if (hasNumericOptions) {
             payload[f.key] = Number(newVal);
           } else {
@@ -226,20 +228,23 @@ export default function SotDbEditModal({
                   />
                 )}
 
-                {field.type === "select" && (
-                  <select
-                    value={values[field.key] ?? ""}
-                    onChange={(e) => handleChange(field.key, e.target.value)}
-                    style={inputStyle}
-                  >
-                    <option value="">-- Select --</option>
-                    {(field.options || []).map((opt) => (
-                      <option key={opt.value} value={opt.value}>
-                        {opt.label}
-                      </option>
-                    ))}
-                  </select>
-                )}
+                {field.type === "select" && (() => {
+                  const hasEmptyOption = (field.options || []).some((o) => o.value === "" || o.value == null);
+                  return (
+                    <select
+                      value={values[field.key] ?? ""}
+                      onChange={(e) => handleChange(field.key, e.target.value)}
+                      style={inputStyle}
+                    >
+                      {!hasEmptyOption && <option value="">-- Select --</option>}
+                      {(field.options || []).map((opt) => (
+                        <option key={String(opt.value)} value={opt.value}>
+                          {opt.label}
+                        </option>
+                      ))}
+                    </select>
+                  );
+                })()}
 
                 {field.type === "boolean" && (
                   <label style={{ display: "flex", alignItems: "center", gap: 8, color: "#e2e8f0", fontSize: 13 }}>

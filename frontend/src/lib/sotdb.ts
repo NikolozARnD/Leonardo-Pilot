@@ -621,7 +621,7 @@ export async function updateSotDeviceType(
     part_number: string;
     u_height: number;
     is_full_depth: boolean;
-    subdevice_role: string;
+    subdevice_role: string | null;
     description: string;
   }>
 ): Promise<SotDeviceType> {
