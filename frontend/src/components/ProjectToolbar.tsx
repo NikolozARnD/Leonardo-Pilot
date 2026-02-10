@@ -103,7 +103,7 @@ export default function ProjectToolbar({
     applyLoadedProject(proj, name || "Untitled Project");
     setLibraryOpen(false);
     setCreateProjectModalOpen(false);
-    showToast(`New project created (${source === "sotdb" ? "SoT-DB" : "NetBox"})`, "success");
+    showToast("New project created", "success");
   }
 
   function handleNew() {

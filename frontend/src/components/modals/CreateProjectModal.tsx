@@ -2,13 +2,14 @@
 /**
  * CreateProjectModal - Multi-step wizard for creating new projects.
  *
- * Step 1: Name + Source of Truth selection
- * Step 2 (SoT-DB only): Site selection / creation
- * Step 3 (SoT-DB only): Location selection / creation
- * Step 4 (SoT-DB only): Optional Excel import
+ * Step 1: Project name
+ * Step 2: Site selection / creation
+ * Step 3: Location selection / creation
+ * Step 4: Optional Excel import
+ * Step 5: Review & create
  */
 
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import {
   fetchSotSites,
   fetchSotLocations,
@@ -82,7 +83,6 @@ export default function CreateProjectModal({
 }: Props) {
   // Step 1 state
   const [name, setName] = useState(defaultName);
-  const [source, setSource] = useState<SourceOfTruth>("netbox");
 
   // Wizard step
   const [step, setStep] = useState<WizardStep>("basics");
@@ -116,7 +116,6 @@ export default function CreateProjectModal({
   useEffect(() => {
     if (open) {
       setName(defaultName);
-      setSource("netbox");
       setStep("basics");
       setSelectedSiteId(null);
       setNewSiteName("");
@@ -237,11 +236,6 @@ export default function CreateProjectModal({
 
   const handleNext = () => {
     if (step === "basics") {
-      if (source === "netbox") {
-        // NetBox projects don't need site/location selection
-        onConfirm(name.trim(), source);
-        return;
-      }
       setStep("site");
     } else if (step === "site") {
       if (!selectedSiteId) return;
@@ -261,7 +255,7 @@ export default function CreateProjectModal({
   };
 
   const handleCreate = () => {
-    onConfirm(name.trim(), source, {
+    onConfirm(name.trim(), "sotdb", {
       sotdbSiteId: selectedSiteId ?? undefined,
       sotdbLocationIds: selectedLocationIds.length ? selectedLocationIds : undefined,
     });
@@ -288,7 +282,7 @@ export default function CreateProjectModal({
     >
       <div
         style={{
-          width: step === "basics" ? 480 : 560,
+          width: step === "basics" ? 420 : 560,
           maxHeight: "85vh",
           background: "#0b1220",
           border: "1px solid #26324b",
@@ -311,12 +305,12 @@ export default function CreateProjectModal({
             onClick={onClose}
             style={{ background: "transparent", border: "none", color: "#94a3b8", cursor: "pointer", fontSize: 18 }}
           >
-            ✕
+            &#10005;
           </button>
         </div>
 
-        {/* Step indicator for SoT-DB */}
-        {source === "sotdb" && step !== "basics" && (
+        {/* Step indicator */}
+        {step !== "basics" && (
           <div style={{ display: "flex", gap: 4, marginBottom: 16, flexShrink: 0 }}>
             {(["site", "locations", "excel", "confirm"] as const).map((s, i) => (
               <div
@@ -337,7 +331,7 @@ export default function CreateProjectModal({
         {/* Body - scrollable */}
         <div style={{ flex: 1, overflowY: "auto", minHeight: 0 }}>
 
-          {/* ====== STEP 1: Basics ====== */}
+          {/* ====== STEP 1: Project Name ====== */}
           {step === "basics" && (
             <div>
               <div style={{ marginBottom: 16 }}>
@@ -353,86 +347,10 @@ export default function CreateProjectModal({
                   style={inputStyle}
                   onFocus={(e) => { e.currentTarget.style.borderColor = "#3b82f6"; }}
                   onBlur={(e) => { e.currentTarget.style.borderColor = "#334155"; }}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" && name.trim()) handleNext();
+                  }}
                 />
-              </div>
-
-              <div style={{ marginBottom: 20 }}>
-                <label style={{ display: "block", marginBottom: 10, color: "#94a3b8", fontSize: 13 }}>
-                  Source of Truth
-                </label>
-                <div style={{ display: "flex", gap: 12 }}>
-                  <label
-                    style={{
-                      flex: 1,
-                      padding: 14,
-                      background: source === "netbox" ? "#1e3a5f" : "#1e293b",
-                      border: source === "netbox" ? "2px solid #3b82f6" : "1px solid #334155",
-                      borderRadius: 8,
-                      cursor: "pointer",
-                      transition: "all 0.15s",
-                    }}
-                  >
-                    <input
-                      type="radio"
-                      name="source"
-                      value="netbox"
-                      checked={source === "netbox"}
-                      onChange={() => setSource("netbox")}
-                      style={{ display: "none" }}
-                    />
-                    <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 6 }}>
-                      <div
-                        style={{
-                          width: 24, height: 24, borderRadius: 4, background: "#3b82f6",
-                          display: "flex", alignItems: "center", justifyContent: "center",
-                          fontSize: 12, fontWeight: 600, color: "#fff",
-                        }}
-                      >
-                        NB
-                      </div>
-                      <span style={{ color: "#e2e8f0", fontWeight: 500 }}>NetBox</span>
-                    </div>
-                    <p style={{ margin: 0, color: "#64748b", fontSize: 12, lineHeight: 1.4 }}>
-                      Use external NetBox instance for infrastructure data. Requires NetBox connection.
-                    </p>
-                  </label>
-
-                  <label
-                    style={{
-                      flex: 1,
-                      padding: 14,
-                      background: source === "sotdb" ? "#134e4a" : "#1e293b",
-                      border: source === "sotdb" ? "2px solid #14b8a6" : "1px solid #334155",
-                      borderRadius: 8,
-                      cursor: "pointer",
-                      transition: "all 0.15s",
-                    }}
-                  >
-                    <input
-                      type="radio"
-                      name="source"
-                      value="sotdb"
-                      checked={source === "sotdb"}
-                      onChange={() => setSource("sotdb")}
-                      style={{ display: "none" }}
-                    />
-                    <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 6 }}>
-                      <div
-                        style={{
-                          width: 24, height: 24, borderRadius: 4, background: "#14b8a6",
-                          display: "flex", alignItems: "center", justifyContent: "center",
-                          fontSize: 11, fontWeight: 600, color: "#fff",
-                        }}
-                      >
-                        SoT
-                      </div>
-                      <span style={{ color: "#e2e8f0", fontWeight: 500 }}>SoT-DB</span>
-                    </div>
-                    <p style={{ margin: 0, color: "#64748b", fontSize: 12, lineHeight: 1.4 }}>
-                      Use Leonardo's built-in database. No external dependencies required.
-                    </p>
-                  </label>
-                </div>
               </div>
             </div>
           )}
@@ -773,10 +691,6 @@ export default function CreateProjectModal({
                     <div style={{ color: "#e2e8f0", fontSize: 14, fontWeight: 500 }}>{name}</div>
                   </div>
                   <div style={{ padding: 12, background: "#1e293b", borderRadius: 6 }}>
-                    <div style={{ color: "#64748b", fontSize: 11, marginBottom: 4 }}>Source of Truth</div>
-                    <div style={{ color: "#14b8a6", fontSize: 14, fontWeight: 500 }}>SoT-DB</div>
-                  </div>
-                  <div style={{ padding: 12, background: "#1e293b", borderRadius: 6 }}>
                     <div style={{ color: "#64748b", fontSize: 11, marginBottom: 4 }}>Site</div>
                     <div style={{ color: "#e2e8f0", fontSize: 14, fontWeight: 500 }}>
                       {selectedSite?.name || "Not selected"}
@@ -830,7 +744,7 @@ export default function CreateProjectModal({
                 cursor: name.trim() ? "pointer" : "not-allowed",
               }}
             >
-              {source === "netbox" ? "Create Project" : "Next"}
+              Next
             </button>
           )}
 

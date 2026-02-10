@@ -1,5 +1,5 @@
 import React, { useEffect, useState, useMemo } from "react";
-import { getProject, listProjects, type ProjectDTO, type ProjectSummary } from "../../lib/projects";
+import { deleteProject, getProject, listProjects, type ProjectDTO, type ProjectSummary } from "../../lib/projects";
 import { API_ROOT, authHeaders, loadAuthUser } from "../lib/auth";
 
 type Props = {
@@ -18,11 +18,16 @@ export default function LocalProjectsModal({ open, onClose, onOpen }: Props) {
   const [users, setUsers] = useState<UserInfo[]>([]);
   const [activeFolder, setActiveFolder] = useState<string>("all");
 
+  // Multi-select state for deletion
+  const [checkedIds, setCheckedIds] = useState<Set<string>>(new Set());
+  const [deleting, setDeleting] = useState(false);
+
   const currentUser = useMemo(() => loadAuthUser(), []);
 
   useEffect(() => {
     if (!open) return;
     setSelectedId(null);
+    setCheckedIds(new Set());
     refresh();
     fetchUsers();
   }, [open]);
@@ -65,6 +70,62 @@ export default function LocalProjectsModal({ open, onClose, onOpen }: Props) {
     }
   }
 
+  // Toggle a single checkbox
+  function toggleChecked(id: string) {
+    setCheckedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) {
+        next.delete(id);
+      } else {
+        next.add(id);
+      }
+      return next;
+    });
+  }
+
+  // Select all / deselect all (only for visible filtered rows)
+  function toggleSelectAll() {
+    const visibleIds = filteredRows.map((r) => r.id);
+    const allChecked = visibleIds.length > 0 && visibleIds.every((id) => checkedIds.has(id));
+    if (allChecked) {
+      setCheckedIds((prev) => {
+        const next = new Set(prev);
+        visibleIds.forEach((id) => next.delete(id));
+        return next;
+      });
+    } else {
+      setCheckedIds((prev) => {
+        const next = new Set(prev);
+        visibleIds.forEach((id) => next.add(id));
+        return next;
+      });
+    }
+  }
+
+  // Delete all checked projects
+  async function handleDeleteSelected() {
+    if (checkedIds.size === 0) return;
+    const count = checkedIds.size;
+    if (!confirm(`Delete ${count} project${count > 1 ? "s" : ""}? This cannot be undone.`)) return;
+
+    setDeleting(true);
+    setError(null);
+    const errors: string[] = [];
+    for (const id of checkedIds) {
+      try {
+        await deleteProject(id);
+      } catch (e: any) {
+        errors.push(e?.message || `Failed to delete ${id}`);
+      }
+    }
+    if (errors.length) {
+      setError(errors.join("; "));
+    }
+    setCheckedIds(new Set());
+    setDeleting(false);
+    await refresh();
+  }
+
   // Build folder structure from user list and project owners
   const folders = useMemo(() => {
     const folderList: { id: string; label: string; count: number }[] = [];
@@ -104,6 +165,11 @@ export default function LocalProjectsModal({ open, onClose, onOpen }: Props) {
     if (activeFolder === "__global__") return rows.filter((r) => !r.ownerId);
     return rows.filter((r) => r.ownerId === activeFolder);
   }, [rows, activeFolder]);
+
+  // Compute select-all state for visible rows
+  const visibleIds = filteredRows.map((r) => r.id);
+  const allChecked = visibleIds.length > 0 && visibleIds.every((id) => checkedIds.has(id));
+  const someChecked = visibleIds.some((id) => checkedIds.has(id));
 
   if (!open) return null;
 
@@ -155,6 +221,18 @@ export default function LocalProjectsModal({ open, onClose, onOpen }: Props) {
               <table className="w-full text-sm">
                 <thead className="bg-slate-900 text-slate-300 sticky top-0">
                   <tr>
+                    <th className="text-left p-2 w-8">
+                      <input
+                        type="checkbox"
+                        checked={allChecked}
+                        ref={(el) => {
+                          if (el) el.indeterminate = someChecked && !allChecked;
+                        }}
+                        onChange={toggleSelectAll}
+                        className="accent-sky-500 cursor-pointer"
+                        title="Select all"
+                      />
+                    </th>
                     <th className="text-left p-2">Name</th>
                     <th className="text-left p-2">Source</th>
                     <th className="text-left p-2">Owner</th>
@@ -172,6 +250,14 @@ export default function LocalProjectsModal({ open, onClose, onOpen }: Props) {
                         handleOpen();
                       }}
                     >
+                      <td className="p-2 w-8" onClick={(e) => e.stopPropagation()}>
+                        <input
+                          type="checkbox"
+                          checked={checkedIds.has(row.id)}
+                          onChange={() => toggleChecked(row.id)}
+                          className="accent-sky-500 cursor-pointer"
+                        />
+                      </td>
                       <td className="p-2">{row.name || "Untitled Project"}</td>
                       <td className="p-2">
                         <span
@@ -190,14 +276,14 @@ export default function LocalProjectsModal({ open, onClose, onOpen }: Props) {
                   ))}
                   {!filteredRows.length && !loading ? (
                     <tr>
-                      <td className="p-3 text-center text-slate-400" colSpan={4}>
+                      <td className="p-3 text-center text-slate-400" colSpan={5}>
                         {activeFolder === "all" ? "No projects yet." : "No projects in this folder."}
                       </td>
                     </tr>
                   ) : null}
                   {loading ? (
                     <tr>
-                      <td className="p-3 text-center text-slate-400" colSpan={4}>
+                      <td className="p-3 text-center text-slate-400" colSpan={5}>
                         Loading...
                       </td>
                     </tr>
@@ -206,8 +292,23 @@ export default function LocalProjectsModal({ open, onClose, onOpen }: Props) {
               </table>
             </div>
             <div className="flex items-center justify-between">
-              <div className="text-sm text-slate-300">
-                {selectedId ? filteredRows.find((r) => r.id === selectedId)?.name : "Select a project"}
+              <div className="flex items-center gap-2">
+                {checkedIds.size > 0 && (
+                  <button
+                    className="px-3 py-1 rounded bg-red-700 hover:bg-red-600 text-white text-sm disabled:opacity-50"
+                    onClick={handleDeleteSelected}
+                    disabled={deleting}
+                  >
+                    {deleting ? "Deleting..." : `Delete (${checkedIds.size})`}
+                  </button>
+                )}
+                <div className="text-sm text-slate-300">
+                  {checkedIds.size > 0
+                    ? `${checkedIds.size} selected`
+                    : selectedId
+                      ? filteredRows.find((r) => r.id === selectedId)?.name
+                      : "Select a project"}
+                </div>
               </div>
               <div className="flex items-center gap-2">
                 <button
