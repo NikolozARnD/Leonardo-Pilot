@@ -1201,14 +1201,49 @@ export async function parseEquipmentExcel(
 
 export async function aiEnrichProducts(
   products: ExcelProductRow[],
-): Promise<{ enriched: EnrichedProduct[]; total: number }> {
+  onProgress?: (batch: number, totalBatches: number) => void,
+): Promise<{ enriched: EnrichedProduct[]; total: number; batch_errors: string[] }> {
   const res = await fetch(`${API_ROOT}/sotdb/import/ai-enrich`, {
     method: "POST",
     headers: { ...authHeaders(), "Content-Type": "application/json" },
     body: JSON.stringify({ products }),
   });
   if (!res.ok) throw new Error(`AI enrich failed: ${res.status}`);
-  return res.json();
+
+  // Parse SSE stream — results arrive batch-by-batch
+  const reader = res.body!.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+  const allEnriched: EnrichedProduct[] = [];
+  let batchErrors: string[] = [];
+
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+
+    buffer += decoder.decode(value, { stream: true });
+    // SSE events are separated by double newlines
+    const parts = buffer.split("\n\n");
+    buffer = parts.pop() || "";
+
+    for (const part of parts) {
+      const line = part.trim();
+      if (!line.startsWith("data: ")) continue;
+      try {
+        const data = JSON.parse(line.slice(6));
+        if (data.type === "batch") {
+          allEnriched.push(...data.products);
+          onProgress?.(data.batch, data.total_batches);
+        } else if (data.type === "done") {
+          batchErrors = data.batch_errors || [];
+        }
+      } catch {
+        // Skip malformed SSE events
+      }
+    }
+  }
+
+  return { enriched: allEnriched, total: allEnriched.length, batch_errors: batchErrors };
 }
 
 export async function commitImport(
