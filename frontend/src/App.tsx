@@ -4893,15 +4893,25 @@ function LeonardoApp({
     (deviceId: string) => {
       if (!deviceNameEdited) return;
       const trimmed = draftDeviceName.trim();
-      updateGraph((g) => ({
-        ...g,
-        devices: g.devices.map((d) =>
-          d.id === deviceId ? { ...d, customName: trimmed || undefined } : d
-        ),
-      }));
+      // Propagate name change across ALL canvases (master + layers)
+      updateGraphsWithHistory((mc) => {
+        const patchDevices = (devices: Device[]) =>
+          devices.map((d) =>
+            d.id === deviceId ? { ...d, customName: trimmed || undefined } : d
+          );
+        return {
+          master: { ...mc.master, devices: patchDevices(mc.master.devices) },
+          layers: Object.fromEntries(
+            Object.entries(mc.layers).map(([k, g]) => [
+              k,
+              { ...(g as GraphState), devices: patchDevices((g as GraphState).devices) },
+            ]),
+          ) as MultiCanvasState["layers"],
+        };
+      });
       setDeviceNameEdited(false);
     },
-    [deviceNameEdited, draftDeviceName, updateGraph]
+    [deviceNameEdited, draftDeviceName, updateGraphsWithHistory]
   );
 
   /** Sync device changes (name, height, ports) to Leonardo SoT-DB */
@@ -5060,6 +5070,67 @@ function LeonardoApp({
     },
     [updateGraphsWithHistory],
   );
+
+  // Listen for SoT-DB device updates and propagate changes to all canvases
+  useEffect(() => {
+    const handler = async (e: Event) => {
+      const detail = (e as CustomEvent).detail;
+      const sotDbDeviceId: number = detail?.deviceId;
+      if (!sotDbDeviceId) return;
+      try {
+        const refreshed = await fetchSotDevice(sotDbDeviceId);
+        const refreshedName = refreshed.name || "";
+
+        const patchGraph = (g: GraphState): GraphState => ({
+          ...g,
+          devices: g.devices.map((d) => {
+            if ((d as any).sotDbDeviceId !== sotDbDeviceId) return d;
+            const prevNetbox = (d as any).netbox ?? {};
+            return {
+              ...d,
+              customName: refreshedName || d.customName,
+              name: refreshedName || d.name,
+              uHeight: refreshed.device_type?.u_height ?? (d as any).uHeight,
+              netbox: {
+                ...prevNetbox,
+                rackId: refreshed.rack_id ?? refreshed.rack?.id ?? prevNetbox.rackId,
+                rackName: refreshed.rack?.name ?? prevNetbox.rackName,
+                position: refreshed.position ?? prevNetbox.position,
+                face: refreshed.face ?? prevNetbox.face,
+              },
+              sotDbMeta: {
+                site: refreshed.site ? { id: refreshed.site.id, name: refreshed.site.name, slug: refreshed.site.slug } : (d as any).sotDbMeta?.site,
+                location: refreshed.location ? { id: refreshed.location.id, name: refreshed.location.name, slug: refreshed.location.slug } : (d as any).sotDbMeta?.location,
+                role: refreshed.role ?? refreshed.device_role ?? (d as any).sotDbMeta?.role,
+                deviceType: refreshed.device_type ? {
+                  id: refreshed.device_type.id,
+                  model: refreshed.device_type.model,
+                  slug: refreshed.device_type.slug,
+                  u_height: refreshed.device_type.u_height,
+                  manufacturer: refreshed.device_type.manufacturer ?? null,
+                } : (d as any).sotDbMeta?.deviceType,
+                rack: refreshed.rack ?? (d as any).sotDbMeta?.rack,
+                position: refreshed.position ?? (d as any).sotDbMeta?.position,
+                face: refreshed.face ?? (d as any).sotDbMeta?.face,
+              },
+            } as any;
+          }),
+        });
+
+        updateGraphsWithHistory((mc) => ({
+          master: patchGraph(mc.master),
+          layers: Object.fromEntries(
+            Object.entries(mc.layers).map(([k, g]) => [k, patchGraph(g as GraphState)]),
+          ) as MultiCanvasState["layers"],
+        }));
+      } catch (err) {
+        console.warn("[SoT-DB] Failed to propagate device update to canvases", err);
+      }
+    };
+
+    window.addEventListener("sotdb-device-updated", handler);
+    return () => window.removeEventListener("sotdb-device-updated", handler);
+  }, [updateGraphsWithHistory]);
 
   /** Open the SoT-DB panel and navigate to the device's entry in the Devices tab */
   const handleEditInDatabase = useCallback(
@@ -7189,6 +7260,46 @@ function LeonardoApp({
                           ) : null}
                         </label>
                       </div>
+
+                      {/* Installed cards/modules section - shown for frame/holder devices */}
+                      {(() => {
+                        const sotDbId = (dev as any).sotDbDeviceId;
+                        const bayRole = (dev as any).sotDbMeta?.role?.slug;
+                        if (!sotDbId) return null;
+                        // Check if this device has installed children by looking at master devices
+                        const childDevices = graph.devices.filter((d) => {
+                          const parentSotId = (d as any).sotDbMeta?.parentDeviceId;
+                          return parentSotId === sotDbId;
+                        });
+                        // Also check by scanning all devices for bay_role hints
+                        const allChildrenFromGraph = graph.devices.filter((d) => {
+                          const meta = (d as any).sotDbMeta;
+                          return meta && (meta as any).parentDeviceId === sotDbId;
+                        });
+                        const children = childDevices.length > 0 ? childDevices : allChildrenFromGraph;
+                        if (children.length === 0) return null;
+                        return (
+                          <div className="rounded border border-emerald-800 p-2 mt-2">
+                            <div className="text-xs font-semibold text-emerald-400 mb-1">
+                              Installed Cards/Modules ({children.length})
+                            </div>
+                            <div className="space-y-1">
+                              {children.map((child) => (
+                                <div
+                                  key={child.id}
+                                  className="flex items-center justify-between px-2 py-1 rounded bg-slate-800/60 text-[11px] cursor-pointer hover:bg-slate-700/60"
+                                  onClick={() => {
+                                    setSelectedIds(new Set([child.id]));
+                                  }}
+                                >
+                                  <span className="text-slate-100 font-medium">{child.customName || child.name || "Device"}</span>
+                                  <span className="text-slate-400">{(child as any).model || (child as any).sotDbMeta?.deviceType?.model || ""}</span>
+                                </div>
+                              ))}
+                            </div>
+                          </div>
+                        );
+                      })()}
 
                       {/* Port management with multi-select, tagging, reorder */}
                       <div className="rounded border border-slate-700 p-2">
