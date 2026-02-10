@@ -3,6 +3,7 @@ import { DEFAULT_ROUTE_STYLE, type RouteShape, type RouteStyle } from "./routes"
 import type { LayerId } from "../state/editorSlice";
 import { portDirectionFromText } from "./portDirection";
 import { getPortTypeColor } from "./portTypeStyles";
+import { checkPortCompatibility } from "./portCompatibility";
 
 export type PortDirection = "IN" | "OUT";
 export type PortType = string;
@@ -873,6 +874,19 @@ export function addConnection(
   if (!fromPort || !toPort) return state;
   if (!(fromPort.direction === "OUT" && toPort.direction === "IN")) return state;
 
+  // Port physical compatibility check — reject incompatible connector types
+  const compat = checkPortCompatibility(fromPort, toPort);
+  if (!compat.compatible) {
+    console.warn(
+      `[Leonardo] Connection blocked: ${compat.reason}`,
+      { from: fromPort.type, to: toPort.type }
+    );
+    return state;
+  }
+  if (compat.warning) {
+    console.info(`[Leonardo] Connection warning: ${compat.warning}`);
+  }
+
   // Normalize endpoints so we always have portId where possible
   const fromKeyId = from.portId || fromPort.id;
   const toKeyId = to.portId || toPort.id;
@@ -1027,7 +1041,7 @@ export function createConnectionsFromVertexMapping(
 
     const explicitLabel = (row.targetLabel || "").trim();
     const label =
-      explicitLabel || `${labelPrefix}${String(n).padStart(2, "0")}`;
+      explicitLabel || `${labelPrefix}${String(n).padStart(4, "0")}`;
     n += 1;
 
     const autoColor = getPortTypeColor(actualFromPort);

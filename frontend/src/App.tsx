@@ -50,6 +50,7 @@ import { getNextExportSessionKey } from "./components/modals/exportSessionKey";
 
 import NetboxExportDeviceModal from "./components/NetboxExportDeviceModal";
 import VertexConnectModal from "./components/modals/VertexConnectModal";
+import { bulkRegisterCables, type BulkCableItem } from "./lib/cables";
 import RiverConnectionsModal from "./components/modals/RiverConnectionsModal";
 import CrossPointsModal from "./components/modals/CrossPointsModal";
 import NetworkConfigModal from "./components/modals/NetworkConfigModal";
@@ -3628,8 +3629,40 @@ function LeonardoApp({
   const handleCreateVertexConnections = useCallback(
     (payload: Parameters<typeof createConnectionsFromVertexMapping>[1]) => {
       updateGraph((g) => createConnectionsFromVertexMapping(normalizeGraphState(g), payload));
+
+      // Register cables with the backend for label tracking
+      const projectId = getSessionProjectId();
+      if (projectId) {
+        const items: BulkCableItem[] = [];
+        let n = payload.startNumber;
+        for (const row of payload.mapping) {
+          if (!row.targetPortId) continue;
+          const label = (row.targetLabel || "").trim() ||
+            `${payload.labelPrefix}${String(n).padStart(4, "0")}`;
+          n += 1;
+          items.push({
+            connectionType: "SDI",
+            a: { deviceId: payload.sourceDeviceId, portId: row.sourcePortId },
+            b: {
+              deviceId: (() => {
+                const vId = row.targetVertexId ?? payload.targetVertexId;
+                const v = (graph.deviceVertices ?? []).find((vv) => vv.id === vId);
+                return v?.deviceId ?? "";
+              })(),
+              portId: row.targetPortId ?? undefined,
+            },
+            label,
+            prefix: payload.labelPrefix,
+          });
+        }
+        if (items.length > 0) {
+          bulkRegisterCables(projectId, items).catch((err) =>
+            console.warn("Failed to register cables:", err)
+          );
+        }
+      }
     },
-    [updateGraph]
+    [updateGraph, graph.deviceVertices]
   );
 
   const handleDeleteVertices = useCallback(

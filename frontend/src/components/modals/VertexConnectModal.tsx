@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { LuX, LuCable, LuArrowRight } from "react-icons/lu";
 import type {
   CreateConnectionsFromVertexMappingPayload,
@@ -10,6 +10,9 @@ import type {
 } from "../../lib/editor";
 import { getPortDirection } from "../../lib/portDirection";
 import { getDeviceUiName } from "../../lib/deviceDisplay";
+import { previewNextLabel } from "../../lib/cables";
+import { getSessionProjectId } from "../../lib/projectSession";
+import { checkPortCompatibility, getConnectorGroup } from "../../lib/portCompatibility";
 
 interface Props {
   open: boolean;
@@ -89,12 +92,29 @@ export default function VertexConnectModal({ open, graph, onClose, onCreate }: P
   const [targetVertexId, setTargetVertexId] = useState<string | null>(
     targetVertices[0]?.id ?? null
   );
-  const [labelPrefix, setLabelPrefix] = useState("DV06");
+  const [labelPrefix, setLabelPrefix] = useState("DV");
   const [startNumber, setStartNumber] = useState(1);
   const [selectedSourcePortId, setSelectedSourcePortId] =
     useState<string | null>(null);
   const [armedSourceIds, setArmedSourceIds] = useState<string[]>([]);
   const [submitError, setSubmitError] = useState<string | null>(null);
+  const [labelLoading, setLabelLoading] = useState(false);
+
+  // Fetch the next available label number when the prefix changes or modal opens
+  const fetchNextLabel = useCallback(async (prefix: string) => {
+    const projectId = getSessionProjectId();
+    if (!projectId || !prefix.trim()) return;
+    setLabelLoading(true);
+    try {
+      const result = await previewNextLabel(projectId, prefix.trim());
+      setStartNumber(result.number);
+    } catch (e) {
+      // Fallback: keep current number
+      console.warn("Failed to fetch next label:", e);
+    } finally {
+      setLabelLoading(false);
+    }
+  }, []);
 
   useEffect(() => {
     if (!open) return;
@@ -106,7 +126,16 @@ export default function VertexConnectModal({ open, graph, onClose, onCreate }: P
       if (prev && targetVertices.some((v) => v.id === prev)) return prev;
       return targetVertices[0]?.id ?? null;
     });
+    // Auto-fetch the next available label when modal opens
+    fetchNextLabel(labelPrefix);
   }, [open, sourceVertices, targetVertices]);
+
+  // Re-fetch when prefix changes
+  useEffect(() => {
+    if (!open) return;
+    const timer = setTimeout(() => fetchNextLabel(labelPrefix), 300);
+    return () => clearTimeout(timer);
+  }, [labelPrefix, open, fetchNextLabel]);
 
   const getPorts = (vertexId: string | null): Port[] => {
     if (!vertexId) return [];
@@ -282,7 +311,7 @@ export default function VertexConnectModal({ open, graph, onClose, onCreate }: P
       }
       const explicit = (row.targetLabel || "").trim();
       const label =
-        explicit || `${labelPrefix}${String(n).padStart(2, "0")}`;
+        explicit || `${labelPrefix}${String(n).padStart(4, "0")}`;
       n += 1;
       return { ...row, targetLabel: label };
     });
@@ -382,7 +411,7 @@ export default function VertexConnectModal({ open, graph, onClose, onCreate }: P
                 <input
                   className="w-24 rounded border border-slate-700 bg-slate-800 px-3 py-1.5 text-sm"
                   value={labelPrefix}
-                  onChange={(e) => setLabelPrefix(e.target.value)}
+                  onChange={(e) => setLabelPrefix(e.target.value.toUpperCase())}
                 />
               </div>
               <div className="flex items-center gap-2 text-sm text-slate-300">
@@ -395,6 +424,12 @@ export default function VertexConnectModal({ open, graph, onClose, onCreate }: P
                   min={1}
                 />
               </div>
+              {labelLoading && (
+                <span className="text-xs text-slate-500">Loading...</span>
+              )}
+              <span className="text-xs text-slate-500">
+                Next: {labelPrefix}{String(startNumber).padStart(4, "0")}
+              </span>
             </div>
           </div>
 
@@ -511,7 +546,7 @@ export default function VertexConnectModal({ open, graph, onClose, onCreate }: P
 
                     const autoLabel = `${labelPrefix}${String(
                       startNumber + idx
-                    ).padStart(2, "0")}`;
+                    ).padStart(4, "0")}`;
                     const value = row.targetLabel ?? autoLabel;
 
                     return (
@@ -582,7 +617,14 @@ export default function VertexConnectModal({ open, graph, onClose, onCreate }: P
                   const isOccupiedByCurrentPair = isMapped;
                   const isOccupiedByOther = isOccupied && !isOccupiedByCurrentPair;
                   const disabledByOccupancy = isOccupiedByOther && !isMapped;
-                  const buttonDisabled = (!armedSourceIds.length && !isMapped) || disabledByOccupancy;
+
+                  // Port compatibility check
+                  const activeSourceId = armedSourceIds.length ? armedSourceIds[0] : selectedSourcePortId;
+                  const activeSourcePort = activeSourceId ? sourcePorts.find((sp) => sp.id === activeSourceId) : null;
+                  const compat = activeSourcePort ? checkPortCompatibility(activeSourcePort, tp) : { compatible: true };
+                  const disabledByCompat = !compat.compatible;
+
+                  const buttonDisabled = (!armedSourceIds.length && !isMapped) || disabledByOccupancy || disabledByCompat;
 
                   let occupiedText: string | null = null;
                   if (occ) {
@@ -660,6 +702,11 @@ export default function VertexConnectModal({ open, graph, onClose, onCreate }: P
                       {!isMapped && isOccupiedByOther && occupiedText && (
                         <div className="mt-0.5 text-[10px] text-slate-200 truncate">
                           ← {occupiedText}
+                        </div>
+                      )}
+                      {disabledByCompat && compat.reason && (
+                        <div className="mt-0.5 text-[10px] text-rose-400 truncate" title={compat.reason}>
+                          ⚠ Incompatible
                         </div>
                       )}
                     </button>

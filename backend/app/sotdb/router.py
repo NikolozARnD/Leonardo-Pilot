@@ -298,6 +298,7 @@ class CableCreate(BaseModel):
     termination_a_id: int
     termination_b_type: str
     termination_b_id: int
+    project_id: Optional[str] = None
     label: Optional[str] = None
     type: Optional[str] = None
     status: str = "connected"
@@ -1439,12 +1440,13 @@ def get_choices(
 
 @router.get("/cables")
 def list_cables(
+    project_id: Optional[str] = Query(None),
     session: Session = Depends(get_session),
     repo: SotDbRepository = Depends(get_repo),
     user: User = Depends(get_current_user),
 ):
-    """List all cables."""
-    return repo.list_cables(session)
+    """List cables, optionally filtered by project."""
+    return repo.list_cables(session, project_id=project_id)
 
 
 @router.get("/cables/{cable_id}")

@@ -996,10 +996,35 @@ for _project in list(PROJECTS.values()):
     _ensure_history_initialized(_project)
 
 
-def _ensure_unique_label(project: Dict[str, Any], label: str):
+def _all_used_labels(project: Dict[str, Any]) -> set:
+    """Collect every label already used in the project (cables + connection labels)."""
+    used: set = set()
     for c in project["state"].get("cables", []):
-        if c["label"] == label:
-            raise HTTPException(409, f"Label {label} already exists in this project")
+        lbl = (c.get("label") or "").upper()
+        if lbl:
+            used.add(lbl)
+    # Also scan connection labels from all canvases
+    for canvas_key in ("master", "video", "audio", "fiber", "power", "sync", "network", "ip", "control", "monitoring"):
+        canvas = project["state"].get(canvas_key)
+        if not isinstance(canvas, dict):
+            continue
+        for conn in canvas.get("connections", []):
+            lbl = (conn.get("label") or "").upper()
+            if lbl:
+                used.add(lbl)
+    # Also check top-level connections
+    for conn in project["state"].get("connections", []):
+        lbl = (conn.get("label") or "").upper()
+        if lbl:
+            used.add(lbl)
+    return used
+
+
+def _ensure_unique_label(project: Dict[str, Any], label: str):
+    used = _all_used_labels(project)
+    if label.upper() in used:
+        raise HTTPException(409, f"Label {label} already exists in this project")
+
 
 def _bump_counter_for_label(project: Dict[str, Any], prefix: str, number: int):
     counters = project["state"].setdefault("labelCounters", {})
@@ -1007,10 +1032,17 @@ def _bump_counter_for_label(project: Dict[str, Any], prefix: str, number: int):
     if number > current:
         counters[prefix] = number
 
+
 def _next_label(project: Dict[str, Any], prefix: str) -> tuple[str, int]:
+    """Generate the next unique label for a prefix, skipping any labels already in use."""
     counters = project["state"].setdefault("labelCounters", {})
+    used = _all_used_labels(project)
     nxt = int(counters.get(prefix, 0)) + 1
     label = f"{prefix}{nxt:04d}"
+    # Skip labels that are already in use (e.g. manually created or from vertex connect)
+    while label in used:
+        nxt += 1
+        label = f"{prefix}{nxt:04d}"
     counters[prefix] = nxt  # reserve
     return label, nxt
 
@@ -1499,9 +1531,14 @@ def preview_next_label(project_id: str, prefix: str, user: User = Depends(get_cu
         raise HTTPException(404, "Project not found")
     _require_project_access(user, project, "read")
     pfx = (prefix or "").upper()
+    used = _all_used_labels(project)
     counters = project["state"].setdefault("labelCounters", {})
     nxt = int(counters.get(pfx, 0)) + 1
-    return {"label": f"{pfx}{nxt:04d}", "number": nxt}
+    label = f"{pfx}{nxt:04d}"
+    while label in used:
+        nxt += 1
+        label = f"{pfx}{nxt:04d}"
+    return {"label": label, "number": nxt}
 
 @router.get("/{project_id}/cables", response_model=List[CableRecord])
 def list_cables(project_id: str, user: User = Depends(get_current_user)):
@@ -1578,6 +1615,74 @@ def rename_cable(project_id: str, label: str, body: CableRename, user: User = De
     cables[idx] = rec
     _commit_project_change(project, bump_version=True, snapshot=True)
     return CableRecord(**rec)
+
+
+class BulkCableItem(BaseModel):
+    connectionType: str
+    a: PortEndpoint
+    b: PortEndpoint
+    label: Optional[str] = None
+    prefix: Optional[str] = None
+    notes: Optional[str] = None
+
+
+class BulkCableRequest(BaseModel):
+    cables: List[BulkCableItem]
+
+
+@router.post("/{project_id}/cables/bulk", response_model=List[CableRecord])
+def bulk_register_cables(
+    project_id: str,
+    body: BulkCableRequest,
+    user: User = Depends(get_current_user),
+):
+    """Register multiple cables at once (e.g. after VertexConnect)."""
+    project = load_project(project_id)
+    if not project:
+        raise HTTPException(404, "Project not found")
+    _require_project_access(user, project, "write")
+
+    results = []
+    for item in body.cables:
+        prefix = _type_to_prefix(project, item.connectionType, item.prefix).upper()
+
+        if item.label:
+            label_upper = item.label.upper()
+            # Skip if this label already exists (idempotent)
+            already = any(
+                c["label"] == label_upper
+                for c in project["state"].get("cables", [])
+            )
+            if already:
+                existing = next(
+                    c for c in project["state"]["cables"] if c["label"] == label_upper
+                )
+                results.append(CableRecord(**existing))
+                continue
+
+            pfx, num = _parse_manual_label(label_upper)
+            _bump_counter_for_label(project, pfx, num)
+            label, number = label_upper, num
+            prefix = pfx
+        else:
+            label, number = _next_label(project, prefix)
+
+        record = {
+            "label": label,
+            "prefix": prefix,
+            "number": number,
+            "connectionType": (item.connectionType or "").upper(),
+            "a": item.a.model_dump(),
+            "b": item.b.model_dump(),
+            "notes": item.notes,
+            "createdAt": _now_iso(),
+        }
+        project["state"].setdefault("cables", []).append(record)
+        results.append(CableRecord(**record))
+
+    if results:
+        _commit_project_change(project, bump_version=True, snapshot=True)
+    return results
 
 
 @router.get("/{project_id}/history")
