@@ -56,6 +56,8 @@ type Props = {
   netboxSelection?: { siteSlug: string | null; locationId: string | null } | null;
   onNetboxSelectionChange?: (selection: { siteSlug: string | null; locationId: string | null }) => void;
   onProjectRefresh?: () => void;
+  /** When set, filter SoT-DB site list to only show the project's site */
+  projectSotdbSiteId?: number | null;
 };
 
 type MasterViewMode = "layout" | "elevations";
@@ -328,6 +330,7 @@ const MasterCanvasInner: React.FC<Props> = ({
   netboxSelection,
   onNetboxSelectionChange,
   onProjectRefresh,
+  projectSotdbSiteId,
 }) => {
   const devices = graphs.master.devices || [];
   const {
@@ -523,6 +526,20 @@ const MasterCanvasInner: React.FC<Props> = ({
     void loadSotData();
   }, [loadSotData]);
 
+  // Auto-select the project's SoT-DB site when available
+  useEffect(() => {
+    if (projectSotdbSiteId && !sotSelectedSiteId && sotSites.length > 0) {
+      const match = sotSites.find((s) => s.id === projectSotdbSiteId);
+      if (match) setSotSelectedSiteId(match.id);
+    }
+  }, [projectSotdbSiteId, sotSelectedSiteId, sotSites]);
+
+  // Only show the project's site(s) in the dropdown when scoped
+  const displaySotSites = useMemo(() => {
+    if (!projectSotdbSiteId) return sotSites;
+    return sotSites.filter((s) => s.id === projectSotdbSiteId);
+  }, [sotSites, projectSotdbSiteId]);
+
   // Load SoT-DB locations when site is selected
   useEffect(() => {
     if (!sotSelectedSiteId) {
@@ -582,7 +599,13 @@ const MasterCanvasInner: React.FC<Props> = ({
     setSelectedSiteId(null);
     setSelectedLocationId(null);
     setSelectedRackId(null);
-  }, [projectId]);
+
+    // Also reset SoT-DB selection and reload sites for the new project
+    setSotSelectedSiteId(null);
+    setSotSelectedLocationId(null);
+    setSotSelectedRackId(null);
+    void loadSotData();
+  }, [projectId, loadSotData]);
   const [activeRackId, setActiveRackId] = useState<string | null>(
     rackLayout.ui?.activeRackId ?? rackLayout.selectedRackId ?? null,
   );
@@ -3230,7 +3253,7 @@ const MasterCanvasInner: React.FC<Props> = ({
                     }}
                   >
                     <option value="">Select SoT-DB site…</option>
-                    {sotSites.map((s) => (
+                    {displaySotSites.map((s) => (
                       <option key={s.id} value={s.id}>
                         {s.name}
                       </option>

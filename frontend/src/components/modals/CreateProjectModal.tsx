@@ -46,11 +46,12 @@ const inputStyle: React.CSSProperties = {
   width: "100%",
   padding: "10px 12px",
   background: "#1e293b",
-  border: "1px solid #334155",
+  border: "2px solid #334155",
   borderRadius: 6,
   color: "#e2e8f0",
   fontSize: 14,
   boxSizing: "border-box",
+  outline: "none",
 };
 
 const btnPrimary: React.CSSProperties = {
@@ -281,7 +282,9 @@ export default function CreateProjectModal({
         placeItems: "center",
         zIndex: 80,
       }}
-      onClick={(e) => e.target === e.currentTarget && onClose()}
+      /* Persistent: do NOT close on backdrop click — only via the ✕ button */
+      onMouseDown={(e) => e.stopPropagation()}
+      onKeyDown={(e) => e.stopPropagation()}
     >
       <div
         style={{
@@ -293,7 +296,6 @@ export default function CreateProjectModal({
           padding: 20,
           display: "flex",
           flexDirection: "column",
-          overflow: "hidden",
         }}
       >
         {/* Header */}
@@ -349,6 +351,8 @@ export default function CreateProjectModal({
                   placeholder="Enter project name"
                   autoFocus
                   style={inputStyle}
+                  onFocus={(e) => { e.currentTarget.style.borderColor = "#3b82f6"; }}
+                  onBlur={(e) => { e.currentTarget.style.borderColor = "#334155"; }}
                 />
               </div>
 
@@ -491,6 +495,8 @@ export default function CreateProjectModal({
                         placeholder="New site name"
                         style={{ ...inputStyle, flex: 1 }}
                         onKeyDown={(e) => e.key === "Enter" && handleCreateSite()}
+                        onFocus={(e) => { e.currentTarget.style.borderColor = "#3b82f6"; }}
+                        onBlur={(e) => { e.currentTarget.style.borderColor = "#334155"; }}
                       />
                       <button
                         onClick={handleCreateSite}
@@ -583,6 +589,8 @@ export default function CreateProjectModal({
                     placeholder="New location name"
                     style={{ ...inputStyle, flex: 1 }}
                     onKeyDown={(e) => e.key === "Enter" && handleCreateLocation()}
+                    onFocus={(e) => { e.currentTarget.style.borderColor = "#14b8a6"; }}
+                    onBlur={(e) => { e.currentTarget.style.borderColor = "#334155"; }}
                   />
                   <button
                     onClick={handleCreateLocation}
