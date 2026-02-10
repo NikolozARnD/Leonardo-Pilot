@@ -261,8 +261,8 @@ function getPortWorldPosition(
 ) {
   const ports = portsOverride ?? device.ports ?? [];
   const portDir = getPortDirection(port);
-  // Sort by natural numeric order to match rendering (port 1 at top, port 2 below, etc.)
-  const byDir = ports.filter((p) => getPortDirection(p) === portDir).sort(comparePortsNaturally);
+  // Preserve array order to match rendering (user-defined ordering from Control tab)
+  const byDir = ports.filter((p) => getPortDirection(p) === portDir);
   const idx = byDir.findIndex((p) => p.id === port.id || p.name === port.name);
   if (idx === -1) return deviceCenter(device);
 
@@ -615,6 +615,17 @@ export function Canvas({
     const map = new Map<string, Port[]>();
     for (const d of devices) {
       const ports = (d.ports ?? []).filter((p) => {
+        // If the port has explicit tags, use those for layer visibility
+        if (p.tags && p.tags.length > 0) {
+          if (p.tags.includes(activeLayer as any)) return true;
+          if (extraVisibleLayers && extraVisibleLayers.size > 0) {
+            for (const layer of extraVisibleLayers) {
+              if (p.tags.includes(layer as any)) return true;
+            }
+          }
+          return false;
+        }
+        // Otherwise fall back to family-based heuristic
         const family = p.family || p.type || p.name;
         if (isFamilyInLayer(family, activeLayer)) return true;
         if (extraVisibleLayers && extraVisibleLayers.size > 0) {
@@ -3320,11 +3331,10 @@ export function Canvas({
     const ports = visiblePortsByDevice.get(d.id) ?? [];
     const w = d.w ?? BOX_W; // BODY width
     const h = d.h ?? BOX_H; // BODY height
-    // Filter by direction and sort by natural numeric order (SDI 1, SDI 2, ... SDI 24)
-    // This ensures port numbering goes 1, 2, 3... from top to bottom
+    // Preserve manual port array order (user can reorder in Control tab).
     // Use getPortDirection to properly infer direction from port data (handles fallback to description/name)
-    const INs = ports.filter((p) => getPortDirection(p) === "IN").sort(comparePortsNaturally);
-    const OUTs = ports.filter((p) => getPortDirection(p) === "OUT").sort(comparePortsNaturally);
+    const INs = ports.filter((p) => getPortDirection(p) === "IN");
+    const OUTs = ports.filter((p) => getPortDirection(p) === "OUT");
     const armed = pending?.from?.deviceId === d.id ? pending.from.portName : null;
 
     // Calculate position info for IN ports with X-Y names
