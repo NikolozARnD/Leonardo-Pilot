@@ -1683,6 +1683,35 @@ PORT_TYPE_TO_KIND.update({
     "fiber": "fiber",
     "usb": "control", "serial": "control", "gpio": "control",
     "coax": "video",
+    # NetBox rear/front port connector types → signal kind mapping
+    "8p8c": "ip", "8p6c": "ip", "8p4c": "ip", "8p2c": "ip",
+    "6p6c": "ip", "6p4c": "ip", "6p2c": "ip",
+    "4p4c": "ip", "4p2c": "ip",
+    "gg45": "ip", "tera-4p": "ip", "tera-2p": "ip", "tera-1p": "ip",
+    "110-punch": "ip", "mrj21": "ip",
+    "f": "video", "n": "video",
+    "fc": "fiber", "lc": "fiber", "lc-pc": "fiber", "lc-upc": "fiber", "lc-apc": "fiber",
+    "lsh": "fiber", "lsh-pc": "fiber", "lsh-upc": "fiber", "lsh-apc": "fiber",
+    "mpo": "fiber", "mtrj": "fiber",
+    "sc": "fiber", "sc-pc": "fiber", "sc-upc": "fiber", "sc-apc": "fiber",
+    "st": "fiber", "cs": "fiber", "sn": "fiber",
+    "sma-905": "fiber", "sma-906": "fiber",
+    "urm-p2": "fiber", "urm-p4": "fiber", "urm-p8": "fiber",
+    "splice": "fiber",
+    # NetBox interface types → signal kind mapping
+    "virtual": "ip", "bridge": "ip", "lag": "ip",
+    "100base-tx": "ip", "1000base-t": "ip", "2.5gbase-t": "ip",
+    "5gbase-t": "ip", "10gbase-t": "ip", "10gbase-cx4": "ip",
+    "1000base-x-gbic": "ip", "1000base-x-sfp": "ip",
+    "10gbase-x-sfpp": "ip", "10gbase-x-xfp": "ip",
+    "10gbase-x-xenpak": "ip", "10gbase-x-x2": "ip",
+    "25gbase-x-sfp28": "ip", "50gbase-x-sfp56": "ip",
+    "40gbase-x-qsfpp": "ip", "50gbase-x-sfp28": "ip",
+    "100gbase-x-cfp": "ip", "100gbase-x-cfp2": "ip",
+    "100gbase-x-cfp4": "ip", "100gbase-x-cpak": "ip",
+    "100gbase-x-qsfp28": "ip", "200gbase-x-cfp2": "ip",
+    "200gbase-x-qsfp56": "ip", "400gbase-x-qsfpdd": "ip",
+    "400gbase-x-osfp": "ip",
 })
 
 
@@ -2418,6 +2447,7 @@ def commit_import(
     products = body.get("products", [])
     site_id = body.get("site_id")
     create_devices = body.get("create_devices", False)
+    netbox_synced = body.get("netbox_synced", False)
 
     if not products:
         raise HTTPException(status_code=400, detail="No products to commit")
@@ -2539,23 +2569,48 @@ def commit_import(
                     dt_cache[dt_key] = created_dt["id"]
                     stats["device_types"] += 1
 
-                    # Create interface templates from AI ports with signal kind classification
+                    # Create port templates from AI ports with signal kind classification
+                    # Build lookup sets for NetBox type matching
+                    _nb_iface_types = {c["value"] for c in INTERFACE_TYPE_CHOICES}
+                    _nb_port_types = {c["value"] for c in PORT_TYPE_CHOICES}
+
                     for port in ai_ports:
                         port_name = port.get("name", "Port")
                         port_type = port.get("type", "other")
                         # Use AI-provided kind, or infer from port type
                         port_kind = port.get("kind") or infer_port_kind(port_type)
+
                         try:
-                            repo.create_interface_template(
-                                session,
-                                device_type_id=created_dt["id"],
-                                name=port_name,
-                                type=port_type,
-                                kind=port_kind,
-                            )
+                            if netbox_synced and port_type in _nb_iface_types:
+                                # NetBox mode: recognized interface type → plain interface (no signal kind)
+                                repo.create_interface_template(
+                                    session,
+                                    device_type_id=created_dt["id"],
+                                    name=port_name,
+                                    type=port_type,
+                                    kind=None,
+                                )
+                            elif netbox_synced and port_type in _nb_port_types:
+                                # NetBox mode: recognized rear/front port type → rear port template
+                                repo.create_rear_port_template(
+                                    session,
+                                    device_type_id=created_dt["id"],
+                                    name=port_name,
+                                    type=port_type,
+                                    positions=1,
+                                )
+                            else:
+                                # Signal-kind mode (default) or non-matching NetBox type
+                                repo.create_interface_template(
+                                    session,
+                                    device_type_id=created_dt["id"],
+                                    name=port_name,
+                                    type=port_type,
+                                    kind=port_kind,
+                                )
                         except Exception as port_exc:
                             logger.warning(
-                                "Failed to create interface template %s: %s",
+                                "Failed to create port template %s: %s",
                                 port_name,
                                 port_exc,
                             )

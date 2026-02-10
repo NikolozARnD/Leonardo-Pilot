@@ -81,7 +81,38 @@ import { getSessionProjectId } from "../lib/projectSession";
 import ExcelImportModal from "./modals/ExcelImportModal";
 import SotDbEditModal, { type EditField } from "./modals/SotDbEditModal";
 
-type PortKind = "interface" | "rear_port" | "front_port";
+type PortKind = "interface" | "rear_port" | "front_port" | "video" | "audio" | "sync" | "communication" | "ip" | "fiber" | "control" | "power";
+
+const SIGNAL_PORT_KINDS: PortKind[] = ["video", "audio", "sync", "communication", "ip", "fiber", "control", "power"];
+const ALL_PORT_KINDS: PortKind[] = ["interface", "rear_port", "front_port", ...SIGNAL_PORT_KINDS];
+
+const PORT_KIND_LABELS: Record<PortKind, string> = {
+  interface: "Interface",
+  rear_port: "Rear Port",
+  front_port: "Front Port",
+  video: "Video",
+  audio: "Audio",
+  sync: "Sync",
+  communication: "Communication",
+  ip: "IP/Network",
+  fiber: "Fiber",
+  control: "Control",
+  power: "Power",
+};
+
+const PORT_KIND_COLORS: Record<PortKind, string> = {
+  interface: "#14b8a6",
+  rear_port: "#a855f7",
+  front_port: "#f97316",
+  video: "#3b82f6",
+  audio: "#22c55e",
+  sync: "#eab308",
+  communication: "#06b6d4",
+  ip: "#8b5cf6",
+  fiber: "#f43f5e",
+  control: "#64748b",
+  power: "#ef4444",
+};
 
 type PortPlanRow = {
   id: string;
@@ -179,14 +210,18 @@ function DeviceTypeTemplateSection({
   const typeOptions = (kind: PortKind) => {
     if (kind === "interface") return FALLBACK_INTERFACE_TYPES;
     if (kind === "rear_port") return FALLBACK_REAR_PORT_TYPES;
-    return FALLBACK_FRONT_PORT_TYPES;
+    if (kind === "front_port") return FALLBACK_FRONT_PORT_TYPES;
+    // Signal kinds - return a simple "other" fallback; real choices come from SoT-DB
+    return [{ value: "other", label: "Other" }];
   };
 
   const handleAdd = async () => {
     if (!newName.trim()) return;
     try {
-      if (newKind === "interface") {
-        const created = await createSotInterfaceTemplate({ device_type_id: deviceTypeId, name: newName, type: newType });
+      if (newKind === "interface" || SIGNAL_PORT_KINDS.includes(newKind as any)) {
+        // Signal kinds are stored as interface templates with a `kind` column
+        const signalKind = SIGNAL_PORT_KINDS.includes(newKind as any) ? newKind : undefined;
+        const created = await createSotInterfaceTemplate({ device_type_id: deviceTypeId, name: newName, type: newType, kind: signalKind });
         setIfaces((prev) => [...prev, created]);
       } else if (newKind === "rear_port") {
         const created = await createSotRearPortTemplate({ device_type_id: deviceTypeId, name: newName, type: newType, positions: 1 });
@@ -204,7 +239,8 @@ function DeviceTypeTemplateSection({
 
   const handleDelete = async (kind: PortKind, id: number) => {
     try {
-      if (kind === "interface") {
+      if (kind === "interface" || SIGNAL_PORT_KINDS.includes(kind as any)) {
+        // Signal kinds are stored as interface templates
         await deleteSotInterfaceTemplate(id);
         setIfaces((prev) => prev.filter((t) => t.id !== id));
       } else if (kind === "rear_port") {
@@ -251,7 +287,7 @@ function DeviceTypeTemplateSection({
               {allTemplates.map((t) => (
                 <tr key={`${t.kind}-${t.id}`} style={{ borderBottom: "1px solid #1e293b" }}>
                   <td style={{ padding: 6, color: "#e2e8f0" }}>{t.name}</td>
-                  <td style={{ padding: 6, color: "#94a3b8" }}>{t.kind === "interface" ? "Interface" : t.kind === "rear_port" ? "Rear Port" : "Front Port"}</td>
+                  <td style={{ padding: 6, color: PORT_KIND_COLORS[t.kind] || "#94a3b8" }}>{PORT_KIND_LABELS[t.kind] || t.kind}</td>
                   <td style={{ padding: 6, color: "#60a5fa" }}>{t.type}</td>
                   <td style={{ padding: 6, textAlign: "right" }}>
                     <button onClick={() => handleDelete(t.kind, t.id)} style={smallBtnDel}>×</button>
@@ -269,10 +305,10 @@ function DeviceTypeTemplateSection({
 
       {/* Add new template */}
       <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
-        <select value={newKind} onChange={(e) => { setNewKind(e.target.value as PortKind); setNewType("other"); }} style={{ ...inputS, width: 110 }}>
-          <option value="interface">Interface</option>
-          <option value="rear_port">Rear Port</option>
-          <option value="front_port">Front Port</option>
+        <select value={newKind} onChange={(e) => { setNewKind(e.target.value as PortKind); setNewType("other"); }} style={{ ...inputS, width: 130 }}>
+          {ALL_PORT_KINDS.map((k) => (
+            <option key={k} value={k}>{PORT_KIND_LABELS[k]}</option>
+          ))}
         </select>
         <input placeholder="Name" value={newName} onChange={(e) => setNewName(e.target.value)} style={{ ...inputS, flex: 1 }} />
         <select value={newType} onChange={(e) => setNewType(e.target.value)} style={{ ...inputS, width: 150 }}>
@@ -397,6 +433,14 @@ export default function SotDbPanel({ open, onClose, navigateToDeviceId, onNaviga
     interface_types: { value: string; label: string }[];
     rear_port_types: { value: string; label: string }[];
     front_port_types: { value: string; label: string }[];
+    video_port_types?: { value: string; label: string }[];
+    audio_port_types?: { value: string; label: string }[];
+    sync_port_types?: { value: string; label: string }[];
+    communication_port_types?: { value: string; label: string }[];
+    ip_port_types?: { value: string; label: string }[];
+    fiber_port_types?: { value: string; label: string }[];
+    control_port_types?: { value: string; label: string }[];
+    power_port_types?: { value: string; label: string }[];
   } | null>(null);
 
   // Get port type options for a given kind, falling back to defaults if not loaded
@@ -410,7 +454,14 @@ export default function SotDbPanel({ open, onClose, navigateToDeviceId, onNaviga
     if (kind === "front_port") {
       return portTypeChoices?.front_port_types?.length ? portTypeChoices.front_port_types : FALLBACK_FRONT_PORT_TYPES;
     }
-    return FALLBACK_INTERFACE_TYPES;
+    // Signal-kind port types from SoT-DB choices
+    const signalKey = `${kind}_port_types` as keyof typeof portTypeChoices;
+    if (portTypeChoices && signalKey in portTypeChoices) {
+      const arr = (portTypeChoices as any)[signalKey];
+      if (arr?.length) return arr as { value: string; label: string }[];
+    }
+    // Default fallback for signal kinds
+    return [{ value: "other", label: "Other" }];
   };
 
   const filterInputStyle: React.CSSProperties = {
@@ -462,7 +513,16 @@ export default function SotDbPanel({ open, onClose, navigateToDeviceId, onNaviga
   const defaultBaseFor = (kind: PortKind) => {
     if (kind === "interface") return "ETH";
     if (kind === "rear_port") return "REAR";
-    return "FRONT";
+    if (kind === "front_port") return "FRONT";
+    if (kind === "video") return "SDI";
+    if (kind === "audio") return "AES";
+    if (kind === "sync") return "REF";
+    if (kind === "communication") return "COM";
+    if (kind === "ip") return "ETH";
+    if (kind === "fiber") return "FIB";
+    if (kind === "control") return "GPI";
+    if (kind === "power") return "PWR";
+    return kind.toUpperCase().slice(0, 4);
   };
   const getSeed = (kind: PortKind, direction: "IN" | "OUT") =>
     portSeeds[seedKey(kind, direction)] || { base: defaultBaseFor(kind), qty: 1, type: "" };
@@ -1235,6 +1295,14 @@ export default function SotDbPanel({ open, onClose, navigateToDeviceId, onNaviga
             interface_types: choices.interface_types,
             rear_port_types: choices.rear_port_types,
             front_port_types: choices.front_port_types,
+            video_port_types: choices.video_port_types,
+            audio_port_types: choices.audio_port_types,
+            sync_port_types: choices.sync_port_types,
+            communication_port_types: choices.communication_port_types,
+            ip_port_types: choices.ip_port_types,
+            fiber_port_types: choices.fiber_port_types,
+            control_port_types: choices.control_port_types,
+            power_port_types: choices.power_port_types,
           });
         })
         .catch((err) => {
@@ -1320,12 +1388,14 @@ export default function SotDbPanel({ open, onClose, navigateToDeviceId, onNaviga
             const dirSuffix = port.direction === "OUT" ? " Out" : " In";
             const templateName = `${port.name}${dirSuffix}`;
             const dirDesc = port.direction ? `dir=${port.direction}` : "dir=IN";
-            if (port.kind === "interface") {
+            if (port.kind === "interface" || SIGNAL_PORT_KINDS.includes(port.kind as any)) {
+              const signalKind = SIGNAL_PORT_KINDS.includes(port.kind as any) ? port.kind : undefined;
               await createSotInterfaceTemplate({
                 device_type_id: dt.id,
                 name: templateName,
                 type: port.type || "other",
                 description: dirDesc,
+                kind: signalKind,
               });
             } else if (port.kind === "rear_port") {
               await createSotRearPortTemplate({
@@ -1360,12 +1430,14 @@ export default function SotDbPanel({ open, onClose, navigateToDeviceId, onNaviga
             const dirSuffix = port.direction === "OUT" ? " Out" : " In";
             const portName = `${port.name}${dirSuffix}`;
             const dirDesc = port.direction ? `dir=${port.direction}` : "dir=IN";
-            if (port.kind === "interface") {
+            if (port.kind === "interface" || SIGNAL_PORT_KINDS.includes(port.kind as any)) {
+              const signalKind = SIGNAL_PORT_KINDS.includes(port.kind as any) ? port.kind : undefined;
               await createSotInterface({
                 device_id: device.id,
                 name: portName,
                 type: port.type || "other",
                 description: dirDesc,
+                kind: signalKind,
               });
             } else if (port.kind === "rear_port") {
               await createSotRearPort({
@@ -1391,13 +1463,16 @@ export default function SotDbPanel({ open, onClose, navigateToDeviceId, onNaviga
         }
         case "interfaces-ports": {
           const kind = createFormData._portKind || "interface";
-          if (kind === "interface") {
+          if (kind === "interface" || SIGNAL_PORT_KINDS.includes(kind as any)) {
+            // Signal kinds and interfaces are all stored as interfaces with a `kind` column
+            const signalKind = SIGNAL_PORT_KINDS.includes(kind as any) ? kind : undefined;
             await createSotInterface({
               device_id: createFormData.device_id,
               name: createFormData.name,
               type: createFormData.type || "other",
               label: createFormData.label,
               description: createFormData.description,
+              kind: signalKind,
             });
             await loadInterfaces();
           } else if (kind === "rear_port") {
@@ -2641,6 +2716,51 @@ export default function SotDbPanel({ open, onClose, navigateToDeviceId, onNaviga
                         })}
                       </div>
                     </div>
+                    {/* Signal-Kind Port Seeds */}
+                    <div style={{ display: "grid", gridTemplateColumns: "repeat(4, 1fr)", gap: 12, marginBottom: 16 }}>
+                      {SIGNAL_PORT_KINDS.map((sk) => (
+                        <div key={sk} style={{ padding: 8, background: "#0f172a", borderRadius: 6, border: `1px solid ${PORT_KIND_COLORS[sk]}33` }}>
+                          <div style={{ color: PORT_KIND_COLORS[sk], fontSize: 11, marginBottom: 8, fontWeight: 500 }}>{PORT_KIND_LABELS[sk]}</div>
+                          {(["IN", "OUT"] as const).map((dir) => {
+                            const seed = getSeed(sk, dir);
+                            return (
+                              <div key={dir} style={{ display: "flex", gap: 4, marginBottom: 4 }}>
+                                <input
+                                  placeholder="Base"
+                                  value={seed.base}
+                                  onChange={(e) => updateSeed(sk, dir, { base: e.target.value })}
+                                  style={{ width: 50, padding: 4, background: "#1e293b", border: "1px solid #334155", borderRadius: 4, color: "#e2e8f0", fontSize: 11 }}
+                                />
+                                <input
+                                  type="number"
+                                  min={1}
+                                  placeholder="#"
+                                  value={seed.qty}
+                                  onChange={(e) => updateSeed(sk, dir, { qty: parseInt(e.target.value, 10) || 1 })}
+                                  style={{ width: 32, padding: 4, background: "#1e293b", border: "1px solid #334155", borderRadius: 4, color: "#e2e8f0", fontSize: 11 }}
+                                />
+                                <select
+                                  value={seed.type}
+                                  onChange={(e) => updateSeed(sk, dir, { type: e.target.value })}
+                                  style={{ flex: 1, padding: 4, background: "#1e293b", border: "1px solid #334155", borderRadius: 4, color: "#e2e8f0", fontSize: 10 }}
+                                >
+                                  <option value="">Type</option>
+                                  {getPortTypeOptions(sk).map((t) => (
+                                    <option key={t.value} value={t.value}>{t.label}</option>
+                                  ))}
+                                </select>
+                                <button
+                                  onClick={() => addPortRow(sk, dir)}
+                                  style={{ padding: "4px 6px", background: dir === "IN" ? "#3b82f6" : "#22c55e", border: "none", borderRadius: 4, color: "#fff", cursor: "pointer", fontSize: 10 }}
+                                >
+                                  +{dir}
+                                </button>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      ))}
+                    </div>
 
                     {/* Port Template List */}
                     {portRows.length > 0 && (
@@ -2676,7 +2796,7 @@ export default function SotDbPanel({ open, onClose, navigateToDeviceId, onNaviga
                                     />
                                   </td>
                                   <td style={{ padding: 6, color: "#94a3b8" }}>
-                                    {row.kind === "interface" ? "Interface" : row.kind === "rear_port" ? "Rear" : "Front"}
+                                    {PORT_KIND_LABELS[row.kind] || row.kind}
                                   </td>
                                   <td style={{ padding: 6 }}>
                                     <select
@@ -3591,6 +3711,51 @@ export default function SotDbPanel({ open, onClose, navigateToDeviceId, onNaviga
                         })}
                       </div>
                     </div>
+                    {/* Signal-Kind Port Seeds */}
+                    <div style={{ display: "grid", gridTemplateColumns: "repeat(4, 1fr)", gap: 12, marginBottom: 16 }}>
+                      {SIGNAL_PORT_KINDS.map((sk) => (
+                        <div key={sk} style={{ padding: 8, background: "#0f172a", borderRadius: 6, border: `1px solid ${PORT_KIND_COLORS[sk]}33` }}>
+                          <div style={{ color: PORT_KIND_COLORS[sk], fontSize: 11, marginBottom: 8, fontWeight: 500 }}>{PORT_KIND_LABELS[sk]}</div>
+                          {(["IN", "OUT"] as const).map((dir) => {
+                            const seed = getSeed(sk, dir);
+                            return (
+                              <div key={dir} style={{ display: "flex", gap: 4, marginBottom: 4 }}>
+                                <input
+                                  placeholder="Base"
+                                  value={seed.base}
+                                  onChange={(e) => updateSeed(sk, dir, { base: e.target.value })}
+                                  style={{ width: 50, padding: 4, background: "#1e293b", border: "1px solid #334155", borderRadius: 4, color: "#e2e8f0", fontSize: 11 }}
+                                />
+                                <input
+                                  type="number"
+                                  min={1}
+                                  placeholder="#"
+                                  value={seed.qty}
+                                  onChange={(e) => updateSeed(sk, dir, { qty: parseInt(e.target.value, 10) || 1 })}
+                                  style={{ width: 32, padding: 4, background: "#1e293b", border: "1px solid #334155", borderRadius: 4, color: "#e2e8f0", fontSize: 11 }}
+                                />
+                                <select
+                                  value={seed.type}
+                                  onChange={(e) => updateSeed(sk, dir, { type: e.target.value })}
+                                  style={{ flex: 1, padding: 4, background: "#1e293b", border: "1px solid #334155", borderRadius: 4, color: "#e2e8f0", fontSize: 10 }}
+                                >
+                                  <option value="">Type</option>
+                                  {getPortTypeOptions(sk).map((t) => (
+                                    <option key={t.value} value={t.value}>{t.label}</option>
+                                  ))}
+                                </select>
+                                <button
+                                  onClick={() => addPortRow(sk, dir)}
+                                  style={{ padding: "4px 6px", background: dir === "IN" ? "#3b82f6" : "#22c55e", border: "none", borderRadius: 4, color: "#fff", cursor: "pointer", fontSize: 10 }}
+                                >
+                                  +{dir}
+                                </button>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      ))}
+                    </div>
 
                     {/* Port List */}
                     {portRows.length > 0 && (
@@ -3626,7 +3791,7 @@ export default function SotDbPanel({ open, onClose, navigateToDeviceId, onNaviga
                                     />
                                   </td>
                                   <td style={{ padding: 6, color: "#94a3b8" }}>
-                                    {row.kind === "interface" ? "Interface" : row.kind === "rear_port" ? "Rear" : "Front"}
+                                    {PORT_KIND_LABELS[row.kind] || row.kind}
                                   </td>
                                   <td style={{ padding: 6 }}>
                                     <select
@@ -4364,22 +4529,42 @@ export default function SotDbPanel({ open, onClose, navigateToDeviceId, onNaviga
                 <div style={{ marginBottom: 16, padding: 12, background: "#1e293b", borderRadius: 8 }}>
                   <div style={{ marginBottom: 12 }}>
                     <label style={{ color: "#94a3b8", fontSize: 12 }}>Port Kind</label>
-                    <div style={{ display: "flex", gap: 8, marginTop: 4 }}>
+                    <div style={{ display: "flex", gap: 4, marginTop: 4, flexWrap: "wrap" }}>
+                      {/* NetBox standard port kinds */}
                       {(["interface", "rear_port", "front_port"] as PortKind[]).map((k) => (
                         <button
                           key={k}
-                          onClick={() => setCreateFormData({ ...createFormData, _portKind: k })}
+                          onClick={() => setCreateFormData({ ...createFormData, _portKind: k, type: "" })}
                           style={{
-                            padding: "4px 12px",
+                            padding: "4px 10px",
                             borderRadius: 4,
-                            border: "none",
-                            background: createFormData._portKind === k ? "#3b82f6" : "#1e293b",
+                            border: createFormData._portKind === k ? `1px solid ${PORT_KIND_COLORS[k]}` : "1px solid transparent",
+                            background: createFormData._portKind === k ? PORT_KIND_COLORS[k] + "30" : "#1e293b",
                             color: createFormData._portKind === k ? "#fff" : "#94a3b8",
                             cursor: "pointer",
-                            fontSize: 12,
+                            fontSize: 11,
                           }}
                         >
-                          {k === "interface" ? "Interface" : k === "rear_port" ? "Rear Port" : "Front Port"}
+                          {PORT_KIND_LABELS[k]}
+                        </button>
+                      ))}
+                      <span style={{ color: "#334155", padding: "4px 2px" }}>|</span>
+                      {/* Signal-kind port kinds */}
+                      {SIGNAL_PORT_KINDS.map((k) => (
+                        <button
+                          key={k}
+                          onClick={() => setCreateFormData({ ...createFormData, _portKind: k, type: "" })}
+                          style={{
+                            padding: "4px 10px",
+                            borderRadius: 4,
+                            border: createFormData._portKind === k ? `1px solid ${PORT_KIND_COLORS[k]}` : "1px solid transparent",
+                            background: createFormData._portKind === k ? PORT_KIND_COLORS[k] + "30" : "#1e293b",
+                            color: createFormData._portKind === k ? "#fff" : "#94a3b8",
+                            cursor: "pointer",
+                            fontSize: 11,
+                          }}
+                        >
+                          {PORT_KIND_LABELS[k]}
                         </button>
                       ))}
                     </div>
@@ -4473,59 +4658,63 @@ export default function SotDbPanel({ open, onClose, navigateToDeviceId, onNaviga
                 </div>
               )}
 
-              {/* Interfaces Section */}
-              {interfaces.length > 0 && (
-                <div style={{ marginBottom: 24 }}>
-                  <h4 style={{ color: "#14b8a6", margin: "0 0 8px", fontSize: 14 }}>Interfaces ({interfaces.length})</h4>
-                  <table style={{ width: "100%", borderCollapse: "collapse" }}>
-                    <thead>
-                      <tr style={{ borderBottom: "1px solid #334155" }}>
-                        <th style={{ textAlign: "left", padding: 8, color: "#94a3b8", fontSize: 12 }}>Name</th>
-                        <th style={{ textAlign: "left", padding: 8, color: "#94a3b8", fontSize: 12 }}>Device</th>
-                        <th style={{ textAlign: "left", padding: 8, color: "#94a3b8", fontSize: 12 }}>Type</th>
-                        <th style={{ textAlign: "left", padding: 8, color: "#94a3b8", fontSize: 12 }}>Enabled</th>
-                        <th style={{ textAlign: "left", padding: 8, color: "#94a3b8", fontSize: 12 }}>Label</th>
-                        <th style={{ textAlign: "left", padding: 8, color: "#94a3b8", fontSize: 12 }}>Description</th>
-                        <th style={{ textAlign: "right", padding: 8, color: "#94a3b8", fontSize: 12 }}>Actions</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {(fl ? interfaces.filter((i) => (i.name + " " + i.type + " " + (i.label || "") + " " + (i.device?.name || "")).toLowerCase().includes(fl)) : interfaces).map((iface) => (
-                        <tr
-                          key={iface.id}
-                          onClick={(e) => toggleSelect(iface.id, e.ctrlKey || e.metaKey, e.shiftKey, interfaces.map((i) => i.id))}
-                          style={{
-                            borderBottom: "1px solid #1e293b",
-                            cursor: "pointer",
-                            background: selectedIds.has(iface.id) ? "#1e3a5f" : "transparent",
-                          }}
-                        >
-                          <td style={{ padding: 8, color: "#e2e8f0", fontWeight: 500 }}>{iface.name}</td>
-                          <td style={{ padding: 8, color: "#64748b" }}>{iface.device?.name || `#${iface.device_id}`}</td>
-                          <td style={{ padding: 8, color: "#64748b" }}>{iface.type}</td>
-                          <td style={{ padding: 8, color: iface.enabled ? "#22c55e" : "#ef4444" }}>{iface.enabled ? "Yes" : "No"}</td>
-                          <td style={{ padding: 8, color: "#64748b" }}>{iface.label || "—"}</td>
-                          <td style={{ padding: 8, color: "#64748b", fontSize: 12 }}>{iface.description || "—"}</td>
-                          <td style={{ padding: 8, textAlign: "right" }}>
-                            <button
-                              onClick={(e) => { e.stopPropagation(); handleEditInterface(iface); }}
-                              style={{ padding: "3px 8px", borderRadius: 4, border: "none", background: "#1e40af", color: "#fff", cursor: "pointer", fontSize: 11, marginRight: 4 }}
-                            >
-                              Edit
-                            </button>
-                            <button
-                              onClick={(e) => { e.stopPropagation(); handleDelete("interface", iface.id); }}
-                              style={{ padding: "3px 8px", borderRadius: 4, border: "none", background: "#991b1b", color: "#fff", cursor: "pointer", fontSize: 11 }}
-                            >
-                              Delete
-                            </button>
-                          </td>
+              {/* Interfaces Section (only non-signal-kind interfaces) */}
+              {(() => {
+                const plainInterfaces = interfaces.filter((i) => !i.kind || i.kind === "interface");
+                const filtered = fl ? plainInterfaces.filter((i) => (i.name + " " + i.type + " " + (i.label || "") + " " + (i.device?.name || "")).toLowerCase().includes(fl)) : plainInterfaces;
+                return filtered.length > 0 ? (
+                  <div style={{ marginBottom: 24 }}>
+                    <h4 style={{ color: PORT_KIND_COLORS.interface, margin: "0 0 8px", fontSize: 14 }}>Interfaces ({plainInterfaces.length})</h4>
+                    <table style={{ width: "100%", borderCollapse: "collapse" }}>
+                      <thead>
+                        <tr style={{ borderBottom: "1px solid #334155" }}>
+                          <th style={{ textAlign: "left", padding: 8, color: "#94a3b8", fontSize: 12 }}>Name</th>
+                          <th style={{ textAlign: "left", padding: 8, color: "#94a3b8", fontSize: 12 }}>Device</th>
+                          <th style={{ textAlign: "left", padding: 8, color: "#94a3b8", fontSize: 12 }}>Type</th>
+                          <th style={{ textAlign: "left", padding: 8, color: "#94a3b8", fontSize: 12 }}>Enabled</th>
+                          <th style={{ textAlign: "left", padding: 8, color: "#94a3b8", fontSize: 12 }}>Label</th>
+                          <th style={{ textAlign: "left", padding: 8, color: "#94a3b8", fontSize: 12 }}>Description</th>
+                          <th style={{ textAlign: "right", padding: 8, color: "#94a3b8", fontSize: 12 }}>Actions</th>
                         </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              )}
+                      </thead>
+                      <tbody>
+                        {filtered.map((iface) => (
+                          <tr
+                            key={iface.id}
+                            onClick={(e) => toggleSelect(iface.id, e.ctrlKey || e.metaKey, e.shiftKey, plainInterfaces.map((i) => i.id))}
+                            style={{
+                              borderBottom: "1px solid #1e293b",
+                              cursor: "pointer",
+                              background: selectedIds.has(iface.id) ? "#1e3a5f" : "transparent",
+                            }}
+                          >
+                            <td style={{ padding: 8, color: "#e2e8f0", fontWeight: 500 }}>{iface.name}</td>
+                            <td style={{ padding: 8, color: "#64748b" }}>{iface.device?.name || `#${iface.device_id}`}</td>
+                            <td style={{ padding: 8, color: "#64748b" }}>{iface.type}</td>
+                            <td style={{ padding: 8, color: iface.enabled ? "#22c55e" : "#ef4444" }}>{iface.enabled ? "Yes" : "No"}</td>
+                            <td style={{ padding: 8, color: "#64748b" }}>{iface.label || "—"}</td>
+                            <td style={{ padding: 8, color: "#64748b", fontSize: 12 }}>{iface.description || "—"}</td>
+                            <td style={{ padding: 8, textAlign: "right" }}>
+                              <button
+                                onClick={(e) => { e.stopPropagation(); handleEditInterface(iface); }}
+                                style={{ padding: "3px 8px", borderRadius: 4, border: "none", background: "#1e40af", color: "#fff", cursor: "pointer", fontSize: 11, marginRight: 4 }}
+                              >
+                                Edit
+                              </button>
+                              <button
+                                onClick={(e) => { e.stopPropagation(); handleDelete("interface", iface.id); }}
+                                style={{ padding: "3px 8px", borderRadius: 4, border: "none", background: "#991b1b", color: "#fff", cursor: "pointer", fontSize: 11 }}
+                              >
+                                Delete
+                              </button>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                ) : null;
+              })()}
 
               {/* Rear Ports Section */}
               {rearPorts.length > 0 && (
@@ -4634,6 +4823,67 @@ export default function SotDbPanel({ open, onClose, navigateToDeviceId, onNaviga
                   </table>
                 </div>
               )}
+
+              {/* Signal-Kind Port Sections */}
+              {SIGNAL_PORT_KINDS.map((sk) => {
+                const kindPorts = interfaces.filter((i) => i.kind === sk);
+                const filtered = fl ? kindPorts.filter((i) => (i.name + " " + i.type + " " + (i.label || "") + " " + (i.device?.name || "")).toLowerCase().includes(fl)) : kindPorts;
+                if (filtered.length === 0) return null;
+                return (
+                  <div key={sk} style={{ marginBottom: 24 }}>
+                    <h4 style={{ color: PORT_KIND_COLORS[sk], margin: "0 0 8px", fontSize: 14 }}>
+                      {PORT_KIND_LABELS[sk]} Ports ({kindPorts.length})
+                    </h4>
+                    <table style={{ width: "100%", borderCollapse: "collapse" }}>
+                      <thead>
+                        <tr style={{ borderBottom: "1px solid #334155" }}>
+                          <th style={{ textAlign: "left", padding: 8, color: "#94a3b8", fontSize: 12 }}>Name</th>
+                          <th style={{ textAlign: "left", padding: 8, color: "#94a3b8", fontSize: 12 }}>Device</th>
+                          <th style={{ textAlign: "left", padding: 8, color: "#94a3b8", fontSize: 12 }}>Type</th>
+                          <th style={{ textAlign: "left", padding: 8, color: "#94a3b8", fontSize: 12 }}>Enabled</th>
+                          <th style={{ textAlign: "left", padding: 8, color: "#94a3b8", fontSize: 12 }}>Label</th>
+                          <th style={{ textAlign: "left", padding: 8, color: "#94a3b8", fontSize: 12 }}>Description</th>
+                          <th style={{ textAlign: "right", padding: 8, color: "#94a3b8", fontSize: 12 }}>Actions</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {filtered.map((iface) => (
+                          <tr
+                            key={iface.id}
+                            onClick={(e) => toggleSelect(iface.id, e.ctrlKey || e.metaKey, e.shiftKey, kindPorts.map((i) => i.id))}
+                            style={{
+                              borderBottom: "1px solid #1e293b",
+                              cursor: "pointer",
+                              background: selectedIds.has(iface.id) ? "#1e3a5f" : "transparent",
+                            }}
+                          >
+                            <td style={{ padding: 8, color: "#e2e8f0", fontWeight: 500 }}>{iface.name}</td>
+                            <td style={{ padding: 8, color: "#64748b" }}>{iface.device?.name || `#${iface.device_id}`}</td>
+                            <td style={{ padding: 8, color: "#64748b" }}>{iface.type}</td>
+                            <td style={{ padding: 8, color: iface.enabled ? "#22c55e" : "#ef4444" }}>{iface.enabled ? "Yes" : "No"}</td>
+                            <td style={{ padding: 8, color: "#64748b" }}>{iface.label || "—"}</td>
+                            <td style={{ padding: 8, color: "#64748b", fontSize: 12 }}>{iface.description || "—"}</td>
+                            <td style={{ padding: 8, textAlign: "right" }}>
+                              <button
+                                onClick={(e) => { e.stopPropagation(); handleEditInterface(iface); }}
+                                style={{ padding: "3px 8px", borderRadius: 4, border: "none", background: "#1e40af", color: "#fff", cursor: "pointer", fontSize: 11, marginRight: 4 }}
+                              >
+                                Edit
+                              </button>
+                              <button
+                                onClick={(e) => { e.stopPropagation(); handleDelete("interface", iface.id); }}
+                                style={{ padding: "3px 8px", borderRadius: 4, border: "none", background: "#991b1b", color: "#fff", cursor: "pointer", fontSize: 11 }}
+                              >
+                                Delete
+                              </button>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                );
+              })}
 
               {interfaces.length === 0 && rearPorts.length === 0 && frontPorts.length === 0 && !loading && (
                 <div style={{ textAlign: "center", padding: 24, color: "#64748b" }}>

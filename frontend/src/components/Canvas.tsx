@@ -10,6 +10,7 @@ import type {
 } from "../lib/editor";
 import { getDeviceUiName } from "../lib/deviceDisplay";
 import { clampZoom, addConnection, moveDevice, isFamilyInLayer } from "../lib/editor";
+import { checkPortCompatibility } from "../lib/portCompatibility";
 import { normalizeHexColor } from "../lib/colors";
 import { formatPortTypeLabel, getPortTypeColorFromType } from "../lib/portTypeStyles";
 import {
@@ -1377,6 +1378,14 @@ export function Canvas({
   const [cursorWorld, setCursorWorld] = useState<null | { x: number; y: number }>(
     null
   );
+
+  // Port compatibility warning modal state
+  const [compatWarning, setCompatWarning] = useState<null | {
+    reason: string;
+    fromEnd: ConnectionEnd;
+    toEnd: ConnectionEnd;
+    color: string;
+  }>(null);
 
   const ensureRouteHistoryCheckpoint = useCallback(() => {
     if (routeDragHistoryPushed.current) return;
@@ -3144,6 +3153,24 @@ export function Canvas({
       toEnd = { deviceId: aDev.id, portName: aPort.name, portId: aPort.id };
     } else {
       setPending({ from: { deviceId: d.id, portName: p.name, portId: p.id } });
+      return;
+    }
+
+    // Check port compatibility before connecting
+    const compat = checkPortCompatibility(
+      aPort.direction === "OUT" ? aPort : bPort,
+      aPort.direction === "IN" ? aPort : bPort,
+    );
+    if (!compat.compatible) {
+      // Show compatibility warning modal instead of silently blocking
+      setCompatWarning({
+        reason: compat.reason || "Incompatible port types",
+        fromEnd,
+        toEnd,
+        color: pendingConnColor || FALLBACK_CONN_COLOR,
+      });
+      setPending(null);
+      setCursorWorld(null);
       return;
     }
 
@@ -5221,6 +5248,75 @@ export function Canvas({
           Select one or more cables
         </div>
       ) : null}
+
+      {/* Port Compatibility Warning Modal */}
+      {compatWarning && (
+        <div
+          style={{
+            position: "absolute",
+            top: "50%",
+            left: "50%",
+            transform: "translate(-50%, -50%)",
+            zIndex: 100,
+            background: "#0f172a",
+            border: "1px solid #ef4444",
+            borderRadius: 10,
+            padding: "16px 20px",
+            maxWidth: 420,
+            boxShadow: "0 8px 32px rgba(0,0,0,.6)",
+          }}
+        >
+          <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 10 }}>
+            <span style={{ fontSize: 18 }}>&#9888;</span>
+            <span style={{ color: "#ef4444", fontWeight: 600, fontSize: 14 }}>Incompatible Connection</span>
+          </div>
+          <p style={{ color: "#cbd5e1", fontSize: 12, lineHeight: 1.5, margin: "0 0 14px" }}>
+            {compatWarning.reason}
+          </p>
+          <div style={{ display: "flex", gap: 8, justifyContent: "flex-end" }}>
+            <button
+              onClick={() => setCompatWarning(null)}
+              style={{
+                padding: "6px 14px",
+                borderRadius: 6,
+                border: "1px solid #475569",
+                background: "transparent",
+                color: "#94a3b8",
+                cursor: "pointer",
+                fontSize: 12,
+              }}
+            >
+              Cancel
+            </button>
+            <button
+              onClick={() => {
+                onChange(
+                  addConnection(
+                    graph,
+                    compatWarning.fromEnd,
+                    compatWarning.toEnd,
+                    compatWarning.color,
+                    { forceConnect: true },
+                  )
+                );
+                setCompatWarning(null);
+              }}
+              style={{
+                padding: "6px 14px",
+                borderRadius: 6,
+                border: "none",
+                background: "#dc2626",
+                color: "#fff",
+                cursor: "pointer",
+                fontSize: 12,
+                fontWeight: 500,
+              }}
+            >
+              Force Connect
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Diagnostics */}
       <div className="absolute bottom-2 right-3 text-[11px] text-slate-200 bg-black/40 px-2 py-1 rounded border border-white/10 flex items-center gap-2">

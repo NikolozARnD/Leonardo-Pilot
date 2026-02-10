@@ -23,6 +23,7 @@ import {
   type SotSite,
   type SotDeviceRole,
 } from "../../lib/sotdb";
+import { useStore } from "../../store/useStore";
 
 type Props = {
   isOpen: boolean;
@@ -37,6 +38,7 @@ export default function ExcelImportModal({
   onClose,
   onImportComplete,
 }: Props) {
+  const netboxActivated = useStore((s) => s.ui.netboxActivated);
   const [step, setStep] = useState<Step>("upload");
 
   // Upload state
@@ -202,7 +204,7 @@ export default function ExcelImportModal({
     setCommitting(true);
     setCommitError(null);
     try {
-      const result = await commitImport(selected, selectedSiteId, createDevices, roleColors);
+      const result = await commitImport(selected, selectedSiteId, createDevices, roleColors, netboxActivated);
       setCommitResult(result);
     } catch (err: any) {
       setCommitError(err.message || "Commit failed");
