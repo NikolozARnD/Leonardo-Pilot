@@ -420,19 +420,19 @@ class SotDbRepository:
         interface_templates = []
         for it in (dt.interface_templates or []):
             interface_templates.append({
-                "id": it.id, "name": it.name, "label": it.label, "type": it.type
+                "id": it.id, "name": it.name, "label": it.label, "type": it.type, "kind": it.kind
             })
 
         rear_port_templates = []
         for rpt in (dt.rear_port_templates or []):
             rear_port_templates.append({
-                "id": rpt.id, "name": rpt.name, "label": rpt.label, "type": rpt.type, "positions": rpt.positions
+                "id": rpt.id, "name": rpt.name, "label": rpt.label, "type": rpt.type, "kind": rpt.kind, "positions": rpt.positions
             })
 
         front_port_templates = []
         for fpt in (dt.front_port_templates or []):
             front_port_templates.append({
-                "id": fpt.id, "name": fpt.name, "label": fpt.label, "type": fpt.type,
+                "id": fpt.id, "name": fpt.name, "label": fpt.label, "type": fpt.type, "kind": fpt.kind,
                 "rear_port_template_id": fpt.rear_port_template_id, "rear_port_position": fpt.rear_port_position
             })
 
@@ -623,15 +623,15 @@ class SotDbRepository:
 
         if include_ports:
             result["interfaces"] = [
-                {"id": i.id, "name": i.name, "label": i.label, "type": i.type, "enabled": i.enabled, "description": i.description}
+                {"id": i.id, "name": i.name, "label": i.label, "type": i.type, "kind": i.kind, "enabled": i.enabled, "description": i.description}
                 for i in (device.interfaces or [])
             ]
             result["rear_ports"] = [
-                {"id": rp.id, "name": rp.name, "label": rp.label, "type": rp.type, "positions": rp.positions, "description": rp.description}
+                {"id": rp.id, "name": rp.name, "label": rp.label, "type": rp.type, "kind": rp.kind, "positions": rp.positions, "description": rp.description}
                 for rp in (device.rear_ports or [])
             ]
             result["front_ports"] = [
-                {"id": fp.id, "name": fp.name, "label": fp.label, "type": fp.type, "rear_port_id": fp.rear_port_id, "description": fp.description}
+                {"id": fp.id, "name": fp.name, "label": fp.label, "type": fp.type, "kind": fp.kind, "rear_port_id": fp.rear_port_id, "description": fp.description}
                 for fp in (device.front_ports or [])
             ]
 
@@ -647,7 +647,7 @@ class SotDbRepository:
         it = SotInterfaceTemplate(device_type_id=device_type_id, name=name, type=type, **kwargs)
         session.add(it)
         session.flush()
-        return {"id": it.id, "name": it.name, "label": it.label, "type": it.type}
+        return {"id": it.id, "name": it.name, "label": it.label, "type": it.type, "kind": it.kind}
 
     def delete_interface_template(self, session: Session, template_id: int) -> bool:
         it = session.get(SotInterfaceTemplate, template_id)
@@ -666,7 +666,7 @@ class SotDbRepository:
         rpt = SotRearPortTemplate(device_type_id=device_type_id, name=name, type=type, positions=positions, **kwargs)
         session.add(rpt)
         session.flush()
-        return {"id": rpt.id, "name": rpt.name, "label": rpt.label, "type": rpt.type, "positions": rpt.positions}
+        return {"id": rpt.id, "name": rpt.name, "label": rpt.label, "type": rpt.type, "kind": rpt.kind, "positions": rpt.positions}
 
     def delete_rear_port_template(self, session: Session, template_id: int) -> bool:
         rpt = session.get(SotRearPortTemplate, template_id)
@@ -686,7 +686,7 @@ class SotDbRepository:
         session.add(fpt)
         session.flush()
         return {
-            "id": fpt.id, "name": fpt.name, "label": fpt.label, "type": fpt.type,
+            "id": fpt.id, "name": fpt.name, "label": fpt.label, "type": fpt.type, "kind": fpt.kind,
             "rear_port_template_id": fpt.rear_port_template_id, "rear_port_position": fpt.rear_port_position
         }
 
@@ -707,13 +707,13 @@ class SotDbRepository:
             stmt = stmt.where(SotInterfaceTemplate.device_type_id == device_type_id)
         stmt = stmt.order_by(SotInterfaceTemplate.name)
         rows = session.scalars(stmt).all()
-        return [{"id": it.id, "device_type_id": it.device_type_id, "name": it.name, "label": it.label, "type": it.type, "description": it.description} for it in rows]
+        return [{"id": it.id, "device_type_id": it.device_type_id, "name": it.name, "label": it.label, "type": it.type, "kind": it.kind, "description": it.description} for it in rows]
 
     def get_interface_template(self, session: Session, template_id: int) -> Optional[dict]:
         it = session.get(SotInterfaceTemplate, template_id)
         if not it:
             return None
-        return {"id": it.id, "device_type_id": it.device_type_id, "name": it.name, "label": it.label, "type": it.type, "description": it.description}
+        return {"id": it.id, "device_type_id": it.device_type_id, "name": it.name, "label": it.label, "type": it.type, "kind": it.kind, "description": it.description}
 
     # =====================
     # Rear Port Templates
@@ -725,13 +725,13 @@ class SotDbRepository:
             stmt = stmt.where(SotRearPortTemplate.device_type_id == device_type_id)
         stmt = stmt.order_by(SotRearPortTemplate.name)
         rows = session.scalars(stmt).all()
-        return [{"id": rpt.id, "device_type_id": rpt.device_type_id, "name": rpt.name, "label": rpt.label, "type": rpt.type, "positions": rpt.positions, "description": rpt.description} for rpt in rows]
+        return [{"id": rpt.id, "device_type_id": rpt.device_type_id, "name": rpt.name, "label": rpt.label, "type": rpt.type, "kind": rpt.kind, "positions": rpt.positions, "description": rpt.description} for rpt in rows]
 
     def get_rear_port_template(self, session: Session, template_id: int) -> Optional[dict]:
         rpt = session.get(SotRearPortTemplate, template_id)
         if not rpt:
             return None
-        return {"id": rpt.id, "device_type_id": rpt.device_type_id, "name": rpt.name, "label": rpt.label, "type": rpt.type, "positions": rpt.positions, "description": rpt.description}
+        return {"id": rpt.id, "device_type_id": rpt.device_type_id, "name": rpt.name, "label": rpt.label, "type": rpt.type, "kind": rpt.kind, "positions": rpt.positions, "description": rpt.description}
 
     # =====================
     # Front Port Templates
@@ -743,13 +743,13 @@ class SotDbRepository:
             stmt = stmt.where(SotFrontPortTemplate.device_type_id == device_type_id)
         stmt = stmt.order_by(SotFrontPortTemplate.name)
         rows = session.scalars(stmt).all()
-        return [{"id": fpt.id, "device_type_id": fpt.device_type_id, "name": fpt.name, "label": fpt.label, "type": fpt.type, "rear_port_template_id": fpt.rear_port_template_id, "rear_port_position": fpt.rear_port_position, "description": fpt.description} for fpt in rows]
+        return [{"id": fpt.id, "device_type_id": fpt.device_type_id, "name": fpt.name, "label": fpt.label, "type": fpt.type, "kind": fpt.kind, "rear_port_template_id": fpt.rear_port_template_id, "rear_port_position": fpt.rear_port_position, "description": fpt.description} for fpt in rows]
 
     def get_front_port_template(self, session: Session, template_id: int) -> Optional[dict]:
         fpt = session.get(SotFrontPortTemplate, template_id)
         if not fpt:
             return None
-        return {"id": fpt.id, "device_type_id": fpt.device_type_id, "name": fpt.name, "label": fpt.label, "type": fpt.type, "rear_port_template_id": fpt.rear_port_template_id, "rear_port_position": fpt.rear_port_position, "description": fpt.description}
+        return {"id": fpt.id, "device_type_id": fpt.device_type_id, "name": fpt.name, "label": fpt.label, "type": fpt.type, "kind": fpt.kind, "rear_port_template_id": fpt.rear_port_template_id, "rear_port_position": fpt.rear_port_position, "description": fpt.description}
 
     # =====================
     # Device Bay Templates
@@ -822,7 +822,7 @@ class SotDbRepository:
         iface = SotInterface(device_id=device_id, name=name, type=type, **kwargs)
         session.add(iface)
         session.flush()
-        return {"id": iface.id, "device_id": iface.device_id, "name": iface.name, "label": iface.label, "type": iface.type, "enabled": iface.enabled, "description": iface.description}
+        return {"id": iface.id, "device_id": iface.device_id, "name": iface.name, "label": iface.label, "type": iface.type, "kind": iface.kind, "enabled": iface.enabled, "description": iface.description}
 
     def update_interface(self, session: Session, interface_id: int, **kwargs) -> Optional[dict]:
         stmt = select(SotInterface).options(joinedload(SotInterface.device)).where(SotInterface.id == interface_id)
@@ -854,6 +854,7 @@ class SotDbRepository:
             "name": iface.name,
             "label": iface.label,
             "type": iface.type,
+            "kind": iface.kind,
             "enabled": iface.enabled,
             "description": iface.description,
         }
@@ -879,7 +880,7 @@ class SotDbRepository:
         rp = SotRearPort(device_id=device_id, name=name, type=type, positions=positions, **kwargs)
         session.add(rp)
         session.flush()
-        return {"id": rp.id, "device_id": rp.device_id, "name": rp.name, "label": rp.label, "type": rp.type, "positions": rp.positions, "description": rp.description}
+        return {"id": rp.id, "device_id": rp.device_id, "name": rp.name, "label": rp.label, "type": rp.type, "kind": rp.kind, "positions": rp.positions, "description": rp.description}
 
     def update_rear_port(self, session: Session, rear_port_id: int, **kwargs) -> Optional[dict]:
         stmt = select(SotRearPort).options(joinedload(SotRearPort.device)).where(SotRearPort.id == rear_port_id)
@@ -911,6 +912,7 @@ class SotDbRepository:
             "name": rp.name,
             "label": rp.label,
             "type": rp.type,
+            "kind": rp.kind,
             "positions": rp.positions,
             "description": rp.description,
         }
@@ -936,7 +938,7 @@ class SotDbRepository:
         fp = SotFrontPort(device_id=device_id, name=name, type=type, **kwargs)
         session.add(fp)
         session.flush()
-        return {"id": fp.id, "device_id": fp.device_id, "name": fp.name, "label": fp.label, "type": fp.type, "rear_port_id": fp.rear_port_id, "description": fp.description}
+        return {"id": fp.id, "device_id": fp.device_id, "name": fp.name, "label": fp.label, "type": fp.type, "kind": fp.kind, "rear_port_id": fp.rear_port_id, "description": fp.description}
 
     def update_front_port(self, session: Session, front_port_id: int, **kwargs) -> Optional[dict]:
         stmt = select(SotFrontPort).options(joinedload(SotFrontPort.device)).where(SotFrontPort.id == front_port_id)
@@ -968,6 +970,7 @@ class SotDbRepository:
             "name": fp.name,
             "label": fp.label,
             "type": fp.type,
+            "kind": fp.kind,
             "rear_port_id": fp.rear_port_id,
             "rear_port_position": fp.rear_port_position,
             "description": fp.description,

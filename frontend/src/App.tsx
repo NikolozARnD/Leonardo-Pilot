@@ -127,6 +127,7 @@ import {
   fetchSotInterfaces,
   fetchSotRearPorts,
   fetchSotFrontPorts,
+  fetchSotChoices,
   type SotDevice,
 } from "./lib/sotdb";
 import { DEFAULT_ROUTE_STYLE, RouteAnchor, RoutePoint, RouteShape, RouteStyle } from "./lib/routes";
@@ -1050,7 +1051,7 @@ function LeonardoApp({
 
   // NB port modal
   const [portModalOpen, setPortModalOpen] = useState(false);
-  const [portKind, setPortKind] = useState<"interface" | "rear" | "front">("interface");
+  const [portKind, setPortKind] = useState<"interface" | "rear" | "front" | "video" | "audio" | "sync" | "communication" | "ip" | "fiber" | "control" | "power">("interface");
   const [nbChoices, setNbChoices] = useState<{
     interface_types: { value: string; label: string }[];
     rear_port_types: { value: string; label: string }[];
@@ -5230,30 +5231,46 @@ function LeonardoApp({
             site_id,
           });
 
-          // Create ports in SoT-DB
+          // Create only canvas ports that weren't already auto-instantiated from device type templates.
+          // The backend POST /api/sotdb/devices auto-creates ports from templates, so we must
+          // skip ports with names that already exist to avoid UniqueConstraint violations.
+          const existingPortNames = new Set<string>();
+          if (created.interfaces) for (const p of created.interfaces) existingPortNames.add(p.name);
+          if (created.rear_ports) for (const p of created.rear_ports) existingPortNames.add(p.name);
+          if (created.front_ports) for (const p of created.front_ports) existingPortNames.add(p.name);
+
           for (const port of device.ports || []) {
-            const kind = (port as any).kind || "interface";
-            if (kind === "rear_port" || kind === "rearport") {
-              await createSotRearPort({
-                device_id: created.id,
-                name: port.name,
-                type: (port.type || "other").toLowerCase(),
-                description: port.description || undefined,
-              });
-            } else if (kind === "front_port" || kind === "frontport") {
-              await createSotFrontPort({
-                device_id: created.id,
-                name: port.name,
-                type: (port.type || "other").toLowerCase(),
-                description: port.description || undefined,
-              });
-            } else {
-              await createSotInterface({
-                device_id: created.id,
-                name: port.name,
-                type: (port.type || "other").toLowerCase(),
-                description: port.description || undefined,
-              });
+            if (existingPortNames.has(port.name)) continue; // already created by template
+            const portKind = (port as any).kind || "interface";
+            const signalKind = (port as any).signal_kind || undefined;
+            try {
+              if (portKind === "rear_port" || portKind === "rearport") {
+                await createSotRearPort({
+                  device_id: created.id,
+                  name: port.name,
+                  type: (port.type || "other").toLowerCase(),
+                  kind: signalKind,
+                  description: port.description || undefined,
+                });
+              } else if (portKind === "front_port" || portKind === "frontport") {
+                await createSotFrontPort({
+                  device_id: created.id,
+                  name: port.name,
+                  type: (port.type || "other").toLowerCase(),
+                  kind: signalKind,
+                  description: port.description || undefined,
+                });
+              } else {
+                await createSotInterface({
+                  device_id: created.id,
+                  name: port.name,
+                  type: (port.type || "other").toLowerCase(),
+                  kind: signalKind,
+                  description: port.description || undefined,
+                });
+              }
+            } catch {
+              // Port may already exist (e.g. duplicate name) — skip silently
             }
           }
 
@@ -5331,10 +5348,25 @@ function LeonardoApp({
     if (!(d as any).__nb_front_ports) (d as any).__nb_front_ports = [] as FrontPortInput[];
   };
 
-  const openAddNBPort = async (kind: "interface" | "rear" | "front") => {
+  const openAddNBPort = async (kind: "interface" | "rear" | "front" | "video" | "audio" | "sync" | "communication" | "ip" | "fiber" | "control" | "power") => {
     try {
-      const ch = await fetchNetboxChoices();
-      setNbChoices(ch);
+      // Fetch both NetBox and SoT-DB choices, merge signal-kind types from SoT-DB
+      const [nbCh, sotCh] = await Promise.all([
+        fetchNetboxChoices().catch(() => ({ interface_types: [], front_port_types: [], rear_port_types: [] })),
+        fetchSotChoices().catch(() => null),
+      ]);
+      const merged: any = { ...nbCh };
+      if (sotCh) {
+        merged.video_port_types = sotCh.video_port_types || [];
+        merged.audio_port_types = sotCh.audio_port_types || [];
+        merged.sync_port_types = sotCh.sync_port_types || [];
+        merged.communication_port_types = sotCh.communication_port_types || [];
+        merged.ip_port_types = sotCh.ip_port_types || [];
+        merged.fiber_port_types = sotCh.fiber_port_types || [];
+        merged.control_port_types = sotCh.control_port_types || [];
+        merged.power_port_types = sotCh.power_port_types || [];
+      }
+      setNbChoices(merged);
     } catch {
       setNbChoices({ interface_types: [], front_port_types: [], rear_port_types: [] });
     }
@@ -5380,6 +5412,7 @@ function LeonardoApp({
           direction: vDir,
           kind: nbFamily || undefined,
           nb_family: nbFamily || undefined,
+          signal_kind: (payload as any).signal_kind || undefined,
         },
       ];
 
@@ -5401,7 +5434,7 @@ function LeonardoApp({
     return portDirectionFromText(last?.name, last?.description);
   }
   
-  const cloneLastNBPort = (kind: "interface" | "rear" | "front") => {
+  const cloneLastNBPort = (kind: "interface" | "rear" | "front" | "video" | "audio" | "sync" | "communication" | "ip" | "fiber" | "control" | "power") => {
     updateGraph((g) => {
       const selId = Array.from(selectedIds)[0];
       const idx = g.devices.findIndex((d) => d.id === selId);
@@ -5422,7 +5455,8 @@ function LeonardoApp({
         type: string,
         description?: string,
         forcedDir?: "IN" | "OUT",
-        nbFamily?: "interface" | "rear_port" | "front_port" | null
+        nbFamily?: "interface" | "rear_port" | "front_port" | null,
+        signalKind?: string
       ) => {
         const dir: "IN" | "OUT" = forcedDir || portDirectionFromText(name, description);
         copy.ports = [
@@ -5434,11 +5468,27 @@ function LeonardoApp({
             direction: dir,
             kind: nbFamily || undefined,
             nb_family: nbFamily || undefined,
+            signal_kind: signalKind || undefined,
           },
         ];
       };
 
-      if (kind === "interface") {
+      const SIGNAL_KINDS = new Set(["video", "audio", "sync", "communication", "ip", "fiber", "control", "power"]);
+
+      if (SIGNAL_KINDS.has(kind)) {
+        // Signal kinds use __nb_interfaces list, filter by signal_kind
+        const arr = copy.__nb_interfaces as any[];
+        const filtered = arr.filter((p: any) => p.signal_kind === kind);
+        if (!filtered.length) return g;
+        const last = filtered[filtered.length - 1];
+        const next: any = { ...last, name: bump(last.name) };
+        next.nb_family = "interface";
+        next.signal_kind = kind;
+        const dir = directionForClone(copy, last);
+        next.__direction = dir === "OUT" ? "out" : "in";
+        copy.__nb_interfaces = [...arr, next];
+        addVisual(next.name, next.type, next.description, dir, "interface", kind);
+      } else if (kind === "interface") {
         const arr = copy.__nb_interfaces as any[];
         if (!arr.length) return g;
         const last = arr[arr.length - 1];
@@ -5965,12 +6015,43 @@ function LeonardoApp({
             })}
           </div>
 
-          {/* Port buttons - always visible */}
+          {/* Signal-kind port buttons (Video/Audio/Sync/Communication/IP/Fiber/Control/Power) */}
           <div className="mt-4 rounded-xl border border-slate-700/60 p-2">
-            <div className="grid grid-cols-2 gap-2">
+            <div className="text-xs font-semibold text-slate-400 mb-2">Signal Ports</div>
+            <div className="grid grid-cols-2 gap-1.5">
+              <button type="button" className="px-2 py-1.5 rounded bg-rose-600 hover:bg-rose-700 text-xs font-medium disabled:opacity-50 disabled:cursor-not-allowed" onClick={() => openAddNBPort("video")} disabled={!selectedIds.size} title="Add a Video port">+ Video</button>
+              <button type="button" className="px-2 py-1.5 rounded bg-rose-600 hover:bg-rose-700 text-xs font-medium disabled:opacity-50 disabled:cursor-not-allowed" onClick={() => cloneLastNBPort("video")} disabled={!selectedIds.size} title="Clone last Video port">Clone Video</button>
+
+              <button type="button" className="px-2 py-1.5 rounded bg-amber-600 hover:bg-amber-700 text-xs font-medium disabled:opacity-50 disabled:cursor-not-allowed" onClick={() => openAddNBPort("audio")} disabled={!selectedIds.size} title="Add an Audio port">+ Audio</button>
+              <button type="button" className="px-2 py-1.5 rounded bg-amber-600 hover:bg-amber-700 text-xs font-medium disabled:opacity-50 disabled:cursor-not-allowed" onClick={() => cloneLastNBPort("audio")} disabled={!selectedIds.size} title="Clone last Audio port">Clone Audio</button>
+
+              <button type="button" className="px-2 py-1.5 rounded bg-teal-600 hover:bg-teal-700 text-xs font-medium disabled:opacity-50 disabled:cursor-not-allowed" onClick={() => openAddNBPort("sync")} disabled={!selectedIds.size} title="Add a Sync port">+ Sync</button>
+              <button type="button" className="px-2 py-1.5 rounded bg-teal-600 hover:bg-teal-700 text-xs font-medium disabled:opacity-50 disabled:cursor-not-allowed" onClick={() => cloneLastNBPort("sync")} disabled={!selectedIds.size} title="Clone last Sync port">Clone Sync</button>
+
+              <button type="button" className="px-2 py-1.5 rounded bg-yellow-600 hover:bg-yellow-700 text-xs font-medium disabled:opacity-50 disabled:cursor-not-allowed" onClick={() => openAddNBPort("communication")} disabled={!selectedIds.size} title="Add a Communication port">+ Comm</button>
+              <button type="button" className="px-2 py-1.5 rounded bg-yellow-600 hover:bg-yellow-700 text-xs font-medium disabled:opacity-50 disabled:cursor-not-allowed" onClick={() => cloneLastNBPort("communication")} disabled={!selectedIds.size} title="Clone last Communication port">Clone Comm</button>
+
+              <button type="button" className="px-2 py-1.5 rounded bg-sky-600 hover:bg-sky-700 text-xs font-medium disabled:opacity-50 disabled:cursor-not-allowed" onClick={() => openAddNBPort("ip")} disabled={!selectedIds.size} title="Add an IP/Network port">+ IP</button>
+              <button type="button" className="px-2 py-1.5 rounded bg-sky-600 hover:bg-sky-700 text-xs font-medium disabled:opacity-50 disabled:cursor-not-allowed" onClick={() => cloneLastNBPort("ip")} disabled={!selectedIds.size} title="Clone last IP/Network port">Clone IP</button>
+
+              <button type="button" className="px-2 py-1.5 rounded bg-violet-600 hover:bg-violet-700 text-xs font-medium disabled:opacity-50 disabled:cursor-not-allowed" onClick={() => openAddNBPort("fiber")} disabled={!selectedIds.size} title="Add a Fiber port">+ Fiber</button>
+              <button type="button" className="px-2 py-1.5 rounded bg-violet-600 hover:bg-violet-700 text-xs font-medium disabled:opacity-50 disabled:cursor-not-allowed" onClick={() => cloneLastNBPort("fiber")} disabled={!selectedIds.size} title="Clone last Fiber port">Clone Fiber</button>
+
+              <button type="button" className="px-2 py-1.5 rounded bg-cyan-600 hover:bg-cyan-700 text-xs font-medium disabled:opacity-50 disabled:cursor-not-allowed" onClick={() => openAddNBPort("control")} disabled={!selectedIds.size} title="Add a Control port">+ Control</button>
+              <button type="button" className="px-2 py-1.5 rounded bg-cyan-600 hover:bg-cyan-700 text-xs font-medium disabled:opacity-50 disabled:cursor-not-allowed" onClick={() => cloneLastNBPort("control")} disabled={!selectedIds.size} title="Clone last Control port">Clone Control</button>
+
+              <button type="button" className="px-2 py-1.5 rounded bg-slate-500 hover:bg-slate-600 text-xs font-medium disabled:opacity-50 disabled:cursor-not-allowed" onClick={() => openAddNBPort("power")} disabled={!selectedIds.size} title="Add a Power port">+ Power</button>
+              <button type="button" className="px-2 py-1.5 rounded bg-slate-500 hover:bg-slate-600 text-xs font-medium disabled:opacity-50 disabled:cursor-not-allowed" onClick={() => cloneLastNBPort("power")} disabled={!selectedIds.size} title="Clone last Power port">Clone Power</button>
+            </div>
+          </div>
+
+          {/* Legacy NetBox port buttons (Interface/Rear/Front) */}
+          <div className="mt-2 rounded-xl border border-slate-700/60 p-2">
+            <div className="text-xs font-semibold text-slate-400 mb-2">Interfaces / Rear / Front</div>
+            <div className="grid grid-cols-2 gap-1.5">
               <button
                 type="button"
-                className="px-3 py-2 rounded bg-blue-600 hover:bg-blue-700 text-sm disabled:opacity-50 disabled:cursor-not-allowed"
+                className="px-2 py-1.5 rounded bg-blue-600 hover:bg-blue-700 text-xs font-medium disabled:opacity-50 disabled:cursor-not-allowed"
                 onClick={() => openAddNBPort("interface")}
                 disabled={!selectedIds.size}
                 title="Add an Interface to the selected device"
@@ -5979,7 +6060,7 @@ function LeonardoApp({
               </button>
               <button
                 type="button"
-                className="px-3 py-2 rounded bg-blue-600 hover:bg-blue-700 text-sm disabled:opacity-50 disabled:cursor-not-allowed"
+                className="px-2 py-1.5 rounded bg-blue-600 hover:bg-blue-700 text-xs font-medium disabled:opacity-50 disabled:cursor-not-allowed"
                 onClick={() => cloneLastNBPort("interface")}
                 disabled={!selectedIds.size}
                 title="Clone last added Interface"
@@ -5989,7 +6070,7 @@ function LeonardoApp({
 
               <button
                 type="button"
-                className="px-3 py-2 rounded bg-orange-600 hover:bg-orange-700 text-sm disabled:opacity-50 disabled:cursor-not-allowed"
+                className="px-2 py-1.5 rounded bg-orange-600 hover:bg-orange-700 text-xs font-medium disabled:opacity-50 disabled:cursor-not-allowed"
                 onClick={() => openAddNBPort("rear")}
                 disabled={!selectedIds.size}
                 title="Add a Rear Port to the selected device"
@@ -5998,7 +6079,7 @@ function LeonardoApp({
               </button>
               <button
                 type="button"
-                className="px-3 py-2 rounded bg-orange-600 hover:bg-orange-700 text-sm disabled:opacity-50 disabled:cursor-not-allowed"
+                className="px-2 py-1.5 rounded bg-orange-600 hover:bg-orange-700 text-xs font-medium disabled:opacity-50 disabled:cursor-not-allowed"
                 onClick={() => cloneLastNBPort("rear")}
                 disabled={!selectedIds.size}
                 title="Clone last added Rear Port"
@@ -6008,7 +6089,7 @@ function LeonardoApp({
 
               <button
                 type="button"
-                className="px-3 py-2 rounded bg-purple-600 hover:bg-purple-700 text-sm disabled:opacity-50 disabled:cursor-not-allowed"
+                className="px-2 py-1.5 rounded bg-purple-600 hover:bg-purple-700 text-xs font-medium disabled:opacity-50 disabled:cursor-not-allowed"
                 onClick={() => openAddNBPort("front")}
                 disabled={!selectedIds.size}
                 title="Add a Front Port to the selected device"
@@ -6017,7 +6098,7 @@ function LeonardoApp({
               </button>
               <button
                 type="button"
-                className="px-3 py-2 rounded bg-purple-600 hover:bg-purple-700 text-sm disabled:opacity-50 disabled:cursor-not-allowed"
+                className="px-2 py-1.5 rounded bg-purple-600 hover:bg-purple-700 text-xs font-medium disabled:opacity-50 disabled:cursor-not-allowed"
                 onClick={() => cloneLastNBPort("front")}
                 disabled={!selectedIds.size}
                 title="Clone last added Front Port"
