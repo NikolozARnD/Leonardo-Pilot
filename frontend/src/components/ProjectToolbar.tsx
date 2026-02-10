@@ -221,9 +221,9 @@ export default function ProjectToolbar({
       <CreateProjectModal
         open={createProjectModalOpen}
         onClose={() => setCreateProjectModalOpen(false)}
-        onConfirm={async (name, source) => {
+        onConfirm={async (name, source, opts) => {
           try {
-            await handleNewConfirmed(name, source);
+            await handleNewConfirmed(name, source, opts);
           } catch (e: any) {
             console.warn("Create project failed", e);
             showToast(e?.message || "Create project failed", "error");

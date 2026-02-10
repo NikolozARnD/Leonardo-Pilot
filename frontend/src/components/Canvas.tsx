@@ -5161,7 +5161,7 @@ export function Canvas({
         </svg>
       )}
 
-      {hideVertexLines && Array.isArray(vertexCrosspoints) && vertexCrosspoints.length > 0 ? (
+      {Array.isArray(vertexCrosspoints) && vertexCrosspoints.length > 0 ? (
         <div className="pointer-events-none absolute inset-0 z-20">
           {vertexCrosspoints}
         </div>
