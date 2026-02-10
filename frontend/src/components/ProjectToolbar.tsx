@@ -94,16 +94,16 @@ export default function ProjectToolbar({
     currentProjectRef.current = proj;
   }
 
-  async function handleNewConfirmed(name: string, source: SourceOfTruth, opts?: { sotdbSiteId?: number; sotdbLocationIds?: number[] }) {
+  async function handleNewConfirmed(name: string, source: SourceOfTruth) {
     if (isDirty && !confirm("Start a new project? Unsaved changes in this tab will be lost.")) {
       return;
     }
     onProjectCleared?.();
-    const proj = await createProject(name || "Untitled Project", undefined, source, opts);
+    const proj = await createProject(name || "Untitled Project", undefined, source);
     applyLoadedProject(proj, name || "Untitled Project");
     setLibraryOpen(false);
     setCreateProjectModalOpen(false);
-    showToast(`New project created (${source === "sotdb" ? "SoT-DB" : "NetBox"})`, "success");
+    showToast("New project created", "success");
   }
 
   function handleNew() {
@@ -221,9 +221,9 @@ export default function ProjectToolbar({
       <CreateProjectModal
         open={createProjectModalOpen}
         onClose={() => setCreateProjectModalOpen(false)}
-        onConfirm={async (name, source, opts) => {
+        onConfirm={async (name, source) => {
           try {
-            await handleNewConfirmed(name, source, opts);
+            await handleNewConfirmed(name, source);
           } catch (e: any) {
             console.warn("Create project failed", e);
             showToast(e?.message || "Create project failed", "error");
