@@ -3308,6 +3308,11 @@ export default function SotDbPanel({ open, onClose, navigateToDeviceId, onNaviga
                     >
                       <td style={{ padding: 8, color: "#e2e8f0" }}>
                         {device.name}
+                        {isParent && device.bay_capacity && (
+                          <span style={{ color: "#64748b", fontSize: 11, marginLeft: 6 }}>
+                            ({childDevices.length}/{device.bay_capacity})
+                          </span>
+                        )}
                         {parentDevice && (
                           <span style={{ color: "#64748b", fontSize: 11, marginLeft: 6 }}>
                             (in {parentDevice.bay_role === "frame" ? "Frame" : parentDevice.bay_role === "holder" ? "Holder" : ""}: {parentDevice.name})
@@ -3467,6 +3472,34 @@ export default function SotDbPanel({ open, onClose, navigateToDeviceId, onNaviga
                               >
                                 Holder {isHolder && "✓"}
                               </button>
+                              {/* Capacity selector - shown when device is Frame or Holder */}
+                              {isParent && (
+                                <>
+                                  <div style={{ borderTop: "1px solid #334155", margin: "4px 0" }} />
+                                  <div style={{ padding: "4px 10px", color: "#64748b", fontSize: 10, textTransform: "uppercase", letterSpacing: 1 }}>Slots</div>
+                                  <div style={{ padding: "4px 10px", display: "flex", flexWrap: "wrap", gap: 2 }}>
+                                    {Array.from({ length: 20 }, (_, i) => i + 1).map((n) => (
+                                      <button
+                                        key={n}
+                                        onClick={async () => {
+                                          try {
+                                            await updateSotDevice(device.id, { bay_capacity: n });
+                                            await loadDevices();
+                                          } catch (err: any) { alert(err?.message || "Failed"); }
+                                        }}
+                                        style={{
+                                          width: 24, height: 24, padding: 0, borderRadius: 3, border: "none",
+                                          background: device.bay_capacity === n ? "#1e40af" : "#0f172a",
+                                          color: device.bay_capacity === n ? "#fff" : "#94a3b8",
+                                          cursor: "pointer", fontSize: 10, fontWeight: device.bay_capacity === n ? 700 : 400,
+                                        }}
+                                      >
+                                        {n}
+                                      </button>
+                                    ))}
+                                  </div>
+                                </>
+                              )}
                               {/* Show installed children if parent */}
                               {isParent && childDevices.length > 0 && (
                                 <>
@@ -3669,10 +3702,12 @@ export default function SotDbPanel({ open, onClose, navigateToDeviceId, onNaviga
                 const acceptedRole = isFrameParent ? "card" : "module";
                 const acceptedLabel = isFrameParent ? "Cards" : "Modules";
                 // Available devices: matching bay_role, not already installed in another parent
+                const installedDevices = devices.filter((d) => d.parent_device_id === installBayDeviceId);
+                const capacity = parentDev?.bay_capacity || 0;
+                const isFull = capacity > 0 && installedDevices.length >= capacity;
                 const availableDevices = devices.filter(
                   (d) => d.bay_role === acceptedRole && !d.parent_device_id && d.id !== installBayDeviceId
                 );
-                const installedDevices = devices.filter((d) => d.parent_device_id === installBayDeviceId);
                 return (
                   <div
                     style={{
@@ -3691,6 +3726,11 @@ export default function SotDbPanel({ open, onClose, navigateToDeviceId, onNaviga
                       <div style={{ display: "flex", justifyContent: "space-between", marginBottom: 16 }}>
                         <h3 style={{ margin: 0, color: "#e2e8f0" }}>
                           Install {acceptedLabel} into {parentDev?.name}
+                          {capacity > 0 && (
+                            <span style={{ fontSize: 13, color: isFull ? "#ef4444" : "#64748b", marginLeft: 8 }}>
+                              ({installedDevices.length}/{capacity})
+                            </span>
+                          )}
                         </h3>
                         <button
                           onClick={() => setInstallBayDeviceId(null)}
@@ -3766,6 +3806,7 @@ export default function SotDbPanel({ open, onClose, navigateToDeviceId, onNaviga
                                 </span>
                               </div>
                               <button
+                                disabled={isFull}
                                 onClick={async () => {
                                   try {
                                     await updateSotDevice(avail.id, { parent_device_id: parentDev!.id });
@@ -3774,7 +3815,9 @@ export default function SotDbPanel({ open, onClose, navigateToDeviceId, onNaviga
                                 }}
                                 style={{
                                   padding: "4px 8px", borderRadius: 4, border: "none",
-                                  background: "#14532d", color: "#86efac", cursor: "pointer", fontSize: 11,
+                                  background: isFull ? "#334155" : "#14532d",
+                                  color: isFull ? "#64748b" : "#86efac",
+                                  cursor: isFull ? "not-allowed" : "pointer", fontSize: 11,
                                 }}
                               >
                                 Install
