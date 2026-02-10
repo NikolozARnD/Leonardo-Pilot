@@ -752,6 +752,9 @@ function LeonardoApp({
   const [projectName, setProjectName] = useState<string | null>(null);
   const rightTab = useStore((state) => state.ui.rightSidebarTab);
   const setRightTab = useStore((state) => state.setRightSidebarTab);
+  const netboxActivated = useStore((s) => s.ui.netboxActivated);
+  const [showNetboxRegistry, setShowNetboxRegistry] = useState(false);
+  const [showNetboxFields, setShowNetboxFields] = useState(false);
   const [draftDeviceName, setDraftDeviceName] = useState("");
   const [isEditingDeviceName, setIsEditingDeviceName] = useState(false);
   const [deviceNameEdited, setDeviceNameEdited] = useState(false);
@@ -5912,253 +5915,271 @@ function LeonardoApp({
             })}
           </div>
 
-          {/* NetBox Registry */}
+          {/* Port buttons - always visible */}
           <div className="mt-4 rounded-xl border border-slate-700/60 p-2">
-            <div className="text-xs font-semibold text-slate-300 mb-2">NetBox Registry</div>
-            <div className="grid grid-cols-1 gap-2">
+            <div className="grid grid-cols-2 gap-2">
               <button
                 type="button"
-                onClick={() => setRegistrySiteOpen(true)}
-                className="w-full px-3 py-2 rounded-lg font-medium bg-green-600 hover:bg-green-700"
-                title="Create or ensure a Site in NetBox"
+                className="px-3 py-2 rounded bg-blue-600 hover:bg-blue-700 text-sm disabled:opacity-50 disabled:cursor-not-allowed"
+                onClick={() => openAddNBPort("interface")}
+                disabled={!selectedIds.size}
+                title="Add an Interface to the selected device"
               >
-                Site
+                + Interface
               </button>
               <button
                 type="button"
-                onClick={() => setRegistryLocationOpen(true)}
-                className="w-full px-3 py-2 rounded-lg font-medium bg-blue-600 hover:bg-blue-700"
-                title="Create or ensure a Location in NetBox"
+                className="px-3 py-2 rounded bg-blue-600 hover:bg-blue-700 text-sm disabled:opacity-50 disabled:cursor-not-allowed"
+                onClick={() => cloneLastNBPort("interface")}
+                disabled={!selectedIds.size}
+                title="Clone last added Interface"
               >
-                Location
+                Clone Interface
+              </button>
+
+              <button
+                type="button"
+                className="px-3 py-2 rounded bg-orange-600 hover:bg-orange-700 text-sm disabled:opacity-50 disabled:cursor-not-allowed"
+                onClick={() => openAddNBPort("rear")}
+                disabled={!selectedIds.size}
+                title="Add a Rear Port to the selected device"
+              >
+                + Rear
               </button>
               <button
                 type="button"
-                onClick={() => setRegistryRackOpen(true)}
-                className="w-full px-3 py-2 rounded-lg font-medium bg-blue-600 hover:bg-blue-700"
-                title="Create or ensure a Rack in NetBox"
+                className="px-3 py-2 rounded bg-orange-600 hover:bg-orange-700 text-sm disabled:opacity-50 disabled:cursor-not-allowed"
+                onClick={() => cloneLastNBPort("rear")}
+                disabled={!selectedIds.size}
+                title="Clone last added Rear Port"
               >
-                Rack
+                Clone Rear
+              </button>
+
+              <button
+                type="button"
+                className="px-3 py-2 rounded bg-purple-600 hover:bg-purple-700 text-sm disabled:opacity-50 disabled:cursor-not-allowed"
+                onClick={() => openAddNBPort("front")}
+                disabled={!selectedIds.size}
+                title="Add a Front Port to the selected device"
+              >
+                + Front
               </button>
               <button
                 type="button"
-                onClick={() => setRegistryTypeManagerOpen(true)}
-                className="w-full px-3 py-2 rounded-lg font-medium bg-blue-600 hover:bg-blue-700"
-                title="Create or ensure a Device Type in NetBox"
+                className="px-3 py-2 rounded bg-purple-600 hover:bg-purple-700 text-sm disabled:opacity-50 disabled:cursor-not-allowed"
+                onClick={() => cloneLastNBPort("front")}
+                disabled={!selectedIds.size}
+                title="Clone last added Front Port"
               >
-                Device Type
-              </button>
-              <button
-                type="button"
-                onClick={() => setRegistryDeviceOpen(true)}
-                className="w-full px-3 py-2 rounded-lg font-medium bg-blue-600 hover:bg-blue-700"
-                title="Create a Device in NetBox and import into this project"
-              >
-                Device
-              </button>
-              <button
-                type="button"
-                onClick={() => setRegistryRoleOpen(true)}
-                className="w-full px-3 py-2 rounded-lg font-medium bg-blue-600 hover:bg-blue-700"
-                title="Create or ensure a Device Role in NetBox"
-              >
-                Device Role
-              </button>
-              <button
-                type="button"
-                onClick={() => setRegistryMfgOpen(true)}
-                className="w-full px-3 py-2 rounded-lg font-medium bg-blue-600 hover:bg-blue-700"
-                title="Create or ensure a Manufacturer in NetBox"
-              >
-                Manufacturer
-              </button>
-              <button
-                type="button"
-                onClick={() => setBayManagerOpen(true)}
-                className="w-full px-3 py-2 rounded-lg font-medium bg-blue-600 hover:bg-blue-700"
-                title="Manage device/module bays for frames"
-              >
-                Bay Manager
+                Clone Front
               </button>
             </div>
           </div>
 
-          {/* Equipment */}
-          <div className="mt-4 rounded-xl border border-slate-700/60 p-2">
-            {/* Add Equipment */}
+          {/* NetBox Registry toggle - only visible when netbox is activated */}
+          {netboxActivated && (
+          <div className="mt-4">
             <button
               type="button"
-              className="w-full mb-3 bg-blue-600 hover:bg-blue-700 px-4 py-2 rounded-lg font-medium"
-              onClick={() => setAddOpen(true)}
-              title="Add a new device to the canvas"
+              onClick={() => setShowNetboxRegistry(!showNetboxRegistry)}
+              className="w-full px-4 py-2 rounded-lg font-semibold bg-red-400 hover:bg-red-300 text-slate-900 text-sm"
+              title="Toggle NetBox Registry tools"
             >
-              + Add Equipment
+              {showNetboxRegistry ? "Hide NetBox Registry" : "NetBox Registry"}
             </button>
 
-            {/* Copy / Paste / Delete */}
-            <div className="grid grid-cols-3 gap-2 mb-3">
-              <button
-                type="button"
-                className="bg-slate-700 hover:bg-slate-600 disabled:opacity-50 disabled:cursor-not-allowed px-3 py-2 rounded-lg text-sm"
-                onClick={() => setClipboard(copySelectedDevices(graph, selectedIds))}
-                disabled={!selectedIds.size}
-                title="Copy selected devices"
-              >
-                Copy
-              </button>
-              <button
-                type="button"
-                className="bg-slate-700 hover:bg-slate-600 disabled:opacity-50 disabled:cursor-not-allowed px-3 py-2 rounded-lg text-sm"
-                onClick={() => clipboard.length && updateGraph(pasteDevices(graph, clipboard))}
-                disabled={!clipboard.length}
-                title="Paste previously copied devices"
-              >
-                Paste
-              </button>
-              <button
-                type="button"
-                className="bg-red-600 hover:bg-red-700 disabled:opacity-50 disabled:cursor-not-allowed px-3 py-2 rounded-lg text-sm"
-                onClick={() => {
-                  if (selectedVertexIds.size) {
-                    handleDeleteVertices(selectedVertexIds);
-                    return;
-                  }
-                  if (!selectedIds.size) return;
-                  updateGraph(deleteSelectedDevices(graph, selectedIds));
-                  setSelectedIds(new Set());
-                }}
-                disabled={!selectedIds.size && !selectedVertexIds.size}
-                title="Delete selected devices"
-              >
-                Delete
-              </button>
-            </div>
+            {showNetboxRegistry && (
+              <div className="mt-2 space-y-3">
+                {/* Registry entries */}
+                <div className="rounded-xl border border-slate-700/60 p-2">
+                  <div className="text-xs font-semibold text-slate-300 mb-2">Registry</div>
+                  <div className="grid grid-cols-1 gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setRegistrySiteOpen(true)}
+                      className="w-full px-3 py-2 rounded-lg font-medium bg-green-600 hover:bg-green-700"
+                      title="Create or ensure a Site in NetBox"
+                    >
+                      Site
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setRegistryLocationOpen(true)}
+                      className="w-full px-3 py-2 rounded-lg font-medium bg-blue-600 hover:bg-blue-700"
+                      title="Create or ensure a Location in NetBox"
+                    >
+                      Location
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setRegistryRackOpen(true)}
+                      className="w-full px-3 py-2 rounded-lg font-medium bg-blue-600 hover:bg-blue-700"
+                      title="Create or ensure a Rack in NetBox"
+                    >
+                      Rack
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setRegistryTypeManagerOpen(true)}
+                      className="w-full px-3 py-2 rounded-lg font-medium bg-blue-600 hover:bg-blue-700"
+                      title="Create or ensure a Device Type in NetBox"
+                    >
+                      Device Type
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setRegistryDeviceOpen(true)}
+                      className="w-full px-3 py-2 rounded-lg font-medium bg-blue-600 hover:bg-blue-700"
+                      title="Create a Device in NetBox and import into this project"
+                    >
+                      Device
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setRegistryRoleOpen(true)}
+                      className="w-full px-3 py-2 rounded-lg font-medium bg-blue-600 hover:bg-blue-700"
+                      title="Create or ensure a Device Role in NetBox"
+                    >
+                      Device Role
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setRegistryMfgOpen(true)}
+                      className="w-full px-3 py-2 rounded-lg font-medium bg-blue-600 hover:bg-blue-700"
+                      title="Create or ensure a Manufacturer in NetBox"
+                    >
+                      Manufacturer
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setBayManagerOpen(true)}
+                      className="w-full px-3 py-2 rounded-lg font-medium bg-blue-600 hover:bg-blue-700"
+                      title="Manage device/module bays for frames"
+                    >
+                      Bay Manager
+                    </button>
+                  </div>
+                </div>
 
-            {/* NetBox actions */}
-            <div className="space-y-2">
-              <button
-                type="button"
-                onClick={() => setImportOpen(true)}
-                className="w-full px-4 py-2 rounded-lg font-medium bg-green-600 hover:bg-green-700"
-                title="Import devices from NetBox"
-              >
-                NetBox Import
-              </button>
+                {/* Equipment actions */}
+                <div className="rounded-xl border border-slate-700/60 p-2">
+                  <button
+                    type="button"
+                    className="w-full mb-3 bg-blue-600 hover:bg-blue-700 px-4 py-2 rounded-lg font-medium"
+                    onClick={() => setAddOpen(true)}
+                    title="Add a new device to the canvas"
+                  >
+                    + Add Equipment
+                  </button>
 
-              <button
-                type="button"
-                onClick={() => {
-                  const first = Array.from(selectedIds)[0];
-                  if (!first) return alert("Select one device on the canvas to export.");
-                  setExportDeviceOpen(true);
-                }}
-                className="w-full px-4 py-2 rounded-lg font-medium bg-orange-600 hover:bg-orange-700"
-                title="Export the selected canvas device to NetBox"
-              >
-                Export Device
-              </button>
+                  <div className="grid grid-cols-3 gap-2 mb-3">
+                    <button
+                      type="button"
+                      className="bg-slate-700 hover:bg-slate-600 disabled:opacity-50 disabled:cursor-not-allowed px-3 py-2 rounded-lg text-sm"
+                      onClick={() => setClipboard(copySelectedDevices(graph, selectedIds))}
+                      disabled={!selectedIds.size}
+                      title="Copy selected devices"
+                    >
+                      Copy
+                    </button>
+                    <button
+                      type="button"
+                      className="bg-slate-700 hover:bg-slate-600 disabled:opacity-50 disabled:cursor-not-allowed px-3 py-2 rounded-lg text-sm"
+                      onClick={() => clipboard.length && updateGraph(pasteDevices(graph, clipboard))}
+                      disabled={!clipboard.length}
+                      title="Paste previously copied devices"
+                    >
+                      Paste
+                    </button>
+                    <button
+                      type="button"
+                      className="bg-red-600 hover:bg-red-700 disabled:opacity-50 disabled:cursor-not-allowed px-3 py-2 rounded-lg text-sm"
+                      onClick={() => {
+                        if (selectedVertexIds.size) {
+                          handleDeleteVertices(selectedVertexIds);
+                          return;
+                        }
+                        if (!selectedIds.size) return;
+                        updateGraph(deleteSelectedDevices(graph, selectedIds));
+                        setSelectedIds(new Set());
+                      }}
+                      disabled={!selectedIds.size && !selectedVertexIds.size}
+                      title="Delete selected devices"
+                    >
+                      Delete
+                    </button>
+                  </div>
 
-              <button
-                type="button"
-                onClick={() => {
-                  setExportSessionKey((prev) => getNextExportSessionKey(prev)); // remount modal for a clean export session
-                  setIsExportOpen(true);
-                }}
-                className="w-full px-4 py-2 rounded-lg font-medium bg-purple-600 hover:bg-purple-700"
-                title="Export entire canvas (site/device/ports)"
-              >
-                Export Canvas
-              </button>
+                  {/* NetBox actions */}
+                  <div className="space-y-2">
+                    <button
+                      type="button"
+                      onClick={() => setImportOpen(true)}
+                      className="w-full px-4 py-2 rounded-lg font-medium bg-green-600 hover:bg-green-700"
+                      title="Import devices from NetBox"
+                    >
+                      NetBox Import
+                    </button>
 
-              <button
-                type="button"
-                onClick={() => {
-                  const first = Array.from(selectedIds)[0];
-                  if (!first) return alert("Select one device on the canvas to export its ports.");
-                  setExportPortsOpen(true);
-                }}
-                className="w-full px-4 py-2 rounded-lg font-medium bg-blue-600 hover:bg-blue-700 disabled:opacity-50 disabled:cursor-not-allowed"
-                disabled={!selectedIds.size}
-                title="Export ports of the selected canvas device to NetBox"
-              >
-                Export Ports
-              </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const first = Array.from(selectedIds)[0];
+                        if (!first) return alert("Select one device on the canvas to export.");
+                        setExportDeviceOpen(true);
+                      }}
+                      className="w-full px-4 py-2 rounded-lg font-medium bg-orange-600 hover:bg-orange-700"
+                      title="Export the selected canvas device to NetBox"
+                    >
+                      Export Device
+                    </button>
 
-              {/* Add ports */}
-              <div className="grid grid-cols-2 gap-2">
-                <button
-                  type="button"
-                  className="px-3 py-2 rounded bg-blue-600 hover:bg-blue-700 text-sm disabled:opacity-50 disabled:cursor-not-allowed"
-                  onClick={() => openAddNBPort("interface")}
-                  disabled={!selectedIds.size}
-                  title="Add an Interface to the selected device"
-                >
-                  + Interface
-                </button>
-                <button
-                  type="button"
-                  className="px-3 py-2 rounded bg-blue-600 hover:bg-blue-700 text-sm disabled:opacity-50 disabled:cursor-not-allowed"
-                  onClick={() => cloneLastNBPort("interface")}
-                  disabled={!selectedIds.size}
-                  title="Clone last added Interface"
-                >
-                  Clone Interface
-                </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setExportSessionKey((prev) => getNextExportSessionKey(prev));
+                        setIsExportOpen(true);
+                      }}
+                      className="w-full px-4 py-2 rounded-lg font-medium bg-purple-600 hover:bg-purple-700"
+                      title="Export entire canvas (site/device/ports)"
+                    >
+                      Export Canvas
+                    </button>
 
-                <button
-                  type="button"
-                  className="px-3 py-2 rounded bg-orange-600 hover:bg-orange-700 text-sm disabled:opacity-50 disabled:cursor-not-allowed"
-                  onClick={() => openAddNBPort("rear")}
-                  disabled={!selectedIds.size}
-                  title="Add a Rear Port to the selected device"
-                >
-                  + Rear
-                </button>
-                <button
-                  type="button"
-                  className="px-3 py-2 rounded bg-orange-600 hover:bg-orange-700 text-sm disabled:opacity-50 disabled:cursor-not-allowed"
-                  onClick={() => cloneLastNBPort("rear")}
-                  disabled={!selectedIds.size}
-                  title="Clone last added Rear Port"
-                >
-                  Clone Rear
-                </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const first = Array.from(selectedIds)[0];
+                        if (!first) return alert("Select one device on the canvas to export its ports.");
+                        setExportPortsOpen(true);
+                      }}
+                      className="w-full px-4 py-2 rounded-lg font-medium bg-blue-600 hover:bg-blue-700 disabled:opacity-50 disabled:cursor-not-allowed"
+                      disabled={!selectedIds.size}
+                      title="Export ports of the selected canvas device to NetBox"
+                    >
+                      Export Ports
+                    </button>
+                  </div>
+                </div>
 
-                <button
-                  type="button"
-                  className="px-3 py-2 rounded bg-purple-600 hover:bg-purple-700 text-sm disabled:opacity-50 disabled:cursor-not-allowed"
-                  onClick={() => openAddNBPort("front")}
-                  disabled={!selectedIds.size}
-                  title="Add a Front Port to the selected device"
-                >
-                  + Front
-                </button>
-                <button
-                  type="button"
-                  className="px-3 py-2 rounded bg-purple-600 hover:bg-purple-700 text-sm disabled:opacity-50 disabled:cursor-not-allowed"
-                  onClick={() => cloneLastNBPort("front")}
-                  disabled={!selectedIds.size}
-                  title="Clone last added Front Port"
-                >
-                  Clone Front
-                </button>
+                {/* Bulk actions */}
+                <div className="rounded-xl border border-slate-700/60 p-2">
+                  <div className="text-xs font-semibold text-slate-300 mb-2">Bulk Actions</div>
+                  <button
+                    type="button"
+                    onClick={() => setBulkAssignOpen(true)}
+                    disabled={!selectedIds.size}
+                    className="w-full px-3 py-2 rounded-lg font-medium bg-slate-700 hover:bg-slate-600 disabled:opacity-50 disabled:cursor-not-allowed"
+                    title="Assign Site/Location for all selected devices"
+                  >
+                    Assign Site / Location (selected)
+                  </button>
+                </div>
               </div>
-            </div>
+            )}
           </div>
-
-          {/* Bulk actions */}
-          <div className="mt-4 rounded-xl border border-slate-700/60 p-2">
-            <div className="text-xs font-semibold text-slate-300 mb-2">Bulk Actions</div>
-            <button
-              type="button"
-              onClick={() => setBulkAssignOpen(true)}
-              disabled={!selectedIds.size}
-              className="w-full px-3 py-2 rounded-lg font-medium bg-slate-700 hover:bg-slate-600 disabled:opacity-50 disabled:cursor-not-allowed"
-              title="Assign Site/Location for all selected devices"
-            >
-              Assign Site / Location (selected)
-            </button>
-          </div>
+          )}
             </>
           )}
             </aside>
@@ -6811,231 +6832,6 @@ function LeonardoApp({
                               </button>
                             );
                           })()}
-                        </div>
-                      </div>
-
-                      {/* NetBox mapping */}
-                      <div className="rounded border border-slate-700 p-2">
-                        <div className="text-xs font-semibold text-slate-300 mb-2">NetBox Fields</div>
-
-                        {/* Site */}
-                        <div className="grid grid-cols-2 gap-2">
-                          <label className="block">
-                            <div className="text-xs text-slate-400">Site</div>
-                            <select
-                              value={(dev as any).siteMode === "custom"
-                                ? "__custom__"
-                                : (devNetbox.siteSlug || devNetbox.site?.slug || (dev as any).siteSlug || "")}
-                              onChange={(e) => {
-                                const v = e.target.value;
-                                if (v === "__custom__") {
-                                  patchSelectedDevice({ siteMode: "custom", siteSlug: "", customSiteName: (dev as any).customSiteName || "", customLocationName: (dev as any).customLocationName || "" });
-                                  updateDeviceNetboxMeta(dev.id, { siteSlug: undefined, rackId: undefined, rackName: undefined, position: null });
-                                } else {
-                                  patchSelectedDevice({ siteMode: "select", siteSlug: v, customSiteName: "", customLocationName: "" });
-                                  updateDeviceNetboxMeta(dev.id, { siteSlug: v || undefined, rackId: undefined, rackName: undefined, position: null });
-                                }
-                              }}
-                              className="w-full mt-1 bg-slate-800 border border-slate-700 rounded px-2 py-1"
-                            >
-                              {nbSitesList.map((s) => (
-                                <option key={s.id} value={s.slug || s.name}>
-                                  {s.name} {s.slug ? `(${s.slug})` : ""}
-                                </option>
-                              ))}
-                              <option value="__custom__">Custom …</option>
-                            </select>
-                          </label>
-
-                          {(dev as any).siteMode === "custom" && (
-                            <>
-                              <label className="block">
-                                <div className="text-xs text-slate-400">Custom Site name</div>
-                                <input
-                                  value={(dev as any).customSiteName || ""}
-                                  onChange={(e) => patchSelectedDevice({ customSiteName: e.target.value })}
-                                  placeholder="e.g. Studio A"
-                                  className="w-full mt-1 bg-slate-800 border border-slate-700 rounded px-2 py-1"
-                                />
-                              </label>
-                              <label className="block">
-                                <div className="text-xs text-slate-400">Custom Location (optional)</div>
-                                <input
-                                  value={(dev as any).customLocationName || ""}
-                                  onChange={(e) => patchSelectedDevice({ customLocationName: e.target.value })}
-                                  placeholder="e.g. AUDIO RACK"
-                                  className="w-full mt-1 bg-slate-800 border border-slate-700 rounded px-2 py-1"
-                                />
-                              </label>
-                            </>
-                          )}
-                        </div>
-
-                        {/* Role */}
-                        <div className="block mt-2">
-                          <SearchableSelect
-                            label="Role"
-                            value={
-                              (dev as any).roleMode === "custom" ||
-                              ((dev as any).__custom_role && !devNetbox.deviceRoleId)
-                                ? "__custom__"
-                                : devNetbox.deviceRoleId != null
-                                  ? String(devNetbox.deviceRoleId)
-                                  : (devNetbox.role?.id != null ? String(devNetbox.role?.id) : "")
-                            }
-                            onChange={(v) => {
-                              if (v === "__custom__") {
-                                patchSelectedDevice({ roleMode: "custom" });
-                                updateDeviceNetboxMeta(dev.id, { deviceRoleId: undefined });
-                                return;
-                              }
-                              const parsed = v ? Number(v) : NaN;
-                              patchSelectedDevice({ roleMode: "select", role: v || (dev as any).role || "" });
-                              updateDeviceNetboxMeta(dev.id, {
-                                deviceRoleId: Number.isFinite(parsed) ? parsed : undefined,
-                              });
-                            }}
-                            options={nbRoleOptions}
-                            placeholder="Search roles…"
-                          />
-                          {((dev as any).roleMode === "custom" ||
-                            ((dev as any).__custom_role && !devNetbox.deviceRoleId)) && (
-                            <div className="mt-1 grid grid-cols-2 gap-2">
-                              <label className="flex flex-col gap-1 col-span-2">
-                                <div className="text-xs text-slate-400">Custom role</div>
-                                <input
-                                  value={(dev as any).__custom_role || (dev as any).role || ""}
-                                  onChange={(e) => {
-                                    const val = e.target.value;
-                                    patchSelectedDevice({ __custom_role: val, roleMode: "custom", role: val });
-                                  }}
-                                  placeholder="Enter custom role"
-                                  className="w-full bg-slate-800 border border-slate-700 rounded px-2 py-1"
-                                />
-                              </label>
-                            </div>
-                          )}
-                        </div>
-
-                        {/* Manufacturer + Device Type */}
-                        <div className="grid grid-cols-2 gap-2 mt-2">
-                          {/* Manufacturer */}
-                          <div className="block">
-                            <SearchableSelect
-                              label="Manufacturer"
-                              value={(dev as any).devTypeMode === "custom"
-                                ? "__custom__"
-                                : (devNetbox.manufacturerId != null
-                                  ? String(devNetbox.manufacturerId)
-                                  : "")}
-                              onChange={(v) => {
-                                const selected = v ?? "";
-                                if (selected === "__custom__") {
-                                  applyIdentityPatch({
-                                    devTypeMode: "custom",
-                                    manufacturer: (dev as any).customManufacturerName || "",
-                                    deviceTypeSlug: "",
-                                    model: (dev as any).customDeviceModel || "",
-                                    customManufacturerName: (dev as any).customManufacturerName || "",
-                                    customDeviceModel: (dev as any).customDeviceModel || "",
-                                  });
-                                  updateDeviceNetboxMeta(dev.id, { manufacturerId: undefined });
-                                } else {
-                                  const selectedId = selected ? Number(selected) : NaN;
-                                  const mfg = nbMfgsList.find((m) => String(m.id ?? m.name ?? "") === selected);
-                                  applyIdentityPatch({
-                                    devTypeMode: "select",
-                                    manufacturer: mfg?.name || "",
-                                    customManufacturerName: "",
-                                    customDeviceModel: "",
-                                  });
-                                  updateDeviceNetboxMeta(dev.id, {
-                                    manufacturerId: Number.isFinite(selectedId) ? selectedId : undefined,
-                                  });
-                                }
-                              }}
-                              options={nbManufacturerOptions}
-                              placeholder="Search manufacturers…"
-                            />
-                          </div>
-
-                          {/* Device Type */}
-                          <div className="block">
-                            <SearchableSelect
-                              label="Device Type"
-                              value={(dev as any).devTypeMode === "custom"
-                                ? "__custom__"
-                                : (devNetbox.deviceTypeId != null
-                                  ? String(devNetbox.deviceTypeId)
-                                  : "")}
-                              onChange={(v) => {
-                                const selected = v ?? "";
-                                if (selected === "__custom__") {
-                                  applyIdentityPatch({
-                                    devTypeMode: "custom",
-                                    deviceTypeSlug: "",
-                                    model: (dev as any).customDeviceModel || (dev as any).model || "",
-                                    manufacturer: (dev as any).customManufacturerName || (dev as any).manufacturer || "",
-                                    customManufacturerName: (dev as any).customManufacturerName || (dev as any).manufacturer || "",
-                                    customDeviceModel: (dev as any).customDeviceModel || (dev as any).model || "",
-                                    customDeviceTypeSlug: (dev as any).customDeviceTypeSlug || "",
-                                  });
-                                  updateDeviceNetboxMeta(dev.id, { deviceTypeId: undefined });
-                                } else {
-                                  const t = nbTypesList.find((x) => String(x.id ?? x.slug ?? x.model ?? "") === selected);
-                                  const mName = t?.manufacturer?.name || (dev as any).manufacturer || "";
-                                  applyIdentityPatch({
-                                    devTypeMode: "select",
-                                    deviceTypeSlug: t?.slug || t?.model || selected,
-                                    model: t?.model || selected,
-                                    manufacturer: mName,
-                                    customManufacturerName: "",
-                                    customDeviceModel: "",
-                                    customDeviceTypeSlug: "",
-                                  });
-                                  const parsed = selected ? Number(selected) : NaN;
-                                  updateDeviceNetboxMeta(dev.id, {
-                                    deviceTypeId: Number.isFinite(parsed) ? parsed : undefined,
-                                  });
-                                }
-                              }}
-                              options={nbDeviceTypeOptions}
-                              placeholder="Search device types…"
-                            />
-                          </div>
-
-                          {/* Custom Manufacturer / Model inputs */}
-                          {(dev as any).devTypeMode === "custom" && (
-                            <div className="mt-2 space-y-2">
-                              <label className="flex flex-col gap-1">
-                                <div className="text-xs text-slate-400">Custom Manufacturer</div>
-                                <input
-                                  value={(dev as any).customManufacturerName || ""}
-                                  onChange={(e) => applyIdentityPatch({ customManufacturerName: e.target.value })}
-                                  placeholder="e.g. SONY"
-                                  className="w-full bg-slate-800 border border-slate-700 rounded px-2 py-1"
-                                />
-                              </label>
-                              <label className="flex flex-col gap-1">
-                                <div className="text-xs text-slate-400">Custom Device Type (model)</div> {/* 🔁 renamed */}
-                                <input
-                                  value={(dev as any).customDeviceModel || ""}
-                                  onChange={(e) => applyIdentityPatch({ customDeviceModel: e.target.value })}
-                                  placeholder="e.g. HDC3500"
-                                  className="w-full bg-slate-800 border border-slate-700 rounded px-2 py-1"
-                                />
-                              </label>
-                              <label className="flex flex-col gap-1">
-                                <div className="text-xs text-slate-400">Custom Device Type Slug (optional)</div> {/* ✅ NEW */}
-                                <input
-                                  value={(dev as any).customDeviceTypeSlug || ""}
-                                  onChange={(e) => patchSelectedDevice({ customDeviceTypeSlug: e.target.value })}
-                                  placeholder="auto-generated if empty (e.g. hdc3500)"
-                                  className="w-full bg-slate-800 border border-slate-700 rounded px-2 py-1"
-                                />
-                              </label>
-                            </div>
-                          )}
                         </div>
                       </div>
 
@@ -7820,6 +7616,245 @@ function LeonardoApp({
                             </div>
                           </div>
                         )}
+
+                      {/* NetBox Fields toggle - only visible when netbox is activated */}
+                      {netboxActivated && (
+                        <div className="mt-3">
+                          <button
+                            type="button"
+                            onClick={() => setShowNetboxFields(!showNetboxFields)}
+                            className="w-full px-3 py-2 rounded-lg font-semibold bg-red-400 hover:bg-red-300 text-slate-900 text-xs"
+                            title="Toggle NetBox fields"
+                          >
+                            {showNetboxFields ? "Hide NetBox Fields" : "NetBox Fields"}
+                          </button>
+                          {showNetboxFields && (
+                      <div className="rounded border border-slate-700 p-2 mt-2">
+                        <div className="text-xs font-semibold text-slate-300 mb-2">NetBox Fields</div>
+
+                        {/* Site */}
+                        <div className="grid grid-cols-2 gap-2">
+                          <label className="block">
+                            <div className="text-xs text-slate-400">Site</div>
+                            <select
+                              value={(dev as any).siteMode === "custom"
+                                ? "__custom__"
+                                : (devNetbox.siteSlug || devNetbox.site?.slug || (dev as any).siteSlug || "")}
+                              onChange={(e) => {
+                                const v = e.target.value;
+                                if (v === "__custom__") {
+                                  patchSelectedDevice({ siteMode: "custom", siteSlug: "", customSiteName: (dev as any).customSiteName || "", customLocationName: (dev as any).customLocationName || "" });
+                                  updateDeviceNetboxMeta(dev.id, { siteSlug: undefined, rackId: undefined, rackName: undefined, position: null });
+                                } else {
+                                  patchSelectedDevice({ siteMode: "select", siteSlug: v, customSiteName: "", customLocationName: "" });
+                                  updateDeviceNetboxMeta(dev.id, { siteSlug: v || undefined, rackId: undefined, rackName: undefined, position: null });
+                                }
+                              }}
+                              className="w-full mt-1 bg-slate-800 border border-slate-700 rounded px-2 py-1"
+                            >
+                              {nbSitesList.map((s) => (
+                                <option key={s.id} value={s.slug || s.name}>
+                                  {s.name} {s.slug ? `(${s.slug})` : ""}
+                                </option>
+                              ))}
+                              <option value="__custom__">Custom …</option>
+                            </select>
+                          </label>
+
+                          {(dev as any).siteMode === "custom" && (
+                            <>
+                              <label className="block">
+                                <div className="text-xs text-slate-400">Custom Site name</div>
+                                <input
+                                  value={(dev as any).customSiteName || ""}
+                                  onChange={(e) => patchSelectedDevice({ customSiteName: e.target.value })}
+                                  placeholder="e.g. Studio A"
+                                  className="w-full mt-1 bg-slate-800 border border-slate-700 rounded px-2 py-1"
+                                />
+                              </label>
+                              <label className="block">
+                                <div className="text-xs text-slate-400">Custom Location (optional)</div>
+                                <input
+                                  value={(dev as any).customLocationName || ""}
+                                  onChange={(e) => patchSelectedDevice({ customLocationName: e.target.value })}
+                                  placeholder="e.g. AUDIO RACK"
+                                  className="w-full mt-1 bg-slate-800 border border-slate-700 rounded px-2 py-1"
+                                />
+                              </label>
+                            </>
+                          )}
+                        </div>
+
+                        {/* Role */}
+                        <div className="block mt-2">
+                          <SearchableSelect
+                            label="Role"
+                            value={
+                              (dev as any).roleMode === "custom" ||
+                              ((dev as any).__custom_role && !devNetbox.deviceRoleId)
+                                ? "__custom__"
+                                : devNetbox.deviceRoleId != null
+                                  ? String(devNetbox.deviceRoleId)
+                                  : (devNetbox.role?.id != null ? String(devNetbox.role?.id) : "")
+                            }
+                            onChange={(v) => {
+                              if (v === "__custom__") {
+                                patchSelectedDevice({ roleMode: "custom" });
+                                updateDeviceNetboxMeta(dev.id, { deviceRoleId: undefined });
+                                return;
+                              }
+                              const parsed = v ? Number(v) : NaN;
+                              patchSelectedDevice({ roleMode: "select", role: v || (dev as any).role || "" });
+                              updateDeviceNetboxMeta(dev.id, {
+                                deviceRoleId: Number.isFinite(parsed) ? parsed : undefined,
+                              });
+                            }}
+                            options={nbRoleOptions}
+                            placeholder="Search roles…"
+                          />
+                          {((dev as any).roleMode === "custom" ||
+                            ((dev as any).__custom_role && !devNetbox.deviceRoleId)) && (
+                            <div className="mt-1 grid grid-cols-2 gap-2">
+                              <label className="flex flex-col gap-1 col-span-2">
+                                <div className="text-xs text-slate-400">Custom role</div>
+                                <input
+                                  value={(dev as any).__custom_role || (dev as any).role || ""}
+                                  onChange={(e) => {
+                                    const val = e.target.value;
+                                    patchSelectedDevice({ __custom_role: val, roleMode: "custom", role: val });
+                                  }}
+                                  placeholder="Enter custom role"
+                                  className="w-full bg-slate-800 border border-slate-700 rounded px-2 py-1"
+                                />
+                              </label>
+                            </div>
+                          )}
+                        </div>
+
+                        {/* Manufacturer + Device Type */}
+                        <div className="grid grid-cols-2 gap-2 mt-2">
+                          {/* Manufacturer */}
+                          <div className="block">
+                            <SearchableSelect
+                              label="Manufacturer"
+                              value={(dev as any).devTypeMode === "custom"
+                                ? "__custom__"
+                                : (devNetbox.manufacturerId != null
+                                  ? String(devNetbox.manufacturerId)
+                                  : "")}
+                              onChange={(v) => {
+                                const selected = v ?? "";
+                                if (selected === "__custom__") {
+                                  applyIdentityPatch({
+                                    devTypeMode: "custom",
+                                    manufacturer: (dev as any).customManufacturerName || "",
+                                    deviceTypeSlug: "",
+                                    model: (dev as any).customDeviceModel || "",
+                                    customManufacturerName: (dev as any).customManufacturerName || "",
+                                    customDeviceModel: (dev as any).customDeviceModel || "",
+                                  });
+                                  updateDeviceNetboxMeta(dev.id, { manufacturerId: undefined });
+                                } else {
+                                  const selectedId = selected ? Number(selected) : NaN;
+                                  const mfg = nbMfgsList.find((m) => String(m.id ?? m.name ?? "") === selected);
+                                  applyIdentityPatch({
+                                    devTypeMode: "select",
+                                    manufacturer: mfg?.name || "",
+                                    customManufacturerName: "",
+                                    customDeviceModel: "",
+                                  });
+                                  updateDeviceNetboxMeta(dev.id, {
+                                    manufacturerId: Number.isFinite(selectedId) ? selectedId : undefined,
+                                  });
+                                }
+                              }}
+                              options={nbManufacturerOptions}
+                              placeholder="Search manufacturers…"
+                            />
+                          </div>
+
+                          {/* Device Type */}
+                          <div className="block">
+                            <SearchableSelect
+                              label="Device Type"
+                              value={(dev as any).devTypeMode === "custom"
+                                ? "__custom__"
+                                : (devNetbox.deviceTypeId != null
+                                  ? String(devNetbox.deviceTypeId)
+                                  : "")}
+                              onChange={(v) => {
+                                const selected = v ?? "";
+                                if (selected === "__custom__") {
+                                  applyIdentityPatch({
+                                    devTypeMode: "custom",
+                                    deviceTypeSlug: "",
+                                    model: (dev as any).customDeviceModel || (dev as any).model || "",
+                                    manufacturer: (dev as any).customManufacturerName || (dev as any).manufacturer || "",
+                                    customManufacturerName: (dev as any).customManufacturerName || (dev as any).manufacturer || "",
+                                    customDeviceModel: (dev as any).customDeviceModel || (dev as any).model || "",
+                                    customDeviceTypeSlug: (dev as any).customDeviceTypeSlug || "",
+                                  });
+                                  updateDeviceNetboxMeta(dev.id, { deviceTypeId: undefined });
+                                } else {
+                                  const t = nbTypesList.find((x) => String(x.id ?? x.slug ?? x.model ?? "") === selected);
+                                  const mName = t?.manufacturer?.name || (dev as any).manufacturer || "";
+                                  applyIdentityPatch({
+                                    devTypeMode: "select",
+                                    deviceTypeSlug: t?.slug || t?.model || selected,
+                                    model: t?.model || selected,
+                                    manufacturer: mName,
+                                    customManufacturerName: "",
+                                    customDeviceModel: "",
+                                    customDeviceTypeSlug: "",
+                                  });
+                                  const parsed = selected ? Number(selected) : NaN;
+                                  updateDeviceNetboxMeta(dev.id, {
+                                    deviceTypeId: Number.isFinite(parsed) ? parsed : undefined,
+                                  });
+                                }
+                              }}
+                              options={nbDeviceTypeOptions}
+                              placeholder="Search device types…"
+                            />
+                          </div>
+
+                          {/* Custom Manufacturer / Model inputs */}
+                          {(dev as any).devTypeMode === "custom" && (
+                            <div className="mt-2 space-y-2">
+                              <label className="flex flex-col gap-1">
+                                <div className="text-xs text-slate-400">Custom Manufacturer</div>
+                                <input
+                                  value={(dev as any).customManufacturerName || ""}
+                                  onChange={(e) => applyIdentityPatch({ customManufacturerName: e.target.value })}
+                                  placeholder="e.g. SONY"
+                                  className="w-full bg-slate-800 border border-slate-700 rounded px-2 py-1"
+                                />
+                              </label>
+                              <label className="flex flex-col gap-1">
+                                <div className="text-xs text-slate-400">Custom Device Type (model)</div> {/* 🔁 renamed */}
+                                <input
+                                  value={(dev as any).customDeviceModel || ""}
+                                  onChange={(e) => applyIdentityPatch({ customDeviceModel: e.target.value })}
+                                  placeholder="e.g. HDC3500"
+                                  className="w-full bg-slate-800 border border-slate-700 rounded px-2 py-1"
+                                />
+                              </label>
+                              <label className="flex flex-col gap-1">
+                                <div className="text-xs text-slate-400">Custom Device Type Slug (optional)</div> {/* ✅ NEW */}
+                                <input
+                                  value={(dev as any).customDeviceTypeSlug || ""}
+                                  onChange={(e) => patchSelectedDevice({ customDeviceTypeSlug: e.target.value })}
+                                  placeholder="auto-generated if empty (e.g. hdc3500)"
+                                  className="w-full bg-slate-800 border border-slate-700 rounded px-2 py-1"
+                                />
+                              </label>
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                          )}
+                        </div>
+                      )}
                       </div>
                     </div>
                   );

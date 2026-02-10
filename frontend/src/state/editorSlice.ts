@@ -18,6 +18,7 @@ export interface UiState {
   hideVertexStems: boolean;
   isLeftPanelCollapsed: boolean;
   isRightPanelCollapsed: boolean;
+  netboxActivated: boolean;
 }
 
 export const LAYER_META: { id: LayerId; label: string; key: string }[] = [
@@ -41,4 +42,5 @@ export const defaultUiState: UiState = {
   hideVertexStems: false,
   isLeftPanelCollapsed: false,
   isRightPanelCollapsed: false,
+  netboxActivated: false,
 };

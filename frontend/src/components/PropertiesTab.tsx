@@ -3,6 +3,7 @@ import { BsCircleFill } from "react-icons/bs";
 import type { GraphState } from "../lib/editor";
 import { getDeviceUiName } from "../lib/deviceDisplay";
 import { useNetboxRegistry } from "../hooks/useNetboxRegistry";
+import { useStore } from "../store/useStore";
 
 interface PropertiesTabProps {
   graph: GraphState;
@@ -29,6 +30,7 @@ export default function PropertiesTab({
   onUpdateDevice,
 }: PropertiesTabProps) {
   const { bayInstallationsByChildId } = useNetboxRegistry();
+  const netboxActivated = useStore((s) => s.ui.netboxActivated);
   const selectedDevice = graph.devices.find((d) => d.id === selectedDeviceId) || null;
   const devicePorts = selectedDevice?.ports ?? [];
   const deviceConnections = (graph.connections ?? []).filter(
@@ -194,9 +196,9 @@ export default function PropertiesTab({
         </div>
       </div>
 
-      {netboxMeta ? (
+      {netboxActivated && netboxMeta ? (
         <div className="px-3">
-          <div className="text-xs uppercase tracking-wide text-slate-400 mb-1">NetBox</div>
+          <div className="text-xs uppercase tracking-wide text-slate-400 mb-1">Details</div>
           <div className="rounded border border-slate-800 bg-slate-900/60 divide-y divide-slate-800 text-[11px]">
             <div className="px-3 py-2 flex justify-between">
               <span className="text-slate-400">Site</span>
@@ -256,7 +258,7 @@ export default function PropertiesTab({
         </div>
       ) : null}
 
-      {bayInstall ? (
+      {netboxActivated && bayInstall ? (
         <div className="px-3">
           <div className="text-xs uppercase tracking-wide text-slate-400 mb-1">Bay installation</div>
           <div className="rounded border border-slate-800 bg-slate-900/60 divide-y divide-slate-800 text-[11px]">
