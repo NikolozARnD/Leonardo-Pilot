@@ -69,13 +69,6 @@ import {
   type SotFrontPort as SotFrontPortType,
   type SotCable,
   type SotChoices,
-  fetchSotDeviceBayTemplates,
-  createSotDeviceBayTemplate,
-  deleteSotDeviceBayTemplate,
-  fetchSotModuleBayTemplates,
-  createSotModuleBayTemplate,
-  type SotDeviceBayTemplate,
-  type SotModuleBayTemplate,
 } from "../lib/sotdb";
 import { fetchNetboxRoleColors } from "../lib/api";
 import { getSessionProjectId } from "../lib/projectSession";
@@ -220,8 +213,6 @@ export default function SotDbPanel({ open, onClose, navigateToDeviceId, onNaviga
   // Device Bay state - dropdown menu and install flow
   const [bayDropdownDeviceId, setBayDropdownDeviceId] = useState<number | null>(null);
   const [installBayDeviceId, setInstallBayDeviceId] = useState<number | null>(null);
-  const [bayTemplates, setBayTemplates] = useState<SotDeviceBayTemplate[]>([]);
-  const [moduleBayTemplates, setModuleBayTemplates] = useState<SotModuleBayTemplate[]>([]);
 
   // Interfaces and Ports state
   const [interfaces, setInterfaces] = useState<SotInterfaceType[]>([]);
@@ -3242,11 +3233,18 @@ export default function SotDbPanel({ open, onClose, navigateToDeviceId, onNaviga
                 <tbody>
                   {filteredDevices.map((device) => {
                     const dt = deviceTypes.find((t) => t.id === device.device_type_id);
-                    const subRole = dt?.subdevice_role || null;
-                    const isParent = subRole === "parent";
-                    const isChild = subRole === "child";
+                    const bayRole = device.bay_role || null;
+                    const isFrame = bayRole === "frame";
+                    const isHolder = bayRole === "holder";
+                    const isCard = bayRole === "card";
+                    const isModule = bayRole === "module";
+                    const isParent = isFrame || isHolder;
+                    const isChild = isCard || isModule;
                     const parentDevice = isChild && device.parent_device_id
                       ? devices.find((d) => d.id === device.parent_device_id) : null;
+                    const childDevices = isParent
+                      ? devices.filter((d) => d.parent_device_id === device.id)
+                      : [];
                     return (
                     <tr
                       key={device.id}
@@ -3306,17 +3304,27 @@ export default function SotDbPanel({ open, onClose, navigateToDeviceId, onNaviga
                       <td style={{ padding: 8, color: "#64748b" }}>{device.rack?.name || "-"}</td>
                       {/* Bay Role column */}
                       <td style={{ padding: 8 }}>
-                        {isParent && (
-                          <span style={{ fontSize: 11, padding: "2px 6px", borderRadius: 3, background: "#1e40af", color: "#93c5fd" }}>
-                            Parent
+                        {isFrame && (
+                          <span style={{ fontSize: 11, padding: "2px 6px", borderRadius: 3, background: "#14532d", color: "#86efac" }}>
+                            Frame
                           </span>
                         )}
-                        {isChild && (
+                        {isHolder && (
+                          <span style={{ fontSize: 11, padding: "2px 6px", borderRadius: 3, background: "#14532d", color: "#86efac" }}>
+                            Holder
+                          </span>
+                        )}
+                        {isCard && (
                           <span style={{ fontSize: 11, padding: "2px 6px", borderRadius: 3, background: "#713f12", color: "#fbbf24" }}>
-                            Child
+                            Card
                           </span>
                         )}
-                        {!isParent && !isChild && (
+                        {isModule && (
+                          <span style={{ fontSize: 11, padding: "2px 6px", borderRadius: 3, background: "#713f12", color: "#fbbf24" }}>
+                            Module
+                          </span>
+                        )}
+                        {!bayRole && (
                           <span style={{ color: "#475569", fontSize: 11 }}>-</span>
                         )}
                       </td>
@@ -3342,7 +3350,7 @@ export default function SotDbPanel({ open, onClose, navigateToDeviceId, onNaviga
                         >
                           Delete
                         </button>
-                        {/* Bay designation dropdown */}
+                        {/* Frame/Holder button */}
                         <div style={{ display: "inline-block", position: "relative" }}>
                           <button
                             onClick={(e) => {
@@ -3350,17 +3358,18 @@ export default function SotDbPanel({ open, onClose, navigateToDeviceId, onNaviga
                               setBayDropdownDeviceId(bayDropdownDeviceId === device.id ? null : device.id);
                             }}
                             style={{
-                              padding: "4px 6px",
+                              padding: "4px 8px",
                               borderRadius: 4,
-                              border: "1px solid #475569",
-                              background: "#334155",
-                              color: "#94a3b8",
+                              border: "none",
+                              background: isParent ? "#14532d" : "#1a3a2a",
+                              color: isParent ? "#86efac" : "#6ee7b7",
                               cursor: "pointer",
                               fontSize: 11,
+                              fontWeight: isParent ? 600 : 400,
                             }}
-                            title="Bay management"
+                            title="Set as Frame or Holder (parent device)"
                           >
-                            &#9662;
+                            {isFrame ? "Frame" : isHolder ? "Holder" : "Frame/Holder"}
                           </button>
                           {bayDropdownDeviceId === device.id && (
                             <div
@@ -3374,200 +3383,226 @@ export default function SotDbPanel({ open, onClose, navigateToDeviceId, onNaviga
                                 borderRadius: 6,
                                 padding: 4,
                                 zIndex: 100,
-                                minWidth: 140,
+                                minWidth: 160,
                                 boxShadow: "0 4px 12px rgba(0,0,0,.3)",
                               }}
                               onClick={(e) => e.stopPropagation()}
                             >
+                              <div style={{ padding: "4px 10px", color: "#64748b", fontSize: 10, textTransform: "uppercase", letterSpacing: 1 }}>Set as Parent</div>
+                              <button
+                                onClick={async () => {
+                                  setBayDropdownDeviceId(null);
+                                  try {
+                                    await updateSotDevice(device.id, { bay_role: "frame" });
+                                    await loadDevices();
+                                  } catch (err: any) { alert(err?.message || "Failed"); }
+                                }}
+                                style={{ display: "block", width: "100%", textAlign: "left", padding: "6px 10px", background: isFrame ? "#14532d" : "transparent", border: "none", color: "#86efac", cursor: "pointer", fontSize: 12, borderRadius: 4 }}
+                                onMouseEnter={(e) => (e.currentTarget.style.background = "#334155")}
+                                onMouseLeave={(e) => (e.currentTarget.style.background = isFrame ? "#14532d" : "transparent")}
+                              >
+                                Frame {isFrame && "✓"}
+                              </button>
+                              <button
+                                onClick={async () => {
+                                  setBayDropdownDeviceId(null);
+                                  try {
+                                    await updateSotDevice(device.id, { bay_role: "holder" });
+                                    await loadDevices();
+                                  } catch (err: any) { alert(err?.message || "Failed"); }
+                                }}
+                                style={{ display: "block", width: "100%", textAlign: "left", padding: "6px 10px", background: isHolder ? "#14532d" : "transparent", border: "none", color: "#86efac", cursor: "pointer", fontSize: 12, borderRadius: 4 }}
+                                onMouseEnter={(e) => (e.currentTarget.style.background = "#334155")}
+                                onMouseLeave={(e) => (e.currentTarget.style.background = isHolder ? "#14532d" : "transparent")}
+                              >
+                                Holder {isHolder && "✓"}
+                              </button>
+                              {/* Show installed children if parent */}
+                              {isParent && childDevices.length > 0 && (
+                                <>
+                                  <div style={{ borderTop: "1px solid #334155", margin: "4px 0" }} />
+                                  <div style={{ padding: "4px 10px", color: "#64748b", fontSize: 10, textTransform: "uppercase", letterSpacing: 1 }}>Installed ({childDevices.length})</div>
+                                  {childDevices.map((child) => (
+                                    <div key={child.id} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", padding: "4px 10px" }}>
+                                      <span style={{ color: "#e2e8f0", fontSize: 12 }}>{child.name}</span>
+                                      <button
+                                        onClick={async () => {
+                                          try {
+                                            await updateSotDevice(child.id, { parent_device_id: null });
+                                            await loadDevices();
+                                          } catch (err: any) { alert(err?.message || "Failed"); }
+                                        }}
+                                        style={{ background: "transparent", border: "none", color: "#ef4444", cursor: "pointer", fontSize: 10, padding: "2px 4px" }}
+                                      >✕</button>
+                                    </div>
+                                  ))}
+                                </>
+                              )}
+                              {/* Clear role option */}
                               {isParent && (
                                 <>
-                                  {/* List existing Frame Bays */}
-                                  {(dt?.device_bays?.length ?? 0) > 0 && (
-                                    <>
-                                      <div style={{ padding: "4px 10px", color: "#64748b", fontSize: 10, textTransform: "uppercase", letterSpacing: 1 }}>Frame Bays</div>
-                                      {dt!.device_bays!.map((bay) => (
-                                        <div key={bay.id} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", padding: "4px 10px" }}>
-                                          <span style={{ color: "#e2e8f0", fontSize: 12 }}>{bay.name}</span>
-                                          <button
-                                            onClick={async () => {
-                                              try {
-                                                await deleteSotDeviceBayTemplate(bay.id);
-                                                await loadDeviceTypes();
-                                              } catch (err: any) { alert(err?.message || "Failed"); }
-                                            }}
-                                            style={{ background: "transparent", border: "none", color: "#ef4444", cursor: "pointer", fontSize: 10, padding: "2px 4px" }}
-                                          >✕</button>
-                                        </div>
-                                      ))}
-                                    </>
-                                  )}
-                                  {/* List existing Module Bays */}
-                                  {(dt?.module_bays?.length ?? 0) > 0 && (
-                                    <>
-                                      <div style={{ padding: "4px 10px", color: "#64748b", fontSize: 10, textTransform: "uppercase", letterSpacing: 1, marginTop: 4 }}>Module Bays</div>
-                                      {dt!.module_bays!.map((bay) => (
-                                        <div key={bay.id} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", padding: "4px 10px" }}>
-                                          <span style={{ color: "#e2e8f0", fontSize: 12 }}>{bay.name}</span>
-                                        </div>
-                                      ))}
-                                    </>
-                                  )}
-                                  {/* Separator if bays exist */}
-                                  {((dt?.device_bays?.length ?? 0) > 0 || (dt?.module_bays?.length ?? 0) > 0) && (
-                                    <div style={{ borderTop: "1px solid #334155", margin: "4px 0" }} />
-                                  )}
-                                  <button
-                                    onClick={async () => {
-                                      setBayDropdownDeviceId(null);
-                                      // Auto-name the bay based on existing count
-                                      const existingBays = dt?.device_bays || [];
-                                      const bayName = `Bay ${existingBays.length + 1}`;
-                                      try {
-                                        await createSotDeviceBayTemplate({ device_type_id: device.device_type_id, name: bayName });
-                                        await loadDeviceTypes();
-                                      } catch (err: any) { alert(err?.message || "Failed"); }
-                                    }}
-                                    style={{ display: "block", width: "100%", textAlign: "left", padding: "6px 10px", background: "transparent", border: "none", color: "#93c5fd", cursor: "pointer", fontSize: 12, borderRadius: 4 }}
-                                    onMouseEnter={(e) => (e.currentTarget.style.background = "#334155")}
-                                    onMouseLeave={(e) => (e.currentTarget.style.background = "transparent")}
-                                  >
-                                    + Add Frame Bay
-                                  </button>
-                                  <button
-                                    onClick={async () => {
-                                      setBayDropdownDeviceId(null);
-                                      // Auto-name the module bay based on existing count
-                                      const existingModBays = dt?.module_bays || [];
-                                      const bayName = `Module ${existingModBays.length + 1}`;
-                                      try {
-                                        await createSotModuleBayTemplate({ device_type_id: device.device_type_id, name: bayName });
-                                        await loadDeviceTypes();
-                                      } catch (err: any) { alert(err?.message || "Failed"); }
-                                    }}
-                                    style={{ display: "block", width: "100%", textAlign: "left", padding: "6px 10px", background: "transparent", border: "none", color: "#93c5fd", cursor: "pointer", fontSize: 12, borderRadius: 4 }}
-                                    onMouseEnter={(e) => (e.currentTarget.style.background = "#334155")}
-                                    onMouseLeave={(e) => (e.currentTarget.style.background = "transparent")}
-                                  >
-                                    + Add Module Bay
-                                  </button>
-                                  {(dt?.device_bays?.length ?? 0) > 0 && (
-                                    <button
-                                      onClick={() => {
-                                        setBayDropdownDeviceId(null);
-                                        setInstallBayDeviceId(device.id);
-                                      }}
-                                      style={{ display: "block", width: "100%", textAlign: "left", padding: "6px 10px", background: "transparent", border: "none", color: "#86efac", cursor: "pointer", fontSize: 12, fontWeight: 600, borderRadius: 4, borderTop: "1px solid #334155" }}
-                                      onMouseEnter={(e) => (e.currentTarget.style.background = "#334155")}
-                                      onMouseLeave={(e) => (e.currentTarget.style.background = "transparent")}
-                                    >
-                                      Install Card/Module
-                                    </button>
-                                  )}
-                                </>
-                              )}
-                              {isChild && (
-                                <>
-                                  <div style={{ padding: "6px 10px", color: "#94a3b8", fontSize: 12 }}>
-                                    Child device type
-                                  </div>
-                                  {device.parent_device_id ? (
-                                    <div style={{ padding: "4px 10px", color: "#86efac", fontSize: 12 }}>
-                                      Installed in: {devices.find((d) => d.id === device.parent_device_id)?.name || `#${device.parent_device_id}`}
-                                    </div>
-                                  ) : (
-                                    <div style={{ padding: "4px 10px", color: "#64748b", fontSize: 11 }}>
-                                      Not installed - use parent's Install menu
-                                    </div>
-                                  )}
-                                  <button
-                                    onClick={async () => {
-                                      setBayDropdownDeviceId(null);
-                                      // Unset parent if currently installed
-                                      if (device.parent_device_id) {
-                                        try {
-                                          await updateSotDevice(device.id, { parent_device_id: null } as any);
-                                          await loadDevices();
-                                        } catch (err: any) { alert(err?.message || "Failed"); }
-                                      }
-                                    }}
-                                    disabled={!device.parent_device_id}
-                                    style={{
-                                      display: "block", width: "100%", textAlign: "left", padding: "6px 10px",
-                                      background: "transparent", border: "none",
-                                      color: device.parent_device_id ? "#ef4444" : "#475569",
-                                      cursor: device.parent_device_id ? "pointer" : "default",
-                                      fontSize: 12, borderRadius: 4,
-                                    }}
-                                    onMouseEnter={(e) => device.parent_device_id && (e.currentTarget.style.background = "#334155")}
-                                    onMouseLeave={(e) => (e.currentTarget.style.background = "transparent")}
-                                  >
-                                    Uninstall from parent
-                                  </button>
-                                </>
-                              )}
-                              {!isParent && !isChild && (
-                                <>
+                                  <div style={{ borderTop: "1px solid #334155", margin: "4px 0" }} />
                                   <button
                                     onClick={async () => {
                                       setBayDropdownDeviceId(null);
                                       try {
-                                        await updateSotDeviceType(device.device_type_id, { subdevice_role: "parent" });
-                                        await loadDeviceTypes();
+                                        // Unlink all children first
+                                        for (const child of childDevices) {
+                                          await updateSotDevice(child.id, { parent_device_id: null });
+                                        }
+                                        await updateSotDevice(device.id, { bay_role: null });
+                                        await loadDevices();
                                       } catch (err: any) { alert(err?.message || "Failed"); }
                                     }}
-                                    style={{ display: "block", width: "100%", textAlign: "left", padding: "6px 10px", background: "transparent", border: "none", color: "#93c5fd", cursor: "pointer", fontSize: 12, borderRadius: 4 }}
+                                    style={{ display: "block", width: "100%", textAlign: "left", padding: "6px 10px", background: "transparent", border: "none", color: "#ef4444", cursor: "pointer", fontSize: 12, borderRadius: 4 }}
                                     onMouseEnter={(e) => (e.currentTarget.style.background = "#334155")}
                                     onMouseLeave={(e) => (e.currentTarget.style.background = "transparent")}
                                   >
-                                    Set as Frame (Parent)
-                                  </button>
-                                  <button
-                                    onClick={async () => {
-                                      setBayDropdownDeviceId(null);
-                                      try {
-                                        await updateSotDeviceType(device.device_type_id, { subdevice_role: "parent" });
-                                        await loadDeviceTypes();
-                                      } catch (err: any) { alert(err?.message || "Failed"); }
-                                    }}
-                                    style={{ display: "block", width: "100%", textAlign: "left", padding: "6px 10px", background: "transparent", border: "none", color: "#93c5fd", cursor: "pointer", fontSize: 12, borderRadius: 4 }}
-                                    onMouseEnter={(e) => (e.currentTarget.style.background = "#334155")}
-                                    onMouseLeave={(e) => (e.currentTarget.style.background = "transparent")}
-                                  >
-                                    Set as Bay (Parent)
-                                  </button>
-                                  <button
-                                    onClick={async () => {
-                                      setBayDropdownDeviceId(null);
-                                      try {
-                                        await updateSotDeviceType(device.device_type_id, { subdevice_role: "child" });
-                                        await loadDeviceTypes();
-                                      } catch (err: any) { alert(err?.message || "Failed"); }
-                                    }}
-                                    style={{ display: "block", width: "100%", textAlign: "left", padding: "6px 10px", background: "transparent", border: "none", color: "#fbbf24", cursor: "pointer", fontSize: 12, borderRadius: 4 }}
-                                    onMouseEnter={(e) => (e.currentTarget.style.background = "#334155")}
-                                    onMouseLeave={(e) => (e.currentTarget.style.background = "transparent")}
-                                  >
-                                    Set as Card (Child)
-                                  </button>
-                                  <button
-                                    onClick={async () => {
-                                      setBayDropdownDeviceId(null);
-                                      try {
-                                        await updateSotDeviceType(device.device_type_id, { subdevice_role: "child" });
-                                        await loadDeviceTypes();
-                                      } catch (err: any) { alert(err?.message || "Failed"); }
-                                    }}
-                                    style={{ display: "block", width: "100%", textAlign: "left", padding: "6px 10px", background: "transparent", border: "none", color: "#fbbf24", cursor: "pointer", fontSize: 12, borderRadius: 4 }}
-                                    onMouseEnter={(e) => (e.currentTarget.style.background = "#334155")}
-                                    onMouseLeave={(e) => (e.currentTarget.style.background = "transparent")}
-                                  >
-                                    Set as Module (Child)
+                                    Clear Role
                                   </button>
                                 </>
                               )}
                             </div>
                           )}
                         </div>
+                        {/* Card/Module button */}
+                        <div style={{ display: "inline-block", position: "relative", marginLeft: 4 }}>
+                          <button
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setBayDropdownDeviceId(bayDropdownDeviceId === -device.id ? null : -device.id);
+                            }}
+                            style={{
+                              padding: "4px 8px",
+                              borderRadius: 4,
+                              border: "none",
+                              background: isChild ? "#713f12" : "#3b2f1a",
+                              color: isChild ? "#fbbf24" : "#d4a44a",
+                              cursor: "pointer",
+                              fontSize: 11,
+                              fontWeight: isChild ? 600 : 400,
+                            }}
+                            title="Set as Card or Module (child device)"
+                          >
+                            {isCard ? "Card" : isModule ? "Module" : "Card/Module"}
+                          </button>
+                          {bayDropdownDeviceId === -device.id && (
+                            <div
+                              style={{
+                                position: "absolute",
+                                right: 0,
+                                top: "100%",
+                                marginTop: 4,
+                                background: "#1e293b",
+                                border: "1px solid #334155",
+                                borderRadius: 6,
+                                padding: 4,
+                                zIndex: 100,
+                                minWidth: 160,
+                                boxShadow: "0 4px 12px rgba(0,0,0,.3)",
+                              }}
+                              onClick={(e) => e.stopPropagation()}
+                            >
+                              <div style={{ padding: "4px 10px", color: "#64748b", fontSize: 10, textTransform: "uppercase", letterSpacing: 1 }}>Set as Child</div>
+                              <button
+                                onClick={async () => {
+                                  setBayDropdownDeviceId(null);
+                                  try {
+                                    await updateSotDevice(device.id, { bay_role: "card" });
+                                    await loadDevices();
+                                  } catch (err: any) { alert(err?.message || "Failed"); }
+                                }}
+                                style={{ display: "block", width: "100%", textAlign: "left", padding: "6px 10px", background: isCard ? "#713f12" : "transparent", border: "none", color: "#fbbf24", cursor: "pointer", fontSize: 12, borderRadius: 4 }}
+                                onMouseEnter={(e) => (e.currentTarget.style.background = "#334155")}
+                                onMouseLeave={(e) => (e.currentTarget.style.background = isCard ? "#713f12" : "transparent")}
+                              >
+                                Card {isCard && "✓"}
+                              </button>
+                              <button
+                                onClick={async () => {
+                                  setBayDropdownDeviceId(null);
+                                  try {
+                                    await updateSotDevice(device.id, { bay_role: "module" });
+                                    await loadDevices();
+                                  } catch (err: any) { alert(err?.message || "Failed"); }
+                                }}
+                                style={{ display: "block", width: "100%", textAlign: "left", padding: "6px 10px", background: isModule ? "#713f12" : "transparent", border: "none", color: "#fbbf24", cursor: "pointer", fontSize: 12, borderRadius: 4 }}
+                                onMouseEnter={(e) => (e.currentTarget.style.background = "#334155")}
+                                onMouseLeave={(e) => (e.currentTarget.style.background = isModule ? "#713f12" : "transparent")}
+                              >
+                                Module {isModule && "✓"}
+                              </button>
+                              {/* Show parent info if child is installed */}
+                              {isChild && parentDevice && (
+                                <>
+                                  <div style={{ borderTop: "1px solid #334155", margin: "4px 0" }} />
+                                  <div style={{ padding: "4px 10px", color: "#86efac", fontSize: 12 }}>
+                                    Installed in: {parentDevice.name}
+                                  </div>
+                                  <button
+                                    onClick={async () => {
+                                      setBayDropdownDeviceId(null);
+                                      try {
+                                        await updateSotDevice(device.id, { parent_device_id: null });
+                                        await loadDevices();
+                                      } catch (err: any) { alert(err?.message || "Failed"); }
+                                    }}
+                                    style={{ display: "block", width: "100%", textAlign: "left", padding: "6px 10px", background: "transparent", border: "none", color: "#ef4444", cursor: "pointer", fontSize: 12, borderRadius: 4 }}
+                                    onMouseEnter={(e) => (e.currentTarget.style.background = "#334155")}
+                                    onMouseLeave={(e) => (e.currentTarget.style.background = "transparent")}
+                                  >
+                                    Uninstall
+                                  </button>
+                                </>
+                              )}
+                              {/* Clear role option */}
+                              {isChild && (
+                                <>
+                                  <div style={{ borderTop: "1px solid #334155", margin: "4px 0" }} />
+                                  <button
+                                    onClick={async () => {
+                                      setBayDropdownDeviceId(null);
+                                      try {
+                                        if (device.parent_device_id) {
+                                          await updateSotDevice(device.id, { parent_device_id: null });
+                                        }
+                                        await updateSotDevice(device.id, { bay_role: null });
+                                        await loadDevices();
+                                      } catch (err: any) { alert(err?.message || "Failed"); }
+                                    }}
+                                    style={{ display: "block", width: "100%", textAlign: "left", padding: "6px 10px", background: "transparent", border: "none", color: "#ef4444", cursor: "pointer", fontSize: 12, borderRadius: 4 }}
+                                    onMouseEnter={(e) => (e.currentTarget.style.background = "#334155")}
+                                    onMouseLeave={(e) => (e.currentTarget.style.background = "transparent")}
+                                  >
+                                    Clear Role
+                                  </button>
+                                </>
+                              )}
+                            </div>
+                          )}
+                        </div>
+                        {/* Install button - only for Frame/Holder devices */}
+                        {isParent && (
+                          <button
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setInstallBayDeviceId(device.id);
+                            }}
+                            style={{
+                              padding: "4px 8px",
+                              borderRadius: 4,
+                              border: "none",
+                              background: "#1e40af",
+                              color: "#93c5fd",
+                              cursor: "pointer",
+                              fontSize: 11,
+                              marginLeft: 4,
+                            }}
+                            title={isFrame ? "Install cards into this frame" : "Install modules into this holder"}
+                          >
+                            Install
+                          </button>
+                        )}
                       </td>
                     </tr>
                     );
@@ -3575,12 +3610,19 @@ export default function SotDbPanel({ open, onClose, navigateToDeviceId, onNaviga
                 </tbody>
               </table>
 
-              {/* Install Bay Device Modal */}
+              {/* Install Device Modal - links existing card/module devices to parent */}
               {installBayDeviceId && (() => {
                 const parentDev = devices.find((d) => d.id === installBayDeviceId);
-                const parentDt = parentDev ? deviceTypes.find((t) => t.id === parentDev.device_type_id) : null;
-                const bays = parentDt?.device_bays || [];
-                const childTypes = deviceTypes.filter((dt) => dt.subdevice_role === "child");
+                const parentBayRole = parentDev?.bay_role;
+                const isFrameParent = parentBayRole === "frame";
+                // Frame accepts cards, Holder accepts modules
+                const acceptedRole = isFrameParent ? "card" : "module";
+                const acceptedLabel = isFrameParent ? "Cards" : "Modules";
+                // Available devices: matching bay_role, not already installed in another parent
+                const availableDevices = devices.filter(
+                  (d) => d.bay_role === acceptedRole && !d.parent_device_id && d.id !== installBayDeviceId
+                );
+                const installedDevices = devices.filter((d) => d.parent_device_id === installBayDeviceId);
                 return (
                   <div
                     style={{
@@ -3592,13 +3634,13 @@ export default function SotDbPanel({ open, onClose, navigateToDeviceId, onNaviga
                     <div
                       style={{
                         background: "#0b1220", border: "1px solid #26324b", borderRadius: 12,
-                        padding: 20, width: 480, maxHeight: "70vh", overflowY: "auto",
+                        padding: 20, width: 520, maxHeight: "70vh", overflowY: "auto",
                       }}
                       onClick={(e) => e.stopPropagation()}
                     >
                       <div style={{ display: "flex", justifyContent: "space-between", marginBottom: 16 }}>
                         <h3 style={{ margin: 0, color: "#e2e8f0" }}>
-                          Install into {parentDev?.name}
+                          Install {acceptedLabel} into {parentDev?.name}
                         </h3>
                         <button
                           onClick={() => setInstallBayDeviceId(null)}
@@ -3608,58 +3650,85 @@ export default function SotDbPanel({ open, onClose, navigateToDeviceId, onNaviga
                         </button>
                       </div>
 
-                      {bays.length === 0 ? (
-                        <div style={{ color: "#64748b", textAlign: "center", padding: 20 }}>
-                          No device bays defined. Add bays via the dropdown menu first.
-                        </div>
-                      ) : (
-                        <div>
-                          {bays.map((bay) => (
+                      {/* Currently installed */}
+                      {installedDevices.length > 0 && (
+                        <div style={{ marginBottom: 16 }}>
+                          <div style={{ color: "#64748b", fontSize: 11, textTransform: "uppercase", letterSpacing: 1, marginBottom: 8 }}>
+                            Currently Installed ({installedDevices.length})
+                          </div>
+                          {installedDevices.map((child) => (
                             <div
-                              key={bay.id}
+                              key={child.id}
                               style={{
-                                padding: "10px 14px", marginBottom: 6, background: "#1e293b",
+                                padding: "8px 14px", marginBottom: 4, background: "#1e293b",
                                 borderRadius: 6, display: "flex", justifyContent: "space-between",
                                 alignItems: "center",
                               }}
                             >
                               <div>
-                                <div style={{ color: "#e2e8f0", fontSize: 14 }}>{bay.name}</div>
-                                <div style={{ color: "#64748b", fontSize: 11 }}>
-                                  {bay.position != null ? `Position: ${bay.position}` : "No position"}
-                                </div>
+                                <span style={{ color: "#e2e8f0", fontSize: 13 }}>{child.name}</span>
+                                <span style={{ color: "#64748b", fontSize: 11, marginLeft: 8 }}>
+                                  {child.device_type?.manufacturer?.name} {child.device_type?.model}
+                                </span>
                               </div>
-                              <select
-                                onChange={async (e) => {
-                                  const childTypeId = Number(e.target.value);
-                                  if (!childTypeId || !parentDev) return;
-                                  // Auto-generate child device name: ParentName-BayName
-                                  const childName = `${parentDev.name}-${bay.name}`;
+                              <button
+                                onClick={async () => {
                                   try {
-                                    await createSotDevice({
-                                      name: childName,
-                                      device_type_id: childTypeId,
-                                      role_id: parentDev.role_id,
-                                      site_id: parentDev.site_id,
-                                      parent_device_id: parentDev.id,
-                                    });
+                                    await updateSotDevice(child.id, { parent_device_id: null });
                                     await loadDevices();
-                                    e.target.value = "";
+                                  } catch (err: any) { alert(err?.message || "Failed"); }
+                                }}
+                                style={{
+                                  padding: "4px 8px", borderRadius: 4, border: "none",
+                                  background: "#991b1b", color: "#fff", cursor: "pointer", fontSize: 11,
+                                }}
+                              >
+                                Uninstall
+                              </button>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+
+                      {/* Available devices to install */}
+                      <div style={{ color: "#64748b", fontSize: 11, textTransform: "uppercase", letterSpacing: 1, marginBottom: 8 }}>
+                        Available {acceptedLabel} ({availableDevices.length})
+                      </div>
+                      {availableDevices.length === 0 ? (
+                        <div style={{ color: "#64748b", textAlign: "center", padding: 20 }}>
+                          No {acceptedLabel.toLowerCase()} available. Mark devices as {acceptedRole === "card" ? "Card" : "Module"} first.
+                        </div>
+                      ) : (
+                        <div>
+                          {availableDevices.map((avail) => (
+                            <div
+                              key={avail.id}
+                              style={{
+                                padding: "8px 14px", marginBottom: 4, background: "#1e293b",
+                                borderRadius: 6, display: "flex", justifyContent: "space-between",
+                                alignItems: "center",
+                              }}
+                            >
+                              <div>
+                                <span style={{ color: "#e2e8f0", fontSize: 13 }}>{avail.name}</span>
+                                <span style={{ color: "#64748b", fontSize: 11, marginLeft: 8 }}>
+                                  {avail.device_type?.manufacturer?.name} {avail.device_type?.model}
+                                </span>
+                              </div>
+                              <button
+                                onClick={async () => {
+                                  try {
+                                    await updateSotDevice(avail.id, { parent_device_id: parentDev!.id });
+                                    await loadDevices();
                                   } catch (err: any) { alert(err?.message || "Failed to install"); }
                                 }}
                                 style={{
-                                  padding: "4px 8px", background: "#0f172a", border: "1px solid #334155",
-                                  borderRadius: 4, color: "#e2e8f0", fontSize: 12,
+                                  padding: "4px 8px", borderRadius: 4, border: "none",
+                                  background: "#14532d", color: "#86efac", cursor: "pointer", fontSize: 11,
                                 }}
-                                defaultValue=""
                               >
-                                <option value="">Install device...</option>
-                                {childTypes.map((ct) => (
-                                  <option key={ct.id} value={ct.id}>
-                                    {ct.manufacturer?.name} {ct.model}
-                                  </option>
-                                ))}
-                              </select>
+                                Install
+                              </button>
                             </div>
                           ))}
                         </div>
