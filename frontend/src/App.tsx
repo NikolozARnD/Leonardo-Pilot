@@ -421,6 +421,7 @@ function LeonardoApp({
   >(new Map());
   const [rackLayout, setRackLayout] = useState<RackLayoutState>(() => createEmptyRackLayout());
   const [canvas3D, setCanvas3D] = useState<Canvas3DState>(() => createEmpty3DCanvas());
+  const [canvasBgColor, setCanvasBgColor] = useState<string>("#080810");
   const [viewMode3D, setViewMode3D] = useState<ViewMode>('perspective');
   const [movementAxis3D, setMovementAxis3D] = useState<MovementAxis>('free');
   const [mineSurface3D, setMineSurface3D] = useState<MineSurface>('floor');
@@ -2634,6 +2635,7 @@ function LeonardoApp({
       rackLayout: sanitizeRackLayoutForSave(rackLayout),
       canvas3D: canvas3D,  // Include 3D canvas state in project save
       drawings: drawings,  // Include drawings in project save
+      canvasBgColor: canvasBgColor,  // Include canvas background color in project save
     } as GraphState & { graphsByCanvas: MultiCanvasState; rackLayout: RackLayoutState; canvas3D?: Canvas3DState; drawings?: DrawingsState };
 
     return stripNonSerializable(baseState);
@@ -2744,6 +2746,8 @@ function LeonardoApp({
     } else {
       setDrawings(DEFAULT_DRAWING_STATE);
     }
+    // Restore canvas background color if present
+    setCanvasBgColor(state?.canvasBgColor || "#080810");
     const persistedView = proj.id ? loadUiView(proj.id) : null;
     if (persistedView) {
       setCanvasView(persistedView.canvasKind, normalizeLayerId(persistedView.activeLayer));
@@ -5652,7 +5656,8 @@ function LeonardoApp({
             <button
               type="button"
               onClick={() => setExportPdfOpen(true)}
-              className="px-2 py-1 rounded bg-slate-700 hover:bg-slate-600 flex items-center gap-1"
+              className="flex items-center gap-1 hover:border-sky-500/25 hover:shadow-[0_0_6px_rgba(56,189,248,0.08)] hover:text-slate-200"
+              style={{ borderRadius: 0, background: "transparent", border: "1px solid rgba(148,163,184,0.08)", padding: "6px 14px", fontSize: 11, fontWeight: 500, color: "#94a3b8", cursor: "pointer" }}
               title="Export canvas as vector SVG/PDF"
             >
               <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -5663,7 +5668,8 @@ function LeonardoApp({
             <button
               type="button"
               onClick={() => setHelpModalOpen(true)}
-              className="px-2 py-1 rounded bg-slate-700 hover:bg-slate-600 flex items-center gap-1"
+              className="flex items-center gap-1 hover:border-sky-500/25 hover:shadow-[0_0_6px_rgba(56,189,248,0.08)] hover:text-slate-200"
+              style={{ borderRadius: 0, background: "transparent", border: "1px solid rgba(148,163,184,0.08)", padding: "6px 14px", fontSize: 11, fontWeight: 500, color: "#94a3b8", cursor: "pointer" }}
               title="Help & Documentation"
             >
               <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -5674,7 +5680,8 @@ function LeonardoApp({
             <button
               type="button"
               onClick={handleLogout}
-              className="px-2 py-1 rounded bg-slate-700 hover:bg-slate-600"
+              className="hover:border-sky-500/25 hover:shadow-[0_0_6px_rgba(56,189,248,0.08)] hover:text-slate-200"
+              style={{ borderRadius: 0, background: "transparent", border: "1px solid rgba(148,163,184,0.08)", padding: "6px 14px", fontSize: 11, fontWeight: 500, color: "#94a3b8", cursor: "pointer" }}
             >
               Log out
             </button>
@@ -5715,30 +5722,34 @@ function LeonardoApp({
           <h3 className="text-sm font-semibold text-slate-200 mb-3">Equipment</h3>
 
           {/* Thin vertical rail inside the left sidebar */}
-          <div className="absolute left-0 top-0 bottom-0 w-12 border-r border-slate-700/60 bg-slate-950/60 p-2 flex flex-col items-center gap-2">
+          <div className="absolute left-0 top-0 bottom-0 w-12 border-r border-slate-700/60 p-2 flex flex-col items-center gap-2" style={{ background: "#06060e" }}>
             <button
-              className={`w-8 h-8 grid place-items-center rounded-md border ${mode === "selectAll" ? "bg-slate-800 border-sky-500" : "bg-slate-900 border-slate-700"} text-slate-200`}
+              className="w-8 h-8 grid place-items-center text-slate-200"
+              style={{ borderRadius: 0, border: mode === "selectAll" ? "1px solid rgba(56,189,248,0.25)" : "1px solid rgba(148,163,184,0.06)", background: mode === "selectAll" ? "rgba(56,189,248,0.04)" : "transparent" }}
               onClick={() => setMode("selectAll")}
               title="Just mouse (V)"
             >
               <LuMousePointer />
             </button>
             <button
-              className={`w-8 h-8 grid place-items-center rounded-md border ${mode === "pan" ? "bg-slate-800 border-sky-500" : "bg-slate-900 border-slate-700"} text-slate-200`}
+              className="w-8 h-8 grid place-items-center text-slate-200"
+              style={{ borderRadius: 0, border: mode === "pan" ? "1px solid rgba(56,189,248,0.25)" : "1px solid rgba(148,163,184,0.06)", background: mode === "pan" ? "rgba(56,189,248,0.04)" : "transparent" }}
               onClick={() => setMode("pan")}
               title="Move canvas (Z)"
             >
               <LuHand />
             </button>
             <button
-              className={`w-8 h-8 grid place-items-center rounded-md border ${mode === "selectDevices" ? "bg-slate-800 border-sky-500" : "bg-slate-900 border-slate-700"} text-slate-200`}
+              className="w-8 h-8 grid place-items-center text-slate-200"
+              style={{ borderRadius: 0, border: mode === "selectDevices" ? "1px solid rgba(56,189,248,0.25)" : "1px solid rgba(148,163,184,0.06)", background: mode === "selectDevices" ? "rgba(56,189,248,0.04)" : "transparent" }}
               onClick={() => setMode("selectDevices")}
               title="Device selector (D)"
             >
               <LuBoxSelect />
             </button>
             <button
-              className={`w-8 h-8 grid place-items-center rounded-md border ${mode === "selectCables" ? "bg-slate-800 border-sky-500" : "bg-slate-900 border-slate-700"} text-slate-200`}
+              className="w-8 h-8 grid place-items-center text-slate-200"
+              style={{ borderRadius: 0, border: mode === "selectCables" ? "1px solid rgba(56,189,248,0.25)" : "1px solid rgba(148,163,184,0.06)", background: mode === "selectCables" ? "rgba(56,189,248,0.04)" : "transparent" }}
               onClick={() => setMode("selectCables")}
               title="Cable selector (C)"
             >
@@ -5746,7 +5757,8 @@ function LeonardoApp({
             </button>
 
             <button
-              className={`w-8 h-8 grid place-items-center rounded-md border ${mode === "selectVertices" ? "bg-slate-800 border-sky-500" : "bg-slate-900 border-slate-700"} text-slate-200`}
+              className="w-8 h-8 grid place-items-center text-slate-200"
+              style={{ borderRadius: 0, border: mode === "selectVertices" ? "1px solid rgba(56,189,248,0.25)" : "1px solid rgba(148,163,184,0.06)", background: mode === "selectVertices" ? "rgba(56,189,248,0.04)" : "transparent" }}
               onClick={() => setMode("selectVertices")}
               title="Vertex selector (F)"
             >
@@ -5754,7 +5766,8 @@ function LeonardoApp({
             </button>
 
             <button
-              className={`w-8 h-8 grid place-items-center rounded-md border ${mode === "routeDraw" ? "bg-slate-800 border-sky-500" : "bg-slate-900 border-slate-700"} text-slate-200`}
+              className="w-8 h-8 grid place-items-center text-slate-200"
+              style={{ borderRadius: 0, border: mode === "routeDraw" ? "1px solid rgba(56,189,248,0.25)" : "1px solid rgba(148,163,184,0.06)", background: mode === "routeDraw" ? "rgba(56,189,248,0.04)" : "transparent" }}
               onClick={() => setMode("routeDraw")}
               title="Route draw (R)"
             >
@@ -5764,7 +5777,8 @@ function LeonardoApp({
             {/* Pick connection tool (E) */}
             <button
               type="button"
-              className={`w-8 h-8 grid place-items-center rounded-md border ${mode === "routePick" ? "bg-slate-800 border-sky-500" : "bg-slate-900 border-slate-700"} text-slate-200`}
+              className="w-8 h-8 grid place-items-center text-slate-200"
+              style={{ borderRadius: 0, border: mode === "routePick" ? "1px solid rgba(56,189,248,0.25)" : "1px solid rgba(148,163,184,0.06)", background: mode === "routePick" ? "rgba(56,189,248,0.04)" : "transparent" }}
               onClick={() => setMode("routePick")}
               title="Pick connection tool (E)"
             >
@@ -5773,7 +5787,8 @@ function LeonardoApp({
 
             <button
               type="button"
-              className={`w-8 h-8 grid place-items-center rounded-md border ${mode === "vertexConnect" || vertexConnectOpen ? "bg-slate-800 border-emerald-500" : "bg-slate-900 border-slate-700"} text-slate-200`}
+              className="w-8 h-8 grid place-items-center text-slate-200"
+              style={{ borderRadius: 0, border: (mode === "vertexConnect" || vertexConnectOpen) ? "1px solid rgba(52,211,153,0.25)" : "1px solid rgba(148,163,184,0.06)", background: (mode === "vertexConnect" || vertexConnectOpen) ? "rgba(52,211,153,0.04)" : "transparent" }}
               onClick={() => {
                 setMode("vertexConnect");
                 setVertexConnectOpen(true);
@@ -5785,7 +5800,8 @@ function LeonardoApp({
 
             <button
               type="button"
-              className={`w-8 h-8 grid place-items-center rounded-md border ${mode === "patchPanel" ? "bg-slate-800 border-emerald-500" : "bg-slate-900 border-slate-700"} text-slate-200`}
+              className="w-8 h-8 grid place-items-center text-slate-200"
+              style={{ borderRadius: 0, border: mode === "patchPanel" ? "1px solid rgba(52,211,153,0.25)" : "1px solid rgba(148,163,184,0.06)", background: mode === "patchPanel" ? "rgba(52,211,153,0.04)" : "transparent" }}
               onClick={() => {
                 setMode("patchPanel");
                 setPatchPanelOpen(selectedCableIds.size > 0);
@@ -5797,7 +5813,8 @@ function LeonardoApp({
 
             <button
               type="button"
-              className={`w-8 h-8 grid place-items-center rounded-md border ${mode === "crossPoints" || crossPointsModalOpen ? "bg-slate-800 border-amber-500" : "bg-slate-900 border-slate-700"} text-slate-200`}
+              className="w-8 h-8 grid place-items-center text-slate-200"
+              style={{ borderRadius: 0, border: (mode === "crossPoints" || crossPointsModalOpen) ? "1px solid rgba(245,158,11,0.25)" : "1px solid rgba(148,163,184,0.06)", background: (mode === "crossPoints" || crossPointsModalOpen) ? "rgba(245,158,11,0.04)" : "transparent" }}
               onClick={() => {
                 setMode("crossPoints");
                 setCrossPointsModalOpen(true);
@@ -5809,7 +5826,8 @@ function LeonardoApp({
 
             <button
               type="button"
-              className={`w-8 h-8 grid place-items-center rounded-md border ${mode === "videoFlow" ? "bg-slate-800 border-cyan-500" : "bg-slate-900 border-slate-700"} text-slate-200`}
+              className="w-8 h-8 grid place-items-center text-slate-200"
+              style={{ borderRadius: 0, border: mode === "videoFlow" ? "1px solid rgba(6,182,212,0.25)" : "1px solid rgba(148,163,184,0.06)", background: mode === "videoFlow" ? "rgba(6,182,212,0.04)" : "transparent" }}
               onClick={() => {
                 setMode("videoFlow");
                 setVideoFlowHighlight(null);
@@ -5821,7 +5839,8 @@ function LeonardoApp({
 
             <button
               type="button"
-              className={`w-8 h-8 grid place-items-center rounded-md border ${mode === "networkConfig" || networkConfigModalOpen ? "bg-slate-800 border-indigo-500" : "bg-slate-900 border-slate-700"} text-slate-200`}
+              className="w-8 h-8 grid place-items-center text-slate-200"
+              style={{ borderRadius: 0, border: (mode === "networkConfig" || networkConfigModalOpen) ? "1px solid rgba(99,102,241,0.25)" : "1px solid rgba(148,163,184,0.06)", background: (mode === "networkConfig" || networkConfigModalOpen) ? "rgba(99,102,241,0.04)" : "transparent" }}
               onClick={() => {
                 setMode("networkConfig");
                 setNetworkConfigModalOpen(true);
@@ -5835,7 +5854,8 @@ function LeonardoApp({
             {canvasKind === "layer" && (
               <button
                 type="button"
-                className={`w-8 h-8 grid place-items-center rounded-md border ${drawingMode ? "bg-amber-600 border-amber-400" : "bg-slate-900 border-slate-700"} text-slate-200`}
+                className="w-8 h-8 grid place-items-center text-slate-200"
+                style={{ borderRadius: 0, border: drawingMode ? "1px solid rgba(245,158,11,0.4)" : "1px solid rgba(148,163,184,0.06)", background: drawingMode ? "rgba(245,158,11,0.08)" : "transparent" }}
                 onClick={() => {
                   setDrawingMode((prev) => !prev);
                   if (!drawingMode) {
@@ -5850,12 +5870,13 @@ function LeonardoApp({
             )}
 
             {/* Separator */}
-            <div className="w-6 border-t border-slate-600 my-1" />
+            <div className="w-6 my-1" style={{ borderTop: "1px solid rgba(148,163,184,0.06)" }} />
 
             {/* 3D Canvas button */}
             <button
               type="button"
-              className={`w-8 h-8 grid place-items-center rounded-md border ${canvasKind === "3d" ? "bg-orange-600 border-orange-400" : "bg-slate-900 border-slate-700"} text-slate-200`}
+              className="w-8 h-8 grid place-items-center text-slate-200"
+              style={{ borderRadius: 0, border: canvasKind === "3d" ? "1px solid rgba(249,115,22,0.4)" : "1px solid rgba(148,163,184,0.06)", background: canvasKind === "3d" ? "rgba(249,115,22,0.08)" : "transparent" }}
               onClick={handleOpen3DCanvas}
               title="3D Canvas - Cable Length Calculator"
             >
@@ -5865,7 +5886,8 @@ function LeonardoApp({
             {/* Black & White Filter button */}
             <button
               type="button"
-              className={`w-8 h-8 grid place-items-center rounded-md border ${bwMode ? "bg-slate-200 border-slate-400 text-slate-900" : "bg-slate-900 border-slate-700 text-slate-200"}`}
+              className="w-8 h-8 grid place-items-center"
+              style={{ borderRadius: 0, border: bwMode ? "1px solid rgba(148,163,184,0.3)" : "1px solid rgba(148,163,184,0.06)", background: bwMode ? "rgba(255,255,255,0.08)" : "transparent", color: bwMode ? "#e2e8f0" : "#94a3b8" }}
               onClick={() => setBwMode((prev) => !prev)}
               title="Black & White Mode - Toggle grayscale filter (wires remain colored)"
             >
@@ -5978,35 +6000,46 @@ function LeonardoApp({
 
           {/* Master Canvas */}
           <button
-            className="w-full mb-3 bg-blue-600 hover:bg-blue-700 px-4 py-2 rounded-lg font-medium"
+            className="w-full mb-3 font-medium"
+            style={{
+              borderRadius: 0,
+              background: canvasKind === "master" ? "rgba(59,130,246,0.04)" : "transparent",
+              border: canvasKind === "master" ? "1px solid rgba(59,130,246,0.15)" : "1px solid rgba(148,163,184,0.04)",
+              borderLeft: "3px solid #3b82f6",
+              boxShadow: canvasKind === "master" ? "0 0 8px #3b82f6" : "none",
+              fontSize: 10,
+              fontWeight: 500,
+              color: canvasKind === "master" ? "#e2e8f0" : "#64748b",
+              padding: "6px 12px",
+            }}
             onClick={handleOpenMasterCanvas}
           >
             Master Canvas
           </button>
           <div className="space-y-1">
             {LAYER_META.map(({ id, label }) => {
-              const color =
-                id === "video"
-                  ? "bg-purple-600 hover:bg-purple-500"
-                  : id === "audio"
-                  ? "bg-emerald-600 hover:bg-emerald-500"
-                  : id === "network"
-                  ? "bg-sky-600 hover:bg-sky-500"
-                  : id === "ip"
-                  ? "bg-indigo-600 hover:bg-indigo-500"
-                  : id === "fiber"
-                  ? "bg-amber-500 hover:bg-amber-400"
-                  : id === "power"
-                  ? "bg-red-600 hover:bg-red-500"
-                  : id === "control"
-                  ? "bg-cyan-600 hover:bg-cyan-500"
-                  : id === "monitoring"
-                  ? "bg-lime-600 hover:bg-lime-500"
-                  : "bg-slate-600 hover:bg-slate-500"; // sync
+              const layerAccentColors: Record<string, string> = {
+                video: "#a855f7", audio: "#10b981", network: "#0ea5e9",
+                ip: "#6366f1", fiber: "#f59e0b", power: "#ef4444",
+                control: "#06b6d4", monitoring: "#84cc16", sync: "#64748b",
+              };
+              const lc = layerAccentColors[id] || "#64748b";
+              const isActiveLayer = canvasKind === "layer" && normalizedActiveLayer === id;
               return (
                 <button
                   key={id}
-                  className={`w-full rounded px-3 py-1.5 text-xs font-semibold text-slate-50 ${color}`}
+                  className="w-full text-left"
+                  style={{
+                    borderRadius: 0,
+                    background: isActiveLayer ? `${lc}0a` : "transparent",
+                    border: isActiveLayer ? `1px solid ${lc}26` : "1px solid rgba(148,163,184,0.04)",
+                    borderLeft: `3px solid ${lc}`,
+                    boxShadow: isActiveLayer ? `0 0 8px ${lc}` : "none",
+                    fontSize: 10,
+                    fontWeight: 500,
+                    color: isActiveLayer ? "#e2e8f0" : "#64748b",
+                    padding: "5px 12px",
+                  }}
                   onClick={() => handleLayerSelect(id)}
                 >
                   {label} canvas
@@ -6016,43 +6049,44 @@ function LeonardoApp({
           </div>
 
           {/* Signal-kind port buttons (Video/Audio/Sync/Communication/IP/Fiber/Control/Power) - always visible */}
-          <div className="mt-4 rounded-xl border border-slate-700/60 p-2">
+          <div className="mt-4 p-2" style={{ border: "1px solid rgba(148,163,184,0.06)", borderRadius: 0 }}>
             <div className="text-xs font-semibold text-slate-400 mb-2">Signal Ports</div>
             <div className="grid grid-cols-2 gap-1.5">
-              <button type="button" className="px-2 py-1.5 rounded bg-rose-600 hover:bg-rose-700 text-xs font-medium disabled:opacity-50 disabled:cursor-not-allowed" onClick={() => openAddNBPort("video")} disabled={!selectedIds.size} title="Add a Video port">+ Video</button>
-              <button type="button" className="px-2 py-1.5 rounded bg-rose-600 hover:bg-rose-700 text-xs font-medium disabled:opacity-50 disabled:cursor-not-allowed" onClick={() => cloneLastNBPort("video")} disabled={!selectedIds.size} title="Clone last Video port">Clone Video</button>
+              <button type="button" style={{ borderRadius: 0, background: "transparent", border: "1px solid rgba(148,163,184,0.06)" }} className="px-2 py-1.5 text-xs font-medium disabled:opacity-50 disabled:cursor-not-allowed hover:border-sky-500/25 hover:shadow-[0_0_6px_rgba(56,189,248,0.08)]" onClick={() => openAddNBPort("video")} disabled={!selectedIds.size} title="Add a Video port">+ Video</button>
+              <button type="button" style={{ borderRadius: 0, background: "transparent", border: "1px solid rgba(148,163,184,0.06)" }} className="px-2 py-1.5 text-xs font-medium disabled:opacity-50 disabled:cursor-not-allowed hover:border-sky-500/25 hover:shadow-[0_0_6px_rgba(56,189,248,0.08)]" onClick={() => cloneLastNBPort("video")} disabled={!selectedIds.size} title="Clone last Video port">Clone Video</button>
 
-              <button type="button" className="px-2 py-1.5 rounded bg-amber-600 hover:bg-amber-700 text-xs font-medium disabled:opacity-50 disabled:cursor-not-allowed" onClick={() => openAddNBPort("audio")} disabled={!selectedIds.size} title="Add an Audio port">+ Audio</button>
-              <button type="button" className="px-2 py-1.5 rounded bg-amber-600 hover:bg-amber-700 text-xs font-medium disabled:opacity-50 disabled:cursor-not-allowed" onClick={() => cloneLastNBPort("audio")} disabled={!selectedIds.size} title="Clone last Audio port">Clone Audio</button>
+              <button type="button" style={{ borderRadius: 0, background: "transparent", border: "1px solid rgba(148,163,184,0.06)" }} className="px-2 py-1.5 text-xs font-medium disabled:opacity-50 disabled:cursor-not-allowed hover:border-sky-500/25 hover:shadow-[0_0_6px_rgba(56,189,248,0.08)]" onClick={() => openAddNBPort("audio")} disabled={!selectedIds.size} title="Add an Audio port">+ Audio</button>
+              <button type="button" style={{ borderRadius: 0, background: "transparent", border: "1px solid rgba(148,163,184,0.06)" }} className="px-2 py-1.5 text-xs font-medium disabled:opacity-50 disabled:cursor-not-allowed hover:border-sky-500/25 hover:shadow-[0_0_6px_rgba(56,189,248,0.08)]" onClick={() => cloneLastNBPort("audio")} disabled={!selectedIds.size} title="Clone last Audio port">Clone Audio</button>
 
-              <button type="button" className="px-2 py-1.5 rounded bg-teal-600 hover:bg-teal-700 text-xs font-medium disabled:opacity-50 disabled:cursor-not-allowed" onClick={() => openAddNBPort("sync")} disabled={!selectedIds.size} title="Add a Sync port">+ Sync</button>
-              <button type="button" className="px-2 py-1.5 rounded bg-teal-600 hover:bg-teal-700 text-xs font-medium disabled:opacity-50 disabled:cursor-not-allowed" onClick={() => cloneLastNBPort("sync")} disabled={!selectedIds.size} title="Clone last Sync port">Clone Sync</button>
+              <button type="button" style={{ borderRadius: 0, background: "transparent", border: "1px solid rgba(148,163,184,0.06)" }} className="px-2 py-1.5 text-xs font-medium disabled:opacity-50 disabled:cursor-not-allowed hover:border-sky-500/25 hover:shadow-[0_0_6px_rgba(56,189,248,0.08)]" onClick={() => openAddNBPort("sync")} disabled={!selectedIds.size} title="Add a Sync port">+ Sync</button>
+              <button type="button" style={{ borderRadius: 0, background: "transparent", border: "1px solid rgba(148,163,184,0.06)" }} className="px-2 py-1.5 text-xs font-medium disabled:opacity-50 disabled:cursor-not-allowed hover:border-sky-500/25 hover:shadow-[0_0_6px_rgba(56,189,248,0.08)]" onClick={() => cloneLastNBPort("sync")} disabled={!selectedIds.size} title="Clone last Sync port">Clone Sync</button>
 
-              <button type="button" className="px-2 py-1.5 rounded bg-yellow-600 hover:bg-yellow-700 text-xs font-medium disabled:opacity-50 disabled:cursor-not-allowed" onClick={() => openAddNBPort("communication")} disabled={!selectedIds.size} title="Add a Communication port">+ Comm</button>
-              <button type="button" className="px-2 py-1.5 rounded bg-yellow-600 hover:bg-yellow-700 text-xs font-medium disabled:opacity-50 disabled:cursor-not-allowed" onClick={() => cloneLastNBPort("communication")} disabled={!selectedIds.size} title="Clone last Communication port">Clone Comm</button>
+              <button type="button" style={{ borderRadius: 0, background: "transparent", border: "1px solid rgba(148,163,184,0.06)" }} className="px-2 py-1.5 text-xs font-medium disabled:opacity-50 disabled:cursor-not-allowed hover:border-sky-500/25 hover:shadow-[0_0_6px_rgba(56,189,248,0.08)]" onClick={() => openAddNBPort("communication")} disabled={!selectedIds.size} title="Add a Communication port">+ Comm</button>
+              <button type="button" style={{ borderRadius: 0, background: "transparent", border: "1px solid rgba(148,163,184,0.06)" }} className="px-2 py-1.5 text-xs font-medium disabled:opacity-50 disabled:cursor-not-allowed hover:border-sky-500/25 hover:shadow-[0_0_6px_rgba(56,189,248,0.08)]" onClick={() => cloneLastNBPort("communication")} disabled={!selectedIds.size} title="Clone last Communication port">Clone Comm</button>
 
-              <button type="button" className="px-2 py-1.5 rounded bg-sky-600 hover:bg-sky-700 text-xs font-medium disabled:opacity-50 disabled:cursor-not-allowed" onClick={() => openAddNBPort("ip")} disabled={!selectedIds.size} title="Add an IP/Network port">+ IP</button>
-              <button type="button" className="px-2 py-1.5 rounded bg-sky-600 hover:bg-sky-700 text-xs font-medium disabled:opacity-50 disabled:cursor-not-allowed" onClick={() => cloneLastNBPort("ip")} disabled={!selectedIds.size} title="Clone last IP/Network port">Clone IP</button>
+              <button type="button" style={{ borderRadius: 0, background: "transparent", border: "1px solid rgba(148,163,184,0.06)" }} className="px-2 py-1.5 text-xs font-medium disabled:opacity-50 disabled:cursor-not-allowed hover:border-sky-500/25 hover:shadow-[0_0_6px_rgba(56,189,248,0.08)]" onClick={() => openAddNBPort("ip")} disabled={!selectedIds.size} title="Add an IP/Network port">+ IP</button>
+              <button type="button" style={{ borderRadius: 0, background: "transparent", border: "1px solid rgba(148,163,184,0.06)" }} className="px-2 py-1.5 text-xs font-medium disabled:opacity-50 disabled:cursor-not-allowed hover:border-sky-500/25 hover:shadow-[0_0_6px_rgba(56,189,248,0.08)]" onClick={() => cloneLastNBPort("ip")} disabled={!selectedIds.size} title="Clone last IP/Network port">Clone IP</button>
 
-              <button type="button" className="px-2 py-1.5 rounded bg-violet-600 hover:bg-violet-700 text-xs font-medium disabled:opacity-50 disabled:cursor-not-allowed" onClick={() => openAddNBPort("fiber")} disabled={!selectedIds.size} title="Add a Fiber port">+ Fiber</button>
-              <button type="button" className="px-2 py-1.5 rounded bg-violet-600 hover:bg-violet-700 text-xs font-medium disabled:opacity-50 disabled:cursor-not-allowed" onClick={() => cloneLastNBPort("fiber")} disabled={!selectedIds.size} title="Clone last Fiber port">Clone Fiber</button>
+              <button type="button" style={{ borderRadius: 0, background: "transparent", border: "1px solid rgba(148,163,184,0.06)" }} className="px-2 py-1.5 text-xs font-medium disabled:opacity-50 disabled:cursor-not-allowed hover:border-sky-500/25 hover:shadow-[0_0_6px_rgba(56,189,248,0.08)]" onClick={() => openAddNBPort("fiber")} disabled={!selectedIds.size} title="Add a Fiber port">+ Fiber</button>
+              <button type="button" style={{ borderRadius: 0, background: "transparent", border: "1px solid rgba(148,163,184,0.06)" }} className="px-2 py-1.5 text-xs font-medium disabled:opacity-50 disabled:cursor-not-allowed hover:border-sky-500/25 hover:shadow-[0_0_6px_rgba(56,189,248,0.08)]" onClick={() => cloneLastNBPort("fiber")} disabled={!selectedIds.size} title="Clone last Fiber port">Clone Fiber</button>
 
-              <button type="button" className="px-2 py-1.5 rounded bg-cyan-600 hover:bg-cyan-700 text-xs font-medium disabled:opacity-50 disabled:cursor-not-allowed" onClick={() => openAddNBPort("control")} disabled={!selectedIds.size} title="Add a Control port">+ Control</button>
-              <button type="button" className="px-2 py-1.5 rounded bg-cyan-600 hover:bg-cyan-700 text-xs font-medium disabled:opacity-50 disabled:cursor-not-allowed" onClick={() => cloneLastNBPort("control")} disabled={!selectedIds.size} title="Clone last Control port">Clone Control</button>
+              <button type="button" style={{ borderRadius: 0, background: "transparent", border: "1px solid rgba(148,163,184,0.06)" }} className="px-2 py-1.5 text-xs font-medium disabled:opacity-50 disabled:cursor-not-allowed hover:border-sky-500/25 hover:shadow-[0_0_6px_rgba(56,189,248,0.08)]" onClick={() => openAddNBPort("control")} disabled={!selectedIds.size} title="Add a Control port">+ Control</button>
+              <button type="button" style={{ borderRadius: 0, background: "transparent", border: "1px solid rgba(148,163,184,0.06)" }} className="px-2 py-1.5 text-xs font-medium disabled:opacity-50 disabled:cursor-not-allowed hover:border-sky-500/25 hover:shadow-[0_0_6px_rgba(56,189,248,0.08)]" onClick={() => cloneLastNBPort("control")} disabled={!selectedIds.size} title="Clone last Control port">Clone Control</button>
 
-              <button type="button" className="px-2 py-1.5 rounded bg-slate-500 hover:bg-slate-600 text-xs font-medium disabled:opacity-50 disabled:cursor-not-allowed" onClick={() => openAddNBPort("power")} disabled={!selectedIds.size} title="Add a Power port">+ Power</button>
-              <button type="button" className="px-2 py-1.5 rounded bg-slate-500 hover:bg-slate-600 text-xs font-medium disabled:opacity-50 disabled:cursor-not-allowed" onClick={() => cloneLastNBPort("power")} disabled={!selectedIds.size} title="Clone last Power port">Clone Power</button>
+              <button type="button" style={{ borderRadius: 0, background: "transparent", border: "1px solid rgba(148,163,184,0.06)" }} className="px-2 py-1.5 text-xs font-medium disabled:opacity-50 disabled:cursor-not-allowed hover:border-sky-500/25 hover:shadow-[0_0_6px_rgba(56,189,248,0.08)]" onClick={() => openAddNBPort("power")} disabled={!selectedIds.size} title="Add a Power port">+ Power</button>
+              <button type="button" style={{ borderRadius: 0, background: "transparent", border: "1px solid rgba(148,163,184,0.06)" }} className="px-2 py-1.5 text-xs font-medium disabled:opacity-50 disabled:cursor-not-allowed hover:border-sky-500/25 hover:shadow-[0_0_6px_rgba(56,189,248,0.08)]" onClick={() => cloneLastNBPort("power")} disabled={!selectedIds.size} title="Clone last Power port">Clone Power</button>
             </div>
           </div>
 
           {/* NetBox port buttons (Interface/Rear/Front) - only visible when Sync NetBox is activated */}
           {netboxActivated && (
-          <div className="mt-2 rounded-xl border border-slate-700/60 p-2">
+          <div className="mt-2 p-2" style={{ border: "1px solid rgba(148,163,184,0.06)", borderRadius: 0 }}>
             <div className="text-xs font-semibold text-slate-400 mb-2">Interfaces / Rear / Front</div>
             <div className="grid grid-cols-2 gap-1.5">
               <button
                 type="button"
-                className="px-2 py-1.5 rounded bg-blue-600 hover:bg-blue-700 text-xs font-medium disabled:opacity-50 disabled:cursor-not-allowed"
+                style={{ borderRadius: 0, background: "transparent", border: "1px solid rgba(148,163,184,0.06)" }}
+                className="px-2 py-1.5 text-xs font-medium disabled:opacity-50 disabled:cursor-not-allowed hover:border-sky-500/25 hover:shadow-[0_0_6px_rgba(56,189,248,0.08)]"
                 onClick={() => openAddNBPort("interface")}
                 disabled={!selectedIds.size}
                 title="Add an Interface to the selected device"
@@ -6061,7 +6095,8 @@ function LeonardoApp({
               </button>
               <button
                 type="button"
-                className="px-2 py-1.5 rounded bg-blue-600 hover:bg-blue-700 text-xs font-medium disabled:opacity-50 disabled:cursor-not-allowed"
+                style={{ borderRadius: 0, background: "transparent", border: "1px solid rgba(148,163,184,0.06)" }}
+                className="px-2 py-1.5 text-xs font-medium disabled:opacity-50 disabled:cursor-not-allowed hover:border-sky-500/25 hover:shadow-[0_0_6px_rgba(56,189,248,0.08)]"
                 onClick={() => cloneLastNBPort("interface")}
                 disabled={!selectedIds.size}
                 title="Clone last added Interface"
@@ -6071,7 +6106,8 @@ function LeonardoApp({
 
               <button
                 type="button"
-                className="px-2 py-1.5 rounded bg-orange-600 hover:bg-orange-700 text-xs font-medium disabled:opacity-50 disabled:cursor-not-allowed"
+                style={{ borderRadius: 0, background: "transparent", border: "1px solid rgba(148,163,184,0.06)" }}
+                className="px-2 py-1.5 text-xs font-medium disabled:opacity-50 disabled:cursor-not-allowed hover:border-sky-500/25 hover:shadow-[0_0_6px_rgba(56,189,248,0.08)]"
                 onClick={() => openAddNBPort("rear")}
                 disabled={!selectedIds.size}
                 title="Add a Rear Port to the selected device"
@@ -6080,7 +6116,8 @@ function LeonardoApp({
               </button>
               <button
                 type="button"
-                className="px-2 py-1.5 rounded bg-orange-600 hover:bg-orange-700 text-xs font-medium disabled:opacity-50 disabled:cursor-not-allowed"
+                style={{ borderRadius: 0, background: "transparent", border: "1px solid rgba(148,163,184,0.06)" }}
+                className="px-2 py-1.5 text-xs font-medium disabled:opacity-50 disabled:cursor-not-allowed hover:border-sky-500/25 hover:shadow-[0_0_6px_rgba(56,189,248,0.08)]"
                 onClick={() => cloneLastNBPort("rear")}
                 disabled={!selectedIds.size}
                 title="Clone last added Rear Port"
@@ -6090,7 +6127,8 @@ function LeonardoApp({
 
               <button
                 type="button"
-                className="px-2 py-1.5 rounded bg-purple-600 hover:bg-purple-700 text-xs font-medium disabled:opacity-50 disabled:cursor-not-allowed"
+                style={{ borderRadius: 0, background: "transparent", border: "1px solid rgba(148,163,184,0.06)" }}
+                className="px-2 py-1.5 text-xs font-medium disabled:opacity-50 disabled:cursor-not-allowed hover:border-sky-500/25 hover:shadow-[0_0_6px_rgba(56,189,248,0.08)]"
                 onClick={() => openAddNBPort("front")}
                 disabled={!selectedIds.size}
                 title="Add a Front Port to the selected device"
@@ -6099,7 +6137,8 @@ function LeonardoApp({
               </button>
               <button
                 type="button"
-                className="px-2 py-1.5 rounded bg-purple-600 hover:bg-purple-700 text-xs font-medium disabled:opacity-50 disabled:cursor-not-allowed"
+                style={{ borderRadius: 0, background: "transparent", border: "1px solid rgba(148,163,184,0.06)" }}
+                className="px-2 py-1.5 text-xs font-medium disabled:opacity-50 disabled:cursor-not-allowed hover:border-sky-500/25 hover:shadow-[0_0_6px_rgba(56,189,248,0.08)]"
                 onClick={() => cloneLastNBPort("front")}
                 disabled={!selectedIds.size}
                 title="Clone last added Front Port"
@@ -6500,6 +6539,9 @@ function LeonardoApp({
                   onCursorMove={(pos) => wsClient.sendCursor(pos)}
                   // Extra layers to show ports from (toggled in Control tab)
                   extraVisibleLayers={extraVisibleLayers}
+                  // Canvas background color
+                  canvasBgColor={canvasBgColor}
+                  onCanvasBgColorChange={(c) => { setCanvasBgColor(c); setIsDirty(true); }}
                   // Cable deletion → SoT DB cleanup
                   onConnectionsDeleted={(labels) => {
                     const pid = currentProjectId;
@@ -6714,23 +6756,17 @@ function LeonardoApp({
                 { key: "river", label: "River", color: "teal" },
               ] as const).map((tab) => {
                 const isActive = rightTab === tab.key;
-                const activeColors: Record<string, string> = {
-                  sky: "bg-sky-500/15 text-sky-300 border-sky-500/40 shadow-[0_0_8px_rgba(56,189,248,0.08)]",
-                  amber: "bg-amber-500/15 text-amber-300 border-amber-500/40 shadow-[0_0_8px_rgba(245,158,11,0.08)]",
-                  emerald: "bg-emerald-500/15 text-emerald-300 border-emerald-500/40 shadow-[0_0_8px_rgba(52,211,153,0.08)]",
-                  violet: "bg-violet-500/15 text-violet-300 border-violet-500/40 shadow-[0_0_8px_rgba(139,92,246,0.08)]",
-                  teal: "bg-teal-500/15 text-teal-300 border-teal-500/40 shadow-[0_0_8px_rgba(45,212,191,0.08)]",
-                };
                 return (
                   <button
                     key={tab.key}
                     type="button"
                     onClick={() => setRightTab(tab.key)}
-                    className={`px-3 py-1.5 text-[11px] font-medium rounded-lg border transition-all duration-150 ${
-                      isActive
-                        ? activeColors[tab.color]
-                        : "bg-slate-800/60 text-slate-400 border-slate-700/50 hover:bg-slate-700/60 hover:text-slate-300"
-                    }`}
+                    className={`px-3 py-1.5 text-[11px] font-medium transition-all duration-150`}
+                    style={{
+                      borderRadius: 0,
+                      background: isActive ? "rgba(255,255,255,0.06)" : "transparent",
+                      border: isActive ? "1px solid rgba(148,163,184,0.15)" : "1px solid rgba(148,163,184,0.06)",
+                    }}
                   >
                     {tab.label}
                   </button>
@@ -6751,7 +6787,7 @@ function LeonardoApp({
 
               {/* Control tab body */}
               <div className={rightTab === "control" ? "space-y-4" : "hidden"}>
-                <div className="rounded-xl border border-amber-500/20 bg-gradient-to-r from-amber-500/5 via-transparent to-transparent px-3 py-2">
+                <div className="border border-amber-500/20 bg-gradient-to-r from-amber-500/5 via-transparent to-transparent px-3 py-2" style={{ borderRadius: 0 }}>
                   <div className="text-[10px] uppercase tracking-widest text-amber-400/70 font-semibold">Control</div>
                   <div className="text-xs text-slate-400 mt-0.5">Device configuration and port management.</div>
                 </div>
