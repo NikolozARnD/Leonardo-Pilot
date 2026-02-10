@@ -425,6 +425,10 @@ const MasterCanvasInner: React.FC<Props> = ({
     () => (projectId ? `master.dataSource.${projectId}` : null),
     [projectId],
   );
+  const sotSelectionStorageKey = useMemo(
+    () => (projectId ? `master.sotdb.selection.${projectId}` : null),
+    [projectId],
+  );
   const persistedSelectionRef = useRef<{
     siteId?: string | null;
     siteSlug?: string | null;
@@ -463,6 +467,28 @@ const MasterCanvasInner: React.FC<Props> = ({
     persistedDataSourceKeyRef.current = dataSourceStorageKey;
   }
 
+  const persistedSotSelectionRef = useRef<{
+    sotSelectedSiteId?: number | null;
+    sotSelectedLocationId?: number | null;
+    sotSelectedRackId?: number | null;
+    deviceFilterText?: string;
+    selectedRoleFilter?: string | null;
+  } | null>(null);
+  const persistedSotSelectionKeyRef = useRef<string | null>(null);
+
+  if (typeof window !== "undefined" && sotSelectionStorageKey && persistedSotSelectionKeyRef.current !== sotSelectionStorageKey) {
+    try {
+      persistedSotSelectionRef.current = JSON.parse(
+        window.localStorage.getItem(sotSelectionStorageKey) || "null",
+      );
+    } catch (e) {
+      console.warn("Failed to parse SoT-DB selection", e);
+      persistedSotSelectionRef.current = null;
+    }
+    persistedSotSelectionKeyRef.current = sotSelectionStorageKey;
+  }
+
+  const initialSotSelection = persistedSotSelectionRef.current;
   const initialDataSource = persistedDataSourceRef.current;
 
   const initialSelection = persistedSelectionRef.current;
@@ -511,10 +537,21 @@ const MasterCanvasInner: React.FC<Props> = ({
   const [sotDevices, setSotDevices] = useState<SotDevice[]>([]);
   const [sotRoles, setSotRoles] = useState<SotDeviceRole[]>([]);
   const [loadingSotData, setLoadingSotData] = useState(false);
-  const [sotSelectedSiteId, setSotSelectedSiteId] = useState<number | null>(null);
-  const [sotSelectedLocationId, setSotSelectedLocationId] = useState<number | null>(null);
-  const [sotSelectedRackId, setSotSelectedRackId] = useState<number | null>(null);
-  const [deviceFilterText, setDeviceFilterText] = useState("");
+  const [sotSelectedSiteId, setSotSelectedSiteId] = useState<number | null>(
+    () => initialSotSelection?.sotSelectedSiteId ?? null
+  );
+  const [sotSelectedLocationId, setSotSelectedLocationId] = useState<number | null>(
+    () => initialSotSelection?.sotSelectedLocationId ?? null
+  );
+  const [sotSelectedRackId, setSotSelectedRackId] = useState<number | null>(
+    () => initialSotSelection?.sotSelectedRackId ?? null
+  );
+  const [deviceFilterText, setDeviceFilterText] = useState(
+    () => initialSotSelection?.deviceFilterText ?? ""
+  );
+  const [selectedRoleFilter, setSelectedRoleFilter] = useState<string | null>(
+    () => initialSotSelection?.selectedRoleFilter ?? null
+  );
 
   // SoT-DB bay children state
   const [sotBayParentDevice, setSotBayParentDevice] = useState<SotDevice | null>(null);
@@ -852,6 +889,21 @@ const MasterCanvasInner: React.FC<Props> = ({
       ? normalizeHexColor(`#${roleColorRaw.replace(/^#/, "")}`)
       : null;
 
+    // Cards/modules: 0 U height and inherit rack info from parent frame
+    const isCardOrModule = sotDevice.bay_role === "card" || sotDevice.bay_role === "module";
+    let inheritedRack = sotDevice.rack ? { id: sotDevice.rack.id, name: sotDevice.rack.name } : null;
+    let parentDeviceId: number | null = sotDevice.parent_device_id ?? null;
+    if (isCardOrModule && !inheritedRack && parentDeviceId) {
+      // Try to inherit rack from parent frame device
+      const parentDevice = devices.find((d) => (d as any).sotDbDeviceId === parentDeviceId);
+      if (parentDevice) {
+        const parentMeta = (parentDevice as any).sotDbMeta;
+        if (parentMeta?.rack) {
+          inheritedRack = parentMeta.rack;
+        }
+      }
+    }
+
     const createdDevice = {
       id: newDeviceId,
       type: sotDevice.device_type?.model || "Device",
@@ -865,7 +917,7 @@ const MasterCanvasInner: React.FC<Props> = ({
       model: sotDevice.device_type?.model,
       manufacturer: sotDevice.device_type?.manufacturer?.name,
       role: sotDevice.role?.slug,
-      uHeight: sotDevice.device_type?.u_height || 1,
+      uHeight: isCardOrModule ? 0 : (sotDevice.device_type?.u_height || 1),
       sotDbDeviceId: sotDevice.id,
       source: "sotdb",
       sotDbRoleColor: normalizedRoleColor,
@@ -885,9 +937,10 @@ const MasterCanvasInner: React.FC<Props> = ({
             slug: sotDevice.device_type.manufacturer.slug,
           } : null,
         } : null,
-        rack: sotDevice.rack ? { id: sotDevice.rack.id, name: sotDevice.rack.name } : null,
+        rack: inheritedRack,
         position: sotDevice.position,
         face: sotDevice.face,
+        parentDeviceId: parentDeviceId,
       },
     } as Device;
 
@@ -915,6 +968,69 @@ const MasterCanvasInner: React.FC<Props> = ({
     } catch (err: any) {
       showRackNotice(err?.message || "Failed to remove device", "error");
     }
+  };
+
+  // Drag state for card slot rearrangement
+  const [draggedSlotIndex, setDraggedSlotIndex] = useState<number | null>(null);
+
+  const handleSlotDragStart = (e: React.DragEvent, slotIndex: number) => {
+    setDraggedSlotIndex(slotIndex);
+    e.dataTransfer.effectAllowed = "move";
+    e.dataTransfer.setData("application/x-slot-index", String(slotIndex));
+  };
+
+  const handleSlotDrop = async (e: React.DragEvent, targetSlotIndex: number) => {
+    e.preventDefault();
+    e.stopPropagation();
+    const sourceIndexRaw = e.dataTransfer.getData("application/x-slot-index");
+    if (!sourceIndexRaw) return;
+    const sourceIndex = Number(sourceIndexRaw);
+    if (sourceIndex === targetSlotIndex) return;
+    if (!sotBayParentDevice) return;
+
+    const sourceChild = sotBayChildren[sourceIndex] ?? null;
+    const targetChild = sotBayChildren[targetSlotIndex] ?? null;
+    if (!sourceChild) return;
+
+    // Rearrange: swap positions in the local array
+    const newChildren = [...sotBayChildren];
+    // Remove source from its position
+    const sourceIdx = newChildren.findIndex((c) => c.id === sourceChild.id);
+    if (sourceIdx >= 0) newChildren.splice(sourceIdx, 1);
+    // Remove target if exists (for swap)
+    let targetItem: typeof targetChild = null;
+    if (targetChild) {
+      const targetIdx = newChildren.findIndex((c) => c.id === targetChild.id);
+      if (targetIdx >= 0) {
+        targetItem = newChildren.splice(targetIdx, 1)[0];
+      }
+    }
+
+    // Build a new ordered array sized to sotBaySlotCount
+    const reordered: typeof sotBayChildren = Array(sotBaySlotCount).fill(null);
+    // Place source at target position
+    reordered[targetSlotIndex] = sourceChild;
+    // Place target at source position (swap)
+    if (targetItem) {
+      reordered[sourceIndex] = targetItem;
+    }
+    // Fill remaining with other children in their original order
+    const placed = new Set([sourceChild.id, targetChild?.id].filter(Boolean));
+    let nextSlot = 0;
+    for (const child of newChildren) {
+      if (placed.has(child.id)) continue;
+      while (nextSlot < sotBaySlotCount && reordered[nextSlot] != null) nextSlot++;
+      if (nextSlot < sotBaySlotCount) {
+        reordered[nextSlot] = child;
+      }
+      nextSlot++;
+    }
+
+    // Update local state immediately for responsive UI
+    setSotBayChildren(reordered.filter(Boolean));
+    setDraggedSlotIndex(null);
+
+    showRackNotice("Card slot rearranged", "success");
   };
 
   useEffect(() => {
@@ -1099,6 +1215,19 @@ const MasterCanvasInner: React.FC<Props> = ({
     };
     window.localStorage.setItem(dataSourceStorageKey, JSON.stringify(payload));
   }, [devicesSource, rackSource, dataSourceStorageKey]);
+
+  // Persist SoT-DB selection preferences
+  useEffect(() => {
+    if (!sotSelectionStorageKey || typeof window === "undefined") return;
+    const payload = {
+      sotSelectedSiteId,
+      sotSelectedLocationId,
+      sotSelectedRackId,
+      deviceFilterText,
+      selectedRoleFilter,
+    };
+    window.localStorage.setItem(sotSelectionStorageKey, JSON.stringify(payload));
+  }, [sotSelectedSiteId, sotSelectedLocationId, sotSelectedRackId, deviceFilterText, selectedRoleFilter, sotSelectionStorageKey]);
 
   useEffect(() => {
     setRackLayout((prev) => {
@@ -3720,6 +3849,51 @@ const MasterCanvasInner: React.FC<Props> = ({
                 />
               </div>
 
+              {/* Role filter chips */}
+              {devicesSource === "sotdb" && sotDevices.length > 0 && (() => {
+                const roleSet = new Map<string, { name: string; color: string | null }>();
+                for (const d of sotDevices) {
+                  const name = d.role?.name || d.device_role?.name;
+                  if (!name) continue;
+                  if (!roleSet.has(name)) {
+                    const color = d.role?.color ? `#${d.role.color}` : (d.device_role?.color ? `#${d.device_role.color}` : null);
+                    roleSet.set(name, { name, color });
+                  }
+                }
+                if (roleSet.size === 0) return null;
+                return (
+                  <div className="mb-2 flex flex-wrap gap-1">
+                    <button
+                      type="button"
+                      className={`rounded px-2 py-0.5 text-[10px] font-semibold ${
+                        !selectedRoleFilter ? "bg-slate-500 text-white" : "bg-slate-800 text-slate-400 hover:bg-slate-700"
+                      }`}
+                      onClick={() => setSelectedRoleFilter(null)}
+                    >
+                      All
+                    </button>
+                    {[...roleSet.values()].map((role) => {
+                      const isActive = selectedRoleFilter === role.name;
+                      return (
+                        <button
+                          key={role.name}
+                          type="button"
+                          className={`rounded px-2 py-0.5 text-[10px] font-semibold border ${
+                            isActive
+                              ? "text-white border-transparent"
+                              : "bg-slate-800 text-slate-300 border-slate-700 hover:bg-slate-700"
+                          }`}
+                          style={isActive && role.color ? { backgroundColor: role.color } : isActive ? { backgroundColor: "#475569" } : undefined}
+                          onClick={() => setSelectedRoleFilter(isActive ? null : role.name)}
+                        >
+                          {role.name}
+                        </button>
+                      );
+                    })}
+                  </div>
+                );
+              })()}
+
               <div className="max-h-[840px] overflow-y-auto">
                 <table className="w-full text-sm">
                   <thead className="text-left text-slate-400">
@@ -3817,6 +3991,11 @@ const MasterCanvasInner: React.FC<Props> = ({
                     {/* SoT-DB Devices */}
                     {devicesSource === "sotdb" && sotDevices
                       .filter((device) => {
+                        // Role filter
+                        if (selectedRoleFilter) {
+                          const role = device.role?.name || device.device_role?.name || "";
+                          if (role !== selectedRoleFilter) return false;
+                        }
                         if (!deviceFilterText.trim()) return true;
                         const q = deviceFilterText.toLowerCase();
                         const name = (device.name || "").toLowerCase();
@@ -4482,12 +4661,20 @@ const MasterCanvasInner: React.FC<Props> = ({
                                 : null;
                             const childDeviceId = leonardoChildDevice?.id ?? null;
                             const isSelected = childDeviceId != null && (selectedBayChildDeviceId === childDeviceId || selectedBayChildIds.has(childDeviceId));
+                            const isDragOver = draggedSlotIndex != null && draggedSlotIndex !== i;
                             return (
                               <div
                                 key={`sot-bay-${slotNum}`}
+                                draggable={!!child}
+                                onDragStart={(e) => child && handleSlotDragStart(e, i)}
+                                onDragEnd={() => setDraggedSlotIndex(null)}
+                                onDragOver={(e) => { if (draggedSlotIndex != null) e.preventDefault(); }}
+                                onDrop={(e) => void handleSlotDrop(e, i)}
                                 className={`flex items-center justify-between px-3 py-2 text-xs ${
                                   isSelected ? "ring-2 ring-cyan-400" : ""
-                                } ${child ? "cursor-pointer hover:bg-slate-800/60" : "opacity-50"}`}
+                                } ${child ? "cursor-grab hover:bg-slate-800/60" : "opacity-50"} ${
+                                  isDragOver ? "border-t-2 border-cyan-400" : ""
+                                }`}
                                 style={child && roleColor ? { backgroundColor: roleColor + "33" } : undefined}
                                 onClick={(e) => {
                                   if (!child) return;

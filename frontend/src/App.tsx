@@ -6873,7 +6873,18 @@ function LeonardoApp({
                             <div className="px-3 py-2 flex justify-between">
                               <span className="text-slate-400">Rack</span>
                               <span className="text-slate-100">
-                                {(dev as any).sotDbMeta.rack?.name || "—"}
+                                {(() => {
+                                  const directRack = (dev as any).sotDbMeta.rack?.name;
+                                  if (directRack) return directRack;
+                                  // Cards/modules: inherit rack from parent frame
+                                  const parentSotId = (dev as any).sotDbMeta?.parentDeviceId;
+                                  if (parentSotId) {
+                                    const parentDev = graph.devices.find((d) => (d as any).sotDbDeviceId === parentSotId);
+                                    const parentRack = (parentDev as any)?.sotDbMeta?.rack?.name;
+                                    if (parentRack) return <>{parentRack} <span className="text-slate-500 text-[9px]">(via frame)</span></>;
+                                  }
+                                  return "—";
+                                })()}
                               </span>
                             </div>
                             <div className="px-3 py-2 flex justify-between">
@@ -6882,7 +6893,17 @@ function LeonardoApp({
                                 {(() => {
                                   const pos = (dev as any).sotDbMeta.position;
                                   const face = (dev as any).sotDbMeta.face;
-                                  if (pos == null && !face) return "—";
+                                  if (pos == null && !face) {
+                                    // Cards: show parent frame position
+                                    const parentSotId = (dev as any).sotDbMeta?.parentDeviceId;
+                                    if (parentSotId) {
+                                      const parentDev = graph.devices.find((d) => (d as any).sotDbDeviceId === parentSotId);
+                                      const pPos = (parentDev as any)?.sotDbMeta?.position;
+                                      const pFace = (parentDev as any)?.sotDbMeta?.face;
+                                      if (pPos != null || pFace) return <>{`${pFace || ""} U${pPos ?? "?"}`.trim()} <span className="text-slate-500 text-[9px]">(frame)</span></>;
+                                    }
+                                    return "—";
+                                  }
                                   return `${face || ""} U${pos ?? "?"}`.trim();
                                 })()}
                               </span>
@@ -6990,9 +7011,6 @@ function LeonardoApp({
                             }}
                             className="w-full mt-1 bg-slate-800 border border-slate-700 rounded px-2 py-1"
                           />
-                          <div className="text-[11px] text-slate-500 mt-1">
-                            NetBox device type height is updated before placement.
-                          </div>
                         </label>
                       </div>
 
@@ -7060,7 +7078,6 @@ function LeonardoApp({
                       {/* Installed cards/modules section - shown for frame/holder devices */}
                       {(() => {
                         const sotDbId = (dev as any).sotDbDeviceId;
-                        const bayRole = (dev as any).sotDbMeta?.role?.slug;
                         if (!sotDbId) return null;
                         // Check if this device has installed children by looking at master devices
                         const childDevices = graph.devices.filter((d) => {
@@ -7074,24 +7091,36 @@ function LeonardoApp({
                         });
                         const children = childDevices.length > 0 ? childDevices : allChildrenFromGraph;
                         if (children.length === 0) return null;
+                        const frameRackName = (dev as any).sotDbMeta?.rack?.name || null;
                         return (
                           <div className="rounded border border-emerald-800 p-2 mt-2">
                             <div className="text-xs font-semibold text-emerald-400 mb-1">
                               Installed Cards/Modules ({children.length})
                             </div>
                             <div className="space-y-1">
-                              {children.map((child) => (
-                                <div
-                                  key={child.id}
-                                  className="flex items-center justify-between px-2 py-1 rounded bg-slate-800/60 text-[11px] cursor-pointer hover:bg-slate-700/60"
-                                  onClick={() => {
-                                    setSelectedIds(new Set([child.id]));
-                                  }}
-                                >
-                                  <span className="text-slate-100 font-medium">{child.customName || child.name || "Device"}</span>
-                                  <span className="text-slate-400">{(child as any).model || (child as any).sotDbMeta?.deviceType?.model || ""}</span>
-                                </div>
-                              ))}
+                              {children.map((child, idx) => {
+                                const slotNum = (child as any).sotDbMeta?.slotNumber ?? (idx + 1);
+                                const roleName = (child as any).sotDbMeta?.role?.name || (child as any).role || "";
+                                const rackName = frameRackName || (child as any).sotDbMeta?.rack?.name || "";
+                                return (
+                                  <div
+                                    key={child.id}
+                                    className="flex items-center justify-between px-2 py-1 rounded bg-slate-800/60 text-[11px] cursor-pointer hover:bg-slate-700/60"
+                                    onClick={() => {
+                                      setSelectedIds(new Set([child.id]));
+                                    }}
+                                  >
+                                    <div className="flex items-center gap-2">
+                                      <span className="text-slate-500 font-mono w-4">{slotNum}</span>
+                                      <span className="text-slate-100 font-medium">{child.customName || child.name || "Device"}</span>
+                                    </div>
+                                    <div className="flex items-center gap-2">
+                                      {rackName && <span className="text-slate-500 text-[10px]">{rackName}</span>}
+                                      <span className="text-slate-400">{roleName || (child as any).model || (child as any).sotDbMeta?.deviceType?.model || ""}</span>
+                                    </div>
+                                  </div>
+                                );
+                              })}
                             </div>
                           </div>
                         );
@@ -7907,7 +7936,18 @@ function LeonardoApp({
                         </div>
                         <div className="px-3 py-2 flex justify-between">
                           <span className="text-slate-400">Rack</span>
-                          <span className="text-slate-100">{sotDbMeta.rack?.name || "—"}</span>
+                          <span className="text-slate-100">
+                            {(() => {
+                              if (sotDbMeta.rack?.name) return sotDbMeta.rack.name;
+                              const parentSotId = sotDbMeta.parentDeviceId;
+                              if (parentSotId) {
+                                const parentDev = graph.devices.find((d) => (d as any).sotDbDeviceId === parentSotId);
+                                const parentRack = (parentDev as any)?.sotDbMeta?.rack?.name;
+                                if (parentRack) return <>{parentRack} <span className="text-slate-500 text-[9px]">(via frame)</span></>;
+                              }
+                              return "—";
+                            })()}
+                          </span>
                         </div>
                         <div className="px-3 py-2 flex justify-between">
                           <span className="text-slate-400">Position</span>
@@ -7915,7 +7955,16 @@ function LeonardoApp({
                             {(() => {
                               const pos = sotDbMeta.position;
                               const face = sotDbMeta.face;
-                              if (pos == null && !face) return "—";
+                              if (pos == null && !face) {
+                                const parentSotId = sotDbMeta.parentDeviceId;
+                                if (parentSotId) {
+                                  const parentDev = graph.devices.find((d) => (d as any).sotDbDeviceId === parentSotId);
+                                  const pPos = (parentDev as any)?.sotDbMeta?.position;
+                                  const pFace = (parentDev as any)?.sotDbMeta?.face;
+                                  if (pPos != null || pFace) return <>{`${pFace || ""} U${pPos ?? "?"}`.trim()} <span className="text-slate-500 text-[9px]">(frame)</span></>;
+                                }
+                                return "—";
+                              }
                               return `${face || ""} U${pos ?? "?"}`.trim();
                             })()}
                           </span>
