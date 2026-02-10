@@ -987,6 +987,7 @@ function LeonardoApp({
   const [selectedCableIds, setSelectedCableIds] = useState<Set<string>>(new Set());
   const [selectedPortIds, setSelectedPortIds] = useState<Set<string>>(new Set());
   const [portDragIdx, setPortDragIdx] = useState<number | null>(null);
+  const [expandedControlCards, setExpandedControlCards] = useState<Set<string>>(new Set());
   // Designated patch panel device (selected via Cross Points tab "Set as Patch Panel" button)
   const [designatedPatchPanelDeviceId, setDesignatedPatchPanelDeviceId] = useState<number | null>(null);
 
@@ -6572,8 +6573,7 @@ function LeonardoApp({
             />
           ) : (
             <>
-          <div className="flex items-center justify-between mb-2">
-            <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 mb-2 flex-wrap">
               <button
                 type="button"
                 onClick={() => setRightTab("properties")}
@@ -6602,14 +6602,13 @@ function LeonardoApp({
               >
                 Cross Points
               </button>
-            </div>
-            <button
-              type="button"
-              onClick={() => setRightTab("river")}
-              className={`px-3 py-1.5 text-xs rounded ${rightTab === "river" ? "bg-slate-700 text-white" : "bg-slate-800 text-slate-300 hover:bg-slate-700"}`}
-            >
-              River
-            </button>
+              <button
+                type="button"
+                onClick={() => setRightTab("river")}
+                className={`px-3 py-1.5 text-xs rounded ${rightTab === "river" ? "bg-slate-700 text-white" : "bg-slate-800 text-slate-300 hover:bg-slate-700"}`}
+              >
+                River
+              </button>
           </div>
 
           {showRightPanel && (
@@ -7075,49 +7074,209 @@ function LeonardoApp({
                         </label>
                       </div>
 
-                      {/* Installed cards/modules section - shown for frame/holder devices */}
+                      {/* Cards/Modules section - shown for frame/holder devices */}
                       {(() => {
+                        // Find child devices using multiple detection methods
+                        const seen = new Set<string>();
+                        const children: typeof graph.devices = [];
+                        const addChild = (d: typeof graph.devices[0]) => {
+                          if (!seen.has(d.id) && d.id !== dev.id) { seen.add(d.id); children.push(d); }
+                        };
+                        // sotDb parent
                         const sotDbId = (dev as any).sotDbDeviceId;
-                        if (!sotDbId) return null;
-                        // Check if this device has installed children by looking at master devices
-                        const childDevices = graph.devices.filter((d) => {
-                          const parentSotId = (d as any).sotDbMeta?.parentDeviceId;
-                          return parentSotId === sotDbId;
-                        });
-                        // Also check by scanning all devices for bay_role hints
-                        const allChildrenFromGraph = graph.devices.filter((d) => {
-                          const meta = (d as any).sotDbMeta;
-                          return meta && (meta as any).parentDeviceId === sotDbId;
-                        });
-                        const children = childDevices.length > 0 ? childDevices : allChildrenFromGraph;
+                        if (sotDbId) {
+                          for (const d of graph.devices) {
+                            if ((d as any)?.sotDbMeta?.parentDeviceId === sotDbId) addChild(d);
+                          }
+                        }
+                        // graph-level parentDeviceId
+                        for (const d of graph.devices) {
+                          if (d.parentDeviceId === dev.id) addChild(d);
+                        }
+                        // installedIn relationship
+                        for (const d of graph.devices) {
+                          if (d.installedIn?.parentDeviceId === dev.id) addChild(d);
+                        }
+                        // deviceBays occupants
+                        for (const bay of (dev.deviceBays ?? [])) {
+                          if (bay.occupantDeviceId) {
+                            const occ = graph.devices.find((d) => d.id === bay.occupantDeviceId);
+                            if (occ) addChild(occ);
+                          }
+                        }
                         if (children.length === 0) return null;
                         const frameRackName = (dev as any).sotDbMeta?.rack?.name || null;
+
+                        const toggleControlCard = (cardId: string) => {
+                          setExpandedControlCards((prev) => {
+                            const next = new Set(prev);
+                            if (next.has(cardId)) next.delete(cardId);
+                            else next.add(cardId);
+                            return next;
+                          });
+                        };
+
                         return (
                           <div className="rounded border border-emerald-800 p-2 mt-2">
                             <div className="text-xs font-semibold text-emerald-400 mb-1">
-                              Installed Cards/Modules ({children.length})
+                              Cards / Modules ({children.length})
                             </div>
                             <div className="space-y-1">
                               {children.map((child, idx) => {
                                 const slotNum = (child as any).sotDbMeta?.slotNumber ?? (idx + 1);
                                 const roleName = (child as any).sotDbMeta?.role?.name || (child as any).role || "";
+                                const model = (child as any).model || (child as any).sotDbMeta?.deviceType?.model || "";
+                                const manufacturer = (child as any).manufacturer || (child as any).sotDbMeta?.deviceType?.manufacturer?.name || "";
                                 const rackName = frameRackName || (child as any).sotDbMeta?.rack?.name || "";
+                                const isExpanded = expandedControlCards.has(child.id);
+                                const childPorts = child.ports ?? [];
+                                const childCables = getDeviceCables(child.id);
+
                                 return (
-                                  <div
-                                    key={child.id}
-                                    className="flex items-center justify-between px-2 py-1 rounded bg-slate-800/60 text-[11px] cursor-pointer hover:bg-slate-700/60"
-                                    onClick={() => {
-                                      setSelectedIds(new Set([child.id]));
-                                    }}
-                                  >
-                                    <div className="flex items-center gap-2">
-                                      <span className="text-slate-500 font-mono w-4">{slotNum}</span>
-                                      <span className="text-slate-100 font-medium">{child.customName || child.name || "Device"}</span>
+                                  <div key={child.id}>
+                                    {/* Card header */}
+                                    <div
+                                      className="flex items-center justify-between px-2 py-1 rounded bg-slate-800/60 text-[11px] cursor-pointer hover:bg-slate-700/60"
+                                      onClick={() => toggleControlCard(child.id)}
+                                    >
+                                      <div className="flex items-center gap-2">
+                                        <span
+                                          className={`text-slate-400 text-[10px] transition-transform ${isExpanded ? "rotate-90" : ""}`}
+                                          style={{ display: "inline-block", width: "10px" }}
+                                        >
+                                          ▶
+                                        </span>
+                                        <span className="text-slate-500 font-mono w-4">{slotNum}</span>
+                                        <span className="text-slate-100 font-medium truncate">{child.customName || child.name || "Device"}</span>
+                                      </div>
+                                      <div className="flex items-center gap-2">
+                                        {rackName && <span className="text-slate-500 text-[10px]">{rackName}</span>}
+                                        <span className="text-slate-400">{roleName || model}</span>
+                                        <span className="text-slate-500 text-[9px]">{childPorts.length}P/{childCables.length}C</span>
+                                      </div>
                                     </div>
-                                    <div className="flex items-center gap-2">
-                                      {rackName && <span className="text-slate-500 text-[10px]">{rackName}</span>}
-                                      <span className="text-slate-400">{roleName || (child as any).model || (child as any).sotDbMeta?.deviceType?.model || ""}</span>
-                                    </div>
+                                    {/* Card meta */}
+                                    {(manufacturer || model) && (
+                                      <div className="ml-8 px-2 text-[10px] text-slate-500">
+                                        {[manufacturer, model].filter(Boolean).join(" • ")}
+                                      </div>
+                                    )}
+
+                                    {/* Expanded: interactive ports & cables */}
+                                    {isExpanded && (
+                                      <div className="ml-2 mr-1 my-1 rounded border border-slate-700/50 bg-slate-800/30 p-2 space-y-2">
+                                        {/* Card Ports */}
+                                        <div>
+                                          <div className="text-[10px] font-semibold text-slate-300 mb-1">Ports ({childPorts.length})</div>
+                                          {childPorts.length === 0 ? (
+                                            <div className="text-slate-500 text-[10px]">No ports.</div>
+                                          ) : (
+                                            <div className="space-y-0.5 max-h-[200px] overflow-y-auto">
+                                              {childPorts.map((p) => (
+                                                <div key={p.id} className="flex items-center gap-1 text-[10px] rounded px-1 py-0.5 hover:bg-slate-700/30">
+                                                  <input
+                                                    value={p.name}
+                                                    onChange={(e) => {
+                                                      const name = e.target.value;
+                                                      const prevName = p.name;
+                                                      updateGraph((g) => ({
+                                                        ...g,
+                                                        devices: g.devices.map((d) => {
+                                                          if (d.id !== child.id) return d;
+                                                          return { ...d, ports: d.ports.map((port) => port.id === p.id ? { ...port, name } : port) };
+                                                        }),
+                                                        connections: g.connections.map((c) => {
+                                                          const updateEnd = (end: any) =>
+                                                            end.deviceId === child.id && (end.portId === p.id || end.portName === prevName)
+                                                              ? { ...end, portName: name }
+                                                              : end;
+                                                          return { ...c, from: updateEnd(c.from), to: updateEnd(c.to) };
+                                                        }),
+                                                      }));
+                                                    }}
+                                                    className="flex-1 min-w-0 bg-slate-900 border border-slate-700 rounded px-1 py-0.5 text-[10px] text-slate-100"
+                                                  />
+                                                  <span className="text-slate-500 text-[9px] whitespace-nowrap">({p.type || "—"})</span>
+                                                  <span className="text-slate-600 text-[9px]">{p.direction}</span>
+                                                  {/* Switch direction */}
+                                                  <button
+                                                    className="px-1 py-0 rounded bg-slate-700 hover:bg-slate-600 text-[9px] text-slate-300"
+                                                    onClick={() => {
+                                                      updateGraph((g) => ({
+                                                        ...g,
+                                                        devices: g.devices.map((d) => {
+                                                          if (d.id !== child.id) return d;
+                                                          return { ...d, ports: d.ports.map((port) => port.id === p.id ? { ...port, direction: port.direction === "IN" ? "OUT" as const : "IN" as const } : port) };
+                                                        }),
+                                                      }));
+                                                    }}
+                                                    title={`Switch to ${p.direction === "IN" ? "OUT" : "IN"}`}
+                                                  >
+                                                    {p.direction === "IN" ? ">" : "<"}
+                                                  </button>
+                                                  {/* Delete port */}
+                                                  <button
+                                                    className="px-1 py-0 rounded bg-slate-700 hover:bg-red-700 text-[9px] text-slate-300"
+                                                    onClick={() => {
+                                                      const deletedLabels = graph.connections
+                                                        .filter((c) => {
+                                                          const fh = c.from?.deviceId === child.id && (c.from?.portName === p.name || c.from?.portId === p.id);
+                                                          const th = c.to?.deviceId === child.id && (c.to?.portName === p.name || c.to?.portId === p.id);
+                                                          return (fh || th) && c.label;
+                                                        })
+                                                        .map((c) => c.label!);
+                                                      updateGraph((g) => ({
+                                                        ...g,
+                                                        devices: g.devices.map((d) => d.id === child.id ? { ...d, ports: d.ports.filter((x) => x.id !== p.id) } : d),
+                                                        connections: g.connections.filter((c) => {
+                                                          const fh = c.from?.deviceId === child.id && (c.from?.portName === p.name || c.from?.portId === p.id);
+                                                          const th = c.to?.deviceId === child.id && (c.to?.portName === p.name || c.to?.portId === p.id);
+                                                          return !(fh || th);
+                                                        }),
+                                                      }));
+                                                      if (deletedLabels.length > 0 && currentProjectId) {
+                                                        bulkDeleteCables(currentProjectId, deletedLabels).catch(() => {});
+                                                      }
+                                                    }}
+                                                    title="Remove port"
+                                                  >
+                                                    x
+                                                  </button>
+                                                </div>
+                                              ))}
+                                            </div>
+                                          )}
+                                        </div>
+
+                                        {/* Card Cables */}
+                                        <div>
+                                          <div className="text-[10px] font-semibold text-slate-300 mb-1">Cables ({childCables.length})</div>
+                                          {childCables.length === 0 ? (
+                                            <div className="text-slate-500 text-[10px]">No cables.</div>
+                                          ) : (
+                                            <div className="space-y-0.5 max-h-[200px] overflow-y-auto">
+                                              {childCables.map((c) => (
+                                                <div key={c.id} className="flex items-center gap-1 text-[10px]">
+                                                  <div className="flex-1 truncate">
+                                                    <span className="text-slate-200">{c.thisPort}</span>
+                                                    <span className="text-slate-500"> ⇄ </span>
+                                                    <span className="text-slate-200">{resolveDeviceLabel(c.otherDeviceId)}</span>
+                                                    <span className="text-slate-500">:</span>
+                                                    <span className="text-slate-400">{c.otherPort}</span>
+                                                  </div>
+                                                  <input
+                                                    value={c.label}
+                                                    onChange={(e) => renameConnectionLabel(c.id, e.target.value)}
+                                                    className="bg-slate-900 border border-slate-700 rounded px-1 py-0 text-[10px] w-24"
+                                                    placeholder="Label"
+                                                  />
+                                                </div>
+                                              ))}
+                                            </div>
+                                          )}
+                                        </div>
+                                      </div>
+                                    )}
                                   </div>
                                 );
                               })}
