@@ -889,7 +889,7 @@ def update_device(
     """Update an existing device."""
     # Allow nullable FK fields to be explicitly set to None (clearing them)
     _nullable_fields = {"rack_id", "location_id", "position", "face", "parent_device_id", "bay_role", "bay_capacity"}
-    raw = body.model_dump()
+    raw = body.model_dump(exclude_unset=True)
     # Include all explicitly provided fields; for nullable FKs include even None
     update_data = {k: v for k, v in raw.items() if v is not None or k in _nullable_fields}
     device = repo.update_device(session, device_id, **update_data)
