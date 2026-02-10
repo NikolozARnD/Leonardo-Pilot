@@ -277,6 +277,46 @@ export default function PropertiesTab({
         </div>
       ) : null}
 
+      {/* Installed cards/modules - shown for frame/holder devices */}
+      {(() => {
+        const sotDbId = (selectedDevice as any)?.sotDbDeviceId;
+        if (!sotDbId) return null;
+        const children = graph.devices.filter((d) => {
+          const parentId = (d as any)?.sotDbMeta?.parentDeviceId;
+          return parentId === sotDbId;
+        });
+        if (children.length === 0) return null;
+        const frameRack = (selectedDevice as any)?.sotDbMeta?.rack?.name || null;
+        return (
+          <div className="px-3">
+            <div className="text-xs uppercase tracking-wide text-emerald-400 mb-1">
+              Installed Cards ({children.length})
+            </div>
+            <div className="rounded border border-emerald-800/60 bg-slate-900/60 divide-y divide-slate-800">
+              {children.map((child, idx) => {
+                const slot = (child as any)?.sotDbMeta?.slotNumber ?? (idx + 1);
+                const roleName = (child as any)?.role || (child as any)?.sotDbMeta?.role?.name || "";
+                const model = (child as any)?.model || (child as any)?.sotDbMeta?.deviceType?.model || "";
+                const manufacturer = (child as any)?.manufacturer || (child as any)?.sotDbMeta?.deviceType?.manufacturer?.name || "";
+                return (
+                  <div key={child.id} className="px-3 py-1.5 text-[11px]">
+                    <div className="flex items-center gap-2">
+                      <span className="text-slate-500 font-mono w-4">{slot}</span>
+                      <span className="font-medium text-slate-100">{child.customName || child.name || "Device"}</span>
+                      {roleName && <span className="text-emerald-400/70 text-[9px] uppercase">{roleName}</span>}
+                    </div>
+                    <div className="ml-6 text-[10px] text-slate-400">
+                      {[manufacturer, model].filter(Boolean).join(" • ")}
+                      {frameRack && <span className="ml-2 text-slate-500">Rack: {frameRack}</span>}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        );
+      })()}
+
       <div className="px-3">
         <div className="text-xs uppercase tracking-wide text-slate-400 mb-1">Ports</div>
         <div className="max-h-48 overflow-y-auto rounded border border-slate-800 bg-slate-900/60">
