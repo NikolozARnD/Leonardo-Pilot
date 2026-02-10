@@ -75,9 +75,9 @@ export type SotDeviceType = {
   is_full_depth?: boolean;
   subdevice_role?: string | null;
   description?: string | null;
-  interface_templates?: Array<{ id: number; name: string; label?: string | null; type: string }>;
-  rear_port_templates?: Array<{ id: number; name: string; label?: string | null; type: string; positions: number }>;
-  front_port_templates?: Array<{ id: number; name: string; label?: string | null; type: string }>;
+  interface_templates?: Array<{ id: number; name: string; label?: string | null; type: string; kind?: string | null }>;
+  rear_port_templates?: Array<{ id: number; name: string; label?: string | null; type: string; kind?: string | null; positions: number }>;
+  front_port_templates?: Array<{ id: number; name: string; label?: string | null; type: string; kind?: string | null }>;
   device_bays?: Array<{ id: number; name: string; position?: number | null }>;
   module_bays?: Array<{ id: number; name: string; position?: number | null }>;
 };
@@ -111,9 +111,9 @@ export type SotDevice = {
   parent_device_id?: number | null;
   bay_role?: string | null;  // "frame", "holder", "card", "module"
   bay_capacity?: number | null;  // number of slots for frame/holder (1-20)
-  interfaces?: Array<{ id: number; name: string; label?: string | null; type: string; enabled: boolean; description?: string | null }>;
-  rear_ports?: Array<{ id: number; name: string; label?: string | null; type: string; positions: number; description?: string | null }>;
-  front_ports?: Array<{ id: number; name: string; label?: string | null; type: string; rear_port_id?: number | null; description?: string | null }>;
+  interfaces?: Array<{ id: number; name: string; label?: string | null; type: string; kind?: string | null; enabled: boolean; description?: string | null }>;
+  rear_ports?: Array<{ id: number; name: string; label?: string | null; type: string; kind?: string | null; positions: number; description?: string | null }>;
+  front_ports?: Array<{ id: number; name: string; label?: string | null; type: string; kind?: string | null; rear_port_id?: number | null; description?: string | null }>;
 };
 
 export type SotStats = {
@@ -137,6 +137,7 @@ export type SotInterface = {
   name: string;
   label?: string | null;
   type: string;
+  kind?: string | null;
   enabled: boolean;
   description?: string | null;
 };
@@ -148,6 +149,7 @@ export type SotRearPort = {
   name: string;
   label?: string | null;
   type: string;
+  kind?: string | null;
   positions: number;
   description?: string | null;
 };
@@ -159,6 +161,7 @@ export type SotFrontPort = {
   name: string;
   label?: string | null;
   type: string;
+  kind?: string | null;
   rear_port_id?: number | null;
   rear_port_position?: number;
   description?: string | null;
@@ -169,7 +172,19 @@ export type SotChoices = {
   rear_port_types: Array<{ value: string; label: string }>;
   front_port_types: Array<{ value: string; label: string }>;
   cable_types: Array<{ value: string; label: string }>;
+  // Signal-kind port type choices
+  port_kinds?: Array<{ value: string; label: string }>;
+  video_port_types?: Array<{ value: string; label: string }>;
+  audio_port_types?: Array<{ value: string; label: string }>;
+  sync_port_types?: Array<{ value: string; label: string }>;
+  communication_port_types?: Array<{ value: string; label: string }>;
+  ip_port_types?: Array<{ value: string; label: string }>;
+  fiber_port_types?: Array<{ value: string; label: string }>;
+  control_port_types?: Array<{ value: string; label: string }>;
+  power_port_types?: Array<{ value: string; label: string }>;
 };
+
+export type PortSignalKind = "video" | "audio" | "sync" | "communication" | "ip" | "fiber" | "control" | "power";
 
 export type SotCable = {
   id: number;
@@ -736,9 +751,10 @@ export async function createSotInterfaceTemplate(data: {
   device_type_id: number;
   name: string;
   type: string;
+  kind?: string;
   label?: string;
   description?: string;
-}): Promise<{ id: number; name: string; label?: string | null; type: string }> {
+}): Promise<{ id: number; name: string; label?: string | null; type: string; kind?: string | null }> {
   const result = await http<{ id: number; name: string; label?: string | null; type: string }>("/sotdb/interface-templates", {
     method: "POST",
     body: JSON.stringify(data),
@@ -761,10 +777,11 @@ export async function createSotRearPortTemplate(data: {
   device_type_id: number;
   name: string;
   type: string;
+  kind?: string;
   positions?: number;
   label?: string;
   description?: string;
-}): Promise<{ id: number; name: string; label?: string | null; type: string; positions: number }> {
+}): Promise<{ id: number; name: string; label?: string | null; type: string; kind?: string | null; positions: number }> {
   const result = await http<{ id: number; name: string; label?: string | null; type: string; positions: number }>("/sotdb/rear-port-templates", {
     method: "POST",
     body: JSON.stringify(data),
@@ -787,11 +804,12 @@ export async function createSotFrontPortTemplate(data: {
   device_type_id: number;
   name: string;
   type: string;
+  kind?: string;
   rear_port_template_id?: number;
   rear_port_position?: number;
   label?: string;
   description?: string;
-}): Promise<{ id: number; name: string; label?: string | null; type: string }> {
+}): Promise<{ id: number; name: string; label?: string | null; type: string; kind?: string | null }> {
   const result = await http<{ id: number; name: string; label?: string | null; type: string }>("/sotdb/front-port-templates", {
     method: "POST",
     body: JSON.stringify(data),
@@ -814,10 +832,11 @@ export async function createSotInterface(data: {
   device_id: number;
   name: string;
   type: string;
+  kind?: string;
   label?: string;
   enabled?: boolean;
   description?: string;
-}): Promise<{ id: number; name: string; label?: string | null; type: string; enabled: boolean }> {
+}): Promise<{ id: number; name: string; label?: string | null; type: string; kind?: string | null; enabled: boolean }> {
   const result = await http<{ id: number; name: string; label?: string | null; type: string; enabled: boolean }>("/sotdb/interfaces", {
     method: "POST",
     body: JSON.stringify(data),
@@ -840,10 +859,11 @@ export async function createSotRearPort(data: {
   device_id: number;
   name: string;
   type: string;
+  kind?: string;
   positions?: number;
   label?: string;
   description?: string;
-}): Promise<{ id: number; name: string; label?: string | null; type: string; positions: number }> {
+}): Promise<{ id: number; name: string; label?: string | null; type: string; kind?: string | null; positions: number }> {
   const result = await http<{ id: number; name: string; label?: string | null; type: string; positions: number }>("/sotdb/rear-ports", {
     method: "POST",
     body: JSON.stringify(data),
@@ -866,11 +886,12 @@ export async function createSotFrontPort(data: {
   device_id: number;
   name: string;
   type: string;
+  kind?: string;
   rear_port_id?: number;
   rear_port_position?: number;
   label?: string;
   description?: string;
-}): Promise<{ id: number; name: string; label?: string | null; type: string; rear_port_id?: number | null }> {
+}): Promise<{ id: number; name: string; label?: string | null; type: string; kind?: string | null; rear_port_id?: number | null }> {
   const result = await http<{ id: number; name: string; label?: string | null; type: string; rear_port_id?: number | null }>("/sotdb/front-ports", {
     method: "POST",
     body: JSON.stringify(data),

@@ -370,6 +370,7 @@ class SotInterfaceTemplate(SotBase):
     name: Mapped[str] = mapped_column(String(255), nullable=False)
     label: Mapped[str | None] = mapped_column(String(255), nullable=True)
     type: Mapped[str] = mapped_column(String(50), nullable=False)  # e.g., "1000base-t", "sdi"
+    kind: Mapped[str | None] = mapped_column(String(50), nullable=True)  # signal kind: video, audio, sync, communication, ip, fiber, control, power
     description: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         TIMESTAMP(timezone=True), server_default=func.now(), nullable=False
@@ -396,6 +397,7 @@ class SotRearPortTemplate(SotBase):
     name: Mapped[str] = mapped_column(String(255), nullable=False)
     label: Mapped[str | None] = mapped_column(String(255), nullable=True)
     type: Mapped[str] = mapped_column(String(50), nullable=False)
+    kind: Mapped[str | None] = mapped_column(String(50), nullable=True)  # signal kind: video, audio, sync, communication, ip, fiber, control, power
     positions: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
     description: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(
@@ -423,6 +425,7 @@ class SotFrontPortTemplate(SotBase):
     name: Mapped[str] = mapped_column(String(255), nullable=False)
     label: Mapped[str | None] = mapped_column(String(255), nullable=True)
     type: Mapped[str] = mapped_column(String(50), nullable=False)
+    kind: Mapped[str | None] = mapped_column(String(50), nullable=True)  # signal kind: video, audio, sync, communication, ip, fiber, control, power
     rear_port_template_id: Mapped[int | None] = mapped_column(
         Integer, ForeignKey("sot_rear_port_templates.id", ondelete="SET NULL"), nullable=True
     )
@@ -505,6 +508,7 @@ class SotInterface(SotBase):
     name: Mapped[str] = mapped_column(String(255), nullable=False)
     label: Mapped[str | None] = mapped_column(String(255), nullable=True)
     type: Mapped[str] = mapped_column(String(50), nullable=False)
+    kind: Mapped[str | None] = mapped_column(String(50), nullable=True)  # signal kind: video, audio, sync, communication, ip, fiber, control, power
     enabled: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     description: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(
@@ -532,6 +536,7 @@ class SotRearPort(SotBase):
     name: Mapped[str] = mapped_column(String(255), nullable=False)
     label: Mapped[str | None] = mapped_column(String(255), nullable=True)
     type: Mapped[str] = mapped_column(String(50), nullable=False)
+    kind: Mapped[str | None] = mapped_column(String(50), nullable=True)  # signal kind: video, audio, sync, communication, ip, fiber, control, power
     positions: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
     description: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(
@@ -559,6 +564,7 @@ class SotFrontPort(SotBase):
     name: Mapped[str] = mapped_column(String(255), nullable=False)
     label: Mapped[str | None] = mapped_column(String(255), nullable=True)
     type: Mapped[str] = mapped_column(String(50), nullable=False)
+    kind: Mapped[str | None] = mapped_column(String(50), nullable=True)  # signal kind: video, audio, sync, communication, ip, fiber, control, power
     rear_port_id: Mapped[int | None] = mapped_column(
         Integer, ForeignKey("sot_rear_ports.id", ondelete="SET NULL"), nullable=True
     )

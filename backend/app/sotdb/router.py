@@ -235,6 +235,7 @@ class InterfaceTemplateCreate(BaseModel):
     device_type_id: int
     name: str
     type: str
+    kind: Optional[str] = None  # signal kind: video, audio, sync, communication, ip, fiber, control, power
     label: Optional[str] = None
     description: Optional[str] = None
 
@@ -243,6 +244,7 @@ class RearPortTemplateCreate(BaseModel):
     device_type_id: int
     name: str
     type: str
+    kind: Optional[str] = None  # signal kind
     positions: int = 1
     label: Optional[str] = None
     description: Optional[str] = None
@@ -252,6 +254,7 @@ class FrontPortTemplateCreate(BaseModel):
     device_type_id: int
     name: str
     type: str
+    kind: Optional[str] = None  # signal kind
     rear_port_template_id: Optional[int] = None
     rear_port_position: int = 1
     label: Optional[str] = None
@@ -278,6 +281,7 @@ class InterfaceCreate(BaseModel):
     device_id: int
     name: str
     type: str
+    kind: Optional[str] = None  # signal kind: video, audio, sync, communication, ip, fiber, control, power
     label: Optional[str] = None
     enabled: bool = True
     description: Optional[str] = None
@@ -287,6 +291,7 @@ class InterfaceUpdate(BaseModel):
     name: Optional[str] = None
     label: Optional[str] = None
     type: Optional[str] = None
+    kind: Optional[str] = None
     enabled: Optional[bool] = None
     description: Optional[str] = None
 
@@ -295,6 +300,7 @@ class RearPortCreate(BaseModel):
     device_id: int
     name: str
     type: str
+    kind: Optional[str] = None  # signal kind
     positions: int = 1
     label: Optional[str] = None
     description: Optional[str] = None
@@ -304,6 +310,7 @@ class RearPortUpdate(BaseModel):
     name: Optional[str] = None
     label: Optional[str] = None
     type: Optional[str] = None
+    kind: Optional[str] = None
     positions: Optional[int] = None
     description: Optional[str] = None
 
@@ -312,6 +319,7 @@ class FrontPortCreate(BaseModel):
     device_id: int
     name: str
     type: str
+    kind: Optional[str] = None  # signal kind
     rear_port_id: Optional[int] = None
     rear_port_position: int = 1
     label: Optional[str] = None
@@ -322,6 +330,7 @@ class FrontPortUpdate(BaseModel):
     name: Optional[str] = None
     label: Optional[str] = None
     type: Optional[str] = None
+    kind: Optional[str] = None
     rear_port_id: Optional[int] = None
     rear_port_position: Optional[int] = None
     description: Optional[str] = None
@@ -838,12 +847,13 @@ def create_device(
     dev_id = device["id"]
     dt_id = body.device_type_id
 
-    # Auto-instantiate ports from device type templates
+    # Auto-instantiate ports from device type templates (with signal kind)
     for it in repo.list_interface_templates(session, device_type_id=dt_id):
         try:
             repo.create_interface(
                 session, device_id=dev_id, name=it["name"],
                 type=it.get("type", "other"),
+                kind=it.get("kind"),
                 label=it.get("label") or "", description=it.get("description") or "",
             )
         except Exception:
@@ -855,6 +865,7 @@ def create_device(
             created_rp = repo.create_rear_port(
                 session, device_id=dev_id, name=rpt["name"],
                 type=rpt.get("type", "other"), positions=rpt.get("positions", 1),
+                kind=rpt.get("kind"),
                 label=rpt.get("label") or "", description=rpt.get("description") or "",
             )
             rp_map[rpt["id"]] = created_rp["id"]
@@ -867,6 +878,7 @@ def create_device(
             repo.create_front_port(
                 session, device_id=dev_id, name=fpt["name"],
                 type=fpt.get("type", "other"),
+                kind=fpt.get("kind"),
                 rear_port_id=rp_instance_id,
                 rear_port_position=fpt.get("rear_port_position", 1),
                 label=fpt.get("label") or "", description=fpt.get("description") or "",
@@ -1459,6 +1471,226 @@ PORT_TYPE_CHOICES = [
     {"value": "other", "label": "Other"},
 ]
 
+# =========================
+# Port Signal Kind Choices
+# =========================
+
+PORT_KIND_CHOICES = [
+    {"value": "video", "label": "Video"},
+    {"value": "audio", "label": "Audio"},
+    {"value": "sync", "label": "Sync"},
+    {"value": "communication", "label": "Communication"},
+    {"value": "ip", "label": "IP"},
+    {"value": "fiber", "label": "Fiber"},
+    {"value": "control", "label": "Control"},
+    {"value": "power", "label": "Power"},
+]
+
+# Video port types (SDI, HDMI, DisplayPort, etc.)
+VIDEO_PORT_TYPE_CHOICES = [
+    {"value": "sdi", "label": "SDI"},
+    {"value": "hdsdi", "label": "HD-SDI"},
+    {"value": "3gsdi", "label": "3G-SDI"},
+    {"value": "6gsdi", "label": "6G-SDI"},
+    {"value": "12gsdi", "label": "12G-SDI"},
+    {"value": "24gsdi", "label": "24G-SDI"},
+    {"value": "hdmi", "label": "HDMI"},
+    {"value": "hdmi-2.0", "label": "HDMI 2.0"},
+    {"value": "hdmi-2.1", "label": "HDMI 2.1"},
+    {"value": "displayport", "label": "DisplayPort"},
+    {"value": "displayport-1.4", "label": "DisplayPort 1.4"},
+    {"value": "displayport-2.0", "label": "DisplayPort 2.0"},
+    {"value": "dvi", "label": "DVI"},
+    {"value": "dvi-d", "label": "DVI-D"},
+    {"value": "dvi-i", "label": "DVI-I"},
+    {"value": "vga", "label": "VGA"},
+    {"value": "component", "label": "Component (YPbPr)"},
+    {"value": "composite", "label": "Composite"},
+    {"value": "s-video", "label": "S-Video"},
+    {"value": "bnc-video", "label": "BNC (Video)"},
+    {"value": "ndi", "label": "NDI"},
+    {"value": "ndi-hx", "label": "NDI|HX"},
+    {"value": "srt", "label": "SRT"},
+    {"value": "st2110-video", "label": "SMPTE ST 2110 (Video)"},
+    {"value": "other-video", "label": "Other Video"},
+]
+
+# Audio port types (XLR, AES, MADI, Dante, etc.)
+AUDIO_PORT_TYPE_CHOICES = [
+    {"value": "xlr-analog", "label": "XLR (Analog)"},
+    {"value": "xlr-3-analog", "label": "XLR 3-pin (Analog)"},
+    {"value": "xlr-5-analog", "label": "XLR 5-pin (Analog)"},
+    {"value": "xlr-aes", "label": "XLR (AES/EBU)"},
+    {"value": "xlr-3-aes", "label": "XLR 3-pin (AES/EBU)"},
+    {"value": "trs", "label": "TRS (1/4\")"},
+    {"value": "ts", "label": "TS (1/4\")"},
+    {"value": "mini-trs", "label": "Mini TRS (3.5mm)"},
+    {"value": "rca", "label": "RCA"},
+    {"value": "bnc-aes", "label": "BNC (AES-3id)"},
+    {"value": "toslink", "label": "TOSLINK (S/PDIF)"},
+    {"value": "madi", "label": "MADI"},
+    {"value": "madi-bnc", "label": "MADI (BNC)"},
+    {"value": "madi-fiber", "label": "MADI (Fiber)"},
+    {"value": "dante", "label": "Dante"},
+    {"value": "aes67", "label": "AES67"},
+    {"value": "ravenna", "label": "Ravenna"},
+    {"value": "st2110-audio", "label": "SMPTE ST 2110 (Audio)"},
+    {"value": "speakon", "label": "speakON"},
+    {"value": "other-audio", "label": "Other Audio"},
+]
+
+# Sync port types (Genlock, PTP, LTC, etc.)
+SYNC_PORT_TYPE_CHOICES = [
+    {"value": "bnc-sync", "label": "BNC (Sync/BB)"},
+    {"value": "genlock", "label": "Genlock"},
+    {"value": "blackburst", "label": "Black Burst"},
+    {"value": "tri-level", "label": "Tri-Level Sync"},
+    {"value": "wordclock", "label": "Word Clock"},
+    {"value": "ptp", "label": "PTP (IEEE 1588)"},
+    {"value": "ltc", "label": "LTC (Timecode)"},
+    {"value": "vitc", "label": "VITC (Timecode)"},
+    {"value": "10mhz", "label": "10 MHz Reference"},
+    {"value": "gps", "label": "GPS (1PPS)"},
+    {"value": "ntp", "label": "NTP"},
+    {"value": "other-sync", "label": "Other Sync"},
+]
+
+# Communication port types (Intercom, Tally, etc.)
+COMMUNICATION_PORT_TYPE_CHOICES = [
+    {"value": "intercom-2wire", "label": "Intercom (2-Wire)"},
+    {"value": "intercom-4wire", "label": "Intercom (4-Wire)"},
+    {"value": "intercom-digital", "label": "Intercom (Digital/IP)"},
+    {"value": "partyline", "label": "Party Line"},
+    {"value": "ifb", "label": "IFB"},
+    {"value": "tally", "label": "Tally"},
+    {"value": "tsl-umd", "label": "TSL UMD"},
+    {"value": "xlr-intercom", "label": "XLR (Intercom)"},
+    {"value": "rj45-intercom", "label": "RJ45 (Intercom)"},
+    {"value": "other-comm", "label": "Other Communication"},
+]
+
+# IP/Network port types
+IP_PORT_TYPE_CHOICES = [
+    {"value": "100base-tx", "label": "100BASE-TX (10/100ME)"},
+    {"value": "1000base-t", "label": "1000BASE-T (1GE)"},
+    {"value": "2.5gbase-t", "label": "2.5GBASE-T (2.5GE)"},
+    {"value": "5gbase-t", "label": "5GBASE-T (5GE)"},
+    {"value": "10gbase-t", "label": "10GBASE-T (10GE)"},
+    {"value": "25gbase-t", "label": "25GBASE-T (25GE)"},
+    {"value": "rj45", "label": "RJ45"},
+    {"value": "sfp-1g", "label": "SFP (1GE)"},
+    {"value": "sfp-plus-10g", "label": "SFP+ (10GE)"},
+    {"value": "sfp28-25g", "label": "SFP28 (25GE)"},
+    {"value": "qsfp-plus-40g", "label": "QSFP+ (40GE)"},
+    {"value": "qsfp28-100g", "label": "QSFP28 (100GE)"},
+    {"value": "st2110", "label": "SMPTE ST 2110"},
+    {"value": "other-ip", "label": "Other IP/Network"},
+]
+
+# Fiber port types
+FIBER_PORT_TYPE_CHOICES = [
+    {"value": "lc-sm", "label": "LC (Single-Mode)"},
+    {"value": "lc-mm", "label": "LC (Multi-Mode)"},
+    {"value": "sc-sm", "label": "SC (Single-Mode)"},
+    {"value": "sc-mm", "label": "SC (Multi-Mode)"},
+    {"value": "st-fiber", "label": "ST (Fiber)"},
+    {"value": "fc-fiber", "label": "FC (Fiber)"},
+    {"value": "mpo-fiber", "label": "MPO (Fiber)"},
+    {"value": "mtrj-fiber", "label": "MTRJ (Fiber)"},
+    {"value": "lc-apc", "label": "LC/APC"},
+    {"value": "lc-upc", "label": "LC/UPC"},
+    {"value": "sc-apc", "label": "SC/APC"},
+    {"value": "sc-upc", "label": "SC/UPC"},
+    {"value": "fiber-sdi", "label": "Fiber SDI"},
+    {"value": "cwdm", "label": "CWDM"},
+    {"value": "dwdm", "label": "DWDM"},
+    {"value": "other-fiber", "label": "Other Fiber"},
+]
+
+# Control port types (GPIO, Serial, USB, etc.)
+CONTROL_PORT_TYPE_CHOICES = [
+    {"value": "gpio", "label": "GPIO"},
+    {"value": "gpi", "label": "GPI"},
+    {"value": "gpo", "label": "GPO"},
+    {"value": "rs232", "label": "RS-232"},
+    {"value": "rs422", "label": "RS-422"},
+    {"value": "rs485", "label": "RS-485"},
+    {"value": "serial", "label": "Serial (DB9/DB25)"},
+    {"value": "usb-a", "label": "USB-A"},
+    {"value": "usb-b", "label": "USB-B"},
+    {"value": "usb-c", "label": "USB-C"},
+    {"value": "usb-mini", "label": "USB Mini"},
+    {"value": "usb-micro", "label": "USB Micro"},
+    {"value": "midi", "label": "MIDI"},
+    {"value": "dmx", "label": "DMX (XLR-5)"},
+    {"value": "ember-plus", "label": "Ember+"},
+    {"value": "nmos", "label": "NMOS (IS-04/IS-05)"},
+    {"value": "other-control", "label": "Other Control"},
+]
+
+# Power port types
+POWER_PORT_TYPE_CHOICES = [
+    {"value": "iec-c13", "label": "IEC C13"},
+    {"value": "iec-c14", "label": "IEC C14"},
+    {"value": "iec-c19", "label": "IEC C19"},
+    {"value": "iec-c20", "label": "IEC C20"},
+    {"value": "powercon-20a", "label": "powerCON 20A"},
+    {"value": "powercon-32a", "label": "powerCON 32A"},
+    {"value": "powercon-true1", "label": "powerCON TRUE1"},
+    {"value": "dc-barrel", "label": "DC Barrel"},
+    {"value": "dc-12v", "label": "DC 12V"},
+    {"value": "dc-24v", "label": "DC 24V"},
+    {"value": "dc-48v", "label": "DC 48V"},
+    {"value": "poe", "label": "PoE"},
+    {"value": "poe-plus", "label": "PoE+"},
+    {"value": "poe-plus-plus", "label": "PoE++"},
+    {"value": "v-mount", "label": "V-Mount (Battery)"},
+    {"value": "gold-mount", "label": "Gold Mount (Battery)"},
+    {"value": "xlr-4-power", "label": "XLR 4-pin (Power)"},
+    {"value": "lemo-power", "label": "LEMO (Power)"},
+    {"value": "hirose-power", "label": "Hirose (Power)"},
+    {"value": "other-power", "label": "Other Power"},
+]
+
+# Mapping from port type to signal kind for auto-classification
+PORT_TYPE_TO_KIND: dict[str, str] = {}
+for _entry in VIDEO_PORT_TYPE_CHOICES:
+    PORT_TYPE_TO_KIND[_entry["value"]] = "video"
+for _entry in AUDIO_PORT_TYPE_CHOICES:
+    PORT_TYPE_TO_KIND[_entry["value"]] = "audio"
+for _entry in SYNC_PORT_TYPE_CHOICES:
+    PORT_TYPE_TO_KIND[_entry["value"]] = "sync"
+for _entry in COMMUNICATION_PORT_TYPE_CHOICES:
+    PORT_TYPE_TO_KIND[_entry["value"]] = "communication"
+for _entry in IP_PORT_TYPE_CHOICES:
+    PORT_TYPE_TO_KIND[_entry["value"]] = "ip"
+for _entry in FIBER_PORT_TYPE_CHOICES:
+    PORT_TYPE_TO_KIND[_entry["value"]] = "fiber"
+for _entry in CONTROL_PORT_TYPE_CHOICES:
+    PORT_TYPE_TO_KIND[_entry["value"]] = "control"
+for _entry in POWER_PORT_TYPE_CHOICES:
+    PORT_TYPE_TO_KIND[_entry["value"]] = "power"
+
+# Also map common AI-generated port types to a kind
+PORT_TYPE_TO_KIND.update({
+    "sdi": "video", "hdsdi": "video", "3gsdi": "video", "12gsdi": "video",
+    "hdmi": "video", "displayport": "video", "vga": "video", "dvi": "video",
+    "ndi": "video", "srt": "video",
+    "xlr_analog": "audio", "xlr_aes": "audio", "madi": "audio",
+    "dante": "audio", "aes67": "audio",
+    "bnc": "video",  # BNC defaults to video in broadcast
+    "ethernet": "ip", "rj45": "ip",
+    "fiber": "fiber",
+    "usb": "control", "serial": "control", "gpio": "control",
+    "coax": "video",
+})
+
+
+def infer_port_kind(port_type: str) -> str | None:
+    """Infer signal kind from port type string."""
+    return PORT_TYPE_TO_KIND.get(port_type.lower().strip()) if port_type else None
+
+
 CABLE_TYPE_CHOICES = [
     {"value": "cat3", "label": "CAT3"},
     {"value": "cat5", "label": "CAT5"},
@@ -1510,6 +1742,16 @@ def get_choices(
         "front_port_types": PORT_TYPE_CHOICES,
         "cable_types": CABLE_TYPE_CHOICES,
         "role_colors": ROLE_COLOR_CHOICES,
+        # Signal-kind port type choices
+        "port_kinds": PORT_KIND_CHOICES,
+        "video_port_types": VIDEO_PORT_TYPE_CHOICES,
+        "audio_port_types": AUDIO_PORT_TYPE_CHOICES,
+        "sync_port_types": SYNC_PORT_TYPE_CHOICES,
+        "communication_port_types": COMMUNICATION_PORT_TYPE_CHOICES,
+        "ip_port_types": IP_PORT_TYPE_CHOICES,
+        "fiber_port_types": FIBER_PORT_TYPE_CHOICES,
+        "control_port_types": CONTROL_PORT_TYPE_CHOICES,
+        "power_port_types": POWER_PORT_TYPE_CHOICES,
     }
 
 
@@ -1984,7 +2226,19 @@ For each item, respond with a JSON object:
 4. "role" — one of: camera, switcher, router, monitor, recorder, encoder, decoder, embedder, deembedder, distribution_amp, ccu, multiviewer, sync, framesync, converter, patch_panel, power_supply, server, network_switch, audio_mixer, intercom, test_generator, media_player, graphics, tally, antenna, transmitter, receiver, control_panel, frame, processor, other
 5. "name_prefix" — broadcast device naming prefix: CAM, SWR, RTR, MON, MVW, REC, ENC, DEC, DEMB, EMB, DA, FS, CCU, SYNC, ICP, ICM, SRV, NSW, MIX, TSG, CNV, PP, GFX, PSU, FRM, PRC, CPNL, MPL, TX, RX, TLY, ANT, DEV
 6. "u_height" — integer, use description clues ("1RU"=1, "2RU"=2, "8RU"=8, 0 for non-rack items)
-7. "ports" — array of typical ports for this device (max 12). Each: {"name": "SDI Out 1", "type": "12gsdi", "direction": "output"}. Types: sdi, hdsdi, 3gsdi, 12gsdi, hdmi, displayport, vga, dvi, fiber, ethernet, xlr_analog, xlr_aes, bnc, rj45, usb, serial, gpio, coax, dante, ndi, madi, aes67, other. Directions: input, output, bidirectional
+7. "ports" — array of typical ports for this device (max 12). Each port: {"name": "SDI Out 1", "type": "12gsdi", "kind": "video", "direction": "output"}.
+
+   Port types and their kind classification:
+   - VIDEO kind: sdi, hdsdi, 3gsdi, 6gsdi, 12gsdi, 24gsdi, hdmi, hdmi-2.0, hdmi-2.1, displayport, dvi, vga, component, composite, s-video, bnc-video, ndi, ndi-hx, srt, st2110-video, other-video
+   - AUDIO kind: xlr-analog, xlr-3-analog, xlr-5-analog, xlr-aes, xlr-3-aes, trs, ts, mini-trs, rca, bnc-aes, toslink, madi, madi-bnc, madi-fiber, dante, aes67, ravenna, st2110-audio, speakon, other-audio
+   - SYNC kind: bnc-sync, genlock, blackburst, tri-level, wordclock, ptp, ltc, vitc, 10mhz, gps, ntp, other-sync
+   - COMMUNICATION kind: intercom-2wire, intercom-4wire, intercom-digital, partyline, ifb, tally, tsl-umd, xlr-intercom, rj45-intercom, other-comm
+   - IP kind: 100base-tx, 1000base-t, 2.5gbase-t, 5gbase-t, 10gbase-t, 25gbase-t, rj45, sfp-1g, sfp-plus-10g, sfp28-25g, qsfp-plus-40g, qsfp28-100g, st2110, other-ip
+   - FIBER kind: lc-sm, lc-mm, sc-sm, sc-mm, st-fiber, fc-fiber, mpo-fiber, mtrj-fiber, lc-apc, lc-upc, sc-apc, sc-upc, fiber-sdi, cwdm, dwdm, other-fiber
+   - CONTROL kind: gpio, gpi, gpo, rs232, rs422, rs485, serial, usb-a, usb-b, usb-c, usb-mini, usb-micro, midi, dmx, ember-plus, nmos, other-control
+   - POWER kind: iec-c13, iec-c14, iec-c19, iec-c20, powercon-20a, powercon-32a, powercon-true1, dc-barrel, dc-12v, dc-24v, dc-48v, poe, poe-plus, poe-plus-plus, v-mount, gold-mount, xlr-4-power, lemo-power, hirose-power, other-power
+
+   Directions: input, output, bidirectional
 8. "is_full_depth" — boolean
 9. "description_enriched" — clean 1-line English description
 
@@ -2285,16 +2539,19 @@ def commit_import(
                     dt_cache[dt_key] = created_dt["id"]
                     stats["device_types"] += 1
 
-                    # Create interface templates from AI ports
+                    # Create interface templates from AI ports with signal kind classification
                     for port in ai_ports:
                         port_name = port.get("name", "Port")
                         port_type = port.get("type", "other")
+                        # Use AI-provided kind, or infer from port type
+                        port_kind = port.get("kind") or infer_port_kind(port_type)
                         try:
                             repo.create_interface_template(
                                 session,
                                 device_type_id=created_dt["id"],
                                 name=port_name,
                                 type=port_type,
+                                kind=port_kind,
                             )
                         except Exception as port_exc:
                             logger.warning(
@@ -2327,7 +2584,7 @@ def commit_import(
                         )
                         stats["devices"] += 1
 
-                        # Instantiate interfaces from device-type interface templates
+                        # Instantiate interfaces from device-type interface templates (with signal kind)
                         dev_id = created_dev["id"]
                         iface_templates = repo.list_interface_templates(session, device_type_id=dt_id)
                         for it in iface_templates:
@@ -2337,6 +2594,7 @@ def commit_import(
                                     device_id=dev_id,
                                     name=it["name"],
                                     type=it.get("type", "other"),
+                                    kind=it.get("kind"),
                                     label=it.get("label") or "",
                                     description=it.get("description") or "",
                                 )
@@ -2357,6 +2615,7 @@ def commit_import(
                                     name=rpt["name"],
                                     type=rpt.get("type", "other"),
                                     positions=rpt.get("positions", 1),
+                                    kind=rpt.get("kind"),
                                     label=rpt.get("label") or "",
                                     description=rpt.get("description") or "",
                                 )
@@ -2377,6 +2636,7 @@ def commit_import(
                                     device_id=dev_id,
                                     name=fpt["name"],
                                     type=fpt.get("type", "other"),
+                                    kind=fpt.get("kind"),
                                     rear_port_id=rp_instance_id,
                                     rear_port_position=fpt.get("rear_port_position", 1),
                                     label=fpt.get("label") or "",
