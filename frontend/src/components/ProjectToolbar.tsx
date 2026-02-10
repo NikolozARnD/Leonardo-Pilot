@@ -94,12 +94,12 @@ export default function ProjectToolbar({
     currentProjectRef.current = proj;
   }
 
-  async function handleNewConfirmed(name: string, source: SourceOfTruth) {
+  async function handleNewConfirmed(name: string, source: SourceOfTruth, opts?: { sotdbSiteId?: number; sotdbLocationIds?: number[] }) {
     if (isDirty && !confirm("Start a new project? Unsaved changes in this tab will be lost.")) {
       return;
     }
     onProjectCleared?.();
-    const proj = await createProject(name || "Untitled Project", undefined, source);
+    const proj = await createProject(name || "Untitled Project", undefined, source, opts);
     applyLoadedProject(proj, name || "Untitled Project");
     setLibraryOpen(false);
     setCreateProjectModalOpen(false);
@@ -221,9 +221,9 @@ export default function ProjectToolbar({
       <CreateProjectModal
         open={createProjectModalOpen}
         onClose={() => setCreateProjectModalOpen(false)}
-        onConfirm={async (name, source) => {
+        onConfirm={async (name, source, opts) => {
           try {
-            await handleNewConfirmed(name, source);
+            await handleNewConfirmed(name, source, opts);
           } catch (e: any) {
             console.warn("Create project failed", e);
             showToast(e?.message || "Create project failed", "error");
