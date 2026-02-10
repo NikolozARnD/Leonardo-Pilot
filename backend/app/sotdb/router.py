@@ -1869,28 +1869,38 @@ async def ai_enrich_products(
     # Process all products in batches to avoid token overflow
     MAX_BATCH = 30
 
-    system_prompt = (
-        "You are a broadcast systems engineer assistant. You receive a list of broadcast/AV "
-        "equipment from a supplier proposal. For each product, determine:\n\n"
-        '1. "role" — the device role. Use ONLY one of: camera, switcher, router, monitor, '
-        "recorder, encoder, decoder, embedder, distribution_amp, ccu, multiviewer, sync, "
-        "framesync, converter, patch_panel, power_supply, server, network_switch, audio_mixer, "
-        "intercom, other\n"
-        '2. "u_height" — estimated rack unit height (integer, 0 for non-rack items, 1-4 typical). '
-        "Use physical dimensions or your knowledge of the product.\n"
-        '3. "ports" — array of port specifications the device typically has. Each port: '
-        '{"name": "SDI Out 1", "type": "sdi", "direction": "output"}. Port types: sdi, hdsdi, '
-        "3gsdi, 12gsdi, hdmi, displayport, vga, dvi, fiber, ethernet, xlr_analog, xlr_aes, bnc, "
-        "rj45, usb, serial, gpio, coax, other. Directions: input, output, bidirectional. "
-        "Only include the MOST COMMON/PRIMARY ports, max 12 per device.\n"
-        '4. "manufacturer_normalized" — corrected/full manufacturer name '
-        '(e.g., "Blackmagic Design" not "BMD")\n'
-        '5. "is_full_depth" — boolean, whether the device is full rack depth\n'
-        '6. "description_enriched" — a clean 1-line English description if the original is '
-        "missing or in another language\n\n"
-        "Respond with ONLY a JSON array where index matches the input numbering (0-indexed). "
-        "No prose, no markdown fences."
-    )
+    system_prompt = """You are a broadcast systems engineer assistant. You receive a list of products from a supplier/equipment proposal. Your FIRST job is to classify each item as either an actual DEVICE or a NON-DEVICE.
+
+DEVICES are items that have active engineering logic — they process, convert, route, switch, generate, encode, decode, display, or otherwise actively handle signals. They typically have inputs, outputs, or both. Examples: cameras, switchers, routers, monitors, encoders, decoders, frame syncs, multiviewers, servers, network switches, CCUs, audio mixers, intercoms, distribution amplifiers, converters, embedders, media players, recorders, test signal generators.
+
+NON-DEVICES are passive or accessory items that do NOT process signals. They should be EXCLUDED. Examples:
+- Cables (SDI, HDMI, power, fiber, XLR, ethernet, any cable)
+- Adapters and connectors (BNC-to-BNC, HDMI-to-DVI, barrel connectors)
+- Tripods, mounts, brackets, arms, stands, pedestals
+- Cases, bags, covers, rain covers
+- Cleaning supplies, chemicals, fluids
+- Batteries, battery plates, chargers (standalone, not built into devices)
+- Lens caps, lens accessories (unless the lens itself has active electronics)
+- Rack screws, blanking panels, cage nuts, rack rails
+- Software licenses (standalone, not a device)
+- Memory cards, storage media (SD, CF, SSD unless it's a full recorder)
+- Labels, overlays, stickers
+- Manuals, documentation
+- Extended warranties, service contracts
+- Generic IT peripherals: keyboards, mice, USB hubs without signal processing
+
+For each product, respond with a JSON object containing:
+
+1. "is_device" — boolean. true ONLY for items that are actual signal-processing devices. false for cables, accessories, passive items, etc.
+2. "skip_reason" — string or null. If is_device is false, briefly explain why (e.g., "passive cable", "mounting accessory", "cleaning supply"). null if is_device is true.
+3. "role" — the device role (ONLY if is_device is true, otherwise null). Use ONLY one of: camera, switcher, router, monitor, recorder, encoder, decoder, embedder, distribution_amp, ccu, multiviewer, sync, framesync, converter, patch_panel, power_supply, server, network_switch, audio_mixer, intercom, test_generator, media_player, graphics, tally, antenna, transmitter, receiver, other
+4. "u_height" — estimated rack unit height (integer, 0 for non-rack items like cameras, 1-4 typical for rack gear). Only if is_device is true, otherwise 0.
+5. "ports" — array of port specifications the device typically has (ONLY if is_device is true, otherwise empty []). Each port: {"name": "SDI Out 1", "type": "sdi", "direction": "output"}. Port types: sdi, hdsdi, 3gsdi, 12gsdi, hdmi, displayport, vga, dvi, fiber, ethernet, xlr_analog, xlr_aes, bnc, rj45, usb, serial, gpio, coax, dante, ndi, madi, aes67, other. Directions: input, output, bidirectional. Only include the MOST COMMON/PRIMARY ports, max 12 per device.
+6. "manufacturer_normalized" — corrected/full manufacturer name (e.g., "Blackmagic Design" not "BMD")
+7. "is_full_depth" — boolean, whether the device is full rack depth. Only meaningful if is_device is true.
+8. "description_enriched" — a clean 1-line English description. For non-devices, still provide this.
+
+Respond with ONLY a JSON array where index matches the input numbering (0-indexed). No prose, no markdown fences."""
 
     # Try OpenAI first, fall back to Anthropic
     api_key = os.getenv("OPENAI_API_KEY", "")
@@ -1983,6 +1993,8 @@ async def ai_enrich_products(
                         merged["ai_description"] = ai.get(
                             "description_enriched", product.get("description")
                         )
+                        merged["is_device"] = ai.get("is_device", True)
+                        merged["skip_reason"] = ai.get("skip_reason")
                     else:
                         merged["ai_role"] = "other"
                         merged["ai_u_height"] = 1
@@ -1990,6 +2002,8 @@ async def ai_enrich_products(
                         merged["ai_manufacturer_normalized"] = product.get("manufacturer")
                         merged["ai_is_full_depth"] = False
                         merged["ai_description"] = product.get("description")
+                        merged["is_device"] = True
+                        merged["skip_reason"] = None
                     enriched.append(merged)
 
             except (httpx.HTTPStatusError, _json.JSONDecodeError) as exc:
@@ -2005,6 +2019,8 @@ async def ai_enrich_products(
                         "ai_manufacturer_normalized": product.get("manufacturer"),
                         "ai_is_full_depth": False,
                         "ai_description": product.get("description"),
+                        "is_device": True,
+                        "skip_reason": None,
                     })
 
     return {

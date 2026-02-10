@@ -1163,6 +1163,8 @@ export type EnrichedProduct = ExcelProductRow & {
   ai_manufacturer_normalized?: string;
   ai_is_full_depth?: boolean;
   ai_description?: string;
+  is_device?: boolean;
+  skip_reason?: string | null;
   // User can override before commit
   _selected?: boolean;
 };

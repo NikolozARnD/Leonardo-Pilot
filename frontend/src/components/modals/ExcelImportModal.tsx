@@ -152,7 +152,7 @@ export default function ExcelImportModal({
       );
       const withSelection = result.enriched.map((p) => ({
         ...p,
-        _selected: true,
+        _selected: p.is_device !== false,
       }));
       setEnriched(withSelection);
       setStep("enrich");
@@ -192,7 +192,7 @@ export default function ExcelImportModal({
   };
 
   const handleCommit = async () => {
-    const selected = enriched.filter((p) => p._selected !== false);
+    const selected = enriched.filter((p) => p._selected !== false && p.is_device !== false);
     if (!selected.length) return;
     setCommitting(true);
     setCommitError(null);
@@ -209,6 +209,8 @@ export default function ExcelImportModal({
   // ---------- Render ----------
 
   const selectedCount = enriched.filter((p) => p._selected !== false).length;
+  const deviceCount = enriched.filter((p) => p.is_device !== false).length;
+  const nonDeviceCount = enriched.filter((p) => p.is_device === false).length;
 
   return (
     <div
@@ -486,6 +488,11 @@ export default function ExcelImportModal({
               >
                 <span style={{ color: "#e2e8f0", fontSize: 16 }}>
                   {selectedCount} of {enriched.length} products selected
+                  {nonDeviceCount > 0 && (
+                    <span style={{ color: "#94a3b8", fontSize: 13, marginLeft: 12 }}>
+                      ({deviceCount} device{deviceCount !== 1 ? "s" : ""}, {nonDeviceCount} non-device{nonDeviceCount !== 1 ? "s" : ""} detected)
+                    </span>
+                  )}
                 </span>
                 <button
                   onClick={() =>
@@ -540,6 +547,7 @@ export default function ExcelImportModal({
                   </thead>
                   <tbody>
                     {enriched.map((p, i) => {
+                      const isNonDevice = p.is_device === false;
                       const roleColor = roleColors[p.ai_role || "other"] || roleColors[p.ai_role || ""] || "";
                       const portCount = p.ai_ports?.length ?? 0;
                       const interfaces = p.ai_ports?.filter((pt) => pt.direction === "interface" || pt.type?.includes("base") || pt.type === "virtual" || pt.type === "other") || [];
@@ -551,8 +559,8 @@ export default function ExcelImportModal({
                         <React.Fragment key={i}>
                           <tr
                             style={{
-                              background: i % 2 === 0 ? "#0f172a" : "#131c2e",
-                              opacity: p._selected === false ? 0.4 : 1,
+                              background: isNonDevice ? "#0d1117" : (i % 2 === 0 ? "#0f172a" : "#131c2e"),
+                              opacity: p._selected === false ? 0.4 : (isNonDevice ? 0.55 : 1),
                             }}
                           >
                             <td style={tdStyle}>
@@ -563,11 +571,34 @@ export default function ExcelImportModal({
                                 style={{ width: 16, height: 16 }}
                               />
                             </td>
-                            <td style={{ ...tdStyle, fontWeight: 500 }}>
+                            <td style={{ ...tdStyle, fontWeight: 500, color: isNonDevice ? "#64748b" : "#e2e8f0" }}>
                               {p.ai_manufacturer_normalized || p.manufacturer || "-"}
                             </td>
-                            <td style={{ ...tdStyle, fontWeight: 600 }}>{p.model_code || "-"}</td>
+                            <td style={{ ...tdStyle, fontWeight: 600, color: isNonDevice ? "#64748b" : "#e2e8f0" }}>{p.model_code || "-"}</td>
                             <td style={tdStyle}>
+                              {isNonDevice ? (
+                                <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                                  <span style={{
+                                    padding: "2px 8px",
+                                    borderRadius: 4,
+                                    background: "#1c1117",
+                                    border: "1px solid #7f1d1d",
+                                    color: "#fca5a5",
+                                    fontSize: 10,
+                                    fontWeight: 700,
+                                    textTransform: "uppercase",
+                                    letterSpacing: "0.05em",
+                                    whiteSpace: "nowrap",
+                                  }}>
+                                    NON-DEVICE
+                                  </span>
+                                  {p.skip_reason && (
+                                    <span style={{ color: "#94a3b8", fontSize: 11 }} title={p.skip_reason}>
+                                      {p.skip_reason}
+                                    </span>
+                                  )}
+                                </div>
+                              ) : (
                               <div style={{ display: "flex", alignItems: "center", gap: 6, position: "relative" }}>
                                 <span
                                   onClick={(e) => {
@@ -643,8 +674,12 @@ export default function ExcelImportModal({
                                   ))}
                                 </select>
                               </div>
+                              )}
                             </td>
-                            <td style={tdStyle}>
+                            <td style={{ ...tdStyle, color: isNonDevice ? "#64748b" : "#e2e8f0" }}>
+                              {isNonDevice ? (
+                                <span style={{ color: "#64748b" }}>-</span>
+                              ) : (
                               <input
                                 type="number"
                                 min={0}
@@ -663,9 +698,12 @@ export default function ExcelImportModal({
                                   textAlign: "center",
                                 }}
                               />
+                              )}
                             </td>
                             <td style={tdStyle}>
-                              {portCount > 0 ? (
+                              {isNonDevice ? (
+                                <span style={{ color: "#64748b" }}>-</span>
+                              ) : portCount > 0 ? (
                                 <button
                                   onClick={() => setExpandedRow(isExpanded ? null : i)}
                                   style={{
@@ -695,12 +733,13 @@ export default function ExcelImportModal({
                                 overflow: "hidden",
                                 textOverflow: "ellipsis",
                                 whiteSpace: "nowrap",
+                                color: isNonDevice ? "#64748b" : "#e2e8f0",
                               }}
                               title={p.ai_description || p.description || ""}
                             >
                               {p.ai_description || p.description || "-"}
                             </td>
-                            <td style={{ ...tdStyle, textAlign: "center" }}>{p.quantity ?? 1}</td>
+                            <td style={{ ...tdStyle, textAlign: "center", color: isNonDevice ? "#64748b" : "#e2e8f0" }}>{p.quantity ?? 1}</td>
                           </tr>
                           {/* Expanded port detail row */}
                           {isExpanded && portCount > 0 && (
@@ -925,6 +964,31 @@ export default function ExcelImportModal({
                     </div>
                   )}
 
+                  {/* Device vs non-device summary */}
+                  {nonDeviceCount > 0 && (
+                    <div
+                      style={{
+                        marginBottom: 12,
+                        padding: 10,
+                        background: "#131c2e",
+                        borderRadius: 6,
+                        fontSize: 13,
+                        color: "#94a3b8",
+                        display: "flex",
+                        alignItems: "center",
+                        gap: 8,
+                      }}
+                    >
+                      <span style={{ color: "#4ade80", fontWeight: 600 }}>
+                        {enriched.filter((p) => p._selected !== false && p.is_device !== false).length} device{enriched.filter((p) => p._selected !== false && p.is_device !== false).length !== 1 ? "s" : ""} selected
+                      </span>
+                      <span>,</span>
+                      <span style={{ color: "#fca5a5" }}>
+                        {nonDeviceCount} non-device{nonDeviceCount !== 1 ? "s" : ""} excluded
+                      </span>
+                    </div>
+                  )}
+
                   <div
                     style={{
                       display: "flex",
@@ -939,12 +1003,15 @@ export default function ExcelImportModal({
                     </button>
                     <button
                       onClick={handleCommit}
-                      disabled={committing}
-                      style={primaryBtnStyle}
+                      disabled={committing || enriched.filter((p) => p._selected !== false && p.is_device !== false).length === 0}
+                      style={{
+                        ...primaryBtnStyle,
+                        opacity: enriched.filter((p) => p._selected !== false && p.is_device !== false).length === 0 ? 0.5 : 1,
+                      }}
                     >
                       {committing
                         ? "Committing..."
-                        : `Commit ${selectedCount} products to SoT-DB`}
+                        : `Commit ${enriched.filter((p) => p._selected !== false && p.is_device !== false).length} devices to SoT-DB`}
                     </button>
                   </div>
                 </>
@@ -1073,6 +1140,13 @@ const ROLE_OPTIONS = [
   "network_switch",
   "audio_mixer",
   "intercom",
+  "test_generator",
+  "media_player",
+  "graphics",
+  "tally",
+  "antenna",
+  "transmitter",
+  "receiver",
   "other",
 ];
 
