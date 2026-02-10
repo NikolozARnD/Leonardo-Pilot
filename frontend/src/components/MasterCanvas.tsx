@@ -587,7 +587,13 @@ const MasterCanvasInner: React.FC<Props> = ({
   }, [loadSotData]);
 
   // Auto-select the project's SoT-DB site when available
+  // Skip if we already restored a persisted value
+  const didRestoreSotSelection = useRef(initialSotSelection?.sotSelectedSiteId != null);
   useEffect(() => {
+    if (didRestoreSotSelection.current) {
+      didRestoreSotSelection.current = false;
+      return;
+    }
     if (projectSotdbSiteId && !sotSelectedSiteId && sotSites.length > 0) {
       const match = sotSites.find((s) => s.id === projectSotdbSiteId);
       if (match) setSotSelectedSiteId(match.id);
@@ -644,8 +650,14 @@ const MasterCanvasInner: React.FC<Props> = ({
 
   // When switching projects, reset NetBox selection + hydration flags so
   // site/location/rack state does not leak from the previous project.
+  const prevProjectIdRef = useRef<string | null>(projectId ?? null);
   useEffect(() => {
     if (!projectId) return;
+
+    // Only reset selections when actually switching to a DIFFERENT project
+    // On F5 reload (same project), persisted state from localStorage is already loaded via useState initializers
+    if (prevProjectIdRef.current === projectId) return;
+    prevProjectIdRef.current = projectId;
 
     // reset hydration / change tracking
     didHydrateSelection.current = false;
@@ -2979,60 +2991,16 @@ const MasterCanvasInner: React.FC<Props> = ({
       });
     }
 
-    // Check if the device is a frame/holder and remove child cards from the rack too
-    // Use both sotBayChildren (loaded for the current frame) and sotDevices (main list)
-    const childDeviceIds: string[] = [];
-    if (sotDbDevId) {
-      // Build a set of SoT-DB IDs that are children of this frame/holder
-      const childSotDbIds = new Set<number>();
-
-      // Check sotBayChildren first (loaded specifically for this frame if it was selected)
-      if (sotBayParentDevice?.id === sotDbDevId) {
-        for (const child of sotBayChildren) {
-          childSotDbIds.add(child.id);
-        }
-      }
-
-      // Also check sotDevices list for any children
-      for (const sd of sotDevices) {
-        if (sd.parent_device_id === sotDbDevId) {
-          childSotDbIds.add(sd.id);
-        }
-      }
-
-      // Find project devices matching these child SoT-DB IDs
-      for (const childSotDbId of childSotDbIds) {
-        const projectChild = devices.find((d) => (d as any).sotDbDeviceId === childSotDbId);
-        if (projectChild) {
-          childDeviceIds.push(projectChild.id);
-        }
-        // Uninstall child from frame in SoT-DB (set parent_device_id to null)
-        void updateSotDevice(childSotDbId, { parent_device_id: null }).catch((err: any) => {
-          console.warn("[SoT-DB] Failed to uninstall card from frame:", err?.message);
-        });
-      }
-    }
-
-    const allIdsToRemove = new Set([deviceId, ...childDeviceIds]);
-
+    // Remove only the device's rack slot assignment (NOT cards from frame).
+    // Cards stay installed in the frame - only their rack slot is removed.
     setRackLayout((prev) => ({
       ...prev,
       racks: prev.racks.map((r) =>
-        r.id === rackId ? { ...r, devices: r.devices.filter((d) => !allIdsToRemove.has(d.deviceId)) } : r,
+        r.id === rackId ? { ...r, devices: r.devices.filter((d) => d.deviceId !== deviceId) } : r,
       ),
     }));
 
     clearDeviceRackPlacement(deviceId);
-    for (const childId of childDeviceIds) {
-      clearDeviceRackPlacement(childId);
-    }
-
-    // Clear bay state if we just removed the frame/holder that was being displayed
-    if (sotDbDevId && sotBayParentDevice?.id === sotDbDevId) {
-      setSotBayParentDevice(null);
-      setSotBayChildren([]);
-      setSotBaySlotCount(0);
-    }
 
     // Clear focused device so the frame section disappears
     if (focusedDeviceId === deviceId) {
