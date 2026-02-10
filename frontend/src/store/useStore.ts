@@ -92,6 +92,7 @@ interface State {
   setAiExpanded: (expanded: boolean) => void;
   setShowModelOutput: (show: boolean) => void;
   setHideVertexLines: (hide: boolean) => void;
+  setHideVertexStems: (hide: boolean) => void;
   netbox: NetboxState;
   setNetboxSites: (sites: NetboxSite[]) => void;
   setNetboxLocations: (locations: NetboxLocation[]) => void;
@@ -146,6 +147,8 @@ export const useStore = create<State>((set) => ({
     set((state) => ({ ui: { ...state.ui, showModelOutput: show } })),
   setHideVertexLines: (hide) =>
     set((state) => ({ ui: { ...state.ui, hideVertexLines: hide } })),
+  setHideVertexStems: (hide) =>
+    set((state) => ({ ui: { ...state.ui, hideVertexStems: hide } })),
   netbox: initialNetboxState,
   setNetboxSites: (sites) => set((state) => ({ netbox: { ...state.netbox, sites } })),
   setNetboxLocations: (rows: NetboxLocation[]) =>
