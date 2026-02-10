@@ -234,7 +234,6 @@ export default function LocalProjectsModal({ open, onClose, onOpen }: Props) {
                       />
                     </th>
                     <th className="text-left p-2">Name</th>
-                    <th className="text-left p-2">Source</th>
                     <th className="text-left p-2">Owner</th>
                     <th className="text-left p-2">Updated</th>
                   </tr>
@@ -259,31 +258,20 @@ export default function LocalProjectsModal({ open, onClose, onOpen }: Props) {
                         />
                       </td>
                       <td className="p-2">{row.name || "Untitled Project"}</td>
-                      <td className="p-2">
-                        <span
-                          className={`px-2 py-0.5 rounded text-xs ${
-                            row.sourceOfTruth === "sotdb"
-                              ? "bg-teal-900 text-teal-300"
-                              : "bg-blue-900 text-blue-300"
-                          }`}
-                        >
-                          {row.sourceOfTruth === "sotdb" ? "SoT-DB" : "NetBox"}
-                        </span>
-                      </td>
                       <td className="p-2 text-slate-300">{row.ownerId || "Global"}</td>
                       <td className="p-2 text-slate-300">{new Date(row.updatedAt).toLocaleString()}</td>
                     </tr>
                   ))}
                   {!filteredRows.length && !loading ? (
                     <tr>
-                      <td className="p-3 text-center text-slate-400" colSpan={5}>
+                      <td className="p-3 text-center text-slate-400" colSpan={4}>
                         {activeFolder === "all" ? "No projects yet." : "No projects in this folder."}
                       </td>
                     </tr>
                   ) : null}
                   {loading ? (
                     <tr>
-                      <td className="p-3 text-center text-slate-400" colSpan={5}>
+                      <td className="p-3 text-center text-slate-400" colSpan={4}>
                         Loading...
                       </td>
                     </tr>
