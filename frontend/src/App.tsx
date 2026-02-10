@@ -6015,8 +6015,7 @@ function LeonardoApp({
             })}
           </div>
 
-          {/* Signal-kind port buttons (Video/Audio/Sync/Communication/IP/Fiber/Control/Power) - only visible when NetBox is activated */}
-          {netboxActivated && (
+          {/* Signal-kind port buttons (Video/Audio/Sync/Communication/IP/Fiber/Control/Power) - always visible */}
           <div className="mt-4 rounded-xl border border-slate-700/60 p-2">
             <div className="text-xs font-semibold text-slate-400 mb-2">Signal Ports</div>
             <div className="grid grid-cols-2 gap-1.5">
@@ -6045,9 +6044,9 @@ function LeonardoApp({
               <button type="button" className="px-2 py-1.5 rounded bg-slate-500 hover:bg-slate-600 text-xs font-medium disabled:opacity-50 disabled:cursor-not-allowed" onClick={() => cloneLastNBPort("power")} disabled={!selectedIds.size} title="Clone last Power port">Clone Power</button>
             </div>
           </div>
-          )}
 
-          {/* Legacy NetBox port buttons (Interface/Rear/Front) */}
+          {/* NetBox port buttons (Interface/Rear/Front) - only visible when Sync NetBox is activated */}
+          {netboxActivated && (
           <div className="mt-2 rounded-xl border border-slate-700/60 p-2">
             <div className="text-xs font-semibold text-slate-400 mb-2">Interfaces / Rear / Front</div>
             <div className="grid grid-cols-2 gap-1.5">
@@ -6109,6 +6108,7 @@ function LeonardoApp({
               </button>
             </div>
           </div>
+          )}
 
           {/* NetBox Registry toggle - only visible when netbox is activated */}
           {netboxActivated && (
