@@ -6611,42 +6611,37 @@ function LeonardoApp({
             />
           ) : (
             <>
-          <div className="flex items-center gap-2 mb-2 flex-wrap">
-              <button
-                type="button"
-                onClick={() => setRightTab("properties")}
-                className={`px-3 py-1.5 text-xs rounded ${rightTab === "properties" ? "bg-slate-700 text-white" : "bg-slate-800 text-slate-300 hover:bg-slate-700"}`}
-              >
-                Properties
-              </button>
-              <button
-                type="button"
-                onClick={() => setRightTab("control")}
-                className={`px-3 py-1.5 text-xs rounded ${rightTab === "control" ? "bg-slate-700 text-white" : "bg-slate-800 text-slate-300 hover:bg-slate-700"}`}
-              >
-                Control
-              </button>
-              <button
-                type="button"
-                onClick={() => setRightTab("sotdb")}
-                className={`px-3 py-1.5 text-xs rounded ${rightTab === "sotdb" ? "bg-slate-700 text-white" : "bg-slate-800 text-slate-300 hover:bg-slate-700"}`}
-              >
-                SoT-DB
-              </button>
-              <button
-                type="button"
-                onClick={() => setRightTab("crosspoints")}
-                className={`px-3 py-1.5 text-xs rounded ${rightTab === "crosspoints" ? "bg-slate-700 text-white" : "bg-slate-800 text-slate-300 hover:bg-slate-700"}`}
-              >
-                Cross Points
-              </button>
-              <button
-                type="button"
-                onClick={() => setRightTab("river")}
-                className={`px-3 py-1.5 text-xs rounded ${rightTab === "river" ? "bg-slate-700 text-white" : "bg-slate-800 text-slate-300 hover:bg-slate-700"}`}
-              >
-                River
-              </button>
+          <div className="flex items-center gap-1.5 mb-3 flex-wrap">
+              {([
+                { key: "properties", label: "Properties", color: "sky" },
+                { key: "control", label: "Control", color: "amber" },
+                { key: "sotdb", label: "SoT-DB", color: "emerald" },
+                { key: "crosspoints", label: "Cross Points", color: "violet" },
+                { key: "river", label: "River", color: "teal" },
+              ] as const).map((tab) => {
+                const isActive = rightTab === tab.key;
+                const activeColors: Record<string, string> = {
+                  sky: "bg-sky-500/15 text-sky-300 border-sky-500/40 shadow-[0_0_8px_rgba(56,189,248,0.08)]",
+                  amber: "bg-amber-500/15 text-amber-300 border-amber-500/40 shadow-[0_0_8px_rgba(245,158,11,0.08)]",
+                  emerald: "bg-emerald-500/15 text-emerald-300 border-emerald-500/40 shadow-[0_0_8px_rgba(52,211,153,0.08)]",
+                  violet: "bg-violet-500/15 text-violet-300 border-violet-500/40 shadow-[0_0_8px_rgba(139,92,246,0.08)]",
+                  teal: "bg-teal-500/15 text-teal-300 border-teal-500/40 shadow-[0_0_8px_rgba(45,212,191,0.08)]",
+                };
+                return (
+                  <button
+                    key={tab.key}
+                    type="button"
+                    onClick={() => setRightTab(tab.key)}
+                    className={`px-3 py-1.5 text-[11px] font-medium rounded-lg border transition-all duration-150 ${
+                      isActive
+                        ? activeColors[tab.color]
+                        : "bg-slate-800/60 text-slate-400 border-slate-700/50 hover:bg-slate-700/60 hover:text-slate-300"
+                    }`}
+                  >
+                    {tab.label}
+                  </button>
+                );
+              })}
           </div>
 
           {showRightPanel && (
@@ -6661,19 +6656,22 @@ function LeonardoApp({
               </div>
 
               {/* Control tab body */}
-              <div className={rightTab === "control" ? "space-y-3" : "hidden"}>
-                <div className="text-sm text-slate-300">Select a device on the canvas to control it.</div>
+              <div className={rightTab === "control" ? "space-y-4" : "hidden"}>
+                <div className="rounded-xl border border-amber-500/20 bg-gradient-to-r from-amber-500/5 via-transparent to-transparent px-3 py-2">
+                  <div className="text-[10px] uppercase tracking-widest text-amber-400/70 font-semibold">Control</div>
+                  <div className="text-xs text-slate-400 mt-0.5">Device configuration and port management.</div>
+                </div>
 
                 {(() => {
                   const id = Array.from(selectedIds)[0];
                   const devIdx = graph.devices.findIndex((d) => d.id === id);
                   if (devIdx < 0) return (
                     <div className="space-y-3">
-                      <div className="text-slate-500 text-sm">No device selected.</div>
+                      <div className="text-slate-500 text-sm italic">No device selected.</div>
 
                       {/* Show Ports buttons - toggle visibility of ports from other canvases */}
-                      <div>
-                        <div className="text-xs text-slate-400 mb-2">Show ports from other canvases:</div>
+                      <div className="rounded-lg border border-slate-700/60 bg-gradient-to-br from-slate-800/60 to-slate-900/60 p-3">
+                        <div className="text-[10px] uppercase tracking-wider text-amber-400/70 font-semibold mb-2">Cross-canvas port visibility</div>
                         <div className="flex flex-wrap gap-1.5">
                           {LAYER_META
                             .filter((meta) => meta.id !== normalizedActiveLayer)
@@ -6785,11 +6783,20 @@ function LeonardoApp({
 
                   return (
                     <div className="space-y-3">
+                      {/* Device Identity Card */}
+                      <div className="rounded-lg border border-slate-700/60 bg-gradient-to-br from-slate-800/80 to-slate-900/80 border-l-2 border-l-amber-500/60 overflow-hidden">
+                        <div className="px-3 py-2 border-b border-slate-700/30 bg-amber-500/5">
+                          <div className="text-[11px] font-semibold text-amber-300 flex items-center gap-2">
+                            <span className="w-1.5 h-1.5 rounded-full bg-amber-400" />
+                            Device Identity
+                          </div>
+                        </div>
+                        <div className="p-3 space-y-3">
                       {/* Device Name / ID */}
                       <label className="block">
-                        <div className="text-xs text-slate-400">Device Name / ID</div>
+                        <div className="text-[10px] uppercase tracking-wider text-slate-400 font-medium">Device Name / ID</div>
                         <input
-                          className="w-full mt-1 bg-slate-800 border border-slate-700 rounded px-2 py-1"
+                          className="w-full mt-1 bg-slate-900/60 border border-slate-700/60 rounded-md px-2.5 py-1.5 text-sm text-slate-100 focus:border-amber-500/40 focus:ring-1 focus:ring-amber-500/20 transition-colors"
                           value={draftDeviceName}
                           onChange={(e) => {
                             setDraftDeviceName(e.target.value);
@@ -6813,7 +6820,7 @@ function LeonardoApp({
 
                       {/* Color */}
                       <div className="block">
-                        <div className="text-xs text-slate-400">Color</div>
+                        <div className="text-[10px] uppercase tracking-wider text-slate-400 font-medium">Color</div>
                         <div className="flex items-center gap-2 mt-1">
                           <input
                             type="color"
@@ -6825,7 +6832,7 @@ function LeonardoApp({
                                 devices: g.devices.map((d) => (d.id === dev.id ? { ...d, color } : d)),
                               }));
                             }}
-                            className="h-8 w-12 rounded bg-slate-800 border border-slate-700"
+                            className="h-8 w-12 rounded-md bg-slate-900/60 border border-slate-700/60 cursor-pointer"
                             title="Device color"
                           />
                           <input
@@ -6837,7 +6844,7 @@ function LeonardoApp({
                                 devices: g.devices.map((d) => (d.id === dev.id ? { ...d, color } : d)),
                               }));
                             }}
-                            className="flex-1 bg-slate-800 border border-slate-700 rounded px-2 py-1 text-xs"
+                            className="flex-1 bg-slate-900/60 border border-slate-700/60 rounded-md px-2 py-1 text-xs text-slate-100 font-mono"
                           />
                           {/* Role color toggle */}
                           {(() => {
@@ -6871,73 +6878,68 @@ function LeonardoApp({
                           })()}
                         </div>
                       </div>
+                        </div>
+                      </div>
 
                       {/* Leonardo SoT-DB Information */}
                       {(dev as any).source === "sotdb" && (dev as any).sotDbMeta && (
-                        <div className="rounded border border-slate-700 p-2 mt-3">
-                          <div className="text-xs font-semibold text-slate-300 mb-2">Leonardo SoT-DB</div>
-                          <div className="rounded border border-slate-800 bg-slate-900/60 divide-y divide-slate-800 text-[11px]">
-                            <div className="px-3 py-2 flex justify-between">
-                              <span className="text-slate-400">Site</span>
-                              <span className="text-slate-100">
-                                {(dev as any).sotDbMeta.site?.name || "—"}
-                              </span>
+                        <div className="rounded-lg border border-slate-700/60 bg-gradient-to-br from-slate-800/80 to-slate-900/80 border-l-2 border-l-emerald-500/60 overflow-hidden">
+                          <div className="px-3 py-2 border-b border-slate-700/30 bg-emerald-500/5">
+                            <div className="text-[11px] font-semibold text-emerald-300 flex items-center gap-2">
+                              <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
+                              Leonardo SoT-DB
                             </div>
-                            <div className="px-3 py-2 flex justify-between">
-                              <span className="text-slate-400">Location</span>
-                              <span className="text-slate-100">
-                                {(dev as any).sotDbMeta.location?.name || "—"}
-                              </span>
+                          </div>
+                          <div className="divide-y divide-slate-700/30 text-[11px]">
+                            <div className="px-3 py-1.5 flex justify-between items-center">
+                              <span className="text-slate-500">Site</span>
+                              <span className="text-slate-100">{(dev as any).sotDbMeta.site?.name || "—"}</span>
                             </div>
-                            <div className="px-3 py-2 flex justify-between">
-                              <span className="text-slate-400">Role</span>
-                              <span className="text-slate-100">
-                                {(dev as any).sotDbMeta.role?.name || "—"}
-                              </span>
+                            <div className="px-3 py-1.5 flex justify-between items-center">
+                              <span className="text-slate-500">Location</span>
+                              <span className="text-slate-100">{(dev as any).sotDbMeta.location?.name || "—"}</span>
                             </div>
-                            <div className="px-3 py-2 flex justify-between">
-                              <span className="text-slate-400">Manufacturer</span>
-                              <span className="text-slate-100">
-                                {(dev as any).sotDbMeta.deviceType?.manufacturer?.name || "—"}
-                              </span>
+                            <div className="px-3 py-1.5 flex justify-between items-center">
+                              <span className="text-slate-500">Role</span>
+                              <span className="text-slate-100">{(dev as any).sotDbMeta.role?.name || "—"}</span>
                             </div>
-                            <div className="px-3 py-2 flex justify-between">
-                              <span className="text-slate-400">Device Type</span>
-                              <span className="text-slate-100">
-                                {(dev as any).sotDbMeta.deviceType?.model || "—"}
-                              </span>
+                            <div className="px-3 py-1.5 flex justify-between items-center">
+                              <span className="text-slate-500">Manufacturer</span>
+                              <span className="text-slate-100">{(dev as any).sotDbMeta.deviceType?.manufacturer?.name || "—"}</span>
                             </div>
-                            <div className="px-3 py-2 flex justify-between">
-                              <span className="text-slate-400">Rack</span>
+                            <div className="px-3 py-1.5 flex justify-between items-center">
+                              <span className="text-slate-500">Device Type</span>
+                              <span className="text-slate-100">{(dev as any).sotDbMeta.deviceType?.model || "—"}</span>
+                            </div>
+                            <div className="px-3 py-1.5 flex justify-between items-center">
+                              <span className="text-slate-500">Rack</span>
                               <span className="text-slate-100">
                                 {(() => {
                                   const directRack = (dev as any).sotDbMeta.rack?.name;
                                   if (directRack) return directRack;
-                                  // Cards/modules: inherit rack from parent frame
                                   const parentSotId = (dev as any).sotDbMeta?.parentDeviceId;
                                   if (parentSotId) {
                                     const parentDev = graph.devices.find((d) => (d as any).sotDbDeviceId === parentSotId);
                                     const parentRack = (parentDev as any)?.sotDbMeta?.rack?.name;
-                                    if (parentRack) return <>{parentRack} <span className="text-slate-500 text-[9px]">(via frame)</span></>;
+                                    if (parentRack) return <>{parentRack} <span className="text-emerald-400/50 text-[9px]">(via frame)</span></>;
                                   }
                                   return "—";
                                 })()}
                               </span>
                             </div>
-                            <div className="px-3 py-2 flex justify-between">
-                              <span className="text-slate-400">Position</span>
+                            <div className="px-3 py-1.5 flex justify-between items-center">
+                              <span className="text-slate-500">Position</span>
                               <span className="text-slate-100">
                                 {(() => {
                                   const pos = (dev as any).sotDbMeta.position;
                                   const face = (dev as any).sotDbMeta.face;
                                   if (pos == null && !face) {
-                                    // Cards: show parent frame position
                                     const parentSotId = (dev as any).sotDbMeta?.parentDeviceId;
                                     if (parentSotId) {
                                       const parentDev = graph.devices.find((d) => (d as any).sotDbDeviceId === parentSotId);
                                       const pPos = (parentDev as any)?.sotDbMeta?.position;
                                       const pFace = (parentDev as any)?.sotDbMeta?.face;
-                                      if (pPos != null || pFace) return <>{`${pFace || ""} U${pPos ?? "?"}`.trim()} <span className="text-slate-500 text-[9px]">(frame)</span></>;
+                                      if (pPos != null || pFace) return <>{`${pFace || ""} U${pPos ?? "?"}`.trim()} <span className="text-emerald-400/50 text-[9px]">(frame)</span></>;
                                     }
                                     return "—";
                                   }
@@ -6951,11 +6953,11 @@ function LeonardoApp({
 
                       {/* Sync with database button - shown for SoT-DB devices */}
                       {(dev as any).source === "sotdb" && (dev as any).sotDbDeviceId && (
-                        <div className="mt-3">
+                        <div className="space-y-2">
                           <button
                             type="button"
                             disabled={syncingWithDb}
-                            className="w-full rounded bg-emerald-600 hover:bg-emerald-500 disabled:bg-emerald-800 disabled:cursor-wait px-3 py-2 text-sm font-semibold text-white transition-colors"
+                            className="w-full rounded-lg bg-gradient-to-r from-emerald-600 to-emerald-500 hover:from-emerald-500 hover:to-emerald-400 disabled:from-emerald-800 disabled:to-emerald-800 disabled:cursor-wait px-3 py-2.5 text-sm font-semibold text-white transition-all shadow-lg shadow-emerald-500/10"
                             onClick={() => handleSyncWithSotDb(dev, selectedDevicePlacement)}
                           >
                             {syncingWithDb ? (
@@ -6983,7 +6985,7 @@ function LeonardoApp({
                           )}
                           <button
                             type="button"
-                            className="w-full mt-2 rounded bg-blue-600 hover:bg-blue-500 px-3 py-2 text-sm font-semibold text-white transition-colors"
+                            className="w-full rounded-lg bg-gradient-to-r from-blue-600 to-blue-500 hover:from-blue-500 hover:to-blue-400 px-3 py-2.5 text-sm font-semibold text-white transition-all shadow-lg shadow-blue-500/10"
                             onClick={() => handleEditInDatabase(dev)}
                           >
                             Edit in database
@@ -6993,11 +6995,11 @@ function LeonardoApp({
 
                       {/* Register to SoT-DB button - shown for devices with SoT-DB metadata but no device ID (e.g. pasted copies) */}
                       {!(dev as any).sotDbDeviceId && (dev as any).sotDbMeta && (
-                        <div className="mt-3">
+                        <div className="space-y-2">
                           <button
                             type="button"
                             disabled={registeringToDb}
-                            className="w-full rounded bg-teal-600 hover:bg-teal-500 disabled:bg-teal-800 disabled:cursor-wait px-3 py-2 text-sm font-semibold text-white transition-colors"
+                            className="w-full rounded-lg bg-gradient-to-r from-teal-600 to-teal-500 hover:from-teal-500 hover:to-teal-400 disabled:from-teal-800 disabled:to-teal-800 disabled:cursor-wait px-3 py-2.5 text-sm font-semibold text-white transition-all shadow-lg shadow-teal-500/10"
                             onClick={() => {
                               const ids = Array.from(selectedIds).filter((id) => {
                                 const d = graph.devices.find((dd) => dd.id === id);
@@ -7033,9 +7035,17 @@ function LeonardoApp({
                         </div>
                       )}
 
-                      <div className="mt-2">
-                        <label className="block">
-                          <div className="text-xs text-slate-400">Height (U)</div>
+                      {/* Placement Card */}
+                      <div className="rounded-lg border border-slate-700/60 bg-gradient-to-br from-slate-800/80 to-slate-900/80 border-l-2 border-l-sky-500/60 overflow-hidden">
+                        <div className="px-3 py-2 border-b border-slate-700/30 bg-sky-500/5">
+                          <div className="text-[11px] font-semibold text-sky-300 flex items-center gap-2">
+                            <span className="w-1.5 h-1.5 rounded-full bg-sky-400" />
+                            Rack Placement
+                          </div>
+                        </div>
+                        <div className="p-3 space-y-3">
+                      <label className="block">
+                          <div className="text-[10px] uppercase tracking-wider text-slate-400 font-medium">Height (U)</div>
                           <input
                             type="number"
                             min={1}
@@ -7046,12 +7056,11 @@ function LeonardoApp({
                                 updateDeviceUnitHeight(dev.id, parsed);
                               }
                             }}
-                            className="w-full mt-1 bg-slate-800 border border-slate-700 rounded px-2 py-1"
+                            className="w-full mt-1 bg-slate-900/60 border border-slate-700/60 rounded-md px-2.5 py-1.5 text-sm text-slate-100 focus:border-sky-500/40 focus:ring-1 focus:ring-sky-500/20 transition-colors"
                           />
-                        </label>
-                      </div>
+                      </label>
 
-                      <div className="grid grid-cols-3 gap-2 mt-3">
+                      <div className="grid grid-cols-3 gap-2">
                         <div className="col-span-2">
                           <SearchableSelect
                             label="Rack"
@@ -7098,18 +7107,20 @@ function LeonardoApp({
                           ) : null}
                         </div>
                         <label className="block">
-                          <div className="text-xs text-slate-400">Position</div>
+                          <div className="text-[10px] uppercase tracking-wider text-slate-400 font-medium">Position</div>
                           <input
                             type="number"
                             value={positionValue}
                             readOnly
                             disabled={rackControlsDisabled}
-                            className="w-full mt-1 bg-slate-800 border border-slate-700 rounded px-2 py-1 disabled:opacity-60"
+                            className="w-full mt-1 bg-slate-900/60 border border-slate-700/60 rounded-md px-2.5 py-1.5 text-sm text-slate-100 disabled:opacity-60"
                           />
                           {netboxFace ? (
-                            <div className="text-[11px] text-slate-400 mt-1">Face: {netboxFace}</div>
+                            <div className="text-[10px] text-slate-500 mt-1">Face: <span className="text-sky-400/70">{netboxFace}</span></div>
                           ) : null}
                         </label>
+                      </div>
+                        </div>
                       </div>
 
                       {/* Cards/Modules section - uses SoT-DB children */}
@@ -7127,11 +7138,17 @@ function LeonardoApp({
                         };
 
                         return (
-                          <div className="rounded border border-emerald-800 p-2 mt-2">
-                            <div className="text-xs font-semibold text-emerald-400 mb-1">
-                              Cards / Modules {controlSotChildrenLoading ? "(loading...)" : `(${controlSotChildren.length})`}
+                          <div className="rounded-lg border border-slate-700/60 bg-gradient-to-br from-slate-800/80 to-slate-900/80 border-l-2 border-l-emerald-500/60 overflow-hidden">
+                            <div className="px-3 py-2 border-b border-slate-700/30 bg-emerald-500/5">
+                              <div className="text-[11px] font-semibold text-emerald-300 flex items-center gap-2">
+                                <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
+                                Cards / Modules
+                                <span className="bg-emerald-500/15 text-emerald-300 text-[10px] px-1.5 py-0.5 rounded-full border border-emerald-500/20 tabular-nums">
+                                  {controlSotChildrenLoading ? "…" : controlSotChildren.length}
+                                </span>
+                              </div>
                             </div>
-                            <div className="space-y-1">
+                            <div className="p-2 space-y-1">
                               {controlSotChildren.map((sotChild, idx) => {
                                 const canvasChild = graph.devices.find((d) => (d as any).sotDbDeviceId === sotChild.id) || null;
                                 const key = `sot-${sotChild.id}`;
@@ -7150,20 +7167,20 @@ function LeonardoApp({
                                 const hasSotPorts = sotInterfaces.length > 0 || sotRearPorts.length > 0 || sotFrontPorts.length > 0;
 
                                 return (
-                                  <div key={key}>
+                                  <div key={key} className="rounded-md border border-slate-700/40 bg-slate-800/30 overflow-hidden">
                                     {/* Card header */}
                                     <div
-                                      className="flex items-center justify-between px-2 py-1 rounded bg-slate-800/60 text-[11px] cursor-pointer hover:bg-slate-700/60"
+                                      className="flex items-center justify-between px-2.5 py-1.5 text-[11px] cursor-pointer hover:bg-slate-700/30 transition-colors"
                                       onClick={() => toggleControlCard(key)}
                                     >
                                       <div className="flex items-center gap-2">
                                         <span
-                                          className={`text-slate-400 text-[10px] transition-transform ${isExpanded ? "rotate-90" : ""}`}
+                                          className={`text-emerald-400/70 text-[10px] transition-transform duration-150 ${isExpanded ? "rotate-90" : ""}`}
                                           style={{ display: "inline-block", width: "10px" }}
                                         >
                                           ▶
                                         </span>
-                                        <span className="text-slate-500 font-mono w-4">{slotNum}</span>
+                                        <span className="bg-emerald-500/15 text-emerald-300 text-[9px] px-1.5 py-0.5 rounded-full border border-emerald-500/20 font-mono tabular-nums">{slotNum}</span>
                                         <span className="text-slate-100 font-medium truncate">{name}</span>
                                       </div>
                                       <div className="flex items-center gap-2">
@@ -7174,12 +7191,12 @@ function LeonardoApp({
                                         ) : hasSotPorts ? (
                                           <span className="text-slate-500 text-[9px]">{sotInterfaces.length + sotRearPorts.length + sotFrontPorts.length}P (db)</span>
                                         ) : null}
-                                        {!canvasChild && <span className="text-amber-500/60 text-[9px]">db only</span>}
+                                        {!canvasChild && <span className="bg-amber-500/10 text-amber-400/70 text-[9px] px-1.5 py-0.5 rounded-full border border-amber-500/20">db only</span>}
                                       </div>
                                     </div>
                                     {/* Card meta */}
                                     {(manufacturer || model) && (
-                                      <div className="ml-8 px-2 text-[10px] text-slate-500">
+                                      <div className="ml-8 px-2.5 pb-1 text-[10px] text-slate-500">
                                         {[manufacturer, model].filter(Boolean).join(" • ")}
                                       </div>
                                     )}
@@ -7329,9 +7346,13 @@ function LeonardoApp({
                       })()}
 
                       {/* Port management with multi-select, tagging, reorder */}
-                      <div className="rounded border border-slate-700 p-2">
-                        <div className="flex items-center justify-between mb-1">
-                          <div className="text-xs font-semibold text-slate-300">Ports</div>
+                      <div className="rounded-lg border border-slate-700/60 bg-gradient-to-br from-slate-800/80 to-slate-900/80 border-l-2 border-l-amber-500/60 overflow-hidden">
+                        <div className="px-3 py-2 border-b border-slate-700/30 bg-amber-500/5 flex items-center justify-between">
+                          <div className="text-[11px] font-semibold text-amber-300 flex items-center gap-2">
+                            <span className="w-1.5 h-1.5 rounded-full bg-amber-400" />
+                            Ports
+                            <span className="bg-amber-500/15 text-amber-300 text-[10px] px-1.5 py-0.5 rounded-full border border-amber-500/20 tabular-nums">{dev.ports.length}</span>
+                          </div>
                           {selectedPortIds.size > 0 && (
                             <div className="flex items-center gap-1">
                               <span className="text-[10px] text-slate-400">{selectedPortIds.size} selected</span>
@@ -7385,18 +7406,18 @@ function LeonardoApp({
                             </div>
                           )}
                         </div>
-
+                        <div className="p-2.5">
                         {/* Select All / Deselect All */}
                         {dev.ports.length > 0 && (
-                          <div className="flex gap-1 mb-1">
+                          <div className="flex gap-1 mb-2">
                             <button
-                              className="px-1.5 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-[10px] text-slate-400"
+                              className="px-2 py-1 rounded-md bg-slate-800/80 hover:bg-slate-700/80 text-[10px] text-slate-400 border border-slate-700/40 transition-colors"
                               onClick={() => setSelectedPortIds(new Set(dev.ports.map((p) => p.id)))}
                             >
                               Select All
                             </button>
                             <button
-                              className="px-1.5 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-[10px] text-slate-400"
+                              className="px-2 py-1 rounded-md bg-slate-800/80 hover:bg-slate-700/80 text-[10px] text-slate-400 border border-slate-700/40 transition-colors"
                               onClick={() => setSelectedPortIds(new Set())}
                             >
                               Deselect
@@ -7616,11 +7637,18 @@ function LeonardoApp({
                             })}
                           </div>
                         )}
+                        </div>
                       </div>
 
                       {/* Cables */}
-                      <div className="rounded border border-slate-700 p-2">
-                        <div className="text-xs font-semibold text-slate-300 mb-2">Cables</div>
+                      <div className="rounded-lg border border-slate-700/60 bg-gradient-to-br from-slate-800/80 to-slate-900/80 border-l-2 border-l-sky-500/60 overflow-hidden">
+                        <div className="px-3 py-2 border-b border-slate-700/30 bg-sky-500/5">
+                          <div className="text-[11px] font-semibold text-sky-300 flex items-center gap-2">
+                            <span className="w-1.5 h-1.5 rounded-full bg-sky-400" />
+                            Cables
+                          </div>
+                        </div>
+                        <div className="p-2.5">
 
                         {(() => {
                           const cables = getDeviceCables(dev.id);
@@ -7751,21 +7779,29 @@ function LeonardoApp({
                           </div>
                         );
                       })()}
+                        </div>
                       </div>
 
                       {/* Port comments */}
-                      <div className="mt-3 px-3 pb-2">
+                      <div className="rounded-lg border border-slate-700/60 bg-gradient-to-br from-slate-800/80 to-slate-900/80 border-l-2 border-l-violet-500/60 overflow-hidden">
+                        <div className="px-3 py-2 border-b border-slate-700/30 bg-violet-500/5">
+                          <div className="text-[11px] font-semibold text-violet-300 flex items-center gap-2">
+                            <span className="w-1.5 h-1.5 rounded-full bg-violet-400" />
+                            Port Comments
+                          </div>
+                        </div>
+                        <div className="p-2.5">
                         <div className="flex gap-2 mb-2">
                           <button
                             type="button"
-                            className="rounded bg-slate-800 px-2 py-1 text-[11px] text-slate-100 hover:bg-slate-700"
+                            className={`rounded-md px-2.5 py-1 text-[11px] font-medium border transition-colors ${showInComments ? "bg-violet-500/15 text-violet-300 border-violet-500/40" : "bg-slate-800/60 text-slate-400 border-slate-700/50 hover:bg-slate-700/60"}`}
                             onClick={() => setShowInComments((v) => !v)}
                           >
                             IN Comments
                           </button>
                           <button
                             type="button"
-                            className="rounded bg-slate-800 px-2 py-1 text-[11px] text-slate-100 hover:bg-slate-700"
+                            className={`rounded-md px-2.5 py-1 text-[11px] font-medium border transition-colors ${showOutComments ? "bg-violet-500/15 text-violet-300 border-violet-500/40" : "bg-slate-800/60 text-slate-400 border-slate-700/50 hover:bg-slate-700/60"}`}
                             onClick={() => setShowOutComments((v) => !v)}
                           >
                             OUT Comments
@@ -7847,21 +7883,25 @@ function LeonardoApp({
                             </div>
                           </div>
                         )}
+                        </div>
+                      </div>
 
                       {/* NetBox Fields toggle - only visible when netbox is activated */}
                       {netboxActivated && (
-                        <div className="mt-3">
+                        <div className="rounded-lg border border-slate-700/60 bg-gradient-to-br from-slate-800/80 to-slate-900/80 border-l-2 border-l-red-500/60 overflow-hidden">
                           <button
                             type="button"
                             onClick={() => setShowNetboxFields(!showNetboxFields)}
-                            className="w-full px-3 py-2 rounded-lg font-semibold bg-red-400 hover:bg-red-300 text-slate-900 text-xs"
+                            className="w-full px-3 py-2.5 flex items-center gap-2 bg-red-500/5 hover:bg-red-500/10 transition-colors"
                             title="Toggle NetBox fields"
                           >
-                            {showNetboxFields ? "Hide NetBox Fields" : "NetBox Fields"}
+                            <span className="w-1.5 h-1.5 rounded-full bg-red-400" />
+                            <span className="text-[11px] font-semibold text-red-300">{showNetboxFields ? "Hide NetBox Fields" : "Show NetBox Fields"}</span>
+                            <span className={`text-red-400/70 text-[10px] transition-transform duration-150 ml-auto ${showNetboxFields ? "rotate-90" : ""}`}>▶</span>
                           </button>
                           {showNetboxFields && (
-                      <div className="rounded border border-slate-700 p-2 mt-2">
-                        <div className="text-xs font-semibold text-slate-300 mb-2">NetBox Fields</div>
+                      <div className="p-2.5">
+                        <div className="text-[10px] uppercase tracking-wider text-red-400/70 font-semibold mb-2">NetBox Configuration</div>
 
                         {/* Site */}
                         <div className="grid grid-cols-2 gap-2">
@@ -8086,59 +8126,52 @@ function LeonardoApp({
                           )}
                         </div>
                       )}
-                      </div>
                     </div>
                   );
                 })()}
               </div>
               {/* SoT-DB tab body */}
-              <div className={rightTab === "sotdb" ? "space-y-3" : "hidden"}>
-                <div className="text-sm text-slate-300 mb-2">Leonardo SoT-DB information for the selected device.</div>
+              <div className={rightTab === "sotdb" ? "space-y-4" : "hidden"}>
+                <div className="rounded-xl border border-emerald-500/20 bg-gradient-to-r from-emerald-500/5 via-transparent to-transparent px-3 py-2">
+                  <div className="text-[10px] uppercase tracking-widest text-emerald-400/70 font-semibold">Leonardo Source of Truth</div>
+                  <div className="text-xs text-slate-400 mt-0.5">Database information for the selected device.</div>
+                </div>
                 {(() => {
                   const id = Array.from(selectedIds)[0];
                   const devIdx = graph.devices.findIndex((d) => d.id === id);
-                  if (devIdx < 0) return <div className="text-slate-500 text-sm">No device selected.</div>;
+                  if (devIdx < 0) return <div className="text-slate-500 text-sm italic">No device selected.</div>;
                   const dev = graph.devices[devIdx];
                   const sotDbMeta = (dev as any).sotDbMeta;
                   const isSotDbDevice = (dev as any).source === "sotdb";
 
                   if (!isSotDbDevice || !sotDbMeta) {
                     return (
-                      <div className="text-slate-500 text-sm">
-                        {!isSotDbDevice
-                          ? "This device is not from Leonardo SoT-DB."
-                          : "No SoT-DB metadata available for this device."}
+                      <div className="rounded-lg border border-slate-700/50 bg-slate-800/40 p-4 text-center">
+                        <div className="text-slate-500 text-sm">
+                          {!isSotDbDevice
+                            ? "This device is not from Leonardo SoT-DB."
+                            : "No SoT-DB metadata available for this device."}
+                        </div>
                       </div>
                     );
                   }
 
                   return (
-                    <div className="rounded border border-slate-700 p-2">
-                      <div className="text-xs font-semibold text-slate-300 mb-2">Leonardo SoT-DB</div>
-                      <div className="rounded border border-slate-800 bg-slate-900/60 divide-y divide-slate-800 text-[11px]">
-                        <div className="px-3 py-2 flex justify-between">
-                          <span className="text-slate-400">Site</span>
-                          <span className="text-slate-100">{sotDbMeta.site?.name || "—"}</span>
+                    <div className="space-y-3">
+                      <div className="rounded-lg border border-slate-700/60 bg-gradient-to-br from-slate-800/80 to-slate-900/80 border-l-2 border-l-emerald-500/60 overflow-hidden">
+                        <div className="px-3 py-2 border-b border-slate-700/30 bg-emerald-500/5">
+                          <div className="text-[11px] font-semibold text-emerald-300 flex items-center gap-2">
+                            <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
+                            SoT-DB Device Info
+                          </div>
                         </div>
-                        <div className="px-3 py-2 flex justify-between">
-                          <span className="text-slate-400">Location</span>
-                          <span className="text-slate-100">{sotDbMeta.location?.name || "—"}</span>
-                        </div>
-                        <div className="px-3 py-2 flex justify-between">
-                          <span className="text-slate-400">Role</span>
-                          <span className="text-slate-100">{sotDbMeta.role?.name || "—"}</span>
-                        </div>
-                        <div className="px-3 py-2 flex justify-between">
-                          <span className="text-slate-400">Manufacturer</span>
-                          <span className="text-slate-100">{sotDbMeta.deviceType?.manufacturer?.name || "—"}</span>
-                        </div>
-                        <div className="px-3 py-2 flex justify-between">
-                          <span className="text-slate-400">Device Type</span>
-                          <span className="text-slate-100">{sotDbMeta.deviceType?.model || "—"}</span>
-                        </div>
-                        <div className="px-3 py-2 flex justify-between">
-                          <span className="text-slate-400">Rack</span>
-                          <span className="text-slate-100">
+                        <div className="divide-y divide-slate-700/30 text-[11px]">
+                          <div className="px-3 py-1.5 flex justify-between items-center"><span className="text-slate-500">Site</span><span className="text-slate-100">{sotDbMeta.site?.name || "—"}</span></div>
+                          <div className="px-3 py-1.5 flex justify-between items-center"><span className="text-slate-500">Location</span><span className="text-slate-100">{sotDbMeta.location?.name || "—"}</span></div>
+                          <div className="px-3 py-1.5 flex justify-between items-center"><span className="text-slate-500">Role</span><span className="text-slate-100">{sotDbMeta.role?.name || "—"}</span></div>
+                          <div className="px-3 py-1.5 flex justify-between items-center"><span className="text-slate-500">Manufacturer</span><span className="text-slate-100">{sotDbMeta.deviceType?.manufacturer?.name || "—"}</span></div>
+                          <div className="px-3 py-1.5 flex justify-between items-center"><span className="text-slate-500">Device Type</span><span className="text-slate-100">{sotDbMeta.deviceType?.model || "—"}</span></div>
+                          <div className="px-3 py-1.5 flex justify-between items-center"><span className="text-slate-500">Rack</span><span className="text-slate-100">
                             {(() => {
                               if (sotDbMeta.rack?.name) return sotDbMeta.rack.name;
                               const parentSotId = sotDbMeta.parentDeviceId;
@@ -8151,9 +8184,7 @@ function LeonardoApp({
                             })()}
                           </span>
                         </div>
-                        <div className="px-3 py-2 flex justify-between">
-                          <span className="text-slate-400">Position</span>
-                          <span className="text-slate-100">
+                          <div className="px-3 py-1.5 flex justify-between items-center"><span className="text-slate-500">Position</span><span className="text-slate-100">
                             {(() => {
                               const pos = sotDbMeta.position;
                               const face = sotDbMeta.face;
@@ -8163,19 +8194,19 @@ function LeonardoApp({
                                   const parentDev = graph.devices.find((d) => (d as any).sotDbDeviceId === parentSotId);
                                   const pPos = (parentDev as any)?.sotDbMeta?.position;
                                   const pFace = (parentDev as any)?.sotDbMeta?.face;
-                                  if (pPos != null || pFace) return <>{`${pFace || ""} U${pPos ?? "?"}`.trim()} <span className="text-slate-500 text-[9px]">(frame)</span></>;
+                                  if (pPos != null || pFace) return <>{`${pFace || ""} U${pPos ?? "?"}`.trim()} <span className="text-emerald-400/50 text-[9px]">(frame)</span></>;
                                 }
                                 return "—";
                               }
                               return `${face || ""} U${pos ?? "?"}`.trim();
                             })()}
-                          </span>
+                          </span></div>
                         </div>
                       </div>
                       {(dev as any).sotDbDeviceId && (
                         <button
                           type="button"
-                          className="w-full mt-3 rounded bg-blue-600 hover:bg-blue-500 px-3 py-2 text-sm font-semibold text-white transition-colors"
+                          className="w-full rounded-lg bg-gradient-to-r from-blue-600 to-blue-500 hover:from-blue-500 hover:to-blue-400 px-3 py-2.5 text-sm font-semibold text-white transition-all shadow-lg shadow-blue-500/10"
                           onClick={() => handleEditInDatabase(dev)}
                         >
                           Edit in database
@@ -8187,13 +8218,16 @@ function LeonardoApp({
               </div>
 
               {/* Cross Points tab body */}
-              <div className={rightTab === "crosspoints" ? "space-y-3" : "hidden"}>
-                <div className="text-sm text-slate-300 mb-2">View and manage cross-points for the selected device.</div>
+              <div className={rightTab === "crosspoints" ? "space-y-4" : "hidden"}>
+                <div className="rounded-xl border border-violet-500/20 bg-gradient-to-r from-violet-500/5 via-transparent to-transparent px-3 py-2">
+                  <div className="text-[10px] uppercase tracking-widest text-violet-400/70 font-semibold">Cross Points</div>
+                  <div className="text-xs text-slate-400 mt-0.5">Internal routing matrix for the selected device.</div>
+                </div>
                 {(() => {
                   const devId = Array.from(selectedIds)[0];
                   const dev = graph.devices.find((d) => d.id === devId);
                   if (!dev) {
-                    return <div className="text-slate-500 text-sm">No device selected.</div>;
+                    return <div className="text-slate-500 text-sm italic">No device selected.</div>;
                   }
                   const crossPoints = dev.crossPoints ?? [];
                   const inputPorts = (dev.ports ?? []).filter((p) => p.direction === "IN");
@@ -8201,10 +8235,12 @@ function LeonardoApp({
 
                   return (
                     <div className="space-y-3">
-                      <div className="rounded border border-slate-700 p-3">
+                      <div className="rounded-lg border border-slate-700/60 bg-gradient-to-br from-slate-800/80 to-slate-900/80 border-l-2 border-l-violet-500/60 p-3">
                         <div className="flex items-center justify-between mb-2">
-                          <div className="text-xs font-semibold text-slate-300">
-                            {getDeviceUiName(dev)} - Cross Points ({crossPoints.length})
+                          <div className="text-xs font-semibold text-violet-300 flex items-center gap-2">
+                            <span className="w-1.5 h-1.5 rounded-full bg-violet-400" />
+                            {getDeviceUiName(dev)}
+                            <span className="bg-violet-500/15 text-violet-300 text-[10px] px-1.5 py-0.5 rounded-full border border-violet-500/20 tabular-nums">{crossPoints.length}</span>
                           </div>
                           <div className="flex items-center gap-2">
                             {(() => {
@@ -8240,12 +8276,14 @@ function LeonardoApp({
                             </button>
                           </div>
                         </div>
-                        <div className="text-[11px] text-slate-400 mb-2">
-                          {inputPorts.length} Inputs x {outputPorts.length} Outputs
+                        <div className="flex items-center gap-3 text-[11px] text-slate-400 mb-3">
+                          <span className="bg-emerald-500/10 text-emerald-400 px-2 py-0.5 rounded border border-emerald-500/15">{inputPorts.length} IN</span>
+                          <span className="text-slate-600">x</span>
+                          <span className="bg-sky-500/10 text-sky-400 px-2 py-0.5 rounded border border-sky-500/15">{outputPorts.length} OUT</span>
                         </div>
 
                         {crossPoints.length === 0 ? (
-                          <div className="text-xs text-slate-500">
+                          <div className="text-xs text-slate-500 italic py-2">
                             No cross-points configured. Click "Open Matrix" to add.
                           </div>
                         ) : (
@@ -8253,41 +8291,30 @@ function LeonardoApp({
                             {crossPoints.map((xp) => (
                               <div
                                 key={xp.id}
-                                className="flex items-center gap-2 bg-slate-800 rounded px-2 py-1.5 text-xs"
+                                className="flex items-center gap-2 bg-slate-800/60 rounded-lg px-2.5 py-1.5 text-xs border border-slate-700/30 hover:bg-white/[0.02] transition-colors"
                               >
-                                <div
-                                  className="w-3 h-3 rounded-full flex-shrink-0"
-                                  style={{ backgroundColor: xp.color || "#94a3b8" }}
-                                />
-                                <span className="text-emerald-300">{xp.fromPortName}</span>
-                                <span className="text-slate-500">→</span>
-                                <span className="text-sky-300">{xp.toPortName}</span>
-                                {xp.label && (
-                                  <span className="text-slate-400 ml-auto">{xp.label}</span>
-                                )}
+                                <div className="w-2.5 h-2.5 rounded-full flex-shrink-0 ring-2 ring-white/10" style={{ backgroundColor: xp.color || "#94a3b8" }} />
+                                <span className="text-emerald-300 font-medium">{xp.fromPortName}</span>
+                                <span className="text-violet-400/60">→</span>
+                                <span className="text-sky-300 font-medium">{xp.toPortName}</span>
+                                {xp.label && <span className="text-slate-500 ml-auto text-[10px]">{xp.label}</span>}
                               </div>
                             ))}
                           </div>
                         )}
                       </div>
 
-                      {/* Color legend for cross-points */}
+                      {/* Color legend */}
                       {crossPoints.length > 0 && (
-                        <div className="rounded border border-slate-700 p-3">
-                          <div className="text-xs font-semibold text-slate-300 mb-2">Cross-Point Colors</div>
-                          <div className="flex flex-wrap gap-2">
+                        <div className="rounded-lg border border-slate-700/60 bg-gradient-to-br from-slate-800/80 to-slate-900/80 p-3">
+                          <div className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider mb-2">Color Legend</div>
+                          <div className="flex flex-wrap gap-1.5">
                             {Array.from(new Set(crossPoints.map((xp) => xp.color || "#94a3b8"))).map((color) => {
                               const count = crossPoints.filter((xp) => (xp.color || "#94a3b8") === color).length;
                               return (
-                                <div
-                                  key={color}
-                                  className="flex items-center gap-1 bg-slate-800 rounded px-2 py-1 text-[10px]"
-                                >
-                                  <div
-                                    className="w-3 h-3 rounded-full"
-                                    style={{ backgroundColor: color }}
-                                  />
-                                  <span className="text-slate-300">{count}x</span>
+                                <div key={color} className="flex items-center gap-1.5 bg-slate-800/60 rounded-lg px-2 py-1 text-[10px] border border-slate-700/30">
+                                  <div className="w-2.5 h-2.5 rounded-full ring-1 ring-white/10" style={{ backgroundColor: color }} />
+                                  <span className="text-slate-300 tabular-nums">{count}x</span>
                                 </div>
                               );
                             })}
@@ -8300,9 +8327,16 @@ function LeonardoApp({
               </div>
 
               {/* River tab body */}
-              <div className={rightTab === "river" ? "space-y-3" : "hidden"}>
-                <div className="rounded-xl border border-slate-700 bg-slate-800/40 p-3">
-                  <div className="text-xs font-semibold text-slate-300 mb-2">River</div>
+              <div className={rightTab === "river" ? "space-y-4" : "hidden"}>
+                <div className="rounded-xl border border-teal-500/20 bg-gradient-to-r from-teal-500/5 via-transparent to-transparent px-3 py-2 mb-1">
+                  <div className="text-[10px] uppercase tracking-widest text-teal-400/70 font-semibold">River</div>
+                  <div className="text-xs text-slate-400 mt-0.5">Vertex routing and cable paths.</div>
+                </div>
+                <div className="rounded-xl border border-slate-700/60 bg-gradient-to-br from-slate-800/60 to-slate-900/60 border-l-2 border-l-teal-500/60 p-3">
+                  <div className="text-[11px] font-semibold text-teal-300 mb-2 flex items-center gap-2">
+                    <span className="w-1.5 h-1.5 rounded-full bg-teal-400" />
+                    Port Overview
+                  </div>
 
                   <RiverPortOverview
                     graph={graph}
@@ -8327,14 +8361,14 @@ function LeonardoApp({
                       <div className="grid grid-cols-2 gap-2 mb-3">
                         <button
                           type="button"
-                          className="px-2 py-1 text-xs rounded bg-emerald-700 hover:bg-emerald-600 text-white"
+                          className="px-2 py-1.5 text-[11px] font-medium rounded-lg bg-teal-600/80 hover:bg-teal-500/80 text-white border border-teal-500/30 transition-colors"
                           onClick={() => emitDeviceVertex(primarySelectedDeviceId, "left")}
                         >
                           {existingLeft ? "Select Left Vertex" : "Emit vertex (Left)"}
                         </button>
                         <button
                           type="button"
-                          className="px-2 py-1 text-xs rounded bg-emerald-700 hover:bg-emerald-600 text-white"
+                          className="px-2 py-1.5 text-[11px] font-medium rounded-lg bg-teal-600/80 hover:bg-teal-500/80 text-white border border-teal-500/30 transition-colors"
                           onClick={() => emitDeviceVertex(primarySelectedDeviceId, "right")}
                         >
                           {existingRight ? "Select Right Vertex" : "Emit vertex (Right)"}
@@ -8346,10 +8380,10 @@ function LeonardoApp({
                   <div className="mt-4 flex flex-col gap-2">
                     <button
                       type="button"
-                      className={`w-full px-4 py-2 rounded-lg font-medium transition-colors ${
+                      className={`w-full px-4 py-2 rounded-lg text-[11px] font-semibold border transition-all ${
                         hideVertexLines
-                          ? "bg-emerald-600 hover:bg-emerald-500 text-white"
-                          : "bg-red-600 hover:bg-red-500 text-white"
+                          ? "bg-teal-500/15 text-teal-300 border-teal-500/30 hover:bg-teal-500/25"
+                          : "bg-rose-500/15 text-rose-300 border-rose-500/30 hover:bg-rose-500/25"
                       }`}
                       onClick={() => setHideVertexLines(!hideVertexLines)}
                     >
@@ -8357,10 +8391,10 @@ function LeonardoApp({
                     </button>
                     <button
                       type="button"
-                      className={`w-full px-4 py-2 rounded-lg font-medium transition-colors ${
+                      className={`w-full px-4 py-2 rounded-lg text-[11px] font-semibold border transition-all ${
                         hideVertexStems
-                          ? "bg-amber-600 hover:bg-amber-500 text-white"
-                          : "bg-slate-600 hover:bg-slate-500 text-white"
+                          ? "bg-amber-500/15 text-amber-300 border-amber-500/30 hover:bg-amber-500/25"
+                          : "bg-slate-500/15 text-slate-300 border-slate-500/30 hover:bg-slate-500/25"
                       }`}
                       onClick={() => setHideVertexStems(!hideVertexStems)}
                     >
@@ -8382,7 +8416,7 @@ function LeonardoApp({
                     return (
                       <button
                         type="button"
-                        className="mt-2 px-2 py-1 rounded bg-red-700 text-xs hover:bg-red-600"
+                        className="mt-2 px-3 py-1.5 rounded-lg bg-red-500/15 text-red-300 text-[11px] font-medium border border-red-500/30 hover:bg-red-500/25 transition-colors"
                         onClick={() => {
                           let ok = true;
                           if (connCount > 0) {
@@ -8401,9 +8435,9 @@ function LeonardoApp({
                   })()}
 
                   {/* Route chooser if multiple routes */}
-                  <label className="block mb-2 text-xs text-slate-400">Select Route</label>
+                  <label className="block mb-2 text-[10px] uppercase tracking-wider text-teal-400/70 font-semibold">Select Route</label>
                   <select
-                    className="bg-slate-800 border border-slate-700 rounded px-2 py-1 text-sm"
+                    className="w-full bg-slate-900/60 border border-slate-700/60 rounded-lg px-2.5 py-1.5 text-xs text-slate-100 focus:border-teal-500/40 outline-none transition-colors"
                     value={selectedRouteId || (routes[0]?.id ?? "")}
                     onChange={(e) => setSelectedRouteId(e.target.value || null)}
                   >
@@ -8462,9 +8496,9 @@ function LeonardoApp({
                     return (
                       <div className="mt-3 space-y-3">
                         <label className="block">
-                          <div className="text-xs text-slate-400">River Name</div>
+                          <div className="text-[10px] uppercase tracking-wider text-teal-400/60 font-medium">River Name</div>
                           <input
-                            className="w-full mt-1 bg-slate-800 border border-slate-700 rounded px-2 py-1"
+                            className="w-full mt-1 bg-slate-900/60 border border-slate-700/60 rounded-lg px-2.5 py-1.5 text-xs text-slate-100 focus:border-teal-500/40 outline-none transition-colors"
                             value={route.name ?? ""}
                             onChange={(e) => {
                               const name = e.target.value;
@@ -8475,8 +8509,11 @@ function LeonardoApp({
                         </label>
 
                         {/* Vertices + Route points */}
-                        <div className="rounded border border-slate-700 p-2">
-                          <div className="text-xs text-slate-400 mb-2">Vertices & Route points</div>
+                        <div className="rounded-lg border border-slate-700/60 bg-gradient-to-br from-slate-800/60 to-slate-900/60 p-2.5">
+                          <div className="text-[10px] uppercase tracking-wider text-teal-400/70 font-semibold mb-2 flex items-center gap-2">
+                            <span className="w-1.5 h-1.5 rounded-full bg-teal-400" />
+                            Vertices & Route Points
+                          </div>
                           {route.points.slice(0, -1).map((_, i) => (
                             <div key={i} className="mb-2">
                               <div className="font-semibold text-slate-200 text-xs mb-1">{segLabel(i)} Points:</div>
@@ -8599,8 +8636,11 @@ function LeonardoApp({
                         </div>
 
                         {/* Cross-Points (always available UI) */}
-                        <div className="rounded border border-slate-700 p-2">
-                          <div className="text-xs font-semibold text-slate-300 mb-2">Cross-Points</div>
+                        <div className="rounded-lg border border-slate-700/60 bg-gradient-to-br from-slate-800/60 to-slate-900/60 p-2.5">
+                          <div className="text-[10px] uppercase tracking-wider text-violet-400/70 font-semibold mb-2 flex items-center gap-2">
+                            <span className="w-1.5 h-1.5 rounded-full bg-violet-400" />
+                            Cross-Points
+                          </div>
 
                           {(() => {
                             // ---- helpers from above in your River tab ----

@@ -13,6 +13,58 @@ interface PropertiesTabProps {
   onUpdateDevice: (deviceId: string, updates: Record<string, unknown>) => void;
 }
 
+/* ── tiny reusable pieces ─────────────────────────────────── */
+
+/** Section heading with optional count badge */
+function SectionHead({ label, count, color = "sky" }: { label: string; count?: number; color?: "sky" | "emerald" | "amber" | "violet" | "slate" }) {
+  const colorMap: Record<string, string> = {
+    sky:     "text-sky-400     border-sky-500/30",
+    emerald: "text-emerald-400 border-emerald-500/30",
+    amber:   "text-amber-400   border-amber-500/30",
+    violet:  "text-violet-400  border-violet-500/30",
+    slate:   "text-slate-400   border-slate-600/40",
+  };
+  const cls = colorMap[color] ?? colorMap.slate;
+  return (
+    <div className={`flex items-center gap-2 mb-1.5 pb-1 border-b ${cls}`}>
+      <span className="text-[11px] uppercase tracking-wider font-semibold">{label}</span>
+      {count != null && (
+        <span className="ml-auto text-[10px] rounded-full bg-slate-800 px-1.5 py-0.5 tabular-nums text-slate-300 border border-slate-700">
+          {count}
+        </span>
+      )}
+    </div>
+  );
+}
+
+/** Key / Value row for detail panels */
+function KV({ label, children }: { label: string; children: React.ReactNode }) {
+  return (
+    <div className="px-3 py-1.5 flex justify-between items-center gap-2">
+      <span className="text-[11px] text-slate-500">{label}</span>
+      <span className="text-[11px] text-slate-100 text-right truncate max-w-[60%]">{children}</span>
+    </div>
+  );
+}
+
+/** Styled panel card with left accent */
+function PanelCard({ children, accent = "slate" }: { children: React.ReactNode; accent?: "sky" | "emerald" | "amber" | "violet" | "slate" }) {
+  const borderColors: Record<string, string> = {
+    sky:     "border-l-sky-500/60",
+    emerald: "border-l-emerald-500/60",
+    amber:   "border-l-amber-500/60",
+    violet:  "border-l-violet-500/60",
+    slate:   "border-l-slate-600/60",
+  };
+  return (
+    <div className={`rounded-lg border border-slate-700/60 bg-gradient-to-br from-slate-800/80 to-slate-900/80 border-l-2 ${borderColors[accent] ?? borderColors.slate} overflow-hidden`}>
+      {children}
+    </div>
+  );
+}
+
+/* ── unit-height helper ────────────────────────────────────── */
+
 function getDisplayUnitHeight(device: any): number | null {
   if (!device) return null;
   const explicit = device.uHeight ?? device.unitHeight ?? device.unit_height ?? device.u_height;
@@ -24,9 +76,10 @@ function getDisplayUnitHeight(device: any): number | null {
   return null;
 }
 
-/** Merged child info: SoT-DB child + optional canvas device match */
+/* ── Installed Cards / Modules component ──────────────────── */
+
 interface CardChild {
-  key: string; // unique key for rendering
+  key: string;
   sotDevice: SotDevice | null;
   canvasDevice: any | null;
   slotNumber: number;
@@ -47,58 +100,39 @@ function InstalledCardsInfo({
 
   const sotDbId = (selectedDevice as any)?.sotDbDeviceId;
 
-  // Fetch children from SoT-DB when frame/holder device is selected
   React.useEffect(() => {
-    if (!sotDbId) {
-      setSotChildren([]);
-      return;
-    }
+    if (!sotDbId) { setSotChildren([]); return; }
     let cancelled = false;
     setLoading(true);
     (async () => {
       try {
         const sotDev = await fetchSotDevice(sotDbId);
         if (cancelled) return;
-        const role = sotDev.bay_role;
-        if (role === "frame" || role === "holder") {
-          const allDevices = await fetchSotDevices(
-            sotDev.site_id ? { site_id: sotDev.site_id } : undefined
-          );
+        if (sotDev.bay_role === "frame" || sotDev.bay_role === "holder") {
+          const allDevices = await fetchSotDevices(sotDev.site_id ? { site_id: sotDev.site_id } : undefined);
           if (cancelled) return;
-          const children = allDevices.filter((d) => d.parent_device_id === sotDev.id);
-          setSotChildren(children);
-        } else {
-          setSotChildren([]);
-        }
-      } catch {
-        if (!cancelled) setSotChildren([]);
-      } finally {
-        if (!cancelled) setLoading(false);
-      }
+          setSotChildren(allDevices.filter((d) => d.parent_device_id === sotDev.id));
+        } else { setSotChildren([]); }
+      } catch { if (!cancelled) setSotChildren([]); }
+      finally { if (!cancelled) setLoading(false); }
     })();
     return () => { cancelled = true; };
   }, [sotDbId]);
 
-  // Also find canvas-only children (parentDeviceId, installedIn, deviceBays)
   const canvasOnlyChildren = React.useMemo(() => {
     const sotChildIds = new Set(sotChildren.map((c) => c.id));
     const seen = new Set<string>();
     const result: any[] = [];
     const add = (d: any) => {
       if (!seen.has(d.id)) {
-        // Skip if already covered by SoT-DB children
         const dSotId = (d as any).sotDbDeviceId;
         if (dSotId && sotChildIds.has(dSotId)) return;
         seen.add(d.id);
         result.push(d);
       }
     };
-    for (const d of graph.devices) {
-      if (d.parentDeviceId === selectedDevice.id) add(d);
-    }
-    for (const d of graph.devices) {
-      if (d.installedIn?.parentDeviceId === selectedDevice.id) add(d);
-    }
+    for (const d of graph.devices) { if (d.parentDeviceId === selectedDevice.id) add(d); }
+    for (const d of graph.devices) { if (d.installedIn?.parentDeviceId === selectedDevice.id) add(d); }
     for (const bay of (selectedDevice.deviceBays ?? [])) {
       if (bay.occupantDeviceId) {
         const occ = graph.devices.find((dd: any) => dd.id === bay.occupantDeviceId);
@@ -108,28 +142,16 @@ function InstalledCardsInfo({
     return result;
   }, [graph.devices, selectedDevice, sotChildren]);
 
-  // Merge SoT-DB children with optional canvas device match
   const mergedChildren: CardChild[] = React.useMemo(() => {
     const result: CardChild[] = [];
     for (let i = 0; i < sotChildren.length; i++) {
       const sot = sotChildren[i];
       const canvasMatch = graph.devices.find((d) => (d as any).sotDbDeviceId === sot.id) || null;
-      result.push({
-        key: `sot-${sot.id}`,
-        sotDevice: sot,
-        canvasDevice: canvasMatch,
-        slotNumber: i + 1,
-      });
+      result.push({ key: `sot-${sot.id}`, sotDevice: sot, canvasDevice: canvasMatch, slotNumber: i + 1 });
     }
-    // Add canvas-only children
     for (let i = 0; i < canvasOnlyChildren.length; i++) {
       const d = canvasOnlyChildren[i];
-      result.push({
-        key: `canvas-${d.id}`,
-        sotDevice: null,
-        canvasDevice: d,
-        slotNumber: sotChildren.length + i + 1,
-      });
+      result.push({ key: `canvas-${d.id}`, sotDevice: null, canvasDevice: d, slotNumber: sotChildren.length + i + 1 });
     }
     return result;
   }, [sotChildren, canvasOnlyChildren, graph.devices]);
@@ -141,142 +163,131 @@ function InstalledCardsInfo({
   const toggleCard = (key: string) => {
     setExpandedCards((prev) => {
       const next = new Set(prev);
-      if (next.has(key)) next.delete(key);
-      else next.add(key);
+      if (next.has(key)) next.delete(key); else next.add(key);
       return next;
     });
   };
 
   return (
     <div className="px-3 pb-2">
-      <div className="text-xs uppercase tracking-wide text-emerald-400 mb-1">
-        Cards / Modules {loading ? "(loading...)" : `(${mergedChildren.length})`}
-      </div>
-      {mergedChildren.length === 0 && !loading ? null : (
-        <div className="rounded border border-emerald-800/60 bg-slate-900/60 divide-y divide-slate-800">
-          {mergedChildren.map((child) => {
-            const sot = child.sotDevice;
-            const canvas = child.canvasDevice;
-            const name = canvas?.customName || canvas?.name || sot?.name || "Device";
-            const roleName = sot?.bay_role || (canvas as any)?.role || (canvas as any)?.sotDbMeta?.role?.name || "";
-            const model = sot?.device_type?.model || (canvas as any)?.model || (canvas as any)?.sotDbMeta?.deviceType?.model || "";
-            const manufacturer = sot?.device_type?.manufacturer?.name || (canvas as any)?.manufacturer || (canvas as any)?.sotDbMeta?.deviceType?.manufacturer?.name || "";
-            const isExpanded = expandedCards.has(child.key);
-            const childPorts = canvas?.ports ?? [];
-            const canvasId = canvas?.id;
-            const childConnections = canvasId
-              ? (graph.connections ?? []).filter(
-                  (c: any) => c.from.deviceId === canvasId || c.to.deviceId === canvasId
-                )
-              : [];
-            // SoT-DB interfaces/ports for non-canvas children
-            const sotInterfaces = sot?.interfaces ?? [];
-            const sotRearPorts = sot?.rear_ports ?? [];
-            const sotFrontPorts = sot?.front_ports ?? [];
-            const hasSotPorts = sotInterfaces.length > 0 || sotRearPorts.length > 0 || sotFrontPorts.length > 0;
+      <SectionHead label="Cards / Modules" count={loading ? undefined : mergedChildren.length} color="emerald" />
+      {loading ? (
+        <div className="text-[11px] text-slate-500 py-2 animate-pulse">Loading installed cards...</div>
+      ) : (
+        <PanelCard accent="emerald">
+          <div className="divide-y divide-slate-700/40">
+            {mergedChildren.map((child) => {
+              const sot = child.sotDevice;
+              const canvas = child.canvasDevice;
+              const name = canvas?.customName || canvas?.name || sot?.name || "Device";
+              const roleName = sot?.bay_role || (canvas as any)?.role || (canvas as any)?.sotDbMeta?.role?.name || "";
+              const model = sot?.device_type?.model || (canvas as any)?.model || (canvas as any)?.sotDbMeta?.deviceType?.model || "";
+              const manufacturer = sot?.device_type?.manufacturer?.name || (canvas as any)?.manufacturer || (canvas as any)?.sotDbMeta?.deviceType?.manufacturer?.name || "";
+              const isExpanded = expandedCards.has(child.key);
+              const childPorts = canvas?.ports ?? [];
+              const canvasId = canvas?.id;
+              const childConnections = canvasId
+                ? (graph.connections ?? []).filter((c: any) => c.from.deviceId === canvasId || c.to.deviceId === canvasId)
+                : [];
+              const sotInterfaces = sot?.interfaces ?? [];
+              const sotRearPorts = sot?.rear_ports ?? [];
+              const sotFrontPorts = sot?.front_ports ?? [];
+              const hasSotPorts = sotInterfaces.length > 0 || sotRearPorts.length > 0 || sotFrontPorts.length > 0;
 
-            return (
-              <div key={child.key} className="text-[11px]">
-                {/* Card header row */}
-                <div
-                  className="px-3 py-1.5 flex items-center gap-2 cursor-pointer hover:bg-slate-800/40"
-                  onClick={() => toggleCard(child.key)}
-                >
-                  <span
-                    className={`text-slate-400 text-[10px] transition-transform ${isExpanded ? "rotate-90" : ""}`}
-                    style={{ display: "inline-block", width: "10px" }}
+              return (
+                <div key={child.key} className="text-[11px]">
+                  <div
+                    className="px-3 py-2 flex items-center gap-2 cursor-pointer hover:bg-white/[0.03] transition-colors"
+                    onClick={() => toggleCard(child.key)}
                   >
-                    ▶
-                  </span>
-                  <span className="text-slate-500 font-mono w-4">{child.slotNumber}</span>
-                  <span className="font-medium text-slate-100 truncate">{name}</span>
-                  {roleName && (
-                    <span className="text-emerald-400/70 text-[9px] uppercase flex-shrink-0">{roleName}</span>
-                  )}
-                  {(childPorts.length > 0 || childConnections.length > 0 || hasSotPorts) && (
-                    <span className="text-slate-500 text-[9px] ml-auto flex-shrink-0">
-                      {canvas ? `${childPorts.length}P / ${childConnections.length}C` : `${sotInterfaces.length + sotRearPorts.length + sotFrontPorts.length}P (db)`}
+                    <span className={`text-emerald-400/80 text-[10px] transition-transform duration-150 ${isExpanded ? "rotate-90" : ""}`} style={{ display: "inline-block", width: "10px" }}>▶</span>
+                    <span className="bg-emerald-500/15 text-emerald-300 font-mono text-[10px] rounded px-1.5 py-0.5 border border-emerald-500/20">{child.slotNumber}</span>
+                    <span className="font-medium text-slate-100 truncate">{name}</span>
+                    {roleName && <span className="bg-emerald-500/10 text-emerald-400/80 text-[9px] uppercase px-1.5 py-0.5 rounded border border-emerald-500/15 flex-shrink-0">{roleName}</span>}
+                    <span className="text-slate-500 text-[9px] ml-auto flex-shrink-0 tabular-nums">
+                      {canvas ? `${childPorts.length}P / ${childConnections.length}C` : hasSotPorts ? `${sotInterfaces.length + sotRearPorts.length + sotFrontPorts.length}P` : ""}
                     </span>
-                  )}
-                  {!canvas && <span className="text-amber-500/60 text-[9px] flex-shrink-0">db only</span>}
-                </div>
-                {/* Card meta */}
-                <div className="ml-9 px-3 pb-1 text-[10px] text-slate-400">
-                  {[manufacturer, model].filter(Boolean).join(" • ")}
-                  {frameRack && <span className="ml-2 text-slate-500">Rack: {frameRack}</span>}
-                </div>
-
-                {/* Expanded: ports & connections */}
-                {isExpanded && (
-                  <div className="mx-3 mb-2 rounded border border-slate-700/50 bg-slate-800/30">
-                    {/* Card Ports - from canvas or SoT-DB */}
-                    <div className="px-2 py-1">
-                      <div className="text-[10px] uppercase tracking-wide text-slate-400 mb-0.5">Ports</div>
-                      {canvas && childPorts.length > 0 ? (
-                        <ul className="divide-y divide-slate-700/40 text-[10px]">
-                          {childPorts.map((p: any) => (
-                            <li key={p.id} className="py-0.5 flex justify-between gap-1">
-                              <span className="font-medium text-slate-100">{p.name}</span>
-                              <span className="text-slate-400">
-                                {p.direction} · {p.type || p.family || "—"}
-                              </span>
-                            </li>
-                          ))}
-                        </ul>
-                      ) : hasSotPorts ? (
-                        <ul className="divide-y divide-slate-700/40 text-[10px]">
-                          {sotInterfaces.map((iface) => (
-                            <li key={`if-${iface.id}`} className="py-0.5 flex justify-between gap-1">
-                              <span className="font-medium text-slate-100">{iface.name}</span>
-                              <span className="text-slate-400">interface · {iface.type || "—"}</span>
-                            </li>
-                          ))}
-                          {sotRearPorts.map((rp) => (
-                            <li key={`rp-${rp.id}`} className="py-0.5 flex justify-between gap-1">
-                              <span className="font-medium text-slate-100">{rp.name}</span>
-                              <span className="text-slate-400">rear · {rp.type || "—"}</span>
-                            </li>
-                          ))}
-                          {sotFrontPorts.map((fp) => (
-                            <li key={`fp-${fp.id}`} className="py-0.5 flex justify-between gap-1">
-                              <span className="font-medium text-slate-100">{fp.name}</span>
-                              <span className="text-slate-400">front · {fp.type || "—"}</span>
-                            </li>
-                          ))}
-                        </ul>
-                      ) : (
-                        <div className="text-[10px] text-slate-500">No ports.</div>
-                      )}
-                    </div>
-                    {/* Card Connections */}
-                    <div className="px-2 py-1 border-t border-slate-700/40">
-                      <div className="text-[10px] uppercase tracking-wide text-slate-400 mb-0.5">Cables</div>
-                      {childConnections.length === 0 ? (
-                        <div className="text-[10px] text-slate-500">No cables.</div>
-                      ) : (
-                        <ul className="divide-y divide-slate-700/40 text-[10px]">
-                          {childConnections.map((c: any) => (
-                            <li key={c.id} className="py-0.5">
-                              <div className="text-slate-100">
-                                {displayNameForDeviceId(c.from.deviceId)}:{c.from.portName} →{" "}
-                                {displayNameForDeviceId(c.to.deviceId)}:{c.to.portName}
-                              </div>
-                              {c.label && <div className="text-slate-500">{c.label}</div>}
-                            </li>
-                          ))}
-                        </ul>
-                      )}
-                    </div>
+                    {!canvas && <span className="bg-amber-500/10 text-amber-400/70 text-[9px] px-1.5 py-0.5 rounded border border-amber-500/15 flex-shrink-0">db</span>}
                   </div>
-                )}
-              </div>
-            );
-          })}
-        </div>
+                  {(manufacturer || model) && (
+                    <div className="ml-10 px-3 pb-1.5 text-[10px] text-slate-500">
+                      {[manufacturer, model].filter(Boolean).join(" · ")}
+                      {frameRack && <span className="ml-2 text-slate-600">Rack: {frameRack}</span>}
+                    </div>
+                  )}
+
+                  {isExpanded && (
+                    <div className="mx-3 mb-2 rounded-lg border border-slate-700/40 bg-slate-800/40 overflow-hidden">
+                      <div className="px-2.5 py-1.5">
+                        <div className="text-[10px] uppercase tracking-wider text-sky-400/80 font-semibold mb-1">Ports</div>
+                        {canvas && childPorts.length > 0 ? (
+                          <ul className="space-y-0.5 text-[10px]">
+                            {childPorts.map((p: any) => (
+                              <li key={p.id} className="flex justify-between gap-1 px-1.5 py-0.5 rounded hover:bg-white/[0.02]">
+                                <span className="font-medium text-slate-200">{p.name}</span>
+                                <span className="text-slate-500">{p.direction} · {p.type || p.family || "—"}</span>
+                              </li>
+                            ))}
+                          </ul>
+                        ) : hasSotPorts ? (
+                          <ul className="space-y-0.5 text-[10px]">
+                            {sotInterfaces.map((iface) => (
+                              <li key={`if-${iface.id}`} className="flex justify-between gap-1 px-1.5 py-0.5 rounded hover:bg-white/[0.02]">
+                                <span className="font-medium text-slate-200">{iface.name}</span>
+                                <span className="text-slate-500">interface · {iface.type || "—"}</span>
+                              </li>
+                            ))}
+                            {sotRearPorts.map((rp) => (
+                              <li key={`rp-${rp.id}`} className="flex justify-between gap-1 px-1.5 py-0.5 rounded hover:bg-white/[0.02]">
+                                <span className="font-medium text-slate-200">{rp.name}</span>
+                                <span className="text-slate-500">rear · {rp.type || "—"}</span>
+                              </li>
+                            ))}
+                            {sotFrontPorts.map((fp) => (
+                              <li key={`fp-${fp.id}`} className="flex justify-between gap-1 px-1.5 py-0.5 rounded hover:bg-white/[0.02]">
+                                <span className="font-medium text-slate-200">{fp.name}</span>
+                                <span className="text-slate-500">front · {fp.type || "—"}</span>
+                              </li>
+                            ))}
+                          </ul>
+                        ) : (
+                          <div className="text-[10px] text-slate-600 italic">No ports.</div>
+                        )}
+                      </div>
+                      <div className="px-2.5 py-1.5 border-t border-slate-700/30">
+                        <div className="text-[10px] uppercase tracking-wider text-amber-400/80 font-semibold mb-1">Cables</div>
+                        {childConnections.length === 0 ? (
+                          <div className="text-[10px] text-slate-600 italic">No cables.</div>
+                        ) : (
+                          <ul className="space-y-0.5 text-[10px]">
+                            {childConnections.map((c: any) => (
+                              <li key={c.id} className="px-1.5 py-0.5 rounded hover:bg-white/[0.02]">
+                                <div className="text-slate-200">
+                                  <span className="text-sky-300">{displayNameForDeviceId(c.from.deviceId)}</span>
+                                  <span className="text-slate-600">:</span>{c.from.portName}
+                                  <span className="text-slate-500 mx-1">→</span>
+                                  <span className="text-sky-300">{displayNameForDeviceId(c.to.deviceId)}</span>
+                                  <span className="text-slate-600">:</span>{c.to.portName}
+                                </div>
+                                {c.label && <div className="text-slate-600 text-[9px]">{c.label}</div>}
+                              </li>
+                            ))}
+                          </ul>
+                        )}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        </PanelCard>
       )}
     </div>
   );
 }
+
+/* ── Main PropertiesTab ───────────────────────────────────── */
 
 export default function PropertiesTab({
   graph,
@@ -293,8 +304,7 @@ export default function PropertiesTab({
   );
   const netboxMeta = selectedDevice?.netbox;
   const netboxDeviceId = (selectedDevice as any)?.netboxDeviceId ?? netboxMeta?.id ?? null;
-  const bayInstall =
-    netboxDeviceId != null ? bayInstallationsByChildId[Number(netboxDeviceId)] : null;
+  const bayInstall = netboxDeviceId != null ? bayInstallationsByChildId[Number(netboxDeviceId)] : null;
   const unitHeight = getDisplayUnitHeight(selectedDevice);
 
   const [customManufacturer, setCustomManufacturer] = React.useState("");
@@ -310,51 +320,24 @@ export default function PropertiesTab({
   );
 
   React.useEffect(() => {
-    if (!selectedDevice) {
-      setCustomManufacturer("");
-      setCustomDeviceType("");
-      setCustomRole("");
-      return;
-    }
-
+    if (!selectedDevice) { setCustomManufacturer(""); setCustomDeviceType(""); setCustomRole(""); return; }
     const asAny = selectedDevice as any;
-    setCustomManufacturer(
-      asAny.__custom_manufacturer || asAny.customManufacturerName || asAny.manufacturer || ""
-    );
-    setCustomDeviceType(
-      asAny.__custom_device_type || asAny.__custom_model || asAny.customDeviceModel || asAny.model || ""
-    );
+    setCustomManufacturer(asAny.__custom_manufacturer || asAny.customManufacturerName || asAny.manufacturer || "");
+    setCustomDeviceType(asAny.__custom_device_type || asAny.__custom_model || asAny.customDeviceModel || asAny.model || "");
     setCustomRole(asAny.__custom_role || asAny.role || "");
   }, [selectedDeviceId, selectedDevice]);
 
   const commitCustomManufacturer = () => {
     if (!selectedDevice) return;
-    const val = customManufacturer;
-    onUpdateDevice(selectedDevice.id, {
-      __custom_manufacturer: val || undefined,
-      customManufacturerName: val || undefined,
-      manufacturer: val || undefined,
-    });
+    onUpdateDevice(selectedDevice.id, { __custom_manufacturer: customManufacturer || undefined, customManufacturerName: customManufacturer || undefined, manufacturer: customManufacturer || undefined });
   };
-
   const commitCustomDeviceType = () => {
     if (!selectedDevice) return;
-    const val = customDeviceType;
-    onUpdateDevice(selectedDevice.id, {
-      __custom_device_type: val || undefined,
-      __custom_model: val || undefined,
-      customDeviceModel: val || undefined,
-      model: val || undefined,
-    });
+    onUpdateDevice(selectedDevice.id, { __custom_device_type: customDeviceType || undefined, __custom_model: customDeviceType || undefined, customDeviceModel: customDeviceType || undefined, model: customDeviceType || undefined });
   };
-
   const commitCustomRole = () => {
     if (!selectedDevice) return;
-    const val = customRole;
-    onUpdateDevice(selectedDevice.id, {
-      __custom_role: val || undefined,
-      role: val || undefined,
-    });
+    onUpdateDevice(selectedDevice.id, { __custom_role: customRole || undefined, role: customRole || undefined });
   };
 
   if (!selectedDevice) {
@@ -364,231 +347,168 @@ export default function PropertiesTab({
           Select a device on the canvas to see its ports and connections.
         </div>
         <div className="mt-auto flex items-center justify-center pb-3">
-          <BsCircleFill
-            className={mcpOnline
-              ? "text-green-400 drop-shadow-[0_0_6px_rgba(34,197,94,0.9)]"
-              : "text-red-500 drop-shadow-[0_0_6px_rgba(239,68,68,0.9)]"}
-            size={12}
-          />
+          <BsCircleFill className={mcpOnline ? "text-green-400 drop-shadow-[0_0_6px_rgba(34,197,94,0.9)]" : "text-red-500 drop-shadow-[0_0_6px_rgba(239,68,68,0.9)]"} size={12} />
         </div>
       </div>
     );
   }
 
   return (
-    <div className="flex h-full flex-col gap-3">
-      <div className="px-3 pt-2">
-        <div className="text-xs uppercase tracking-wide text-slate-400 mb-1">Device</div>
-        <div className="text-sm font-semibold text-slate-100 truncate">
-          {getDeviceUiName(selectedDevice)}
+    <div className="flex h-full flex-col gap-4 pb-2">
+      {/* ── Device header ── */}
+      <div className="px-3 pt-3">
+        <div className="rounded-xl border border-slate-700/60 bg-gradient-to-r from-sky-500/5 via-transparent to-transparent p-3">
+          <div className="text-[10px] uppercase tracking-widest text-sky-400/70 font-semibold mb-1">Device</div>
+          <div className="text-sm font-bold text-slate-50 truncate">{getDeviceUiName(selectedDevice)}</div>
+          {unitHeight != null && (
+            <div className="mt-1 inline-block bg-sky-500/10 text-sky-300 text-[10px] font-semibold px-2 py-0.5 rounded-full border border-sky-500/20">
+              {unitHeight}U
+            </div>
+          )}
         </div>
       </div>
 
+      {/* ── Custom Fields ── */}
       <div className="px-3">
-        <div className="text-xs uppercase tracking-wide text-slate-400 mb-1">Unit size</div>
-        <div className="text-sm font-semibold text-slate-100">{unitHeight ? `${unitHeight}U` : "—"}</div>
+        <SectionHead label="Custom Fields" color="violet" />
+        <PanelCard accent="violet">
+          <div className="p-3 space-y-2.5">
+            <label className="flex flex-col gap-1">
+              <div className="text-[10px] text-violet-300/60 uppercase tracking-wider font-medium">Manufacturer</div>
+              <input
+                value={customManufacturer}
+                onChange={(e) => setCustomManufacturer(e.target.value)}
+                onBlur={commitCustomManufacturer}
+                onKeyDown={(e) => { if (e.key === "Enter") e.currentTarget.blur(); }}
+                placeholder="e.g. SONY"
+                className="w-full bg-slate-900/60 border border-slate-700/60 rounded-md px-2.5 py-1.5 text-xs text-slate-100 placeholder:text-slate-600 focus:border-violet-500/40 focus:ring-1 focus:ring-violet-500/20 transition-colors outline-none"
+              />
+            </label>
+            <label className="flex flex-col gap-1">
+              <div className="text-[10px] text-violet-300/60 uppercase tracking-wider font-medium">Device Type</div>
+              <input
+                value={customDeviceType}
+                onChange={(e) => setCustomDeviceType(e.target.value)}
+                onBlur={commitCustomDeviceType}
+                onKeyDown={(e) => { if (e.key === "Enter") e.currentTarget.blur(); }}
+                placeholder="e.g. HDC3500"
+                className="w-full bg-slate-900/60 border border-slate-700/60 rounded-md px-2.5 py-1.5 text-xs text-slate-100 placeholder:text-slate-600 focus:border-violet-500/40 focus:ring-1 focus:ring-violet-500/20 transition-colors outline-none"
+              />
+            </label>
+            <label className="flex flex-col gap-1">
+              <div className="text-[10px] text-violet-300/60 uppercase tracking-wider font-medium">Role</div>
+              <input
+                value={customRole}
+                onChange={(e) => setCustomRole(e.target.value)}
+                onBlur={commitCustomRole}
+                onKeyDown={(e) => { if (e.key === "Enter") e.currentTarget.blur(); }}
+                placeholder="e.g. Studio Camera"
+                className="w-full bg-slate-900/60 border border-slate-700/60 rounded-md px-2.5 py-1.5 text-xs text-slate-100 placeholder:text-slate-600 focus:border-violet-500/40 focus:ring-1 focus:ring-violet-500/20 transition-colors outline-none"
+              />
+            </label>
+          </div>
+        </PanelCard>
       </div>
 
-      <div className="px-3">
-        <div className="text-xs uppercase tracking-wide text-slate-400 mb-1">Custom fields</div>
-        <div className="flex flex-col gap-2">
-          <label className="flex flex-col gap-1">
-            <div className="text-xs text-slate-400">Custom Manufacturer</div>
-            <input
-              value={customManufacturer}
-              onChange={(e) => {
-                const val = e.target.value;
-                setCustomManufacturer(val);
-              }}
-              onBlur={commitCustomManufacturer}
-              onKeyDown={(e) => {
-                if (e.key === "Enter") {
-                  e.currentTarget.blur();
-                }
-              }}
-              placeholder="e.g. SONY"
-              className="w-full bg-slate-800 border border-slate-700 rounded px-2 py-1"
-            />
-          </label>
-
-          <label className="flex flex-col gap-1">
-            <div className="text-xs text-slate-400">Custom Device Type</div>
-            <input
-              value={customDeviceType}
-              onChange={(e) => {
-                const val = e.target.value;
-                setCustomDeviceType(val);
-              }}
-              onBlur={commitCustomDeviceType}
-              onKeyDown={(e) => {
-                if (e.key === "Enter") {
-                  e.currentTarget.blur();
-                }
-              }}
-              placeholder="e.g. HDC3500"
-              className="w-full bg-slate-800 border border-slate-700 rounded px-2 py-1"
-            />
-          </label>
-
-          <label className="flex flex-col gap-1">
-            <div className="text-xs text-slate-400">Custom Role</div>
-            <input
-              value={customRole}
-              onChange={(e) => {
-                const val = e.target.value;
-                setCustomRole(val);
-              }}
-              onBlur={commitCustomRole}
-              onKeyDown={(e) => {
-                if (e.key === "Enter") {
-                  e.currentTarget.blur();
-                }
-              }}
-              placeholder="e.g. Studio Camera"
-              className="w-full bg-slate-800 border border-slate-700 rounded px-2 py-1"
-            />
-          </label>
-        </div>
-      </div>
-
+      {/* ── NetBox Details ── */}
       {netboxActivated && netboxMeta ? (
         <div className="px-3">
-          <div className="text-xs uppercase tracking-wide text-slate-400 mb-1">Details</div>
-          <div className="rounded border border-slate-800 bg-slate-900/60 divide-y divide-slate-800 text-[11px]">
-            <div className="px-3 py-2 flex justify-between">
-              <span className="text-slate-400">Site</span>
-              <span className="text-slate-100">
-                {netboxMeta.site?.name || netboxMeta.site?.slug || netboxMeta.siteSlug || "—"}
-              </span>
-            </div>
-            <div className="px-3 py-2 flex justify-between">
-              <span className="text-slate-400">Role</span>
-              <span className="text-slate-100">
-                {netboxMeta.role?.name || netboxMeta.role?.slug || "—"}
-              </span>
-            </div>
-            <div className="px-3 py-2 flex justify-between">
-              <span className="text-slate-400">Manufacturer</span>
-              <span className="text-slate-100">
-                {netboxMeta.manufacturer?.name || "—"}
-              </span>
-            </div>
-            <div className="px-3 py-2 flex justify-between">
-              <span className="text-slate-400">Device type</span>
-              <span className="text-slate-100">
-                {netboxMeta.deviceType?.model || netboxMeta.deviceType?.name || netboxMeta.deviceType?.slug || "—"}
-              </span>
-            </div>
-            <div className="px-3 py-2 flex justify-between">
-              <span className="text-slate-400">Rack</span>
-              <span className="text-slate-100">
-                {netboxMeta.rackName || netboxMeta.rack?.name || netboxMeta.placement?.rackName || netboxMeta.placement?.rackId || netboxMeta.rackId || "—"}
-              </span>
-            </div>
-            <div className="px-3 py-2 flex justify-between">
-              <span className="text-slate-400">Position</span>
-              <span className="text-slate-100">
+          <SectionHead label="NetBox Details" color="sky" />
+          <PanelCard accent="sky">
+            <div className="divide-y divide-slate-700/30">
+              <KV label="Site">{netboxMeta.site?.name || netboxMeta.site?.slug || netboxMeta.siteSlug || "—"}</KV>
+              <KV label="Role">{netboxMeta.role?.name || netboxMeta.role?.slug || "—"}</KV>
+              <KV label="Manufacturer">{netboxMeta.manufacturer?.name || "—"}</KV>
+              <KV label="Device type">{netboxMeta.deviceType?.model || netboxMeta.deviceType?.name || netboxMeta.deviceType?.slug || "—"}</KV>
+              <KV label="Rack">{netboxMeta.rackName || netboxMeta.rack?.name || netboxMeta.placement?.rackName || netboxMeta.placement?.rackId || netboxMeta.rackId || "—"}</KV>
+              <KV label="Position">
                 {(() => {
-                  const posValue =
-                    typeof netboxMeta.position === "number"
-                      ? netboxMeta.position
-                      : netboxMeta.position?.uStart ?? netboxMeta.placement?.uStart;
-                  const endValue =
-                    (typeof netboxMeta.position === "object" && netboxMeta.position
-                      ? netboxMeta.position.uEnd
-                      : undefined) ?? netboxMeta.placement?.uEnd;
-                  const faceValue =
-                    netboxMeta.face ??
-                    (typeof netboxMeta.position === "object" && netboxMeta.position
-                      ? netboxMeta.position.face
-                      : undefined) ??
-                    netboxMeta.placement?.face;
+                  const posValue = typeof netboxMeta.position === "number" ? netboxMeta.position : netboxMeta.position?.uStart ?? netboxMeta.placement?.uStart;
+                  const endValue = (typeof netboxMeta.position === "object" && netboxMeta.position ? netboxMeta.position.uEnd : undefined) ?? netboxMeta.placement?.uEnd;
+                  const faceValue = netboxMeta.face ?? (typeof netboxMeta.position === "object" && netboxMeta.position ? netboxMeta.position.face : undefined) ?? netboxMeta.placement?.face;
                   if (posValue == null && !faceValue) return "—";
                   const rangeText = endValue ? `${posValue ?? "?"}-${endValue}` : posValue ?? "?";
                   return `${faceValue ?? ""} U${rangeText}`.trim();
                 })()}
-              </span>
+              </KV>
             </div>
-          </div>
+          </PanelCard>
         </div>
       ) : null}
 
+      {/* ── Bay Installation ── */}
       {netboxActivated && bayInstall ? (
         <div className="px-3">
-          <div className="text-xs uppercase tracking-wide text-slate-400 mb-1">Bay installation</div>
-          <div className="rounded border border-slate-800 bg-slate-900/60 divide-y divide-slate-800 text-[11px]">
-            <div className="px-3 py-2 flex justify-between">
-              <span className="text-slate-400">Parent device</span>
-              <span className="text-slate-100">{bayInstall.parentName || "—"}</span>
-            </div>
-            <div className="px-3 py-2 flex justify-between">
-              <span className="text-slate-400">Bay</span>
-              <span className="text-slate-100">
+          <SectionHead label="Bay Installation" color="amber" />
+          <PanelCard accent="amber">
+            <div className="divide-y divide-slate-700/30">
+              <KV label="Parent device">{bayInstall.parentName || "—"}</KV>
+              <KV label="Bay">
                 {bayInstall.bayName || "—"}
                 {bayInstall.bayPosition != null ? ` (pos ${bayInstall.bayPosition})` : ""}
-              </span>
+              </KV>
             </div>
-          </div>
+          </PanelCard>
         </div>
       ) : null}
 
+      {/* ── Ports ── */}
       <div className="px-3">
-        <div className="text-xs uppercase tracking-wide text-slate-400 mb-1">Ports</div>
-        <div className="max-h-48 overflow-y-auto rounded border border-slate-800 bg-slate-900/60">
-          {devicePorts.length === 0 ? (
-            <div className="px-3 py-2 text-[11px] text-slate-500">No ports on this device.</div>
-          ) : (
-            <ul className="divide-y divide-slate-800 text-xs">
-              {devicePorts.map((p) => (
-                <li key={p.id} className="px-3 py-1.5 flex justify-between gap-2">
-                  <div className="flex flex-col">
-                    <span className="font-medium text-slate-100">{p.name}</span>
-                    <span className="text-[10px] text-slate-400">
-                      {p.direction} · {p.type || p.family || "—"}
-                    </span>
+        <SectionHead label="Ports" count={devicePorts.length} color="sky" />
+        <PanelCard accent="sky">
+          <div className="max-h-52 overflow-y-auto">
+            {devicePorts.length === 0 ? (
+              <div className="px-3 py-3 text-[11px] text-slate-600 italic">No ports on this device.</div>
+            ) : (
+              <div className="divide-y divide-slate-700/30">
+                {devicePorts.map((p) => (
+                  <div key={p.id} className="px-3 py-1.5 flex justify-between gap-2 hover:bg-white/[0.02] transition-colors">
+                    <div className="flex items-center gap-2">
+                      <span className={`w-1.5 h-1.5 rounded-full flex-shrink-0 ${p.direction === "IN" ? "bg-emerald-400" : "bg-amber-400"}`} />
+                      <span className="font-medium text-slate-200 text-[11px]">{p.name}</span>
+                    </div>
+                    <span className="text-[10px] text-slate-500">{p.direction} · {p.type || p.family || "—"}</span>
                   </div>
-                </li>
-              ))}
-            </ul>
-          )}
-        </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </PanelCard>
       </div>
 
-      <div className="px-3 pb-2">
-        <div className="text-xs uppercase tracking-wide text-slate-400 mb-1">Connections</div>
-        <div className="max-h-48 overflow-y-auto rounded border border-slate-800 bg-slate-900/60">
-          {deviceConnections.length === 0 ? (
-            <div className="px-3 py-2 text-[11px] text-slate-500">No connections on this device.</div>
-          ) : (
-            <ul className="divide-y divide-slate-800 text-[11px]">
-              {deviceConnections.map((c) => (
-                <li key={c.id} className="px-3 py-1.5">
-                  <div className="font-medium text-slate-100">
-                    {displayNameForDeviceId(c.from.deviceId)}:{c.from.portName} →{" "}
-                    {displayNameForDeviceId(c.to.deviceId)}:{c.to.portName}
+      {/* ── Connections ── */}
+      <div className="px-3">
+        <SectionHead label="Connections" count={deviceConnections.length} color="amber" />
+        <PanelCard accent="amber">
+          <div className="max-h-52 overflow-y-auto">
+            {deviceConnections.length === 0 ? (
+              <div className="px-3 py-3 text-[11px] text-slate-600 italic">No connections on this device.</div>
+            ) : (
+              <div className="divide-y divide-slate-700/30">
+                {deviceConnections.map((c) => (
+                  <div key={c.id} className="px-3 py-1.5 hover:bg-white/[0.02] transition-colors">
+                    <div className="text-[11px] text-slate-200">
+                      <span className="text-sky-300">{displayNameForDeviceId(c.from.deviceId)}</span>
+                      <span className="text-slate-600">:</span>{c.from.portName}
+                      <span className="text-slate-500 mx-1">→</span>
+                      <span className="text-sky-300">{displayNameForDeviceId(c.to.deviceId)}</span>
+                      <span className="text-slate-600">:</span>{c.to.portName}
+                    </div>
+                    <div className="text-[10px] text-slate-500">{c.family || c.type || "Unknown"}</div>
                   </div>
-                  <div className="text-[10px] text-slate-400">{c.family || c.type || "Unknown"}</div>
-                </li>
-              ))}
-            </ul>
-          )}
-        </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </PanelCard>
       </div>
 
-      {/* Cards/Modules - shown for frame/holder devices */}
-      <InstalledCardsInfo
-        graph={graph}
-        selectedDevice={selectedDevice}
-        displayNameForDeviceId={displayNameForDeviceId}
-      />
+      {/* ── Cards / Modules ── */}
+      <InstalledCardsInfo graph={graph} selectedDevice={selectedDevice} displayNameForDeviceId={displayNameForDeviceId} />
 
+      {/* ── Status dot ── */}
       <div className="mt-auto flex items-center justify-center pb-3">
-        <BsCircleFill
-          className={mcpOnline
-            ? "text-green-400 drop-shadow-[0_0_6px_rgba(34,197,94,0.9)]"
-            : "text-red-500 drop-shadow-[0_0_6px_rgba(239,68,68,0.9)]"}
-          size={12}
-        />
+        <BsCircleFill className={mcpOnline ? "text-green-400 drop-shadow-[0_0_6px_rgba(34,197,94,0.9)]" : "text-red-500 drop-shadow-[0_0_6px_rgba(239,68,68,0.9)]"} size={12} />
       </div>
     </div>
   );
