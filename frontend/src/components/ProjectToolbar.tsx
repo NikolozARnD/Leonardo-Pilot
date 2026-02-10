@@ -5,6 +5,7 @@ import { api } from "../lib/api";
 import { createProject, updateProject, type ProjectDTO, type SourceOfTruth } from "../lib/projects";
 import { getSessionProjectId, setSessionProjectId } from "../lib/projectSession";
 import { useNetboxRegistry } from "../hooks/useNetboxRegistry";
+import { useStore } from "../store/useStore";
 import LocalProjectsModal from "./modals/LocalProjectsModal";
 import ProjectNameModal from "./modals/ProjectNameModal";
 import CreateProjectModal from "./modals/CreateProjectModal";
@@ -38,6 +39,8 @@ export default function ProjectToolbar({
   currentProjectId,
 }: Props) {
   const { refreshAll, locationsLoadedForSiteSlug } = useNetboxRegistry();
+  const netboxActivated = useStore((s) => s.ui.netboxActivated);
+  const setNetboxActivated = useStore((s) => s.setNetboxActivated);
   const [projectId, setProjectId] = useState<string | null>(getSessionProjectId());
   const [libraryOpen, setLibraryOpen] = useState(false);
   const [nameModal, setNameModal] = useState<null | { mode: "saveAs" | "rename" }>(null);
@@ -194,20 +197,31 @@ export default function ProjectToolbar({
       </button>
 
       <button
-        onClick={() => setSyncModalOpen(true)}
-        className="ml-4 px-2 py-1 rounded bg-slate-700 hover:bg-slate-600 text-xs disabled:opacity-50"
-        type="button"
-        disabled={syncingNetbox}
-      >
-        {syncingNetbox ? "Syncing…" : "Sync NetBox"}
-      </button>
-
-      <button
         onClick={() => setSotDbPanelOpen(true)}
-        className="px-2 py-1 rounded bg-emerald-700 hover:bg-emerald-600 text-xs"
+        className="ml-4 px-2 py-1 rounded bg-emerald-700 hover:bg-emerald-600 text-xs"
         type="button"
       >
         SoT-DB
+      </button>
+
+      <button
+        onClick={() => {
+          if (!netboxActivated) {
+            setNetboxActivated(true);
+            return;
+          }
+          setSyncModalOpen(true);
+        }}
+        className={`px-2 py-1 rounded text-xs disabled:opacity-50 ${
+          netboxActivated
+            ? "bg-red-400 hover:bg-red-300 text-slate-900"
+            : "bg-red-400/50 hover:bg-red-400/70 text-slate-200"
+        }`}
+        type="button"
+        disabled={syncingNetbox}
+        title={netboxActivated ? "Sync from NetBox" : "Click to activate NetBox features"}
+      >
+        {syncingNetbox ? "Syncing…" : netboxActivated ? "Sync NetBox" : "🔒 Sync NetBox"}
       </button>
 
       <LocalProjectsModal
