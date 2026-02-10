@@ -171,6 +171,7 @@ export type SotChoices = {
 
 export type SotCable = {
   id: number;
+  project_id?: string | null;
   label?: string | null;
   type?: string | null;
   status: string;
@@ -882,8 +883,8 @@ export async function deleteSotFrontPort(frontPortId: number): Promise<{ ok: boo
 // Cables
 // ==================
 
-export async function fetchSotCables(): Promise<SotCable[]> {
-  return http("/sotdb/cables");
+export async function fetchSotCables(params?: { project_id?: string }): Promise<SotCable[]> {
+  return http(`/sotdb/cables${qs(params)}`);
 }
 
 export async function fetchSotCable(cableId: number): Promise<SotCable> {
@@ -895,6 +896,7 @@ export async function createSotCable(data: {
   termination_a_id: number;
   termination_b_type: string;
   termination_b_id: number;
+  project_id?: string;
   label?: string;
   type?: string;
   status?: string;

@@ -966,13 +966,23 @@ class SotDbRepository:
     # Cables
     # =====================
 
-    def list_cables(self, session: Session) -> List[dict]:
-        stmt = select(SotCable).order_by(SotCable.id)
+    def list_cables(self, session: Session, project_id: Optional[str] = None) -> List[dict]:
+        stmt = select(SotCable)
+        if project_id:
+            stmt = stmt.where(SotCable.project_id == project_id)
+        stmt = stmt.order_by(SotCable.id)
         rows = session.scalars(stmt).all()
         return [self._cable_to_dict(r) for r in rows]
 
     def get_cable(self, session: Session, cable_id: int) -> Optional[dict]:
         row = session.get(SotCable, cable_id)
+        return self._cable_to_dict(row) if row else None
+
+    def get_cable_by_label(self, session: Session, label: str, project_id: Optional[str] = None) -> Optional[dict]:
+        stmt = select(SotCable).where(SotCable.label == label)
+        if project_id:
+            stmt = stmt.where(SotCable.project_id == project_id)
+        row = session.scalar(stmt)
         return self._cable_to_dict(row) if row else None
 
     def create_cable(
@@ -1015,9 +1025,21 @@ class SotDbRepository:
         session.flush()
         return True
 
+    def delete_cables_by_project(self, session: Session, project_id: str) -> int:
+        """Delete all cables for a given project. Returns count deleted."""
+        stmt = select(SotCable).where(SotCable.project_id == project_id)
+        cables = session.scalars(stmt).all()
+        count = len(cables)
+        for cable in cables:
+            session.delete(cable)
+        if count:
+            session.flush()
+        return count
+
     def _cable_to_dict(self, cable: SotCable) -> dict:
         return {
             "id": cable.id,
+            "project_id": cable.project_id,
             "label": cable.label,
             "type": cable.type,
             "status": cable.status,

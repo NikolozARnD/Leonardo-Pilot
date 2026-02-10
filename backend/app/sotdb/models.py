@@ -577,10 +577,12 @@ class SotCable(SotBase):
     """
     A cable connection between two endpoints.
     Equivalent to NetBox's Cable model.
+    Scoped per project so each Leonardo project maintains its own cable registry.
     """
     __tablename__ = "sot_cables"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    project_id: Mapped[str | None] = mapped_column(String(255), nullable=True, index=True)
     label: Mapped[str | None] = mapped_column(String(255), nullable=True)
     type: Mapped[str | None] = mapped_column(String(50), nullable=True)  # e.g., "sdi", "fiber-sm"
     status: Mapped[str] = mapped_column(String(50), default="connected", nullable=False)
@@ -602,8 +604,10 @@ class SotCable(SotBase):
     )
 
     __table_args__ = (
+        Index("idx_sot_cables_project_id", "project_id"),
         Index("idx_sot_cables_term_a", "termination_a_type", "termination_a_id"),
         Index("idx_sot_cables_term_b", "termination_b_type", "termination_b_id"),
+        UniqueConstraint("project_id", "label", name="uq_sot_cables_project_label"),
     )
 
 

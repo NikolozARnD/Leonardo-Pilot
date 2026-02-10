@@ -58,3 +58,22 @@ export async function renameCable(projectId: string, currentLabel: string, newLa
   if (!res.ok) throw new Error(`renameCable failed: ${res.status}`);
   return res.json() as Promise<CableRecord>;
 }
+
+export type BulkCableItem = {
+  connectionType: string;
+  a: PortEndpoint;
+  b: PortEndpoint;
+  label?: string;
+  prefix?: string;
+  notes?: string;
+};
+
+export async function bulkRegisterCables(projectId: string, cables: BulkCableItem[]) {
+  const res = await fetch(`${BASE}/${projectId}/cables/bulk`, {
+    method: "POST",
+    headers: authHeaders({ "Content-Type": "application/json" }),
+    body: JSON.stringify({ cables }),
+  });
+  if (!res.ok) throw new Error(`bulkRegisterCables failed: ${res.status}`);
+  return res.json() as Promise<CableRecord[]>;
+}
