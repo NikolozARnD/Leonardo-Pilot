@@ -1,6 +1,9 @@
 # backend/app/sotdb/setup.py
 """
 Database setup for SoT-DB tables.
+
+Handles both initial table creation and schema migrations for columns
+added to models after the tables were originally created.
 """
 
 from __future__ import annotations
@@ -8,7 +11,50 @@ from __future__ import annotations
 import logging
 import os
 
+from sqlalchemy import inspect as sa_inspect, text
+
 logger = logging.getLogger("leonardo.sotdb.setup")
+
+
+def _add_missing_columns(engine, metadata):
+    """Compare model columns with actual DB columns and add any missing ones.
+
+    `create_all` only creates new tables — it never adds columns to existing
+    tables.  This helper bridges that gap so we don't need a full migration
+    framework like Alembic.
+    """
+    inspector = sa_inspect(engine)
+    existing_tables = set(inspector.get_table_names())
+
+    for table in metadata.sorted_tables:
+        if table.name not in existing_tables:
+            continue  # will be created by create_all
+
+        existing_cols = {c["name"] for c in inspector.get_columns(table.name)}
+
+        for col in table.columns:
+            if col.name in existing_cols:
+                continue
+
+            # Build ALTER TABLE ... ADD COLUMN statement
+            col_type = col.type.compile(engine.dialect)
+            nullable = "NULL" if col.nullable else "NOT NULL"
+            default = ""
+            if col.server_default is not None:
+                default = f" DEFAULT {col.server_default.arg}"
+            elif col.default is not None and col.default.is_scalar:
+                val = col.default.arg
+                if isinstance(val, str):
+                    default = f" DEFAULT '{val}'"
+                elif isinstance(val, bool):
+                    default = f" DEFAULT {'true' if val else 'false'}"
+                else:
+                    default = f" DEFAULT {val}"
+
+            ddl = f'ALTER TABLE "{table.name}" ADD COLUMN "{col.name}" {col_type} {nullable}{default}'
+            logger.info("Adding missing column: %s.%s (%s)", table.name, col.name, col_type)
+            with engine.begin() as conn:
+                conn.execute(text(ddl))
 
 
 def init_sotdb():
@@ -22,6 +68,14 @@ def init_sotdb():
     from .models import SotBase
 
     engine = get_engine()
+
+    # Add any columns that exist in models but not in the DB
+    logger.info("Checking for missing columns...")
+    try:
+        _add_missing_columns(engine, SotBase.metadata)
+    except Exception as exc:
+        logger.warning("Column migration check failed (non-fatal): %s", exc)
+
     logger.info("Creating SoT-DB tables...")
     SotBase.metadata.create_all(engine)
     logger.info("SoT-DB tables created successfully")
