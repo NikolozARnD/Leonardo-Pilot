@@ -1,5 +1,5 @@
 """
-Add bay_role column to sot_devices for device-level frame/holder/card/module designation.
+Add bay_role and bay_capacity columns to sot_devices for device-level frame/holder/card/module designation.
 """
 from __future__ import annotations
 
@@ -26,7 +26,13 @@ def upgrade() -> None:
             "sot_devices",
             sa.Column("bay_role", sa.String(50), nullable=True),
         )
+    if not _column_exists("sot_devices", "bay_capacity"):
+        op.add_column(
+            "sot_devices",
+            sa.Column("bay_capacity", sa.Integer(), nullable=True),
+        )
 
 
 def downgrade() -> None:
+    op.drop_column("sot_devices", "bay_capacity")
     op.drop_column("sot_devices", "bay_role")

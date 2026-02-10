@@ -183,6 +183,7 @@ class DeviceCreate(BaseModel):
     description: Optional[str] = None
     parent_device_id: Optional[int] = None
     bay_role: Optional[str] = None  # "frame", "holder", "card", "module"
+    bay_capacity: Optional[int] = None  # number of slots (1-20)
 
 
 class DeviceUpdate(BaseModel):
@@ -199,6 +200,7 @@ class DeviceUpdate(BaseModel):
     description: Optional[str] = None
     parent_device_id: Optional[int] = None
     bay_role: Optional[str] = None  # "frame", "holder", "card", "module"
+    bay_capacity: Optional[int] = None  # number of slots (1-20)
 
 
 class InterfaceTemplateCreate(BaseModel):
@@ -817,7 +819,7 @@ def update_device(
 ):
     """Update an existing device."""
     # Allow nullable FK fields to be explicitly set to None (clearing them)
-    _nullable_fields = {"rack_id", "location_id", "position", "face", "parent_device_id", "bay_role"}
+    _nullable_fields = {"rack_id", "location_id", "position", "face", "parent_device_id", "bay_role", "bay_capacity"}
     raw = body.model_dump()
     # Include all explicitly provided fields; for nullable FKs include even None
     update_data = {k: v for k, v in raw.items() if v is not None or k in _nullable_fields}
