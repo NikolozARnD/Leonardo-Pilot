@@ -41,10 +41,12 @@ class TestParseEquipmentExcel:
         result = parse_equipment_excel(_make_excel_bytes(data))
         assert result.ok is True
         assert result.total_rows == 2
+        assert result.unique_products == 2
         assert len(result.products) == 2
         assert result.products[0].manufacturer == "Sony"
         assert result.products[0].model_code == "HDC-3500"
-        assert result.products[0].quantity == 2
+        # Quantity = row count per model code (each appears once)
+        assert result.products[0].quantity == 1
         assert result.products[1].manufacturer == "Blackmagic"
         assert "Sony" in result.unique_manufacturers
         assert "Blackmagic" in result.unique_manufacturers
@@ -76,7 +78,8 @@ class TestParseEquipmentExcel:
         result = parse_equipment_excel(_make_excel_bytes(data))
         assert result.ok is True
         assert result.products[0].model_code == "LDX-86N"
-        assert result.products[0].quantity == 3
+        # Quantity = row count (1 row), not column value
+        assert result.products[0].quantity == 1
 
     def test_physical_dimensions_parsed(self):
         data = [
@@ -118,3 +121,67 @@ class TestParseEquipmentExcel:
         ]
         result = parse_equipment_excel(_make_excel_bytes(data))
         assert set(result.unique_suppliers) == {"VendorA", "VendorB"}
+
+    def test_new_format_5_columns_with_manufacturer(self):
+        data = [
+            ["Model Code/Product Code", "Model", "Description", "Qty", "Manufacturer"],
+            ["AJA-HA5-12G", "HA5-12G", "HDMI 2.0 to 12G-SDI Conversion", 1, "AJA VIDEO SYSTEMS INC"],
+            ["GV-K-FRM-100CXP", "K-FRM-100CXP", "K-Frame XP Compact", 1, "Grass Valley Nederland BV"],
+        ]
+        result = parse_equipment_excel(_make_excel_bytes(data))
+        assert result.ok is True
+        assert result.unique_products == 2
+        assert result.products[0].manufacturer == "AJA VIDEO SYSTEMS INC"
+        assert result.products[1].manufacturer == "Grass Valley Nederland BV"
+        assert "AJA VIDEO SYSTEMS INC" in result.unique_manufacturers
+
+    def test_qty_is_row_count_not_formula_value(self):
+        """When same model code appears 4 times, qty should be 4 regardless of Qty column."""
+        data = [
+            ["Model Code/Product Code", "Model", "Description", "Qty", "Manufacturer"],
+            ["AJA-PAK2000-X4", "PAK2000-X4", "2TB SSD Module", 1, "AJA"],
+            ["AJA-PAK2000-X4", "PAK2000-X4", "2TB SSD Module", 2, "AJA"],
+            ["AJA-PAK2000-X4", "PAK2000-X4", "2TB SSD Module", 3, "AJA"],
+            ["AJA-PAK2000-X4", "PAK2000-X4", "2TB SSD Module", 4, "AJA"],
+        ]
+        result = parse_equipment_excel(_make_excel_bytes(data))
+        assert result.unique_products == 1
+        assert result.products[0].quantity == 4  # row count, NOT sum of 1+2+3+4
+        assert result.duplicates_merged == 3
+
+    def test_formula_qty_strings_ignored(self):
+        """Qty column with formula strings should be handled gracefully."""
+        data = [
+            ["Model Code/Product Code", "Model", "Description", "Qty", "Manufacturer"],
+            ["TEST-001", "TestModel", "Test Device", "=IF(A1=A2,1,0)", "TestMfr"],
+            ["TEST-001", "TestModel", "Test Device", "=IF(A2=A3,2,0)", "TestMfr"],
+        ]
+        result = parse_equipment_excel(_make_excel_bytes(data))
+        assert result.unique_products == 1
+        assert result.products[0].quantity == 2  # 2 rows = qty 2
+
+    def test_model_field_parsed_separately(self):
+        """The 'Model' column should be stored in the model field, not model_code."""
+        data = [
+            ["Model Code/Product Code", "Model", "Description", "Qty", "Manufacturer"],
+            ["AJA-HA5-12G", "HA5-12G", "HDMI Converter", 1, "AJA"],
+        ]
+        result = parse_equipment_excel(_make_excel_bytes(data))
+        assert result.ok is True
+        assert result.products[0].model_code == "AJA-HA5-12G"
+        assert result.products[0].model == "HA5-12G"
+
+    def test_duplicates_merged_count(self):
+        """Verify duplicates_merged counts correctly."""
+        data = [
+            ["Model Code/Product Code", "Model", "Description", "Qty", "Manufacturer"],
+            ["CODE-A", "Model A", "Desc A", 1, "Mfr A"],
+            ["CODE-B", "Model B", "Desc B", 1, "Mfr B"],
+            ["CODE-A", "Model A", "Desc A", 2, "Mfr A"],
+            ["CODE-B", "Model B", "Desc B", 2, "Mfr B"],
+            ["CODE-A", "Model A", "Desc A", 3, "Mfr A"],
+        ]
+        result = parse_equipment_excel(_make_excel_bytes(data))
+        assert result.unique_products == 2
+        assert result.total_rows == 5
+        assert result.duplicates_merged == 3  # 5 total - 2 unique = 3 merged
