@@ -50,6 +50,7 @@ export default function ExcelImportModal({
   const [enriching, setEnriching] = useState(false);
   const [enriched, setEnriched] = useState<EnrichedProduct[]>([]);
   const [enrichError, setEnrichError] = useState<string | null>(null);
+  const [enrichProgress, setEnrichProgress] = useState<{ batch: number; total: number } | null>(null);
 
   // Commit state
   const [sites, setSites] = useState<SotSite[]>([]);
@@ -134,6 +135,7 @@ export default function ExcelImportModal({
     if (!parseResult?.products.length) return;
     setEnriching(true);
     setEnrichError(null);
+    setEnrichProgress(null);
     try {
       const result = await aiEnrichProducts(
         parseResult.products.map((p) => ({
@@ -150,6 +152,7 @@ export default function ExcelImportModal({
           power: p.power,
           material_id: p.material_id,
         })),
+        (batch, total) => setEnrichProgress({ batch, total }),
       );
       const withSelection = result.enriched.map((p) => ({
         ...p,
@@ -161,6 +164,7 @@ export default function ExcelImportModal({
       setEnrichError(err.message || "AI enrichment failed");
     } finally {
       setEnriching(false);
+      setEnrichProgress(null);
     }
   };
 
@@ -457,7 +461,9 @@ export default function ExcelImportModal({
                   <div style={{ marginTop: 16, textAlign: "right" }}>
                     <button onClick={handleEnrich} disabled={enriching} style={primaryBtnStyle}>
                       {enriching
-                        ? `AI is analyzing ${parseResult.products.length} products (in batches of 30)...`
+                        ? enrichProgress
+                          ? `AI enriching batch ${enrichProgress.batch}/${enrichProgress.total}...`
+                          : `Starting AI enrichment of ${parseResult.products.length} products...`
                         : `Enrich ${parseResult.products.length} products with AI`}
                     </button>
                   </div>

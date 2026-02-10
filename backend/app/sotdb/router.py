@@ -14,7 +14,8 @@ import logging
 import os
 from typing import List, Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
@@ -1881,11 +1882,13 @@ async def ai_enrich_products(
     - U height estimation
     - Corrected manufacturer names
 
+    Uses Server-Sent Events (SSE) streaming to avoid gateway timeouts
+    on large imports. Each batch of products is streamed as it completes.
+
     Expects: { "products": [...ExcelProductRow], "site_id": int }
-    Returns: { "enriched": [...enriched product dicts with ai_* fields] }
+    Streams: SSE events with batch results, then a final summary event.
     """
     import json as _json
-    import os
 
     import httpx
 
@@ -1954,125 +1957,144 @@ Respond ONLY with a JSON array matching input order (0-indexed). No prose, no ma
             detail="No AI API key configured (set OPENAI_API_KEY or ANTHROPIC_API_KEY)",
         )
 
-    enriched = []
-    batch_errors = []
+    total_batches = (len(products) + MAX_BATCH - 1) // MAX_BATCH
 
-    async with httpx.AsyncClient(timeout=120.0) as client:
-        for batch_start in range(0, len(products), MAX_BATCH):
-            batch = products[batch_start : batch_start + MAX_BATCH]
+    async def _enrich_stream():
+        """SSE generator: streams batch results as they complete."""
+        # Send initial progress event
+        yield f"data: {_json.dumps({'type': 'start', 'total_batches': total_batches, 'total_products': len(products)})}\n\n"
 
-            # Build the AI prompt for this batch
-            product_lines = []
-            for i, p in enumerate(batch):
-                product_lines.append(
-                    f"{i+1}. Product Code: {p.get('model_code','?')} | "
-                    f"Model: {p.get('model') or p.get('model_code','?')} | "
-                    f"Description: {p.get('description') or p.get('description_en') or '?'} | "
-                    f"Qty: {p.get('quantity', 1)} | "
-                    f"Supplier: {p.get('manufacturer') or p.get('supplier') or '?'}"
-                )
-            user_prompt = "Equipment list:\n" + "\n".join(product_lines)
+        enriched = []
+        batch_errors = []
 
-            try:
-                if api_key and api_key.startswith("sk-"):
-                    resp = await client.post(
-                        "https://api.openai.com/v1/chat/completions",
-                        headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
-                        json={
-                            "model": "gpt-4o",
-                            "temperature": 0.1,
-                            "messages": [
-                                {"role": "system", "content": system_prompt},
-                                {"role": "user", "content": user_prompt},
-                            ],
-                        },
+        async with httpx.AsyncClient(timeout=120.0) as client:
+            for batch_idx, batch_start in enumerate(range(0, len(products), MAX_BATCH)):
+                batch = products[batch_start : batch_start + MAX_BATCH]
+
+                # Build the AI prompt for this batch
+                product_lines = []
+                for i, p in enumerate(batch):
+                    product_lines.append(
+                        f"{i+1}. Product Code: {p.get('model_code','?')} | "
+                        f"Model: {p.get('model') or p.get('model_code','?')} | "
+                        f"Description: {p.get('description') or p.get('description_en') or '?'} | "
+                        f"Qty: {p.get('quantity', 1)} | "
+                        f"Supplier: {p.get('manufacturer') or p.get('supplier') or '?'}"
                     )
-                    resp.raise_for_status()
-                    content = resp.json()["choices"][0]["message"]["content"]
-                else:
-                    resp = await client.post(
-                        "https://api.anthropic.com/v1/messages",
-                        headers={
-                            "x-api-key": anthropic_key,
-                            "anthropic-version": "2023-06-01",
-                            "Content-Type": "application/json",
-                        },
-                        json={
-                            "model": "claude-sonnet-4-20250514",
-                            "max_tokens": 4096,
-                            "temperature": 0.1,
-                            "system": system_prompt,
-                            "messages": [{"role": "user", "content": user_prompt}],
-                        },
-                    )
-                    resp.raise_for_status()
-                    content = resp.json()["content"][0]["text"]
+                user_prompt = "Equipment list:\n" + "\n".join(product_lines)
 
-                # Parse AI response — strip markdown fences if present
-                content = content.strip()
-                if content.startswith("```"):
-                    content = content.split("\n", 1)[1] if "\n" in content else content[3:]
-                if content.endswith("```"):
-                    content = content[:-3]
-                content = content.strip()
-
-                ai_results = _json.loads(content)
-                if not isinstance(ai_results, list):
-                    ai_results = [ai_results]
-
-                # Merge AI enrichment back into product data
-                for idx, product in enumerate(batch):
-                    merged = {**product}
-                    if idx < len(ai_results) and isinstance(ai_results[idx], dict):
-                        ai = ai_results[idx]
-                        merged["ai_role"] = ai.get("role", "other")
-                        merged["ai_u_height"] = ai.get("u_height", 1)
-                        merged["ai_ports"] = ai.get("ports", [])
-                        merged["ai_manufacturer"] = ai.get(
-                            "manufacturer", product.get("manufacturer", "Unknown")
+                batch_enriched = []
+                try:
+                    if api_key and api_key.startswith("sk-"):
+                        resp = await client.post(
+                            "https://api.openai.com/v1/chat/completions",
+                            headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
+                            json={
+                                "model": "gpt-4o",
+                                "temperature": 0.1,
+                                "messages": [
+                                    {"role": "system", "content": system_prompt},
+                                    {"role": "user", "content": user_prompt},
+                                ],
+                            },
                         )
-                        merged["ai_name_prefix"] = ai.get("name_prefix", "DEV")
-                        merged["ai_is_full_depth"] = ai.get("is_full_depth", False)
-                        merged["ai_description"] = ai.get(
-                            "description_enriched", product.get("description")
-                        )
-                        merged["is_device"] = ai.get("is_device", True)
-                        merged["skip_reason"] = ai.get("skip_reason")
+                        resp.raise_for_status()
+                        content = resp.json()["choices"][0]["message"]["content"]
                     else:
-                        merged["ai_role"] = "other"
-                        merged["ai_u_height"] = 1
-                        merged["ai_ports"] = []
-                        merged["ai_manufacturer"] = product.get("manufacturer", "Unknown")
-                        merged["ai_name_prefix"] = "DEV"
-                        merged["ai_is_full_depth"] = False
-                        merged["ai_description"] = product.get("description")
-                        merged["is_device"] = True
-                        merged["skip_reason"] = None
-                    enriched.append(merged)
+                        resp = await client.post(
+                            "https://api.anthropic.com/v1/messages",
+                            headers={
+                                "x-api-key": anthropic_key,
+                                "anthropic-version": "2023-06-01",
+                                "Content-Type": "application/json",
+                            },
+                            json={
+                                "model": "claude-sonnet-4-20250514",
+                                "max_tokens": 4096,
+                                "temperature": 0.1,
+                                "system": system_prompt,
+                                "messages": [{"role": "user", "content": user_prompt}],
+                            },
+                        )
+                        resp.raise_for_status()
+                        content = resp.json()["content"][0]["text"]
 
-            except (httpx.HTTPStatusError, _json.JSONDecodeError) as exc:
-                logger.error("AI batch %d-%d error: %s", batch_start, batch_start + len(batch), exc)
-                batch_errors.append(f"Batch {batch_start+1}-{batch_start+len(batch)}: {exc}")
-                # Return products from this batch without enrichment rather than failing
-                for product in batch:
-                    enriched.append({
-                        **product,
-                        "ai_role": "other",
-                        "ai_u_height": 1,
-                        "ai_ports": [],
-                        "ai_manufacturer": product.get("manufacturer", "Unknown"),
-                        "ai_name_prefix": "DEV",
-                        "ai_is_full_depth": False,
-                        "ai_description": product.get("description"),
-                        "is_device": True,
-                        "skip_reason": None,
-                    })
+                    # Parse AI response — strip markdown fences if present
+                    content = content.strip()
+                    if content.startswith("```"):
+                        content = content.split("\n", 1)[1] if "\n" in content else content[3:]
+                    if content.endswith("```"):
+                        content = content[:-3]
+                    content = content.strip()
 
-    return {
-        "enriched": enriched,
-        "total": len(enriched),
-        "batch_errors": batch_errors,
-    }
+                    ai_results = _json.loads(content)
+                    if not isinstance(ai_results, list):
+                        ai_results = [ai_results]
+
+                    # Merge AI enrichment back into product data
+                    for idx, product in enumerate(batch):
+                        merged = {**product}
+                        if idx < len(ai_results) and isinstance(ai_results[idx], dict):
+                            ai = ai_results[idx]
+                            merged["ai_role"] = ai.get("role", "other")
+                            merged["ai_u_height"] = ai.get("u_height", 1)
+                            merged["ai_ports"] = ai.get("ports", [])
+                            merged["ai_manufacturer"] = ai.get(
+                                "manufacturer", product.get("manufacturer", "Unknown")
+                            )
+                            merged["ai_name_prefix"] = ai.get("name_prefix", "DEV")
+                            merged["ai_is_full_depth"] = ai.get("is_full_depth", False)
+                            merged["ai_description"] = ai.get(
+                                "description_enriched", product.get("description")
+                            )
+                            merged["is_device"] = ai.get("is_device", True)
+                            merged["skip_reason"] = ai.get("skip_reason")
+                        else:
+                            merged["ai_role"] = "other"
+                            merged["ai_u_height"] = 1
+                            merged["ai_ports"] = []
+                            merged["ai_manufacturer"] = product.get("manufacturer", "Unknown")
+                            merged["ai_name_prefix"] = "DEV"
+                            merged["ai_is_full_depth"] = False
+                            merged["ai_description"] = product.get("description")
+                            merged["is_device"] = True
+                            merged["skip_reason"] = None
+                        batch_enriched.append(merged)
+
+                except (httpx.HTTPStatusError, _json.JSONDecodeError) as exc:
+                    logger.error("AI batch %d-%d error: %s", batch_start, batch_start + len(batch), exc)
+                    batch_errors.append(f"Batch {batch_start+1}-{batch_start+len(batch)}: {exc}")
+                    # Return products from this batch without enrichment rather than failing
+                    for product in batch:
+                        batch_enriched.append({
+                            **product,
+                            "ai_role": "other",
+                            "ai_u_height": 1,
+                            "ai_ports": [],
+                            "ai_manufacturer": product.get("manufacturer", "Unknown"),
+                            "ai_name_prefix": "DEV",
+                            "ai_is_full_depth": False,
+                            "ai_description": product.get("description"),
+                            "is_device": True,
+                            "skip_reason": None,
+                        })
+
+                enriched.extend(batch_enriched)
+
+                # Stream this batch's results to the client
+                yield f"data: {_json.dumps({'type': 'batch', 'batch': batch_idx + 1, 'total_batches': total_batches, 'products': batch_enriched})}\n\n"
+
+        # Final summary event
+        yield f"data: {_json.dumps({'type': 'done', 'total': len(enriched), 'batch_errors': batch_errors})}\n\n"
+
+    return StreamingResponse(
+        _enrich_stream(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "X-Accel-Buffering": "no",  # Tell nginx to disable buffering
+        },
+    )
 
 
 @router.post("/import/commit")
