@@ -15,6 +15,7 @@ export interface UiState {
   aiExpanded: boolean;
   showModelOutput: boolean;
   hideVertexLines: boolean;
+  hideVertexStems: boolean;
   isLeftPanelCollapsed: boolean;
   isRightPanelCollapsed: boolean;
 }
@@ -37,6 +38,7 @@ export const defaultUiState: UiState = {
   aiExpanded: true,
   showModelOutput: false,
   hideVertexLines: false,
+  hideVertexStems: false,
   isLeftPanelCollapsed: false,
   isRightPanelCollapsed: false,
 };

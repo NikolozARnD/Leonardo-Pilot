@@ -143,6 +143,9 @@ type Props = {
 
   /** Extra layers whose ports should be visible on the current canvas */
   extraVisibleLayers?: Set<LayerId>;
+
+  /** Callback when connections are deleted — passes labels of removed connections */
+  onConnectionsDeleted?: (labels: string[]) => void;
 };
 
 const BOX_W = 160;
@@ -454,6 +457,7 @@ export function Canvas({
   remoteCursors,
   onCursorMove,
   extraVisibleLayers,
+  onConnectionsDeleted,
 }: Props) {
   const [connIdsSafe, setConnIdsSafe] = useState<Set<string>>(
     selectedConnIds ?? new Set<string>()
@@ -568,6 +572,7 @@ export function Canvas({
 
   const activeLayer = useStore((state) => state.ui.activeLayer);
   const hideVertexLines = useStore((state) => state.ui.hideVertexLines);
+  const hideVertexStems = useStore((state) => state.ui.hideVertexStems);
   const setActiveLayer = useStore((state) => state.setActiveLayer);
   const { roles: netboxRoles } = useNetboxRegistry();
 
@@ -3184,12 +3189,19 @@ export function Canvas({
         // 1) delete selected cables
         if (selectedConnIds.size > 0) {
           const toDelete = new Set(selectedConnIds);
+          // Collect labels from connections being deleted for SoT DB cleanup
+          const deletedLabels = graph.connections
+            .filter((c) => toDelete.has(c.id) && c.label)
+            .map((c) => c.label!);
           const next: GraphState = {
             ...graph,
             connections: graph.connections.filter((c) => !toDelete.has(c.id)),
           };
           updateConnectionSelection(new Set());
           onChange(next);
+          if (deletedLabels.length > 0 && onConnectionsDeleted) {
+            onConnectionsDeleted(deletedLabels);
+          }
           return;
         }
 
@@ -3603,8 +3615,8 @@ export function Canvas({
         >
         {/* === Everything below is now inside the transformed world === */}
 
-        {/* Device vertices (layout helpers) */}
-        {deviceVertices.map((v) => {
+        {/* Device vertices (layout helpers) — hidden when hideVertexStems is on */}
+        {!hideVertexStems && deviceVertices.map((v) => {
           const lineH = Math.max(4, v.yBottom - v.yTop);
           const handleSize = 10;
           const isSelected = vertexIdsSafe.has(v.id);

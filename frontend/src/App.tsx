@@ -50,7 +50,7 @@ import { getNextExportSessionKey } from "./components/modals/exportSessionKey";
 
 import NetboxExportDeviceModal from "./components/NetboxExportDeviceModal";
 import VertexConnectModal from "./components/modals/VertexConnectModal";
-import { bulkRegisterCables, type BulkCableItem } from "./lib/cables";
+import { bulkRegisterCables, bulkDeleteCables, type BulkCableItem } from "./lib/cables";
 import RiverConnectionsModal from "./components/modals/RiverConnectionsModal";
 import CrossPointsModal from "./components/modals/CrossPointsModal";
 import NetworkConfigModal from "./components/modals/NetworkConfigModal";
@@ -694,10 +694,12 @@ function LeonardoApp({
   const isRightPanelCollapsed = useStore((state) => state.isRightPanelCollapsed);
   const aiExpanded = useStore((state) => state.ui.aiExpanded);
   const hideVertexLines = useStore((state) => state.ui.hideVertexLines);
+  const hideVertexStems = useStore((state) => state.ui.hideVertexStems);
   const setLeftPanelCollapsed = useStore((state) => state.setLeftPanelCollapsed);
   const setRightPanelCollapsed = useStore((state) => state.setRightPanelCollapsed);
   const setAiExpanded = useStore((state) => state.setAiExpanded);
   const setHideVertexLines = useStore((state) => state.setHideVertexLines);
+  const setHideVertexStems = useStore((state) => state.setHideVertexStems);
 
   useEffect(() => {
     function onLayerShortcut(e: KeyboardEvent) {
@@ -981,6 +983,7 @@ function LeonardoApp({
   const [patchPanelOpen, setPatchPanelOpen] = useState(false);
   const [selectedCableIds, setSelectedCableIds] = useState<Set<string>>(new Set());
   const [selectedPortIds, setSelectedPortIds] = useState<Set<string>>(new Set());
+  const [portDragIdx, setPortDragIdx] = useState<number | null>(null);
   // Designated patch panel device (selected via Cross Points tab "Set as Patch Panel" button)
   const [designatedPatchPanelDeviceId, setDesignatedPatchPanelDeviceId] = useState<number | null>(null);
 
@@ -2038,10 +2041,20 @@ function LeonardoApp({
 
         case "device.delete": {
           targetGraph.devices = targetGraph.devices.filter((d) => d.id !== targetId);
+          // Collect labels from connections being removed with this device
+          const deviceDelLabels = targetGraph.connections
+            .filter((c) => (c.from?.deviceId === targetId || c.to?.deviceId === targetId) && c.label)
+            .map((c) => c.label!);
           // Also remove connections to/from this device
           targetGraph.connections = targetGraph.connections.filter(
             (c) => c.from?.deviceId !== targetId && c.to?.deviceId !== targetId
           );
+          // Clean up SoT DB cables
+          if (deviceDelLabels.length > 0 && currentProjectId) {
+            bulkDeleteCables(currentProjectId, deviceDelLabels).catch((err) =>
+              console.warn("[cable-delete] SoT DB cleanup on device delete:", err)
+            );
+          }
           break;
         }
 
@@ -6261,6 +6274,15 @@ function LeonardoApp({
                   onCursorMove={(pos) => wsClient.sendCursor(pos)}
                   // Extra layers to show ports from (toggled in Control tab)
                   extraVisibleLayers={extraVisibleLayers}
+                  // Cable deletion → SoT DB cleanup
+                  onConnectionsDeleted={(labels) => {
+                    const pid = currentProjectId;
+                    if (pid && labels.length > 0) {
+                      bulkDeleteCables(pid, labels).catch((err) =>
+                        console.warn("[cable-delete] SoT DB cleanup failed:", err)
+                      );
+                    }
+                  }}
                 />
 
                 {/* Drawing Toolbar (only when drawing mode is active) */}
@@ -6433,7 +6455,7 @@ function LeonardoApp({
             title="Properties"
             isCollapsed={isRightPanelCollapsed}
             onToggle={() => setRightPanelCollapsed(!isRightPanelCollapsed)}
-            width="28rem"
+            width="36rem"
           >
             <div className="h-full overflow-y-auto">
             <aside className="p-4 h-full">
@@ -7178,20 +7200,36 @@ function LeonardoApp({
                                 className="px-1.5 py-0.5 rounded bg-red-900/60 hover:bg-red-800 text-[10px] text-red-300"
                                 onClick={() => {
                                   const idsToRemove = selectedPortIds;
+                                  // Collect labels from connections that will be removed
+                                  const removedPorts = dev.ports.filter((p) => idsToRemove.has(p.id));
+                                  const deletedLabels = graph.connections
+                                    .filter((c) =>
+                                      removedPorts.some((p) => {
+                                        const fromHit = c.from?.deviceId === dev.id && (c.from?.portName === p.name || c.from?.portId === p.id);
+                                        const toHit = c.to?.deviceId === dev.id && (c.to?.portName === p.name || c.to?.portId === p.id);
+                                        return fromHit || toHit;
+                                      }) && c.label
+                                    )
+                                    .map((c) => c.label!);
                                   updateGraph((g) => ({
                                     ...g,
                                     devices: g.devices.map((d) =>
                                       d.id === dev.id ? { ...d, ports: d.ports.filter((x) => !idsToRemove.has(x.id)) } : d
                                     ),
                                     connections: g.connections.filter((c) => {
-                                      const removedPorts = dev.ports.filter((p) => idsToRemove.has(p.id));
-                                      return !removedPorts.some((p) => {
+                                      const rp = dev.ports.filter((p) => idsToRemove.has(p.id));
+                                      return !rp.some((p) => {
                                         const fromHit = c.from?.deviceId === dev.id && (c.from?.portName === p.name || c.from?.portId === p.id);
                                         const toHit = c.to?.deviceId === dev.id && (c.to?.portName === p.name || c.to?.portId === p.id);
                                         return fromHit || toHit;
                                       });
                                     }),
                                   }));
+                                  if (deletedLabels.length > 0 && currentProjectId) {
+                                    bulkDeleteCables(currentProjectId, deletedLabels).catch((err) =>
+                                      console.warn("[cable-delete] SoT DB cleanup failed:", err)
+                                    );
+                                  }
                                   setSelectedPortIds(new Set());
                                 }}
                                 title="Delete selected ports"
@@ -7281,23 +7319,50 @@ function LeonardoApp({
                               return (
                                 <div
                                   key={p.id}
-                                  className={`flex items-center gap-1 text-sm rounded px-1 py-0.5 ${
-                                    isSelected ? "bg-blue-900/30 border border-blue-700/50" : ""
-                                  }`}
+                                  draggable
+                                  onDragStart={(e) => {
+                                    setPortDragIdx(portIdx);
+                                    e.dataTransfer.effectAllowed = "move";
+                                  }}
+                                  onDragOver={(e) => {
+                                    e.preventDefault();
+                                    e.dataTransfer.dropEffect = "move";
+                                  }}
+                                  onDrop={(e) => {
+                                    e.preventDefault();
+                                    if (portDragIdx !== null && portDragIdx !== portIdx) {
+                                      updateGraph((g) => ({
+                                        ...g,
+                                        devices: g.devices.map((d) => {
+                                          if (d.id !== dev.id) return d;
+                                          const newPorts = [...d.ports];
+                                          const [moved] = newPorts.splice(portDragIdx, 1);
+                                          newPorts.splice(portIdx, 0, moved);
+                                          return { ...d, ports: newPorts };
+                                        }),
+                                      }));
+                                    }
+                                    setPortDragIdx(null);
+                                  }}
+                                  onDragEnd={() => setPortDragIdx(null)}
+                                  onClick={(e) => {
+                                    // Don't toggle selection if clicking on input or button
+                                    if ((e.target as HTMLElement).tagName === "INPUT" || (e.target as HTMLElement).tagName === "BUTTON") return;
+                                    setSelectedPortIds((prev) => {
+                                      const next = new Set(prev);
+                                      if (next.has(p.id)) next.delete(p.id);
+                                      else next.add(p.id);
+                                      return next;
+                                    });
+                                  }}
+                                  className={`flex items-center gap-1 text-sm rounded px-1 py-0.5 cursor-pointer select-none ${
+                                    isSelected ? "bg-blue-900/30 border border-blue-700/50" : "hover:bg-slate-800/50"
+                                  } ${portDragIdx === portIdx ? "opacity-40" : ""}`}
                                 >
-                                  <input
-                                    type="checkbox"
-                                    checked={isSelected}
-                                    onChange={(e) => {
-                                      setSelectedPortIds((prev) => {
-                                        const next = new Set(prev);
-                                        if (e.target.checked) next.add(p.id);
-                                        else next.delete(p.id);
-                                        return next;
-                                      });
-                                    }}
-                                    className="flex-shrink-0"
-                                  />
+                                  {/* Drag handle */}
+                                  <span className="cursor-grab text-slate-500 hover:text-slate-300 text-xs flex-shrink-0" title="Drag to reorder">⠿</span>
+                                  {/* Selection indicator */}
+                                  <span className={`w-2 h-2 rounded-full flex-shrink-0 ${isSelected ? "bg-blue-500" : "bg-slate-600"}`} />
                                   <input
                                     value={p.name}
                                     onChange={(e) => {
@@ -7352,44 +7417,6 @@ function LeonardoApp({
                                       ))}
                                     </div>
                                   )}
-                                  {/* Move up */}
-                                  <button
-                                    className="px-1 py-0.5 rounded bg-slate-700 hover:bg-slate-600 text-[10px] text-slate-300 disabled:opacity-30"
-                                    disabled={portIdx === 0}
-                                    onClick={() => {
-                                      updateGraph((g) => ({
-                                        ...g,
-                                        devices: g.devices.map((d) => {
-                                          if (d.id !== dev.id) return d;
-                                          const newPorts = [...d.ports];
-                                          [newPorts[portIdx - 1], newPorts[portIdx]] = [newPorts[portIdx], newPorts[portIdx - 1]];
-                                          return { ...d, ports: newPorts };
-                                        }),
-                                      }));
-                                    }}
-                                    title="Move up"
-                                  >
-                                    ^
-                                  </button>
-                                  {/* Move down */}
-                                  <button
-                                    className="px-1 py-0.5 rounded bg-slate-700 hover:bg-slate-600 text-[10px] text-slate-300 disabled:opacity-30"
-                                    disabled={portIdx === dev.ports.length - 1}
-                                    onClick={() => {
-                                      updateGraph((g) => ({
-                                        ...g,
-                                        devices: g.devices.map((d) => {
-                                          if (d.id !== dev.id) return d;
-                                          const newPorts = [...d.ports];
-                                          [newPorts[portIdx], newPorts[portIdx + 1]] = [newPorts[portIdx + 1], newPorts[portIdx]];
-                                          return { ...d, ports: newPorts };
-                                        }),
-                                      }));
-                                    }}
-                                    title="Move down"
-                                  >
-                                    v
-                                  </button>
                                   {/* Switch side (IN<->OUT) */}
                                   <button
                                     className="px-1 py-0.5 rounded bg-slate-700 hover:bg-slate-600 text-[10px] text-slate-300"
@@ -7416,6 +7443,14 @@ function LeonardoApp({
                                   <button
                                     className="px-1 py-0.5 rounded bg-slate-700 hover:bg-slate-600 text-[10px] text-slate-300"
                                     onClick={() => {
+                                      // Collect labels from connections removed with this port
+                                      const deletedLabels = graph.connections
+                                        .filter((c) => {
+                                          const fromHit = c.from?.deviceId === dev.id && (c.from?.portName === p.name || c.from?.portId === (p as any).id);
+                                          const toHit = c.to?.deviceId === dev.id && (c.to?.portName === p.name || c.to?.portId === (p as any).id);
+                                          return (fromHit || toHit) && c.label;
+                                        })
+                                        .map((c) => c.label!);
                                       updateGraph((g) => ({
                                         ...g,
                                         devices: g.devices.map((d) =>
@@ -7427,6 +7462,11 @@ function LeonardoApp({
                                           return !(fromHit || toHit);
                                         }),
                                       }));
+                                      if (deletedLabels.length > 0 && currentProjectId) {
+                                        bulkDeleteCables(currentProjectId, deletedLabels).catch((err) =>
+                                          console.warn("[cable-delete] SoT DB cleanup failed:", err)
+                                        );
+                                      }
                                     }}
                                     title="Remove this port"
                                   >
@@ -7905,7 +7945,7 @@ function LeonardoApp({
                     );
                   })()}
 
-                  <div className="mt-4 flex items-center gap-2">
+                  <div className="mt-4 flex flex-col gap-2">
                     <button
                       type="button"
                       className={`w-full px-4 py-2 rounded-lg font-medium transition-colors ${
@@ -7916,6 +7956,17 @@ function LeonardoApp({
                       onClick={() => setHideVertexLines(!hideVertexLines)}
                     >
                       {hideVertexLines ? "Vertex lines hidden" : "Vertex lines visible"}
+                    </button>
+                    <button
+                      type="button"
+                      className={`w-full px-4 py-2 rounded-lg font-medium transition-colors ${
+                        hideVertexStems
+                          ? "bg-amber-600 hover:bg-amber-500 text-white"
+                          : "bg-slate-600 hover:bg-slate-500 text-white"
+                      }`}
+                      onClick={() => setHideVertexStems(!hideVertexStems)}
+                    >
+                      {hideVertexStems ? "Vertex I/O hidden" : "Hide Vertex I/O"}
                     </button>
                   </div>
 

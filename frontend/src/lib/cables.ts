@@ -59,6 +59,25 @@ export async function renameCable(projectId: string, currentLabel: string, newLa
   return res.json() as Promise<CableRecord>;
 }
 
+export async function deleteCable(projectId: string, label: string) {
+  const res = await fetch(`${BASE}/${projectId}/cables/${encodeURIComponent(label)}`, {
+    method: "DELETE",
+    headers: authHeaders(),
+  });
+  if (!res.ok && res.status !== 404) throw new Error(`deleteCable failed: ${res.status}`);
+  return res.json() as Promise<{ deleted: string }>;
+}
+
+export async function bulkDeleteCables(projectId: string, labels: string[]) {
+  const res = await fetch(`${BASE}/${projectId}/cables/bulk-delete`, {
+    method: "POST",
+    headers: authHeaders({ "Content-Type": "application/json" }),
+    body: JSON.stringify({ labels }),
+  });
+  if (!res.ok) throw new Error(`bulkDeleteCables failed: ${res.status}`);
+  return res.json() as Promise<{ deleted: string[] }>;
+}
+
 export type BulkCableItem = {
   connectionType: string;
   a: PortEndpoint;

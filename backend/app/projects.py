@@ -1119,6 +1119,22 @@ def _sync_cables_to_sotdb(project_id: str, cables: List[CableRecord]):
         logger.warning("Failed to sync cables to SoT DB: %s", exc)
 
 
+def _delete_cable_from_sotdb(project_id: str, label: str):
+    """Best-effort removal of a cable from SoT DB."""
+    if not USE_DB or not SessionLocal:
+        return
+    try:
+        from .sotdb.repository import SotDbRepository
+        repo = SotDbRepository()
+        with SessionLocal() as session:
+            existing = repo.get_cable_by_label(session, label, project_id=project_id)
+            if existing:
+                repo.delete_cable(session, existing["id"])
+                session.commit()
+    except Exception as exc:
+        logger.warning("Failed to delete cable from SoT DB: %s", exc)
+
+
 # ---- Project endpoints ----
 
 
@@ -1673,6 +1689,62 @@ def rename_cable(project_id: str, label: str, body: CableRename, user: User = De
     cables[idx] = rec
     _commit_project_change(project, bump_version=True, snapshot=True)
     return CableRecord(**rec)
+
+
+@router.delete("/{project_id}/cables/{label}", status_code=200)
+def delete_cable(project_id: str, label: str, user: User = Depends(get_current_user)):
+    """Delete a cable record by label. Also removes from SoT DB if present.
+
+    The label counter is NOT decremented — the label becomes free to re-use
+    only because _next_label / _all_used_labels no longer sees it.
+    """
+    project = load_project(project_id)
+    if not project:
+        raise HTTPException(404, "Project not found")
+    _require_project_access(user, project, "write")
+
+    cables = project["state"].get("cables", [])
+    upper = (label or "").upper()
+    idx = next((i for i, c in enumerate(cables) if c["label"].upper() == upper), -1)
+    if idx < 0:
+        raise HTTPException(404, f"Cable {label} not found")
+
+    removed = cables.pop(idx)
+    _commit_project_change(project, bump_version=True, snapshot=True)
+
+    # Also remove from SoT DB
+    _delete_cable_from_sotdb(project_id, upper)
+
+    return {"deleted": removed["label"]}
+
+
+class BulkCableDeleteRequest(BaseModel):
+    labels: List[str]
+
+
+@router.post("/{project_id}/cables/bulk-delete", status_code=200)
+def bulk_delete_cables(
+    project_id: str,
+    body: BulkCableDeleteRequest,
+    user: User = Depends(get_current_user),
+):
+    """Delete multiple cable records by label. Also removes from SoT DB."""
+    project = load_project(project_id)
+    if not project:
+        raise HTTPException(404, "Project not found")
+    _require_project_access(user, project, "write")
+
+    cables = project["state"].get("cables", [])
+    labels_upper = {l.upper() for l in body.labels}
+    removed = [c["label"] for c in cables if c["label"].upper() in labels_upper]
+    project["state"]["cables"] = [c for c in cables if c["label"].upper() not in labels_upper]
+
+    if removed:
+        _commit_project_change(project, bump_version=True, snapshot=True)
+        for lbl in removed:
+            _delete_cable_from_sotdb(project_id, lbl)
+
+    return {"deleted": removed}
 
 
 class BulkCableItem(BaseModel):
