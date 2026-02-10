@@ -36,6 +36,7 @@ import { useWebSocketStatus } from "../hooks/useWebSocketStatus";
 import { DeviceNode } from "./DeviceNode";
 import PatchPanelModal from "./modals/PatchPanelModal";
 import DrawingsLayer from "./DrawingsLayer";
+import CanvasBgPicker, { isLightColor } from "./CanvasBgPicker";
 import type { DrawingsState, DrawingObject, ShapePresetType, LineVariantType } from "../lib/drawing";
 import { createRectangle, createTextBox, createArrow, createShape, createLine } from "../lib/drawing";
 import type { DrawingTool } from "./DrawingToolbar";
@@ -141,6 +142,10 @@ type Props = {
   remoteCursors?: Map<string, { x: number; y: number; lastSeen: number }>;
   /** Callback when local cursor moves on canvas (for broadcasting to other users) */
   onCursorMove?: (position: { x: number; y: number }) => void;
+
+  /** Canvas background color for the color picker feature */
+  canvasBgColor?: string;
+  onCanvasBgColorChange?: (color: string) => void;
 
   /** Extra layers whose ports should be visible on the current canvas */
   extraVisibleLayers?: Set<LayerId>;
@@ -457,6 +462,8 @@ export function Canvas({
   bwMode,
   remoteCursors,
   onCursorMove,
+  canvasBgColor = "#080810",
+  onCanvasBgColorChange,
   extraVisibleLayers,
   onConnectionsDeleted,
 }: Props) {
@@ -3488,8 +3495,12 @@ export function Canvas({
           const isSelectedPort = portKey ? focusedPortSet.has(portKey) : false;
           const videoFlowPortKey = `${d.id}:${port.id}`;
           const isInVideoFlow = videoFlowPath.portKeys.has(videoFlowPortKey);
-          const radius = selected || isSelectedPort || isInVideoFlow ? 6 : 5;
+          const pinSize = selected || isSelectedPort || isInVideoFlow ? 12 : 10;
+          const portColor = isInVideoFlow ? "#06b6d4" : "#10b981";
           const strokeColor = isInVideoFlow ? "#22d3ee" : isSelectedPort ? "#bef264" : selected ? "#34d399" : "white";
+          const isConnected = (graph.connections ?? []).some(
+            (c) => (c.to.deviceId === d.id && c.to.portName === port.name) || (c.from.deviceId === d.id && c.from.portName === port.name)
+          );
           return (
             <g
               key={port.id}
@@ -3500,11 +3511,12 @@ export function Canvas({
                 handlePortClick(d, port);
               }}
             >
-              <circle
-                cx={cx}
-                cy={cy}
-                r={radius}
-                fill={isInVideoFlow ? "#06b6d4" : "#10b981"}
+              <rect
+                x={cx - pinSize / 2}
+                y={cy - pinSize / 2}
+                width={pinSize}
+                height={pinSize}
+                fill={isConnected || selected || isSelectedPort || isInVideoFlow ? portColor : "transparent"}
                 stroke={strokeColor}
                 strokeWidth={selected || isSelectedPort || isInVideoFlow ? 3 : 2}
               />
@@ -3535,8 +3547,12 @@ export function Canvas({
           const isSelectedPort = portKey ? focusedPortSet.has(portKey) : false;
           const videoFlowPortKey = `${d.id}:${port.id}`;
           const isInVideoFlow = videoFlowPath.portKeys.has(videoFlowPortKey);
-          const radius = selected || isSelectedPort || isInVideoFlow ? 6 : 5;
+          const pinSize = selected || isSelectedPort || isInVideoFlow ? 12 : 10;
+          const portColor = isInVideoFlow ? "#06b6d4" : "#38bdf8";
           const strokeColor = isInVideoFlow ? "#22d3ee" : isSelectedPort ? "#bef264" : selected ? "#60a5fa" : "white";
+          const isConnected = (graph.connections ?? []).some(
+            (c) => (c.to.deviceId === d.id && c.to.portName === port.name) || (c.from.deviceId === d.id && c.from.portName === port.name)
+          );
 
           // Position text to the left of the port
           const labelX = cx - 9;
@@ -3552,11 +3568,12 @@ export function Canvas({
                 handlePortClick(d, port);
               }}
             >
-              <circle
-                cx={cx}
-                cy={cy}
-                r={radius}
-                fill={isInVideoFlow ? "#06b6d4" : "#38bdf8"}
+              <rect
+                x={cx - pinSize / 2}
+                y={cy - pinSize / 2}
+                width={pinSize}
+                height={pinSize}
+                fill={isConnected || selected || isSelectedPort || isInVideoFlow ? portColor : "transparent"}
                 stroke={strokeColor}
                 strokeWidth={selected || isSelectedPort || isInVideoFlow ? 3 : 2}
               />
@@ -3591,10 +3608,13 @@ export function Canvas({
     );
   }
 
+  const gridLineColor = isLightColor(canvasBgColor) ? "rgba(0,0,0,0.06)" : "rgba(100,116,139,0.15)";
+
   return (
     <div
       ref={canvasRef}
       className="absolute inset-0 overflow-hidden select-none"
+      style={{ backgroundColor: canvasBgColor }}
       onWheel={onWheel}
       onPointerDown={handlePointerDown}
       onPointerMove={handlePointerMove}
@@ -3603,28 +3623,43 @@ export function Canvas({
       onContextMenu={(e) => e.preventDefault()}
     >
       <div className="pointer-events-none absolute left-1/2 top-2 z-20 -translate-x-1/2">
-        <div className="inline-flex rounded-full bg-slate-900/90 border border-slate-700 shadow">
-          {LAYER_META.map((layer) => (
-            <button
-              key={layer.id}
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                if (onLayerSelect) {
-                  onLayerSelect(layer.id);
-                } else {
-                  setActiveLayer(layer.id);
-                }
-              }}
-              className={`pointer-events-auto px-3 py-1 text-xs font-medium first:rounded-l-full last:rounded-r-full ${
-                activeLayer === layer.id
-                  ? "bg-sky-500 text-white"
-                  : "text-slate-300 hover:bg-slate-800"
-              }`}
-            >
-              {`${layer.label} (${layer.key})`}
-            </button>
-          ))}
+        <div className="inline-flex" style={{ background: "rgba(6,6,14,0.9)", border: "1px solid rgba(148,163,184,0.04)", borderRadius: 0, padding: 2 }}>
+          {LAYER_META.map((layer) => {
+            const tabColors: Record<string, string> = {
+              video: "#a855f7", audio: "#10b981", network: "#0ea5e9",
+              ip: "#6366f1", fiber: "#f59e0b", power: "#ef4444",
+              control: "#06b6d4", monitoring: "#84cc16", sync: "#64748b",
+            };
+            const lc = tabColors[layer.id] || "#64748b";
+            const isActive = activeLayer === layer.id;
+            return (
+              <button
+                key={layer.id}
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  if (onLayerSelect) {
+                    onLayerSelect(layer.id);
+                  } else {
+                    setActiveLayer(layer.id);
+                  }
+                }}
+                className="pointer-events-auto"
+                style={{
+                  borderRadius: 0,
+                  fontSize: 9,
+                  fontWeight: 500,
+                  padding: "5px 12px",
+                  color: isActive ? "#fff" : "#94a3b8",
+                  background: isActive ? `${lc}33` : "transparent",
+                  boxShadow: isActive ? `0 0 10px ${lc}26` : "none",
+                  transition: "all 150ms ease",
+                }}
+              >
+                {`${layer.label} (${layer.key})`}
+              </button>
+            );
+          })}
         </div>
       </div>
 
@@ -3633,7 +3668,7 @@ export function Canvas({
           className="absolute inset-0 pointer-events-none"
           style={{
             backgroundImage:
-              "linear-gradient(to right, rgba(100,116,139,0.15) 1px, transparent 1px), linear-gradient(to bottom, rgba(100,116,139,0.15) 1px, transparent 1px)",
+              `linear-gradient(to right, ${gridLineColor} 1px, transparent 1px), linear-gradient(to bottom, ${gridLineColor} 1px, transparent 1px)`,
             backgroundSize: `${gridCell}px ${gridCell}px`,
             backgroundPosition: `${gridPosX}px ${gridPosY}px`,
           }}
@@ -5049,30 +5084,50 @@ export function Canvas({
           return (
             <DeviceNode key={d.id} device={d} onOpenInLayer={onOpenInLayer}>
               <div
-                className="absolute rounded-xl shadow-lg overflow-visible"
+                className="absolute shadow-lg overflow-visible"
                 style={{
                   left: x,
                   top: y,
                   width: w,
                   height: h,
-                  background: bodyColor,
+                  borderRadius: 0,
+                  background: "#0d0d1a",
                   border: selected
-                    ? "2px solid rgba(94,234,212,0.9)"
-                    : "1px solid rgba(148,163,184,0.35)",
+                    ? `1px solid ${bodyColor}66`
+                    : "1px solid rgba(148,163,184,0.08)",
                   boxShadow: selected
-                    ? "0 0 0 2px rgba(56,189,248,0.35), 0 0 0 6px rgba(59,130,246,0.25)"
+                    ? `0 0 0 2px ${bodyColor}30`
                     : "0 4px 12px rgba(0,0,0,0.25)",
                   transition: "box-shadow 120ms ease, border-color 120ms ease, filter 200ms ease",
                   filter: bwMode ? "grayscale(100%)" : undefined,
                 }}
                 onMouseDown={(e) => handleDeviceMouseDown(d, e)}
               >
+                {/* Pulsing top-edge glow line */}
+                <div
+                  style={{
+                    position: "absolute",
+                    top: -1,
+                    left: -1,
+                    right: -1,
+                    height: 2,
+                    background: selected ? `${bodyColor}cc` : `${bodyColor}4d`,
+                    boxShadow: selected
+                      ? `0 0 10px ${bodyColor}80, 0 0 20px ${bodyColor}33`
+                      : "none",
+                    animation: selected ? "heb-pulse-glow 2s ease-in-out infinite" : "none",
+                    zIndex: 20,
+                    pointerEvents: "none",
+                  }}
+                />
                 <div className="relative w-full h-full">
                   <div
                     className="absolute inset-x-0 top-0 px-2 pt-1.5 pb-2 text-slate-100 pointer-events-none z-10"
                     style={{
-                      background: "linear-gradient(to bottom, rgba(15,23,42,0.95), rgba(15,23,42,0.4))",
-                      boxShadow: "0 1px 0 rgba(148,163,184,0.35)",
+                      borderRadius: 0,
+                      background: selected ? `${bodyColor}33` : `${bodyColor}1f`,
+                      borderBottom: `2px solid ${bodyColor}40`,
+                      boxShadow: selected ? `0 4px 20px ${bodyColor}1a` : "none",
                       backdropFilter: "blur(2px)",
                       minHeight: headerMinHeight,
                     }}
@@ -5080,19 +5135,29 @@ export function Canvas({
                     <div className="text-[12px] flex items-start justify-between leading-tight gap-2">
                       <div className="min-w-0 flex-1 space-y-0.5">
                         {showDetails ? (
-                          <div className="font-semibold truncate">{displayName}</div>
+                          <div style={{ fontWeight: 700 }} className="truncate">{displayName}</div>
                         ) : null}
                         {showDetails && displayDeviceTypeLabel ? (
-                          <div className="text-[11px] text-slate-200 leading-tight truncate">{displayDeviceTypeLabel}</div>
+                          <div style={{ fontSize: 8, color: "rgba(255,255,255,0.35)" }} className="leading-tight truncate">{displayDeviceTypeLabel}</div>
                         ) : null}
                         {showDetails && manufacturerModelLabel ? (
-                          <div className="text-[11px] text-slate-200 leading-tight truncate">
+                          <div style={{ fontSize: 8, color: "rgba(255,255,255,0.35)" }} className="leading-tight truncate">
                             {manufacturerModelLabel}
                           </div>
                         ) : null}
                       </div>
                       {showDetails && upperRoleLabel ? (
-                        <div className="ml-2 text-right text-[11px] font-semibold uppercase leading-tight text-slate-100">
+                        <div style={{
+                          fontSize: 7,
+                          fontWeight: 700,
+                          letterSpacing: 2,
+                          textTransform: "uppercase",
+                          color: `${bodyColor}e6`,
+                          background: "rgba(0,0,0,0.3)",
+                          padding: "3px 8px",
+                          border: `1px solid ${bodyColor}26`,
+                          borderRadius: 0,
+                        }}>
                           {upperRoleLabel}
                         </div>
                       ) : null}
@@ -5103,7 +5168,15 @@ export function Canvas({
                   <DevicePortsSVG d={d} />
                   {hasRack && (
                     <div className="absolute bottom-1 left-0 right-0 flex justify-center pointer-events-none">
-                      <div className="px-3 py-1 text-[11px] rounded-md bg-black text-white border border-white/20 shadow-sm">
+                      <div style={{
+                        borderRadius: 0,
+                        borderTop: "1px solid rgba(148,163,184,0.06)",
+                        fontSize: 9,
+                        textAlign: "center",
+                        color: "#475569",
+                        padding: "2px 8px",
+                        background: "rgba(0,0,0,0.3)",
+                      }}>
                         {rackDisplay}
                       </div>
                     </div>
@@ -5112,7 +5185,18 @@ export function Canvas({
 
                 {/* Resize handle (BODY) */}
                 <div
-                  className="absolute w-3 h-3 right-0 bottom-0 translate-x-1 translate-y-1 rounded-sm border border-white/50 bg-white/60 cursor-nwse-resize"
+                  style={{
+                    position: "absolute",
+                    width: 12,
+                    height: 12,
+                    right: 0,
+                    bottom: 0,
+                    transform: "translate(4px, 4px)",
+                    borderRadius: 0,
+                    border: "1px solid rgba(148,163,184,0.15)",
+                    background: "rgba(148,163,184,0.05)",
+                    cursor: "nwse-resize",
+                  }}
                   onMouseDown={(e) => {
                     e.stopPropagation();
                     setResizing({
@@ -5319,27 +5403,32 @@ export function Canvas({
       )}
 
       {/* Diagnostics */}
-      <div className="absolute bottom-2 right-3 text-[11px] text-slate-200 bg-black/40 px-2 py-1 rounded border border-white/10 flex items-center gap-2">
-        <span>{devices.length} devices • {graph.connections.length} connections {snapEnabled ? "• snap: ON" : ""}</span>
-        {/* Real-time sync status indicator */}
-        <span className="flex items-center gap-1" title={`Sync: ${wsStatus}`}>
-          <span
-            className={`w-2 h-2 rounded-full ${
-              wsStatus === "connected"
-                ? "bg-emerald-400"
-                : wsStatus === "connecting" || wsStatus === "reconnecting"
-                ? "bg-amber-400 animate-pulse"
-                : "bg-red-400"
-            }`}
-          />
-          <span className={wsStatus === "connected" ? "text-emerald-400" : wsStatus === "disconnected" ? "text-red-400" : "text-amber-400"}>
-            {wsStatus === "connected" ? "sync" : wsStatus === "reconnecting" ? "reconnecting..." : wsStatus === "connecting" ? "connecting..." : "offline"}
+      <div className="absolute bottom-0 left-0 right-0 flex items-center justify-between px-3 py-1.5" style={{ background: "rgba(6,6,14,0.95)", borderTop: "1px solid rgba(148,163,184,0.04)", fontSize: 9, color: "#334155" }}>
+        <span className="flex items-center gap-3">
+          <span>Select/Move: Drag • Pan: Right-drag / Pan tool • Wheel: Zoom • Connect: OUT → IN</span>
+          {onCanvasBgColorChange && (
+            <CanvasBgPicker color={canvasBgColor} onChange={onCanvasBgColorChange} />
+          )}
+        </span>
+        <span className="flex items-center gap-2">
+          <span>{devices.length} devices • {graph.connections.length} connections {snapEnabled ? "• snap: ON" : ""}</span>
+          {/* Real-time sync status indicator */}
+          <span className="flex items-center gap-1" title={`Sync: ${wsStatus}`}>
+            <span
+              style={{ width: 6, height: 6, borderRadius: 0 }}
+              className={`${
+                wsStatus === "connected"
+                  ? "bg-emerald-400"
+                  : wsStatus === "connecting" || wsStatus === "reconnecting"
+                  ? "bg-amber-400 animate-pulse"
+                  : "bg-red-400"
+              }`}
+            />
+            <span className={wsStatus === "connected" ? "text-emerald-400" : wsStatus === "disconnected" ? "text-red-400" : "text-amber-400"}>
+              {wsStatus === "connected" ? "sync" : wsStatus === "reconnecting" ? "reconnecting..." : wsStatus === "connecting" ? "connecting..." : "offline"}
+            </span>
           </span>
         </span>
-      </div>
-
-      <div className="absolute bottom-2 left-3 text-[11px] text-slate-400 bg-black/30 px-2 py-1 rounded">
-        Select/Move: Drag • Pan: Right-drag / Pan tool • Wheel: Zoom • Connect: OUT → IN
       </div>
     </div>
     </div>

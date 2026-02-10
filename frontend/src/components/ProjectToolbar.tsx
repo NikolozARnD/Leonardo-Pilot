@@ -152,11 +152,25 @@ export default function ProjectToolbar({
     setNameModal({ mode: "rename" });
   }
 
+  const tbBtnStyle: React.CSSProperties = {
+    borderRadius: 0,
+    background: "transparent",
+    border: "1px solid rgba(148,163,184,0.08)",
+    padding: "6px 14px",
+    fontSize: 11,
+    fontWeight: 500,
+    color: "#94a3b8",
+    cursor: "pointer",
+    transition: "all 120ms ease",
+  };
+  const tbBtnHover = "hover:border-sky-500/25 hover:shadow-[0_0_6px_rgba(56,189,248,0.08)] hover:text-slate-200";
+
   return (
     <div className="flex items-center gap-2 relative">
       <button
         onClick={handleNew}
-        className="px-2 py-1 rounded bg-slate-700 hover:bg-slate-600 text-xs"
+        className={`disabled:opacity-50 ${tbBtnHover}`}
+        style={tbBtnStyle}
         type="button"
       >
         New
@@ -164,7 +178,8 @@ export default function ProjectToolbar({
 
       <button
         onClick={handleOpen}
-        className="px-2 py-1 rounded bg-slate-700 hover:bg-slate-600 text-xs"
+        className={`disabled:opacity-50 ${tbBtnHover}`}
+        style={tbBtnStyle}
         type="button"
       >
         Open…
@@ -172,7 +187,8 @@ export default function ProjectToolbar({
 
       <button
         onClick={handleSave}
-        className="px-2 py-1 rounded bg-slate-700 hover:bg-slate-600 text-xs disabled:opacity-50"
+        className={`disabled:opacity-50 ${tbBtnHover}`}
+        style={tbBtnStyle}
         type="button"
         disabled={!projectId}
       >
@@ -181,7 +197,8 @@ export default function ProjectToolbar({
 
       <button
         onClick={handleSaveAs}
-        className="px-2 py-1 rounded bg-slate-700 hover:bg-slate-600 text-xs disabled:opacity-50"
+        className={`disabled:opacity-50 ${tbBtnHover}`}
+        style={tbBtnStyle}
         type="button"
       >
         Save As…
@@ -189,7 +206,8 @@ export default function ProjectToolbar({
 
       <button
         onClick={handleRename}
-        className="px-2 py-1 rounded bg-slate-700 hover:bg-slate-600 text-xs disabled:opacity-50"
+        className={`disabled:opacity-50 ${tbBtnHover}`}
+        style={tbBtnStyle}
         type="button"
         disabled={!projectId}
       >
@@ -198,7 +216,8 @@ export default function ProjectToolbar({
 
       <button
         onClick={() => setSotDbPanelOpen(true)}
-        className="ml-4 px-2 py-1 rounded bg-emerald-700 hover:bg-emerald-600 text-xs"
+        className={`disabled:opacity-50 ${tbBtnHover}`}
+        style={{ ...tbBtnStyle, borderLeft: "3px solid #10b981", marginLeft: 12 }}
         type="button"
       >
         SoT-DB
@@ -212,16 +231,17 @@ export default function ProjectToolbar({
           }
           setSyncModalOpen(true);
         }}
-        className={`px-2 py-1 rounded text-xs disabled:opacity-50 ${
-          netboxActivated
-            ? "bg-red-400 hover:bg-red-300 text-slate-900"
-            : "bg-red-400/50 hover:bg-red-400/70 text-slate-200"
-        }`}
+        className="disabled:opacity-50"
+        style={{
+          ...tbBtnStyle,
+          borderLeft: "3px solid #ef4444",
+          color: netboxActivated ? "#fca5a5" : "#94a3b8",
+        }}
         type="button"
         disabled={syncingNetbox}
         title={netboxActivated ? "Sync from NetBox" : "Click to activate NetBox features"}
       >
-        {syncingNetbox ? "Syncing…" : netboxActivated ? "Sync NetBox" : "🔒 Sync NetBox"}
+        {syncingNetbox ? "Syncing…" : netboxActivated ? "Sync NetBox" : "Sync NetBox"}
       </button>
 
       <LocalProjectsModal
