@@ -24,3 +24,6 @@ bitsandbytes
 # WebSocket real-time collaboration (Phase 3)
 redis>=5.0.0
 websockets>=12.0
+
+# PDF export (vector SVG-to-PDF conversion)
+cairosvg>=2.7.0

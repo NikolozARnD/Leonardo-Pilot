@@ -102,3 +102,14 @@ def get_me(user: User = Depends(get_current_user)):
 def list_all_users(user: User = Depends(get_current_user)):
     require_admin(user)
     return list_users()
+
+
+class PublicUserInfo(BaseModel):
+    id: str
+    name: str | None = None
+
+
+@router.get("/directory", response_model=list[PublicUserInfo])
+def list_user_directory(user: User = Depends(get_current_user)):
+    """Return minimal user info (id + name) for project folder display. Any authenticated user can call this."""
+    return [PublicUserInfo(id=u.id, name=u.name) for u in list_users()]

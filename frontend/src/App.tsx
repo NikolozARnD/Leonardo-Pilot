@@ -54,6 +54,7 @@ import RiverConnectionsModal from "./components/modals/RiverConnectionsModal";
 import CrossPointsModal from "./components/modals/CrossPointsModal";
 import NetworkConfigModal from "./components/modals/NetworkConfigModal";
 import HelpModal from "./components/modals/HelpModal";
+import ExportCanvasPdfModal from "./components/modals/ExportCanvasPdfModal";
 import DrawingToolbar, { type DrawingTool } from "./components/DrawingToolbar";
 import {
   type DrawingsState,
@@ -94,6 +95,7 @@ import {
   type GraphState,
   type Device,
   type Port,
+  type PortTag,
   type DeviceVertex,
   type VertexSide,
   createConnectionsFromVertexMapping,
@@ -977,6 +979,7 @@ function LeonardoApp({
   const [videoFlowHighlight, setVideoFlowHighlight] = useState<{ deviceId: string; portId: string } | null>(null);
   const [patchPanelOpen, setPatchPanelOpen] = useState(false);
   const [selectedCableIds, setSelectedCableIds] = useState<Set<string>>(new Set());
+  const [selectedPortIds, setSelectedPortIds] = useState<Set<string>>(new Set());
   // Designated patch panel device (selected via Cross Points tab "Set as Patch Panel" button)
   const [designatedPatchPanelDeviceId, setDesignatedPatchPanelDeviceId] = useState<number | null>(null);
 
@@ -1007,6 +1010,7 @@ function LeonardoApp({
 
   // Help modal
   const [helpModalOpen, setHelpModalOpen] = useState(false);
+  const [exportPdfOpen, setExportPdfOpen] = useState(false);
 
   // Drawing mode state
   const [drawingMode, setDrawingMode] = useState(false);
@@ -5426,6 +5430,17 @@ function LeonardoApp({
           <div className="flex items-center gap-2">
             <button
               type="button"
+              onClick={() => setExportPdfOpen(true)}
+              className="px-2 py-1 rounded bg-slate-700 hover:bg-slate-600 flex items-center gap-1"
+              title="Export canvas as vector SVG/PDF"
+            >
+              <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 10v6m0 0l-3-3m3 3l3-3m2 8H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
+              </svg>
+              Export PDF
+            </button>
+            <button
+              type="button"
               onClick={() => setHelpModalOpen(true)}
               className="px-2 py-1 rounded bg-slate-700 hover:bg-slate-600 flex items-center gap-1"
               title="Help & Documentation"
@@ -7118,88 +7133,274 @@ function LeonardoApp({
                         </label>
                       </div>
 
-                      {/* Port removal */}
+                      {/* Port management with multi-select, tagging, reorder */}
                       <div className="rounded border border-slate-700 p-2">
-                        <div className="text-xs font-semibold text-slate-300 mb-1">Ports</div>
+                        <div className="flex items-center justify-between mb-1">
+                          <div className="text-xs font-semibold text-slate-300">Ports</div>
+                          {selectedPortIds.size > 0 && (
+                            <div className="flex items-center gap-1">
+                              <span className="text-[10px] text-slate-400">{selectedPortIds.size} selected</span>
+                              <button
+                                className="px-1.5 py-0.5 rounded bg-red-900/60 hover:bg-red-800 text-[10px] text-red-300"
+                                onClick={() => {
+                                  const idsToRemove = selectedPortIds;
+                                  updateGraph((g) => ({
+                                    ...g,
+                                    devices: g.devices.map((d) =>
+                                      d.id === dev.id ? { ...d, ports: d.ports.filter((x) => !idsToRemove.has(x.id)) } : d
+                                    ),
+                                    connections: g.connections.filter((c) => {
+                                      const removedPorts = dev.ports.filter((p) => idsToRemove.has(p.id));
+                                      return !removedPorts.some((p) => {
+                                        const fromHit = c.from?.deviceId === dev.id && (c.from?.portName === p.name || c.from?.portId === p.id);
+                                        const toHit = c.to?.deviceId === dev.id && (c.to?.portName === p.name || c.to?.portId === p.id);
+                                        return fromHit || toHit;
+                                      });
+                                    }),
+                                  }));
+                                  setSelectedPortIds(new Set());
+                                }}
+                                title="Delete selected ports"
+                              >
+                                Delete
+                              </button>
+                              <button
+                                className="px-1.5 py-0.5 rounded bg-slate-700 hover:bg-slate-600 text-[10px] text-slate-300"
+                                onClick={() => setSelectedPortIds(new Set())}
+                                title="Clear selection"
+                              >
+                                Clear
+                              </button>
+                            </div>
+                          )}
+                        </div>
+
+                        {/* Select All / Deselect All */}
+                        {dev.ports.length > 0 && (
+                          <div className="flex gap-1 mb-1">
+                            <button
+                              className="px-1.5 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-[10px] text-slate-400"
+                              onClick={() => setSelectedPortIds(new Set(dev.ports.map((p) => p.id)))}
+                            >
+                              Select All
+                            </button>
+                            <button
+                              className="px-1.5 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-[10px] text-slate-400"
+                              onClick={() => setSelectedPortIds(new Set())}
+                            >
+                              Deselect
+                            </button>
+                          </div>
+                        )}
+
+                        {/* Tag selected ports */}
+                        {selectedPortIds.size > 0 && (
+                          <div className="mb-2 p-1.5 rounded border border-slate-600 bg-slate-800/50">
+                            <div className="text-[10px] text-slate-400 mb-1">Tag selected ports:</div>
+                            <div className="flex flex-wrap gap-1">
+                              {(["video", "audio", "network", "ip", "fiber", "power", "control", "monitoring", "sync"] as PortTag[]).map((tag) => {
+                                const selectedPorts = dev.ports.filter((p) => selectedPortIds.has(p.id));
+                                const allHaveTag = selectedPorts.every((p) => p.tags?.includes(tag));
+                                return (
+                                  <button
+                                    key={tag}
+                                    className={`px-1.5 py-0.5 rounded text-[10px] border transition-colors ${
+                                      allHaveTag
+                                        ? "bg-blue-600 border-blue-500 text-white"
+                                        : "bg-slate-700 border-slate-600 text-slate-300 hover:bg-slate-600"
+                                    }`}
+                                    onClick={() => {
+                                      updateGraph((g) => ({
+                                        ...g,
+                                        devices: g.devices.map((d) => {
+                                          if (d.id !== dev.id) return d;
+                                          return {
+                                            ...d,
+                                            ports: d.ports.map((port) => {
+                                              if (!selectedPortIds.has(port.id)) return port;
+                                              const currentTags = port.tags || [];
+                                              const newTags = allHaveTag
+                                                ? currentTags.filter((t) => t !== tag)
+                                                : [...currentTags.filter((t) => t !== tag), tag];
+                                              return { ...port, tags: newTags.length > 0 ? newTags : undefined };
+                                            }),
+                                          };
+                                        }),
+                                      }));
+                                    }}
+                                    title={`${allHaveTag ? "Remove" : "Add"} ${tag} tag`}
+                                  >
+                                    {tag === "ip" ? "KVM/IP" : tag.charAt(0).toUpperCase() + tag.slice(1)}
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          </div>
+                        )}
+
                         {dev.ports.length === 0 ? (
                           <div className="text-slate-500 text-sm">No ports.</div>
                         ) : (
-                          <div className="space-y-1">
-                            {dev.ports.map((p) => (
-                              <div key={p.id} className="flex items-center gap-2 text-sm">
-                                <input
-                                  value={p.name}
-                                  onChange={(e) => {
-                                    const name = e.target.value;
-                                    const prevName = p.name;
-                                    updateGraph((g) => ({
-                                      ...g,
-                                      devices: g.devices.map((d) => {
-                                        if (d.id !== dev.id) return d;
-                                        const next: any = {
-                                          ...d,
-                                          ports: d.ports.map((port) =>
-                                            port.id === p.id ? { ...port, name } : port
-                                          ),
-                                        };
-
-                                        if ((next as any).__nb_interfaces) {
-                                          next.__nb_interfaces = (next as any).__nb_interfaces.map((nb: any) =>
-                                            nb.name === prevName ? { ...nb, name } : nb
-                                          );
-                                        }
-                                        if ((next as any).__nb_rear_ports) {
-                                          next.__nb_rear_ports = (next as any).__nb_rear_ports.map((nb: any) =>
-                                            nb.name === prevName ? { ...nb, name } : nb
-                                          );
-                                        }
-                                        if ((next as any).__nb_front_ports) {
-                                          next.__nb_front_ports = (next as any).__nb_front_ports.map((nb: any) =>
-                                            nb.name === prevName ? { ...nb, name } : nb
-                                          );
-                                        }
-
-                                        return next;
-                                      }),
-                                      connections: g.connections.map((c) => {
-                                        const updateEnd = (end: any) =>
-                                          end.deviceId === dev.id &&
-                                          ((end.portId && end.portId === (p as any).id) || end.portName === prevName)
-                                            ? { ...end, portName: name }
-                                            : end;
-                                        return { ...c, from: updateEnd(c.from), to: updateEnd(c.to) };
-                                      }),
-                                    }));
-                                  }}
-                                  className="w-full bg-slate-900 border border-slate-700 rounded px-2 py-1 text-xs text-slate-100"
-                                />
-                                <span className="text-slate-500 text-xs whitespace-nowrap">({p.type})</span>
-                                <button
-                                  className="px-2 py-1 rounded bg-slate-700 hover:bg-slate-600 text-xs"
-                                  onClick={() => {
-                                    updateGraph((g) => ({
-                                      ...g,
-                                      devices: g.devices.map((d) =>
-                                        d.id === dev.id ? { ...d, ports: d.ports.filter((x) => x.id !== p.id) } : d
-                                      ),
-                                      // drop any connections that used this port (by name OR id)
-                                      connections: g.connections.filter((c) => {
-                                        const fromHit =
-                                          c.from?.deviceId === dev.id &&
-                                          (c.from?.portName === p.name || c.from?.portId === (p as any).id);
-                                        const toHit =
-                                          c.to?.deviceId === dev.id &&
-                                          (c.to?.portName === p.name || c.to?.portId === (p as any).id);
-                                        return !(fromHit || toHit);
-                                      }),
-                                    }));
-                                  }}
-                                  title="Remove this port"
+                          <div className="space-y-1 max-h-[300px] overflow-y-auto">
+                            {dev.ports.map((p, portIdx) => {
+                              const isSelected = selectedPortIds.has(p.id);
+                              return (
+                                <div
+                                  key={p.id}
+                                  className={`flex items-center gap-1 text-sm rounded px-1 py-0.5 ${
+                                    isSelected ? "bg-blue-900/30 border border-blue-700/50" : ""
+                                  }`}
                                 >
-                                  Remove
-                                </button>
-                              </div>
-                            ))}
+                                  <input
+                                    type="checkbox"
+                                    checked={isSelected}
+                                    onChange={(e) => {
+                                      setSelectedPortIds((prev) => {
+                                        const next = new Set(prev);
+                                        if (e.target.checked) next.add(p.id);
+                                        else next.delete(p.id);
+                                        return next;
+                                      });
+                                    }}
+                                    className="flex-shrink-0"
+                                  />
+                                  <input
+                                    value={p.name}
+                                    onChange={(e) => {
+                                      const name = e.target.value;
+                                      const prevName = p.name;
+                                      updateGraph((g) => ({
+                                        ...g,
+                                        devices: g.devices.map((d) => {
+                                          if (d.id !== dev.id) return d;
+                                          const next: any = {
+                                            ...d,
+                                            ports: d.ports.map((port) =>
+                                              port.id === p.id ? { ...port, name } : port
+                                            ),
+                                          };
+                                          if ((next as any).__nb_interfaces) {
+                                            next.__nb_interfaces = (next as any).__nb_interfaces.map((nb: any) =>
+                                              nb.name === prevName ? { ...nb, name } : nb
+                                            );
+                                          }
+                                          if ((next as any).__nb_rear_ports) {
+                                            next.__nb_rear_ports = (next as any).__nb_rear_ports.map((nb: any) =>
+                                              nb.name === prevName ? { ...nb, name } : nb
+                                            );
+                                          }
+                                          if ((next as any).__nb_front_ports) {
+                                            next.__nb_front_ports = (next as any).__nb_front_ports.map((nb: any) =>
+                                              nb.name === prevName ? { ...nb, name } : nb
+                                            );
+                                          }
+                                          return next;
+                                        }),
+                                        connections: g.connections.map((c) => {
+                                          const updateEnd = (end: any) =>
+                                            end.deviceId === dev.id &&
+                                            ((end.portId && end.portId === (p as any).id) || end.portName === prevName)
+                                              ? { ...end, portName: name }
+                                              : end;
+                                          return { ...c, from: updateEnd(c.from), to: updateEnd(c.to) };
+                                        }),
+                                      }));
+                                    }}
+                                    className="flex-1 min-w-0 bg-slate-900 border border-slate-700 rounded px-1.5 py-0.5 text-xs text-slate-100"
+                                  />
+                                  <span className="text-slate-500 text-[10px] whitespace-nowrap">({p.type})</span>
+                                  <span className="text-slate-600 text-[10px]">{p.direction === "IN" ? "IN" : "OUT"}</span>
+                                  {/* Port tags display */}
+                                  {p.tags && p.tags.length > 0 && (
+                                    <div className="flex gap-0.5 flex-shrink-0">
+                                      {p.tags.map((t) => (
+                                        <span key={t} className="px-1 py-0 rounded bg-blue-900/50 text-[8px] text-blue-300">{t === "ip" ? "KVM" : t.slice(0, 3)}</span>
+                                      ))}
+                                    </div>
+                                  )}
+                                  {/* Move up */}
+                                  <button
+                                    className="px-1 py-0.5 rounded bg-slate-700 hover:bg-slate-600 text-[10px] text-slate-300 disabled:opacity-30"
+                                    disabled={portIdx === 0}
+                                    onClick={() => {
+                                      updateGraph((g) => ({
+                                        ...g,
+                                        devices: g.devices.map((d) => {
+                                          if (d.id !== dev.id) return d;
+                                          const newPorts = [...d.ports];
+                                          [newPorts[portIdx - 1], newPorts[portIdx]] = [newPorts[portIdx], newPorts[portIdx - 1]];
+                                          return { ...d, ports: newPorts };
+                                        }),
+                                      }));
+                                    }}
+                                    title="Move up"
+                                  >
+                                    ^
+                                  </button>
+                                  {/* Move down */}
+                                  <button
+                                    className="px-1 py-0.5 rounded bg-slate-700 hover:bg-slate-600 text-[10px] text-slate-300 disabled:opacity-30"
+                                    disabled={portIdx === dev.ports.length - 1}
+                                    onClick={() => {
+                                      updateGraph((g) => ({
+                                        ...g,
+                                        devices: g.devices.map((d) => {
+                                          if (d.id !== dev.id) return d;
+                                          const newPorts = [...d.ports];
+                                          [newPorts[portIdx], newPorts[portIdx + 1]] = [newPorts[portIdx + 1], newPorts[portIdx]];
+                                          return { ...d, ports: newPorts };
+                                        }),
+                                      }));
+                                    }}
+                                    title="Move down"
+                                  >
+                                    v
+                                  </button>
+                                  {/* Switch side (IN<->OUT) */}
+                                  <button
+                                    className="px-1 py-0.5 rounded bg-slate-700 hover:bg-slate-600 text-[10px] text-slate-300"
+                                    onClick={() => {
+                                      updateGraph((g) => ({
+                                        ...g,
+                                        devices: g.devices.map((d) => {
+                                          if (d.id !== dev.id) return d;
+                                          return {
+                                            ...d,
+                                            ports: d.ports.map((port) =>
+                                              port.id === p.id
+                                                ? { ...port, direction: port.direction === "IN" ? "OUT" as const : "IN" as const }
+                                                : port
+                                            ),
+                                          };
+                                        }),
+                                      }));
+                                    }}
+                                    title={`Switch to ${p.direction === "IN" ? "OUT" : "IN"} side`}
+                                  >
+                                    {p.direction === "IN" ? ">" : "<"}
+                                  </button>
+                                  <button
+                                    className="px-1 py-0.5 rounded bg-slate-700 hover:bg-slate-600 text-[10px] text-slate-300"
+                                    onClick={() => {
+                                      updateGraph((g) => ({
+                                        ...g,
+                                        devices: g.devices.map((d) =>
+                                          d.id === dev.id ? { ...d, ports: d.ports.filter((x) => x.id !== p.id) } : d
+                                        ),
+                                        connections: g.connections.filter((c) => {
+                                          const fromHit = c.from?.deviceId === dev.id && (c.from?.portName === p.name || c.from?.portId === (p as any).id);
+                                          const toHit = c.to?.deviceId === dev.id && (c.to?.portName === p.name || c.to?.portId === (p as any).id);
+                                          return !(fromHit || toHit);
+                                        }),
+                                      }));
+                                    }}
+                                    title="Remove this port"
+                                  >
+                                    x
+                                  </button>
+                                </div>
+                              );
+                            })}
                           </div>
                         )}
                       </div>
@@ -8394,6 +8595,19 @@ function LeonardoApp({
       <HelpModal
         open={helpModalOpen}
         onClose={() => setHelpModalOpen(false)}
+      />
+
+      <ExportCanvasPdfModal
+        open={exportPdfOpen}
+        onClose={() => setExportPdfOpen(false)}
+        graph={graph}
+        drawings={drawings}
+        routes={routes}
+        routeStyle={routeStyle}
+        projectName={projectName || ""}
+        canvasName={activeLayer || "master"}
+        activeLayer={activeLayer}
+        userName={user?.id || ""}
       />
 
     </div>

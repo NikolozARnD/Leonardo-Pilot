@@ -46,6 +46,7 @@ else:
 
 from .sotdb import router as sotdb_router
 from .network_config import router as network_config_router
+from .export_pdf import router as export_pdf_router
 from .layout_engine import compute_layout
 from .analytics import analyze_graph
 from backend.app.graph_engine import validate_graph
@@ -277,6 +278,7 @@ if NETBOX_ENABLED and netbox_router:
     app.include_router(netbox_router)  # exposes /api/netbox/*
 app.include_router(sotdb_router)   # exposes /api/sotdb/*
 app.include_router(network_config_router)  # exposes /api/generate-ansible, /api/validate-network-config
+app.include_router(export_pdf_router)  # exposes /api/export/canvas-pdf
 
 
 @app.get("/api/audit")
