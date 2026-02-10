@@ -36,6 +36,7 @@ import { useWebSocketStatus } from "../hooks/useWebSocketStatus";
 import { DeviceNode } from "./DeviceNode";
 import PatchPanelModal from "./modals/PatchPanelModal";
 import DrawingsLayer from "./DrawingsLayer";
+import CanvasBgPicker, { isLightColor } from "./CanvasBgPicker";
 import type { DrawingsState, DrawingObject, ShapePresetType, LineVariantType } from "../lib/drawing";
 import { createRectangle, createTextBox, createArrow, createShape, createLine } from "../lib/drawing";
 import type { DrawingTool } from "./DrawingToolbar";
@@ -141,6 +142,10 @@ type Props = {
   remoteCursors?: Map<string, { x: number; y: number; lastSeen: number }>;
   /** Callback when local cursor moves on canvas (for broadcasting to other users) */
   onCursorMove?: (position: { x: number; y: number }) => void;
+
+  /** Canvas background color for the color picker feature */
+  canvasBgColor?: string;
+  onCanvasBgColorChange?: (color: string) => void;
 
   /** Extra layers whose ports should be visible on the current canvas */
   extraVisibleLayers?: Set<LayerId>;
@@ -457,6 +462,8 @@ export function Canvas({
   bwMode,
   remoteCursors,
   onCursorMove,
+  canvasBgColor = "#080810",
+  onCanvasBgColorChange,
   extraVisibleLayers,
   onConnectionsDeleted,
 }: Props) {
@@ -3595,6 +3602,7 @@ export function Canvas({
     <div
       ref={canvasRef}
       className="absolute inset-0 overflow-hidden select-none"
+      style={{ backgroundColor: canvasBgColor }}
       onWheel={onWheel}
       onPointerDown={handlePointerDown}
       onPointerMove={handlePointerMove}
@@ -3647,7 +3655,7 @@ export function Canvas({
           className="absolute inset-0 pointer-events-none"
           style={{
             backgroundImage:
-              "linear-gradient(to right, rgba(100,116,139,0.15) 1px, transparent 1px), linear-gradient(to bottom, rgba(100,116,139,0.15) 1px, transparent 1px)",
+              `linear-gradient(to right, ${isLightColor(canvasBgColor) ? "rgba(0,0,0,0.06)" : "rgba(100,116,139,0.15)"} 1px, transparent 1px), linear-gradient(to bottom, ${isLightColor(canvasBgColor) ? "rgba(0,0,0,0.06)" : "rgba(100,116,139,0.15)"} 1px, transparent 1px)`,
             backgroundSize: `${gridCell}px ${gridCell}px`,
             backgroundPosition: `${gridPosX}px ${gridPosY}px`,
           }}
@@ -5069,13 +5077,13 @@ export function Canvas({
                   top: y,
                   width: w,
                   height: h,
-                  background: bodyColor,
+                  background: `color-mix(in srgb, ${bodyColor} 30%, #0f172a)`,
                   border: selected
-                    ? `2px solid ${bodyColor}cc`
-                    : "1px solid rgba(148,163,184,0.2)",
+                    ? `2px solid ${bodyColor}`
+                    : "1px solid rgba(148,163,184,0.15)",
                   boxShadow: selected
-                    ? `0 0 0 1px ${bodyColor}40, 0 0 18px ${bodyColor}25, 0 8px 24px rgba(0,0,0,0.3)`
-                    : "0 2px 8px rgba(0,0,0,0.2), 0 4px 16px rgba(0,0,0,0.12)",
+                    ? `0 0 0 2px ${bodyColor}90, 0 0 24px ${bodyColor}50, 0 0 48px ${bodyColor}25, 0 8px 32px rgba(0,0,0,0.4)`
+                    : "0 2px 8px rgba(0,0,0,0.25), 0 4px 16px rgba(0,0,0,0.15)",
                   transition: "box-shadow 200ms ease, border-color 200ms ease, filter 200ms ease",
                   filter: bwMode ? "grayscale(100%)" : undefined,
                 }}
@@ -5085,9 +5093,11 @@ export function Canvas({
                   <div
                     className="absolute inset-x-0 top-0 px-2 pt-1.5 pb-2 text-slate-100 pointer-events-none z-10 rounded-t-xl"
                     style={{
-                      background: `linear-gradient(to bottom, ${bodyColor}e6 0%, ${bodyColor}80 40%, ${bodyColor}20 100%)`,
-                      borderBottom: `1px solid ${bodyColor}50`,
-                      backdropFilter: "blur(4px)",
+                      background: bodyColor,
+                      borderBottom: `1px solid rgba(255,255,255,0.1)`,
+                      border: `1px solid ${bodyColor}aa`,
+                      borderRadius: "0.75rem 0.75rem 0 0",
+                      boxShadow: `inset 0 1px 0 rgba(255,255,255,0.15), 0 2px 12px ${bodyColor}40`,
                       minHeight: headerMinHeight,
                     }}
                   >
@@ -5383,10 +5393,13 @@ export function Canvas({
       </div>
 
       <div
-        className="absolute bottom-2 left-3 text-[11px] text-slate-500 px-2.5 py-1 rounded-lg border border-white/[0.04]"
+        className="absolute bottom-2 left-3 text-[11px] text-slate-500 px-2.5 py-1 rounded-lg border border-white/[0.04] flex items-center gap-3"
         style={{ background: "rgba(15,23,42,0.45)", backdropFilter: "blur(12px)", WebkitBackdropFilter: "blur(12px)" }}
       >
-        Select/Move: Drag &middot; Pan: Right-drag / Pan tool &middot; Wheel: Zoom &middot; Connect: OUT → IN
+        <span>Select/Move: Drag &middot; Pan: Right-drag / Pan tool &middot; Wheel: Zoom &middot; Connect: OUT → IN</span>
+        {onCanvasBgColorChange && (
+          <CanvasBgPicker color={canvasBgColor} onChange={onCanvasBgColorChange} />
+        )}
       </div>
     </div>
     </div>
