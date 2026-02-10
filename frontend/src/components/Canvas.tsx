@@ -5069,13 +5069,13 @@ export function Canvas({
                   top: y,
                   width: w,
                   height: h,
-                  background: bodyColor,
+                  background: `color-mix(in srgb, ${bodyColor} 30%, #0f172a)`,
                   border: selected
-                    ? `2px solid ${bodyColor}cc`
-                    : "1px solid rgba(148,163,184,0.2)",
+                    ? `2px solid ${bodyColor}`
+                    : "1px solid rgba(148,163,184,0.15)",
                   boxShadow: selected
-                    ? `0 0 0 1px ${bodyColor}40, 0 0 18px ${bodyColor}25, 0 8px 24px rgba(0,0,0,0.3)`
-                    : "0 2px 8px rgba(0,0,0,0.2), 0 4px 16px rgba(0,0,0,0.12)",
+                    ? `0 0 0 2px ${bodyColor}90, 0 0 24px ${bodyColor}50, 0 0 48px ${bodyColor}25, 0 8px 32px rgba(0,0,0,0.4)`
+                    : "0 2px 8px rgba(0,0,0,0.25), 0 4px 16px rgba(0,0,0,0.15)",
                   transition: "box-shadow 200ms ease, border-color 200ms ease, filter 200ms ease",
                   filter: bwMode ? "grayscale(100%)" : undefined,
                 }}
@@ -5085,9 +5085,11 @@ export function Canvas({
                   <div
                     className="absolute inset-x-0 top-0 px-2 pt-1.5 pb-2 text-slate-100 pointer-events-none z-10 rounded-t-xl"
                     style={{
-                      background: `linear-gradient(to bottom, ${bodyColor}e6 0%, ${bodyColor}80 40%, ${bodyColor}20 100%)`,
-                      borderBottom: `1px solid ${bodyColor}50`,
-                      backdropFilter: "blur(4px)",
+                      background: bodyColor,
+                      borderBottom: `1px solid rgba(255,255,255,0.1)`,
+                      border: `1px solid ${bodyColor}aa`,
+                      borderRadius: "0.75rem 0.75rem 0 0",
+                      boxShadow: `inset 0 1px 0 rgba(255,255,255,0.15), 0 2px 12px ${bodyColor}40`,
                       minHeight: headerMinHeight,
                     }}
                   >
