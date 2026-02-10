@@ -427,7 +427,15 @@ function LeonardoApp({
     deviceId: null,
   });
   const initialRackLoadRef = useRef(false);
-  const [canvasKind, setCanvasKind] = useState<CanvasKind>("layer");
+  const [canvasKind, setCanvasKind] = useState<CanvasKind>(() => {
+    // Restore canvas kind from localStorage synchronously to avoid a flash
+    // of the Video (layer) canvas when the user refreshes (F5) while on Master.
+    if (initialProjectId) {
+      const persisted = loadUiView(initialProjectId);
+      if (persisted) return persisted.canvasKind;
+    }
+    return "layer";
+  });
   const [bwMode, setBwMode] = useState(false); // Black & white filter mode
   const activeLayer = useStore((s) => s.ui.activeLayer);
   const setActiveLayer = useStore((s) => s.setActiveLayer);
@@ -2737,6 +2745,9 @@ function LeonardoApp({
     } else if (nextRackLayout.racks.length > 0) {
       setCanvasKind("master");
     }
+    // Mark initial rack load as done so syncProjectFromServer doesn't
+    // re-apply the canvas view and potentially override what we just set.
+    initialRackLoadRef.current = true;
     setSelectedIds(new Set());
     setProjectName(proj.name || fallbackName);
     setCurrentProjectId(proj.id);
