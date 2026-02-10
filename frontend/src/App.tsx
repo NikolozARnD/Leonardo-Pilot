@@ -3627,10 +3627,13 @@ function LeonardoApp({
   );
 
   const handleCreateVertexConnections = useCallback(
-    (payload: Parameters<typeof createConnectionsFromVertexMapping>[1]) => {
+    async (payload: Parameters<typeof createConnectionsFromVertexMapping>[1]) => {
       updateGraph((g) => createConnectionsFromVertexMapping(normalizeGraphState(g), payload));
 
-      // Register cables with the backend for label tracking
+      // Register cables with the backend for label tracking + SoT DB sync.
+      // This is awaited so the caller (VertexConnectModal) can wait for
+      // registration to finish before closing, preventing stale label
+      // numbers on the next invocation.
       const projectId = getSessionProjectId();
       if (projectId) {
         const items: BulkCableItem[] = [];
@@ -3656,9 +3659,7 @@ function LeonardoApp({
           });
         }
         if (items.length > 0) {
-          bulkRegisterCables(projectId, items).catch((err) =>
-            console.warn("Failed to register cables:", err)
-          );
+          await bulkRegisterCables(projectId, items);
         }
       }
     },
@@ -8446,10 +8447,10 @@ function LeonardoApp({
           setVertexConnectOpen(false);
           if (mode === "vertexConnect") setMode("selectAll");
         }}
-        onCreate={(payload) => {
-          handleCreateVertexConnections(payload);
-          setVertexConnectOpen(false);
-          if (mode === "vertexConnect") setMode("selectAll");
+        onCreate={async (payload) => {
+          await handleCreateVertexConnections(payload);
+          // Modal's handleSubmit calls onClose() after this resolves,
+          // so don't close here — let the modal manage its own close.
         }}
       />
 

@@ -71,6 +71,7 @@ import {
   type SotChoices,
 } from "../lib/sotdb";
 import { fetchNetboxRoleColors } from "../lib/api";
+import { getSessionProjectId } from "../lib/projectSession";
 import ExcelImportModal from "./modals/ExcelImportModal";
 import SotDbEditModal, { type EditField } from "./modals/SotDbEditModal";
 
@@ -812,7 +813,8 @@ export default function SotDbPanel({ open, onClose, navigateToDeviceId, onNaviga
   const loadCables = useCallback(async () => {
     setLoading(true);
     try {
-      const data = await fetchSotCables();
+      const pid = getSessionProjectId() || undefined;
+      const data = await fetchSotCables(pid ? { project_id: pid } : undefined);
       setCables(data);
       setError(null);
     } catch (e: any) {
