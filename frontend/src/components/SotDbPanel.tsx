@@ -561,9 +561,9 @@ export default function SotDbPanel({ open, onClose, navigateToDeviceId, onNaviga
   };
 
   const handleEditDevice = (dev: SotDevice) => {
-    const siteOpts = sites.map((s) => ({ label: s.name, value: s.id }));
+    const siteOpts = scopedSites.map((s) => ({ label: s.name, value: s.id }));
     const roleOpts = roles.map((r) => ({ label: r.name, value: r.id }));
-    const rackOpts = racks.map((r) => ({ label: r.name, value: r.id }));
+    const rackOpts = scopedRacks.map((r) => ({ label: r.name, value: r.id }));
     const dtOpts = deviceTypes.map((dt) => ({
       label: `${dt.manufacturer?.name || ""} ${dt.model}`.trim(),
       value: dt.id,
@@ -931,6 +931,8 @@ export default function SotDbPanel({ open, onClose, navigateToDeviceId, onNaviga
         break;
       case "device-types":
         loadManufacturers().then(loadDeviceTypes);
+        // Also load devices so scoped device type filtering works correctly
+        if (projectSotdbSiteId) loadDevices();
         break;
       case "devices":
         loadSites();
@@ -995,6 +997,20 @@ export default function SotDbPanel({ open, onClose, navigateToDeviceId, onNaviga
       loadFrontPorts();
     }
   }, [selectedDeviceFilter]);
+
+  // Auto-fill site_id when project has a scoped site and create form opens
+  useEffect(() => {
+    if (showCreateForm && projectSotdbSiteId && !createFormData.site_id) {
+      setCreateFormData((prev: any) => ({ ...prev, site_id: projectSotdbSiteId }));
+    }
+  }, [showCreateForm, projectSotdbSiteId, createFormData.site_id]);
+
+  // Auto-select the project site in the filter dropdown
+  useEffect(() => {
+    if (projectSotdbSiteId && selectedSite === null) {
+      setSelectedSite(projectSotdbSiteId);
+    }
+  }, [projectSotdbSiteId]);
 
   // Load locations for rack creation form when site_id changes
   useEffect(() => {
@@ -2397,8 +2413,8 @@ export default function SotDbPanel({ open, onClose, navigateToDeviceId, onNaviga
                       fontSize: 13,
                     }}
                   >
-                    <option value="">All Sites</option>
-                    {sites.map((site) => (
+                    {!projectSotdbSiteId && <option value="">All Sites</option>}
+                    {scopedSites.map((site) => (
                       <option key={site.id} value={site.id}>
                         {site.name}
                       </option>
@@ -2468,7 +2484,7 @@ export default function SotDbPanel({ open, onClose, navigateToDeviceId, onNaviga
                       }}
                     >
                       <option value="">Select Site</option>
-                      {sites.map((site) => (
+                      {scopedSites.map((site) => (
                         <option key={site.id} value={site.id}>
                           {site.name}
                         </option>
@@ -2610,8 +2626,8 @@ export default function SotDbPanel({ open, onClose, navigateToDeviceId, onNaviga
                       fontSize: 13,
                     }}
                   >
-                    <option value="">All Sites</option>
-                    {sites.map((site) => (
+                    {!projectSotdbSiteId && <option value="">All Sites</option>}
+                    {scopedSites.map((site) => (
                       <option key={site.id} value={site.id}>
                         {site.name}
                       </option>
@@ -2681,7 +2697,7 @@ export default function SotDbPanel({ open, onClose, navigateToDeviceId, onNaviga
                       }}
                     >
                       <option value="">Select Site</option>
-                      {sites.map((site) => (
+                      {scopedSites.map((site) => (
                         <option key={site.id} value={site.id}>
                           {site.name}
                         </option>
@@ -2843,8 +2859,8 @@ export default function SotDbPanel({ open, onClose, navigateToDeviceId, onNaviga
                       fontSize: 13,
                     }}
                   >
-                    <option value="">All Sites</option>
-                    {sites.map((site) => (
+                    {!projectSotdbSiteId && <option value="">All Sites</option>}
+                    {scopedSites.map((site) => (
                       <option key={site.id} value={site.id}>
                         {site.name}
                       </option>
@@ -2950,7 +2966,7 @@ export default function SotDbPanel({ open, onClose, navigateToDeviceId, onNaviga
                       }}
                     >
                       <option value="">Select Site</option>
-                      {sites.map((site) => (
+                      {scopedSites.map((site) => (
                         <option key={site.id} value={site.id}>
                           {site.name}
                         </option>
@@ -3265,7 +3281,12 @@ export default function SotDbPanel({ open, onClose, navigateToDeviceId, onNaviga
                         {device.name}
                         {parentDevice && (
                           <span style={{ color: "#64748b", fontSize: 11, marginLeft: 6 }}>
-                            (in {parentDevice.name})
+                            (in {parentDevice.bay_role === "frame" ? "Frame" : parentDevice.bay_role === "holder" ? "Holder" : ""}: {parentDevice.name})
+                          </span>
+                        )}
+                        {isParent && childDevices.length > 0 && (
+                          <span style={{ color: "#22c55e", fontSize: 11, marginLeft: 6 }}>
+                            ({childDevices.length}/{dt?.device_bays?.length || dt?.module_bays?.length || "?"})
                           </span>
                         )}
                       </td>
