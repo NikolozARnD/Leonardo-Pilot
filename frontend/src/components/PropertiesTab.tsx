@@ -23,6 +23,175 @@ function getDisplayUnitHeight(device: any): number | null {
   return null;
 }
 
+/** Find child devices installed in a frame/holder */
+function getInstalledChildren(graph: GraphState, selectedDevice: any): any[] {
+  const seen = new Set<string>();
+  const children: any[] = [];
+  const addChild = (d: any) => {
+    if (!seen.has(d.id)) {
+      seen.add(d.id);
+      children.push(d);
+    }
+  };
+
+  // Method 1: sotDb parentDeviceId match
+  const sotDbId = selectedDevice?.sotDbDeviceId;
+  if (sotDbId) {
+    for (const d of graph.devices) {
+      if ((d as any)?.sotDbMeta?.parentDeviceId === sotDbId) addChild(d);
+    }
+  }
+
+  // Method 2: graph-level parentDeviceId
+  for (const d of graph.devices) {
+    if (d.parentDeviceId === selectedDevice.id) addChild(d);
+  }
+
+  // Method 3: installedIn relationship
+  for (const d of graph.devices) {
+    if (d.installedIn?.parentDeviceId === selectedDevice.id) addChild(d);
+  }
+
+  // Method 4: deviceBays occupants
+  const bays = selectedDevice.deviceBays ?? [];
+  for (const bay of bays) {
+    if (bay.occupantDeviceId) {
+      const occ = graph.devices.find((d: any) => d.id === bay.occupantDeviceId);
+      if (occ) addChild(occ);
+    }
+  }
+
+  return children;
+}
+
+function InstalledCardsInfo({
+  graph,
+  selectedDevice,
+  displayNameForDeviceId,
+}: {
+  graph: GraphState;
+  selectedDevice: any;
+  displayNameForDeviceId: (id?: string | null) => string;
+}) {
+  const [expandedCards, setExpandedCards] = React.useState<Set<string>>(new Set());
+
+  const children = React.useMemo(
+    () => getInstalledChildren(graph, selectedDevice),
+    [graph, selectedDevice]
+  );
+
+  if (children.length === 0) return null;
+
+  const frameRack = (selectedDevice as any)?.sotDbMeta?.rack?.name || null;
+
+  const toggleCard = (cardId: string) => {
+    setExpandedCards((prev) => {
+      const next = new Set(prev);
+      if (next.has(cardId)) next.delete(cardId);
+      else next.add(cardId);
+      return next;
+    });
+  };
+
+  return (
+    <div className="px-3 pb-2">
+      <div className="text-xs uppercase tracking-wide text-emerald-400 mb-1">
+        Cards / Modules ({children.length})
+      </div>
+      <div className="rounded border border-emerald-800/60 bg-slate-900/60 divide-y divide-slate-800">
+        {children.map((child, idx) => {
+          const slot = (child as any)?.sotDbMeta?.slotNumber ?? (idx + 1);
+          const roleName = (child as any)?.role || (child as any)?.sotDbMeta?.role?.name || "";
+          const model = (child as any)?.model || (child as any)?.sotDbMeta?.deviceType?.model || "";
+          const manufacturer = (child as any)?.manufacturer || (child as any)?.sotDbMeta?.deviceType?.manufacturer?.name || "";
+          const isExpanded = expandedCards.has(child.id);
+          const childPorts = child.ports ?? [];
+          const childConnections = (graph.connections ?? []).filter(
+            (c: any) => c.from.deviceId === child.id || c.to.deviceId === child.id
+          );
+
+          return (
+            <div key={child.id} className="text-[11px]">
+              {/* Card header row */}
+              <div
+                className="px-3 py-1.5 flex items-center gap-2 cursor-pointer hover:bg-slate-800/40"
+                onClick={() => toggleCard(child.id)}
+              >
+                <span
+                  className={`text-slate-400 text-[10px] transition-transform ${isExpanded ? "rotate-90" : ""}`}
+                  style={{ display: "inline-block", width: "10px" }}
+                >
+                  ▶
+                </span>
+                <span className="text-slate-500 font-mono w-4">{slot}</span>
+                <span className="font-medium text-slate-100 truncate">
+                  {child.customName || child.name || "Device"}
+                </span>
+                {roleName && (
+                  <span className="text-emerald-400/70 text-[9px] uppercase flex-shrink-0">{roleName}</span>
+                )}
+                {(childPorts.length > 0 || childConnections.length > 0) && (
+                  <span className="text-slate-500 text-[9px] ml-auto flex-shrink-0">
+                    {childPorts.length}P / {childConnections.length}C
+                  </span>
+                )}
+              </div>
+              {/* Card meta */}
+              <div className="ml-9 px-3 pb-1 text-[10px] text-slate-400">
+                {[manufacturer, model].filter(Boolean).join(" • ")}
+                {frameRack && <span className="ml-2 text-slate-500">Rack: {frameRack}</span>}
+              </div>
+
+              {/* Expanded: ports & connections */}
+              {isExpanded && (
+                <div className="mx-3 mb-2 rounded border border-slate-700/50 bg-slate-800/30">
+                  {/* Card Ports */}
+                  <div className="px-2 py-1">
+                    <div className="text-[10px] uppercase tracking-wide text-slate-400 mb-0.5">Ports</div>
+                    {childPorts.length === 0 ? (
+                      <div className="text-[10px] text-slate-500">No ports.</div>
+                    ) : (
+                      <ul className="divide-y divide-slate-700/40 text-[10px]">
+                        {childPorts.map((p: any) => (
+                          <li key={p.id} className="py-0.5 flex justify-between gap-1">
+                            <span className="font-medium text-slate-100">{p.name}</span>
+                            <span className="text-slate-400">
+                              {p.direction} · {p.type || p.family || "—"}
+                            </span>
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                  </div>
+                  {/* Card Connections */}
+                  <div className="px-2 py-1 border-t border-slate-700/40">
+                    <div className="text-[10px] uppercase tracking-wide text-slate-400 mb-0.5">Cables</div>
+                    {childConnections.length === 0 ? (
+                      <div className="text-[10px] text-slate-500">No cables.</div>
+                    ) : (
+                      <ul className="divide-y divide-slate-700/40 text-[10px]">
+                        {childConnections.map((c: any) => (
+                          <li key={c.id} className="py-0.5">
+                            <div className="text-slate-100">
+                              {displayNameForDeviceId(c.from.deviceId)}:{c.from.portName} →{" "}
+                              {displayNameForDeviceId(c.to.deviceId)}:{c.to.portName}
+                            </div>
+                            {c.label && <div className="text-slate-500">{c.label}</div>}
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                  </div>
+                </div>
+              )}
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
 export default function PropertiesTab({
   graph,
   selectedDeviceId,
@@ -277,46 +446,6 @@ export default function PropertiesTab({
         </div>
       ) : null}
 
-      {/* Installed cards/modules - shown for frame/holder devices */}
-      {(() => {
-        const sotDbId = (selectedDevice as any)?.sotDbDeviceId;
-        if (!sotDbId) return null;
-        const children = graph.devices.filter((d) => {
-          const parentId = (d as any)?.sotDbMeta?.parentDeviceId;
-          return parentId === sotDbId;
-        });
-        if (children.length === 0) return null;
-        const frameRack = (selectedDevice as any)?.sotDbMeta?.rack?.name || null;
-        return (
-          <div className="px-3">
-            <div className="text-xs uppercase tracking-wide text-emerald-400 mb-1">
-              Installed Cards ({children.length})
-            </div>
-            <div className="rounded border border-emerald-800/60 bg-slate-900/60 divide-y divide-slate-800">
-              {children.map((child, idx) => {
-                const slot = (child as any)?.sotDbMeta?.slotNumber ?? (idx + 1);
-                const roleName = (child as any)?.role || (child as any)?.sotDbMeta?.role?.name || "";
-                const model = (child as any)?.model || (child as any)?.sotDbMeta?.deviceType?.model || "";
-                const manufacturer = (child as any)?.manufacturer || (child as any)?.sotDbMeta?.deviceType?.manufacturer?.name || "";
-                return (
-                  <div key={child.id} className="px-3 py-1.5 text-[11px]">
-                    <div className="flex items-center gap-2">
-                      <span className="text-slate-500 font-mono w-4">{slot}</span>
-                      <span className="font-medium text-slate-100">{child.customName || child.name || "Device"}</span>
-                      {roleName && <span className="text-emerald-400/70 text-[9px] uppercase">{roleName}</span>}
-                    </div>
-                    <div className="ml-6 text-[10px] text-slate-400">
-                      {[manufacturer, model].filter(Boolean).join(" • ")}
-                      {frameRack && <span className="ml-2 text-slate-500">Rack: {frameRack}</span>}
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          </div>
-        );
-      })()}
-
       <div className="px-3">
         <div className="text-xs uppercase tracking-wide text-slate-400 mb-1">Ports</div>
         <div className="max-h-48 overflow-y-auto rounded border border-slate-800 bg-slate-900/60">
@@ -359,6 +488,13 @@ export default function PropertiesTab({
           )}
         </div>
       </div>
+
+      {/* Cards/Modules - shown for frame/holder devices */}
+      <InstalledCardsInfo
+        graph={graph}
+        selectedDevice={selectedDevice}
+        displayNameForDeviceId={displayNameForDeviceId}
+      />
 
       <div className="mt-auto flex items-center justify-center pb-3">
         <BsCircleFill
