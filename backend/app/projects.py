@@ -997,26 +997,49 @@ for _project in list(PROJECTS.values()):
 
 
 def _all_used_labels(project: Dict[str, Any]) -> set:
-    """Collect every label already used in the project (cables + connection labels)."""
+    """Collect every label already used in the project (cables + connection labels).
+
+    Scans:
+    - project.state.cables[]
+    - project.state.connections[] (top-level / legacy)
+    - project.state.graphsByCanvas.master.connections[]
+    - project.state.graphsByCanvas.layers.<layer>.connections[]
+    """
     used: set = set()
-    for c in project["state"].get("cables", []):
+    state = project["state"]
+
+    # 1. Cable records
+    for c in state.get("cables", []):
         lbl = (c.get("label") or "").upper()
         if lbl:
             used.add(lbl)
-    # Also scan connection labels from all canvases
-    for canvas_key in ("master", "video", "audio", "fiber", "power", "sync", "network", "ip", "control", "monitoring"):
-        canvas = project["state"].get(canvas_key)
-        if not isinstance(canvas, dict):
-            continue
-        for conn in canvas.get("connections", []):
-            lbl = (conn.get("label") or "").upper()
-            if lbl:
-                used.add(lbl)
-    # Also check top-level connections
-    for conn in project["state"].get("connections", []):
+
+    # 2. Top-level connections (backward-compat flat state)
+    for conn in state.get("connections", []):
         lbl = (conn.get("label") or "").upper()
         if lbl:
             used.add(lbl)
+
+    # 3. graphsByCanvas.master.connections
+    gbc = state.get("graphsByCanvas")
+    if isinstance(gbc, dict):
+        master = gbc.get("master")
+        if isinstance(master, dict):
+            for conn in master.get("connections", []):
+                lbl = (conn.get("label") or "").upper()
+                if lbl:
+                    used.add(lbl)
+        # 4. graphsByCanvas.layers.<layer>.connections
+        layers = gbc.get("layers")
+        if isinstance(layers, dict):
+            for _layer_key, layer_graph in layers.items():
+                if not isinstance(layer_graph, dict):
+                    continue
+                for conn in layer_graph.get("connections", []):
+                    lbl = (conn.get("label") or "").upper()
+                    if lbl:
+                        used.add(lbl)
+
     return used
 
 
@@ -1062,6 +1085,39 @@ def _parse_manual_label(label: str) -> tuple[str, int]:
         i += 1
     prefix, num = up[:i], int(up[i:])
     return prefix, num
+
+
+def _sync_cables_to_sotdb(project_id: str, cables: List[CableRecord]):
+    """Best-effort sync of cable records into SoT DB (if enabled)."""
+    if not USE_DB or not SessionLocal:
+        return
+    try:
+        from .sotdb.repository import SotDbRepository
+        repo = SotDbRepository()
+        with SessionLocal() as session:
+            for cable in cables:
+                # Check if this cable already exists in SoT DB
+                existing = repo.get_cable_by_label(
+                    session, cable.label, project_id=project_id
+                )
+                if existing:
+                    continue
+                repo.create_cable(
+                    session,
+                    termination_a_type="interface",
+                    termination_a_id=0,   # placeholder — we don't have SoT port IDs here
+                    termination_b_type="interface",
+                    termination_b_id=0,
+                    project_id=project_id,
+                    label=cable.label,
+                    type=cable.connectionType.lower() if cable.connectionType else None,
+                    status="connected",
+                    description=cable.notes,
+                )
+            session.commit()
+    except Exception as exc:
+        logger.warning("Failed to sync cables to SoT DB: %s", exc)
+
 
 # ---- Project endpoints ----
 
@@ -1585,7 +1641,9 @@ def create_cable(project_id: str, body: CableCreate, user: User = Depends(get_cu
     state = project["state"]
     state.setdefault("cables", []).append(record)
     _commit_project_change(project, bump_version=True, snapshot=True)
-    return CableRecord(**record)
+    result = CableRecord(**record)
+    _sync_cables_to_sotdb(project_id, [result])
+    return result
 
 @router.patch("/{project_id}/cables/{label}", response_model=CableRecord)
 def rename_cable(project_id: str, label: str, body: CableRename, user: User = Depends(get_current_user)):
@@ -1636,11 +1694,19 @@ def bulk_register_cables(
     body: BulkCableRequest,
     user: User = Depends(get_current_user),
 ):
-    """Register multiple cables at once (e.g. after VertexConnect)."""
+    """Register multiple cables at once (e.g. after VertexConnect).
+
+    Idempotent: labels that already exist in cables[] are returned as-is.
+    Labels that exist only as connection labels (but not yet in cables[])
+    are registered without collision.
+    """
     project = load_project(project_id)
     if not project:
         raise HTTPException(404, "Project not found")
     _require_project_access(user, project, "write")
+
+    # Pre-compute the full used-labels set so we can detect collisions
+    used = _all_used_labels(project)
 
     results = []
     for item in body.cables:
@@ -1648,24 +1714,30 @@ def bulk_register_cables(
 
         if item.label:
             label_upper = item.label.upper()
-            # Skip if this label already exists (idempotent)
-            already = any(
-                c["label"] == label_upper
-                for c in project["state"].get("cables", [])
+            # Skip if this label already exists as a cable record (idempotent)
+            existing_cable = next(
+                (c for c in project["state"].get("cables", [])
+                 if c["label"] == label_upper),
+                None,
             )
-            if already:
-                existing = next(
-                    c for c in project["state"]["cables"] if c["label"] == label_upper
-                )
-                results.append(CableRecord(**existing))
+            if existing_cable:
+                results.append(CableRecord(**existing_cable))
                 continue
 
+            # Label exists as a connection label but NOT yet as a cable record
+            # -> we register it (the connection already has this label, we just
+            #    need the cable record to track it).
             pfx, num = _parse_manual_label(label_upper)
             _bump_counter_for_label(project, pfx, num)
             label, number = label_upper, num
             prefix = pfx
+            # Add to the local used set so subsequent items in this batch
+            # won't collide.
+            used.add(label_upper)
         else:
+            # Auto-generate, skipping any already used labels
             label, number = _next_label(project, prefix)
+            used.add(label)
 
         record = {
             "label": label,
@@ -1682,6 +1754,8 @@ def bulk_register_cables(
 
     if results:
         _commit_project_change(project, bump_version=True, snapshot=True)
+        # Sync to SoT DB
+        _sync_cables_to_sotdb(project_id, results)
     return results
 
 

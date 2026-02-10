@@ -18,7 +18,7 @@ interface Props {
   open: boolean;
   graph: GraphState;
   onClose: () => void;
-  onCreate: (payload: CreateConnectionsFromVertexMappingPayload) => void;
+  onCreate: (payload: CreateConnectionsFromVertexMappingPayload) => void | Promise<void>;
 }
 
 interface MappingRow {
@@ -99,6 +99,7 @@ export default function VertexConnectModal({ open, graph, onClose, onCreate }: P
   const [armedSourceIds, setArmedSourceIds] = useState<string[]>([]);
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [labelLoading, setLabelLoading] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
 
   // Fetch the next available label number when the prefix changes or modal opens
   const fetchNextLabel = useCallback(async (prefix: string) => {
@@ -268,8 +269,9 @@ export default function VertexConnectModal({ open, graph, onClose, onCreate }: P
     ? devices.find((d) => d.id === targetVertex.deviceId)
     : null;
 
-  const handleSubmit = () => {
+  const handleSubmit = async () => {
     if (!sourceVertex) return;
+    if (submitting) return;
     if (!isVertexAllowedForRole(sourceVertexId, "source")) {
       setSubmitError("Pick a right-side source vertex.");
       return;
@@ -303,8 +305,22 @@ export default function VertexConnectModal({ open, graph, onClose, onCreate }: P
       return;
     }
 
+    // Re-fetch the latest available label number right before submitting
+    // to avoid stale numbers from a previous fetch
+    const projectId = getSessionProjectId();
+    let currentStart = startNumber;
+    if (projectId && labelPrefix.trim()) {
+      try {
+        const fresh = await previewNextLabel(projectId, labelPrefix.trim());
+        currentStart = fresh.number;
+        setStartNumber(fresh.number);
+      } catch {
+        // proceed with current number
+      }
+    }
+
     // Ensure each mapped row has a concrete label
-    let n = startNumber;
+    let n = currentStart;
     const enriched = mapping.map((row) => {
       if (!row.targetPortId || !(row.targetVertexId ?? targetVertexId)) {
         return row;
@@ -316,20 +332,27 @@ export default function VertexConnectModal({ open, graph, onClose, onCreate }: P
       return { ...row, targetLabel: label };
     });
 
-    onCreate({
-      sourceDeviceId: sourceVertex.deviceId,
-      sourceVertexId: sourceVertex.id,
-      targetVertexId,
-      mapping: enriched.map((row) => ({
-        sourcePortId: row.sourcePortId,
-        targetVertexId: row.targetVertexId ?? targetVertexId,
-        targetPortId: row.targetPortId ?? null,
-        targetLabel: row.targetLabel ?? null,
-      })),
-      labelPrefix,
-      startNumber,
-    });
-    onClose();
+    setSubmitting(true);
+    try {
+      await onCreate({
+        sourceDeviceId: sourceVertex.deviceId,
+        sourceVertexId: sourceVertex.id,
+        targetVertexId,
+        mapping: enriched.map((row) => ({
+          sourcePortId: row.sourcePortId,
+          targetVertexId: row.targetVertexId ?? targetVertexId,
+          targetPortId: row.targetPortId ?? null,
+          targetLabel: row.targetLabel ?? null,
+        })),
+        labelPrefix,
+        startNumber: currentStart,
+      });
+      onClose();
+    } catch (err) {
+      setSubmitError(`Failed to create connections: ${err}`);
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   if (!open) return null;
@@ -746,9 +769,9 @@ export default function VertexConnectModal({ open, graph, onClose, onCreate }: P
               type="button"
               className="rounded bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-500 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
               onClick={handleSubmit}
-              disabled={!sourceVertexId || mappedCount === 0}
+              disabled={!sourceVertexId || mappedCount === 0 || submitting}
             >
-              Create Connections
+              {submitting ? "Creating..." : "Create Connections"}
             </button>
           </div>
         </div>
