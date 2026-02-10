@@ -21,6 +21,7 @@ interface Props {
   fields: EditField[];
   initialValues: Record<string, any>;
   onSubmit: (values: Record<string, any>) => Promise<void>;
+  extraContent?: React.ReactNode;
 }
 
 export default function SotDbEditModal({
@@ -30,6 +31,7 @@ export default function SotDbEditModal({
   fields,
   initialValues,
   onSubmit,
+  extraContent,
 }: Props) {
   const [values, setValues] = useState<Record<string, any>>({});
   const [saving, setSaving] = useState(false);
@@ -130,7 +132,7 @@ export default function SotDbEditModal({
           background: "#0b1220",
           border: "1px solid #26324b",
           borderRadius: 12,
-          width: 560,
+          width: extraContent ? 800 : 560,
           maxHeight: "80vh",
           display: "flex",
           flexDirection: "column",
@@ -281,6 +283,8 @@ export default function SotDbEditModal({
               </div>
             ))}
           </div>
+
+          {extraContent}
         </div>
 
         {/* Footer */}

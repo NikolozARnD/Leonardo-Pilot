@@ -831,8 +831,49 @@ def create_device(
     repo: SotDbRepository = Depends(get_repo),
     user: User = Depends(get_current_user),
 ):
-    """Create a new device."""
-    return repo.create_device(session, **body.model_dump())
+    """Create a new device and instantiate ports from device type templates."""
+    device = repo.create_device(session, **body.model_dump())
+    dev_id = device["id"]
+    dt_id = body.device_type_id
+
+    # Auto-instantiate ports from device type templates
+    for it in repo.list_interface_templates(session, device_type_id=dt_id):
+        try:
+            repo.create_interface(
+                session, device_id=dev_id, name=it["name"],
+                type=it.get("type", "other"),
+                label=it.get("label") or "", description=it.get("description") or "",
+            )
+        except Exception:
+            logger.warning("Failed to instantiate interface %s on device %d", it["name"], dev_id)
+
+    rp_map: dict[int, int] = {}
+    for rpt in repo.list_rear_port_templates(session, device_type_id=dt_id):
+        try:
+            created_rp = repo.create_rear_port(
+                session, device_id=dev_id, name=rpt["name"],
+                type=rpt.get("type", "other"), positions=rpt.get("positions", 1),
+                label=rpt.get("label") or "", description=rpt.get("description") or "",
+            )
+            rp_map[rpt["id"]] = created_rp["id"]
+        except Exception:
+            logger.warning("Failed to instantiate rear port %s on device %d", rpt["name"], dev_id)
+
+    for fpt in repo.list_front_port_templates(session, device_type_id=dt_id):
+        try:
+            rp_instance_id = rp_map.get(fpt.get("rear_port_template_id"))
+            repo.create_front_port(
+                session, device_id=dev_id, name=fpt["name"],
+                type=fpt.get("type", "other"),
+                rear_port_id=rp_instance_id,
+                rear_port_position=fpt.get("rear_port_position", 1),
+                label=fpt.get("label") or "", description=fpt.get("description") or "",
+            )
+        except Exception:
+            logger.warning("Failed to instantiate front port %s on device %d", fpt["name"], dev_id)
+
+    # Return the device with its newly created ports
+    return repo.get_device(session, dev_id) or device
 
 
 @router.patch("/devices/{device_id}")
