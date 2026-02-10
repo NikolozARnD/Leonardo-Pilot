@@ -68,6 +68,8 @@ export interface SerializedDeviceVertex {
   yBottom: number;
 }
 
+export type PortTag = "video" | "audio" | "network" | "ip" | "fiber" | "power" | "control" | "monitoring" | "sync";
+
 export interface Port {
   id: string;
   name: string;
@@ -87,6 +89,7 @@ export interface Port {
   rearPortName?: string | null;
   rearPortPosition?: number | null;
   positions?: number | null;
+  tags?: PortTag[];
 }
 
 export type DeviceNetboxPosition =
@@ -493,6 +496,7 @@ export function normalizePorts(ports: Partial<Port>[]): Port[] {
     rearPortName: (p as any).rearPortName ?? null,
     rearPortPosition: (p as any).rearPortPosition ?? null,
     positions: (p as any).positions ?? null,
+    tags: Array.isArray((p as any).tags) ? (p as any).tags : undefined,
   }));
 }
 

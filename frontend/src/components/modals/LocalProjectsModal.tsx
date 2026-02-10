@@ -1,5 +1,6 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useState, useMemo } from "react";
 import { getProject, listProjects, type ProjectDTO, type ProjectSummary } from "../../lib/projects";
+import { API_ROOT, authHeaders, loadAuthUser } from "../lib/auth";
 
 type Props = {
   open: boolean;
@@ -7,17 +8,36 @@ type Props = {
   onOpen: (project: ProjectDTO) => void;
 };
 
+type UserInfo = { id: string; name?: string | null };
+
 export default function LocalProjectsModal({ open, onClose, onOpen }: Props) {
   const [rows, setRows] = useState<ProjectSummary[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [users, setUsers] = useState<UserInfo[]>([]);
+  const [activeFolder, setActiveFolder] = useState<string>("all");
+
+  const currentUser = useMemo(() => loadAuthUser(), []);
 
   useEffect(() => {
     if (!open) return;
     setSelectedId(null);
     refresh();
+    fetchUsers();
   }, [open]);
+
+  async function fetchUsers() {
+    try {
+      const res = await fetch(`${API_ROOT}/users/directory`, { headers: authHeaders() });
+      if (res.ok) {
+        const data = await res.json();
+        setUsers(data.map((u: any) => ({ id: u.id, name: u.name })));
+      }
+    } catch {
+      // Non-critical - folders still work from project ownerId data
+    }
+  }
 
   async function refresh() {
     setLoading(true);
@@ -45,88 +65,166 @@ export default function LocalProjectsModal({ open, onClose, onOpen }: Props) {
     }
   }
 
+  // Build folder structure from user list and project owners
+  const folders = useMemo(() => {
+    const folderList: { id: string; label: string; count: number }[] = [];
+
+    // "All" pseudo-folder
+    folderList.push({ id: "all", label: "All Projects", count: rows.length });
+
+    // "Global" folder for projects with no owner
+    const globalCount = rows.filter((r) => !r.ownerId).length;
+    folderList.push({ id: "__global__", label: "Global", count: globalCount });
+
+    // Build unique user set from both users list and project owners
+    const userMap = new Map<string, string>();
+    users.forEach((u) => userMap.set(u.id, u.name || u.id));
+    rows.forEach((r) => {
+      if (r.ownerId && !userMap.has(r.ownerId)) {
+        userMap.set(r.ownerId, r.ownerId);
+      }
+    });
+
+    // Add user folders
+    Array.from(userMap.entries())
+      .sort((a, b) => a[1].localeCompare(b[1]))
+      .forEach(([userId, displayName]) => {
+        const count = rows.filter((r) => r.ownerId === userId).length;
+        if (count > 0 || users.some((u) => u.id === userId)) {
+          folderList.push({ id: userId, label: displayName, count });
+        }
+      });
+
+    return folderList;
+  }, [rows, users]);
+
+  // Filter rows based on active folder
+  const filteredRows = useMemo(() => {
+    if (activeFolder === "all") return rows;
+    if (activeFolder === "__global__") return rows.filter((r) => !r.ownerId);
+    return rows.filter((r) => r.ownerId === activeFolder);
+  }, [rows, activeFolder]);
+
   if (!open) return null;
 
   return (
     <div
       style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,0.6)", display: "grid", placeItems: "center", zIndex: 70 }}
     >
-      <div className="bg-slate-950 border border-slate-800 rounded-lg shadow-xl w-[700px] max-w-[95vw]">
+      <div className="bg-slate-950 border border-slate-800 rounded-lg shadow-xl w-[800px] max-w-[95vw]">
         <div className="flex items-center justify-between px-4 py-3 border-b border-slate-800">
           <div className="text-sm font-semibold text-white">Open Project</div>
-          <button onClick={onClose} className="text-slate-300 hover:text-white">✕</button>
+          <button onClick={onClose} className="text-slate-300 hover:text-white">&#10005;</button>
         </div>
-        <div className="p-4 space-y-3">
-          {error ? <div className="text-sm text-red-400">{error}</div> : null}
-          <div className="max-h-[60vh] overflow-auto border border-slate-800 rounded">
-            <table className="w-full text-sm">
-              <thead className="bg-slate-900 text-slate-300">
-                <tr>
-                  <th className="text-left p-2">Name</th>
-                  <th className="text-left p-2">Source</th>
-                  <th className="text-left p-2">Owner</th>
-                  <th className="text-left p-2">Updated</th>
-                </tr>
-              </thead>
-              <tbody>
-                {rows.map((row) => (
-                  <tr
-                    key={row.id}
-                    className={`border-t border-slate-800 hover:bg-slate-900 cursor-pointer ${selectedId === row.id ? "bg-slate-900" : ""}`}
-                    onClick={() => setSelectedId(row.id)}
-                  >
-                    <td className="p-2">{row.name || "Untitled Project"}</td>
-                    <td className="p-2">
-                      <span
-                        className={`px-2 py-0.5 rounded text-xs ${
-                          row.sourceOfTruth === "sotdb"
-                            ? "bg-teal-900 text-teal-300"
-                            : "bg-blue-900 text-blue-300"
-                        }`}
-                      >
-                        {row.sourceOfTruth === "sotdb" ? "SoT-DB" : "NetBox"}
-                      </span>
-                    </td>
-                    <td className="p-2 text-slate-300">{row.ownerId || "n/a"}</td>
-                    <td className="p-2 text-slate-300">{new Date(row.updatedAt).toLocaleString()}</td>
-                  </tr>
-                ))}
-                {!rows.length && !loading ? (
-                  <tr>
-                    <td className="p-3 text-center text-slate-400" colSpan={4}>
-                      No projects yet.
-                    </td>
-                  </tr>
-                ) : null}
-                {loading ? (
-                  <tr>
-                    <td className="p-3 text-center text-slate-400" colSpan={4}>
-                      Loading…
-                    </td>
-                  </tr>
-                ) : null}
-              </tbody>
-            </table>
+        <div className="flex" style={{ minHeight: "400px" }}>
+          {/* Folder sidebar */}
+          <div className="w-48 border-r border-slate-800 p-2 overflow-y-auto">
+            <div className="text-[10px] uppercase tracking-wider text-slate-500 mb-2 px-2">Folders</div>
+            {folders.map((folder) => {
+              const isActive = activeFolder === folder.id;
+              const isCurrent = folder.id === currentUser?.id;
+              return (
+                <button
+                  key={folder.id}
+                  className={`w-full text-left px-2 py-1.5 rounded text-sm mb-0.5 transition-colors ${
+                    isActive
+                      ? "bg-slate-700 text-white"
+                      : "text-slate-300 hover:bg-slate-800"
+                  }`}
+                  onClick={() => {
+                    setActiveFolder(folder.id);
+                    setSelectedId(null);
+                  }}
+                >
+                  <div className="flex items-center justify-between">
+                    <span className="truncate">
+                      {folder.id === "__global__" ? "Global" : folder.label}
+                      {isCurrent ? " (You)" : ""}
+                    </span>
+                    <span className="text-[10px] text-slate-500 ml-1">{folder.count}</span>
+                  </div>
+                </button>
+              );
+            })}
           </div>
-          <div className="flex items-center justify-between">
-            <div className="text-sm text-slate-300">
-              {selectedId ? rows.find((r) => r.id === selectedId)?.name : "Select a project"}
+
+          {/* Projects table */}
+          <div className="flex-1 p-4 flex flex-col gap-3">
+            {error ? <div className="text-sm text-red-400">{error}</div> : null}
+            <div className="flex-1 overflow-auto border border-slate-800 rounded">
+              <table className="w-full text-sm">
+                <thead className="bg-slate-900 text-slate-300 sticky top-0">
+                  <tr>
+                    <th className="text-left p-2">Name</th>
+                    <th className="text-left p-2">Source</th>
+                    <th className="text-left p-2">Owner</th>
+                    <th className="text-left p-2">Updated</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {filteredRows.map((row) => (
+                    <tr
+                      key={row.id}
+                      className={`border-t border-slate-800 hover:bg-slate-900 cursor-pointer ${selectedId === row.id ? "bg-slate-900" : ""}`}
+                      onClick={() => setSelectedId(row.id)}
+                      onDoubleClick={() => {
+                        setSelectedId(row.id);
+                        handleOpen();
+                      }}
+                    >
+                      <td className="p-2">{row.name || "Untitled Project"}</td>
+                      <td className="p-2">
+                        <span
+                          className={`px-2 py-0.5 rounded text-xs ${
+                            row.sourceOfTruth === "sotdb"
+                              ? "bg-teal-900 text-teal-300"
+                              : "bg-blue-900 text-blue-300"
+                          }`}
+                        >
+                          {row.sourceOfTruth === "sotdb" ? "SoT-DB" : "NetBox"}
+                        </span>
+                      </td>
+                      <td className="p-2 text-slate-300">{row.ownerId || "Global"}</td>
+                      <td className="p-2 text-slate-300">{new Date(row.updatedAt).toLocaleString()}</td>
+                    </tr>
+                  ))}
+                  {!filteredRows.length && !loading ? (
+                    <tr>
+                      <td className="p-3 text-center text-slate-400" colSpan={4}>
+                        {activeFolder === "all" ? "No projects yet." : "No projects in this folder."}
+                      </td>
+                    </tr>
+                  ) : null}
+                  {loading ? (
+                    <tr>
+                      <td className="p-3 text-center text-slate-400" colSpan={4}>
+                        Loading...
+                      </td>
+                    </tr>
+                  ) : null}
+                </tbody>
+              </table>
             </div>
-            <div className="flex items-center gap-2">
-              <button
-                className="px-3 py-1 rounded bg-slate-800 text-slate-200"
-                onClick={refresh}
-                disabled={loading}
-              >
-                Refresh
-              </button>
-              <button
-                className="px-4 py-2 rounded bg-sky-600 hover:bg-sky-500 text-white disabled:opacity-50"
-                onClick={handleOpen}
-                disabled={!selectedId}
-              >
-                Open
-              </button>
+            <div className="flex items-center justify-between">
+              <div className="text-sm text-slate-300">
+                {selectedId ? filteredRows.find((r) => r.id === selectedId)?.name : "Select a project"}
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  className="px-3 py-1 rounded bg-slate-800 text-slate-200"
+                  onClick={refresh}
+                  disabled={loading}
+                >
+                  Refresh
+                </button>
+                <button
+                  className="px-4 py-2 rounded bg-sky-600 hover:bg-sky-500 text-white disabled:opacity-50"
+                  onClick={handleOpen}
+                  disabled={!selectedId}
+                >
+                  Open
+                </button>
+              </div>
             </div>
           </div>
         </div>

@@ -187,6 +187,144 @@ export const DEFAULT_DRAWING_STATE: DrawingsState = {
   objects: [],
 };
 
+// ---- Shared shape path generators (used by DrawingToolbar preview + SVG export) ----
+
+function createPolygonPathScaled(cx: number, cy: number, r: number, sides: number): string {
+  const points: string[] = [];
+  for (let i = 0; i < sides; i++) {
+    const angle = (i * 2 * Math.PI) / sides - Math.PI / 2;
+    const x = cx + r * Math.cos(angle);
+    const y = cy + r * Math.sin(angle);
+    points.push(i === 0 ? `M ${x} ${y}` : `L ${x} ${y}`);
+  }
+  return points.join(" ") + " Z";
+}
+
+function createStarPathScaled(cx: number, cy: number, outerR: number, innerR: number, points: number): string {
+  const path: string[] = [];
+  for (let i = 0; i < points * 2; i++) {
+    const angle = (i * Math.PI) / points - Math.PI / 2;
+    const r = i % 2 === 0 ? outerR : innerR;
+    const x = cx + r * Math.cos(angle);
+    const y = cy + r * Math.sin(angle);
+    path.push(i === 0 ? `M ${x} ${y}` : `L ${x} ${y}`);
+  }
+  return path.join(" ") + " Z";
+}
+
+/**
+ * Get an SVG path string for a shape preview at 16x16 viewBox.
+ * Used by DrawingToolbar for shape picker previews.
+ */
+export function getShapePreviewPath(shapeType: ShapePresetType): string {
+  const size = 16;
+  const cx = size / 2;
+  const cy = size / 2;
+  const r = size / 2 - 2;
+
+  switch (shapeType) {
+    case "circle":
+      return `M ${cx} ${cy - r} A ${r} ${r} 0 1 1 ${cx} ${cy + r} A ${r} ${r} 0 1 1 ${cx} ${cy - r}`;
+    case "ellipse":
+      return `M ${cx} ${cy - r * 0.7} A ${r} ${r * 0.7} 0 1 1 ${cx} ${cy + r * 0.7} A ${r} ${r * 0.7} 0 1 1 ${cx} ${cy - r * 0.7}`;
+    case "triangle":
+      return `M ${cx} 2 L ${size - 2} ${size - 2} L 2 ${size - 2} Z`;
+    case "pentagon":
+      return createPolygonPathScaled(cx, cy, r, 5);
+    case "hexagon":
+      return createPolygonPathScaled(cx, cy, r, 6);
+    case "octagon":
+      return createPolygonPathScaled(cx, cy, r, 8);
+    case "star":
+      return createStarPathScaled(cx, cy, r, r * 0.4, 5);
+    case "star6":
+      return createStarPathScaled(cx, cy, r, r * 0.5, 6);
+    case "diamond":
+      return `M ${cx} 2 L ${size - 2} ${cy} L ${cx} ${size - 2} L 2 ${cy} Z`;
+    case "cross":
+      return `M 5 2 L 11 2 L 11 5 L 14 5 L 14 11 L 11 11 L 11 14 L 5 14 L 5 11 L 2 11 L 2 5 L 5 5 Z`;
+    case "plus":
+      return `M 6 2 L 10 2 L 10 6 L 14 6 L 14 10 L 10 10 L 10 14 L 6 14 L 6 10 L 2 10 L 2 6 L 6 6 Z`;
+    case "heart":
+      return `M 8 14 C 3 10 2 6 4 4 C 6 2 8 4 8 5 C 8 4 10 2 12 4 C 14 6 13 10 8 14`;
+    case "monitor":
+      return `M 2 3 L 14 3 L 14 11 L 2 11 Z M 6 11 L 10 11 L 10 14 L 6 14 Z`;
+    case "laptop":
+      return `M 3 4 L 13 4 L 13 10 L 3 10 Z M 1 11 L 15 11 L 15 13 L 1 13 Z`;
+    case "desktop":
+      return `M 4 2 L 12 2 L 12 10 L 4 10 Z M 2 11 L 14 11 L 14 14 L 2 14 Z`;
+    case "server":
+      return `M 2 2 L 14 2 L 14 6 L 2 6 Z M 2 7 L 14 7 L 14 11 L 2 11 Z M 2 12 L 14 12 L 14 14 L 2 14 Z`;
+    case "rack":
+      return `M 3 1 L 13 1 L 13 15 L 3 15 Z M 4 3 L 12 3 M 4 6 L 12 6 M 4 9 L 12 9 M 4 12 L 12 12`;
+    case "router":
+      return `M 2 5 L 14 5 L 14 11 L 2 11 Z M 4 7 L 6 7 L 6 9 L 4 9 Z`;
+    case "switch":
+      return `M 2 5 L 14 5 L 14 11 L 2 11 Z M 4 7 A 1 1 0 1 1 4 9 A 1 1 0 1 1 4 7`;
+    case "keyboard":
+      return `M 1 6 L 15 6 L 15 12 L 1 12 Z M 3 8 L 5 8 M 6 8 L 8 8 M 9 8 L 11 8`;
+    case "mouse":
+      return `M 8 2 C 5 2 3 4 3 7 L 3 10 C 3 13 5 14 8 14 C 11 14 13 13 13 10 L 13 7 C 13 4 11 2 8 2 M 8 2 L 8 6`;
+    case "usb":
+      return `M 5 2 L 11 2 L 11 4 L 5 4 Z M 6 4 L 6 14 L 10 14 L 10 4`;
+    case "hdmi":
+      return `M 3 4 L 13 4 L 14 6 L 14 10 L 13 12 L 3 12 L 2 10 L 2 6 Z`;
+    case "hdd":
+      return `M 2 4 L 14 4 L 14 12 L 2 12 Z M 10 7 A 2 2 0 1 1 10 9 A 2 2 0 1 1 10 7`;
+    case "ssd":
+      return `M 2 5 L 14 5 L 14 11 L 2 11 Z M 4 7 L 8 7 L 8 9 L 4 9 Z`;
+    case "cloud":
+      return `M 4 10 C 2 10 1 9 1 7 C 1 5 3 4 5 4 C 5 3 7 2 9 2 C 12 2 14 4 14 7 C 15 7 15 9 14 10 Z`;
+    case "printer":
+      return `M 4 2 L 12 2 L 12 5 L 4 5 Z M 2 5 L 14 5 L 14 11 L 2 11 Z M 4 11 L 12 11 L 12 14 L 4 14 Z`;
+    case "phone":
+      return `M 5 1 L 11 1 L 11 15 L 5 15 Z M 7 13 L 9 13`;
+    case "tablet":
+      return `M 3 2 L 13 2 L 13 14 L 3 14 Z M 7 12 L 9 12`;
+    case "broadcast-camera":
+      return `M 2 4 L 10 4 L 10 12 L 2 12 Z M 10 6 L 14 4 L 14 12 L 10 10`;
+    case "broadcast-monitor":
+      return `M 1 3 L 15 3 L 15 11 L 1 11 Z M 3 5 A 1 1 0 1 1 5 5 L 3 7`;
+    case "speaker":
+      return `M 6 3 L 4 3 L 4 13 L 6 13 L 10 15 L 10 1 Z M 12 5 Q 14 8 12 11`;
+    case "microphone":
+      return `M 5 2 L 11 2 L 11 8 C 11 10 9 11 8 11 C 7 11 5 10 5 8 Z M 8 11 L 8 14 M 5 14 L 11 14`;
+    case "camera":
+      return `M 8 4 A 4 4 0 1 1 8 12 A 4 4 0 1 1 8 4 M 2 4 L 4 2 L 6 4`;
+    case "headphones":
+      return `M 3 8 C 3 4 5 2 8 2 C 11 2 13 4 13 8 M 2 8 L 2 12 L 4 12 L 4 8 Z M 12 8 L 12 12 L 14 12 L 14 8 Z`;
+    case "mixer":
+      return `M 2 3 L 14 3 L 14 13 L 2 13 Z M 4 5 L 4 11 M 8 5 L 8 11 M 12 5 L 12 11`;
+    case "antenna":
+      return `M 8 6 L 8 14 M 4 2 L 8 6 L 12 2 M 6 4 L 8 6 L 10 4`;
+    case "satellite":
+      return `M 6 6 A 6 6 0 0 1 12 12 M 4 8 A 8 8 0 0 1 10 14 M 2 10 A 10 10 0 0 1 8 14`;
+    case "checkmark":
+      return `M 2 8 L 6 12 L 14 3`;
+    case "xmark":
+      return `M 3 3 L 13 13 M 13 3 L 3 13`;
+    case "warning":
+      return `M 8 2 L 14 14 L 2 14 Z M 8 6 L 8 10 M 8 12 L 8 12.5`;
+    case "info":
+      return `M 8 3 A 5 5 0 1 1 8 13 A 5 5 0 1 1 8 3 M 8 6 L 8 6.5 M 8 8 L 8 11`;
+    case "question":
+      return `M 8 3 A 5 5 0 1 1 8 13 A 5 5 0 1 1 8 3 M 6 6 Q 6 4 8 4 Q 10 4 10 6 Q 10 7 8 8 L 8 9 M 8 11 L 8 11.5`;
+    case "power":
+      return `M 8 2 L 8 8 M 4 4 A 6 6 0 1 0 12 4`;
+    default:
+      return `M 2 2 L 14 2 L 14 14 L 2 14 Z`;
+  }
+}
+
+/**
+ * Get an SVG path string for a shape at arbitrary width/height.
+ * The path is defined in a 16x16 coordinate space.
+ * Use with <g transform="translate(x,y) scale(w/16, h/16)"> to render at actual size.
+ */
+export function getShapeSvgPath(shapeType: ShapePresetType, _width: number, _height: number): string {
+  return getShapePreviewPath(shapeType);
+}
+
 let drawingIdCounter = 0;
 let globalZIndex = 0;
 
