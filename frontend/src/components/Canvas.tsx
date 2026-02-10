@@ -36,6 +36,7 @@ import { useWebSocketStatus } from "../hooks/useWebSocketStatus";
 import { DeviceNode } from "./DeviceNode";
 import PatchPanelModal from "./modals/PatchPanelModal";
 import DrawingsLayer from "./DrawingsLayer";
+import CanvasBgPicker, { isLightColor } from "./CanvasBgPicker";
 import type { DrawingsState, DrawingObject, ShapePresetType, LineVariantType } from "../lib/drawing";
 import { createRectangle, createTextBox, createArrow, createShape, createLine } from "../lib/drawing";
 import type { DrawingTool } from "./DrawingToolbar";
@@ -141,6 +142,10 @@ type Props = {
   remoteCursors?: Map<string, { x: number; y: number; lastSeen: number }>;
   /** Callback when local cursor moves on canvas (for broadcasting to other users) */
   onCursorMove?: (position: { x: number; y: number }) => void;
+
+  /** Canvas background color for the color picker feature */
+  canvasBgColor?: string;
+  onCanvasBgColorChange?: (color: string) => void;
 
   /** Extra layers whose ports should be visible on the current canvas */
   extraVisibleLayers?: Set<LayerId>;
@@ -457,6 +462,8 @@ export function Canvas({
   bwMode,
   remoteCursors,
   onCursorMove,
+  canvasBgColor = "#080810",
+  onCanvasBgColorChange,
   extraVisibleLayers,
   onConnectionsDeleted,
 }: Props) {
@@ -3595,6 +3602,7 @@ export function Canvas({
     <div
       ref={canvasRef}
       className="absolute inset-0 overflow-hidden select-none"
+      style={{ backgroundColor: canvasBgColor }}
       onWheel={onWheel}
       onPointerDown={handlePointerDown}
       onPointerMove={handlePointerMove}
@@ -3647,7 +3655,7 @@ export function Canvas({
           className="absolute inset-0 pointer-events-none"
           style={{
             backgroundImage:
-              "linear-gradient(to right, rgba(100,116,139,0.15) 1px, transparent 1px), linear-gradient(to bottom, rgba(100,116,139,0.15) 1px, transparent 1px)",
+              `linear-gradient(to right, ${isLightColor(canvasBgColor) ? "rgba(0,0,0,0.06)" : "rgba(100,116,139,0.15)"} 1px, transparent 1px), linear-gradient(to bottom, ${isLightColor(canvasBgColor) ? "rgba(0,0,0,0.06)" : "rgba(100,116,139,0.15)"} 1px, transparent 1px)`,
             backgroundSize: `${gridCell}px ${gridCell}px`,
             backgroundPosition: `${gridPosX}px ${gridPosY}px`,
           }}
@@ -5385,10 +5393,13 @@ export function Canvas({
       </div>
 
       <div
-        className="absolute bottom-2 left-3 text-[11px] text-slate-500 px-2.5 py-1 rounded-lg border border-white/[0.04]"
+        className="absolute bottom-2 left-3 text-[11px] text-slate-500 px-2.5 py-1 rounded-lg border border-white/[0.04] flex items-center gap-3"
         style={{ background: "rgba(15,23,42,0.45)", backdropFilter: "blur(12px)", WebkitBackdropFilter: "blur(12px)" }}
       >
-        Select/Move: Drag &middot; Pan: Right-drag / Pan tool &middot; Wheel: Zoom &middot; Connect: OUT → IN
+        <span>Select/Move: Drag &middot; Pan: Right-drag / Pan tool &middot; Wheel: Zoom &middot; Connect: OUT → IN</span>
+        {onCanvasBgColorChange && (
+          <CanvasBgPicker color={canvasBgColor} onChange={onCanvasBgColorChange} />
+        )}
       </div>
     </div>
     </div>

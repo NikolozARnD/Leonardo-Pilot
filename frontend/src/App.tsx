@@ -420,6 +420,7 @@ function LeonardoApp({
     }>
   >(new Map());
   const [rackLayout, setRackLayout] = useState<RackLayoutState>(() => createEmptyRackLayout());
+  const [canvasBgColor, setCanvasBgColor] = useState<string>("#080810");
   const [canvas3D, setCanvas3D] = useState<Canvas3DState>(() => createEmpty3DCanvas());
   const [viewMode3D, setViewMode3D] = useState<ViewMode>('perspective');
   const [movementAxis3D, setMovementAxis3D] = useState<MovementAxis>('free');
@@ -2634,6 +2635,7 @@ function LeonardoApp({
       rackLayout: sanitizeRackLayoutForSave(rackLayout),
       canvas3D: canvas3D,  // Include 3D canvas state in project save
       drawings: drawings,  // Include drawings in project save
+      canvasBgColor: canvasBgColor,  // Include canvas background color in project save
     } as GraphState & { graphsByCanvas: MultiCanvasState; rackLayout: RackLayoutState; canvas3D?: Canvas3DState; drawings?: DrawingsState };
 
     return stripNonSerializable(baseState);
@@ -2744,6 +2746,8 @@ function LeonardoApp({
     } else {
       setDrawings(DEFAULT_DRAWING_STATE);
     }
+    // Restore canvas background color
+    setCanvasBgColor(state?.canvasBgColor || "#080810");
     const persistedView = proj.id ? loadUiView(proj.id) : null;
     if (persistedView) {
       setCanvasView(persistedView.canvasKind, normalizeLayerId(persistedView.activeLayer));
@@ -6491,6 +6495,9 @@ function LeonardoApp({
                   // Remote cursors for collaborative editing
                   remoteCursors={remoteCursors}
                   onCursorMove={(pos) => wsClient.sendCursor(pos)}
+                  // Canvas background color
+                  canvasBgColor={canvasBgColor}
+                  onCanvasBgColorChange={(c) => { setCanvasBgColor(c); setIsDirty(true); }}
                   // Extra layers to show ports from (toggled in Control tab)
                   extraVisibleLayers={extraVisibleLayers}
                   // Cable deletion → SoT DB cleanup
