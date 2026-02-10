@@ -25,6 +25,8 @@ import {
   fetchSotRacks,
   fetchSotDevices,
   fetchSotRoles,
+  fetchSotDevice,
+  updateSotDevice,
   type SotSite,
   type SotLocation,
   type SotRack,
@@ -85,10 +87,19 @@ function getDeviceLabel(
   devices: Device[],
   id: string,
   occupancy?: Record<number, BayOccupancySummary>,
+  sotBayInfo?: { parentDeviceId: string | null; childCount: number; slotCount: number } | null,
 ) {
   const dev = devices.find((d) => d.id === id);
   const baseLabel = getDeviceUiName(dev);
-  if (!dev || !occupancy) return baseLabel;
+  if (!dev) return baseLabel;
+
+  // Check SoT-DB bay occupancy first
+  if (sotBayInfo && sotBayInfo.parentDeviceId === id && sotBayInfo.slotCount > 0) {
+    return `${baseLabel} (${sotBayInfo.childCount}/${sotBayInfo.slotCount})`;
+  }
+
+  // NetBox bay occupancy
+  if (!occupancy) return baseLabel;
   const nbId = (dev as any).netboxDeviceId ?? (dev as any).netbox?.id;
   if (nbId == null) return baseLabel;
   const occ = occupancy[Number(nbId)];
@@ -505,6 +516,15 @@ const MasterCanvasInner: React.FC<Props> = ({
   const [sotSelectedRackId, setSotSelectedRackId] = useState<number | null>(null);
   const [deviceFilterText, setDeviceFilterText] = useState("");
 
+  // SoT-DB bay children state
+  const [sotBayParentDevice, setSotBayParentDevice] = useState<SotDevice | null>(null);
+  const [sotBayChildren, setSotBayChildren] = useState<SotDevice[]>([]);
+  const [sotBaySlotCount, setSotBaySlotCount] = useState<number>(0);
+
+  // Multi-select for Card/Module installation
+  const [selectedCardModuleIds, setSelectedCardModuleIds] = useState<Set<number>>(new Set());
+  const [installingToSlot, setInstallingToSlot] = useState(false);
+
   // Load SoT-DB data
   const loadSotData = useCallback(async () => {
     setLoadingSotData(true);
@@ -744,6 +764,47 @@ const MasterCanvasInner: React.FC<Props> = ({
       showRackNotice(err?.message || "Failed to import device into Leonardo", "error");
     } finally {
       setImportingBayChildId(null);
+    }
+  };
+
+  // Install selected Card/Module devices into a Frame/Holder slot in SoT-DB
+  const installCardsToFrame = async (parentSotDbId: number, selectedSotDeviceIds: number[]) => {
+    if (selectedSotDeviceIds.length === 0 || installingToSlot) return;
+    setInstallingToSlot(true);
+    try {
+      for (const childId of selectedSotDeviceIds) {
+        await updateSotDevice(childId, { parent_device_id: parentSotDbId });
+      }
+      // Refresh bay children
+      const allDevices = await fetchSotDevices(
+        sotBayParentDevice?.site_id ? { site_id: sotBayParentDevice.site_id } : undefined
+      );
+      const children = allDevices.filter((d) => d.parent_device_id === parentSotDbId);
+      setSotBayChildren(children);
+      setSelectedCardModuleIds(new Set());
+      showRackNotice(`Installed ${selectedSotDeviceIds.length} device(s) into frame/holder`, "success");
+    } catch (err: any) {
+      showRackNotice(err?.message || "Failed to install devices", "error");
+    } finally {
+      setInstallingToSlot(false);
+    }
+  };
+
+  // Uninstall a device from a Frame/Holder
+  const uninstallFromFrame = async (childSotDbId: number) => {
+    try {
+      await updateSotDevice(childSotDbId, { parent_device_id: null });
+      // Refresh bay children
+      if (sotBayParentDevice) {
+        const allDevices = await fetchSotDevices(
+          sotBayParentDevice.site_id ? { site_id: sotBayParentDevice.site_id } : undefined
+        );
+        const children = allDevices.filter((d) => d.parent_device_id === sotBayParentDevice.id);
+        setSotBayChildren(children);
+      }
+      showRackNotice("Removed device from frame/holder", "success");
+    } catch (err: any) {
+      showRackNotice(err?.message || "Failed to remove device", "error");
     }
   };
 
@@ -1228,6 +1289,56 @@ const MasterCanvasInner: React.FC<Props> = ({
       setSelectedBayParentDeviceId(selectedDeviceId);
     }
   }, [selectedBayChildDeviceId, selectedBayParentDeviceId, selectedDeviceId]);
+
+  // SoT-DB bay children: when a device is selected, check if it's a Frame/Holder and load children
+  useEffect(() => {
+    if (!selectedDeviceId) {
+      setSotBayParentDevice(null);
+      setSotBayChildren([]);
+      setSotBaySlotCount(0);
+      return;
+    }
+    const dev = devices.find((d) => d.id === selectedDeviceId);
+    if (!dev) return;
+    const sotDbId = (dev as any).sotDbDeviceId;
+    if (!sotDbId) return;
+
+    // Fetch the SoT-DB device to check bay_role and children
+    let cancelled = false;
+    (async () => {
+      try {
+        const sotDev = await fetchSotDevice(sotDbId);
+        if (cancelled) return;
+        const role = sotDev.bay_role;
+        if (role === "frame" || role === "holder") {
+          setSotBayParentDevice(sotDev);
+          // Fetch all devices to find children (parent_device_id === this device)
+          const allDevices = await fetchSotDevices(
+            sotDev.site_id ? { site_id: sotDev.site_id } : undefined
+          );
+          if (cancelled) return;
+          const children = allDevices.filter((d) => d.parent_device_id === sotDev.id);
+          setSotBayChildren(children);
+          // Slot count: from device type device_bays or a bay_count field
+          const dtBays = sotDev.device_type?.device_bays?.length ?? 0;
+          const dtModuleBays = sotDev.device_type?.module_bays?.length ?? 0;
+          setSotBaySlotCount(dtBays + dtModuleBays);
+        } else {
+          setSotBayParentDevice(null);
+          setSotBayChildren([]);
+          setSotBaySlotCount(0);
+        }
+      } catch (err) {
+        console.warn("[SoT-DB] Failed to load bay children", err);
+        if (!cancelled) {
+          setSotBayParentDevice(null);
+          setSotBayChildren([]);
+          setSotBaySlotCount(0);
+        }
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [selectedDeviceId, devices]);
 
   useEffect(() => {
     if (!selectedAssignment) return;
@@ -2983,9 +3094,9 @@ const MasterCanvasInner: React.FC<Props> = ({
                   <div className="flex items-start justify-between gap-2 text-[11px] font-semibold">
                     <div
                       className="truncate"
-                      title={device ? getDeviceLabel(devices, device.id, bayOccupancyByDeviceId) : "Device"}
+                      title={device ? getDeviceLabel(devices, device.id, bayOccupancyByDeviceId, sotBayParentDevice ? { parentDeviceId: selectedDeviceId, childCount: sotBayChildren.length, slotCount: sotBaySlotCount } : null) : "Device"}
                     >
-                      {device ? getDeviceLabel(devices, device.id, bayOccupancyByDeviceId) : "Device"}
+                      {device ? getDeviceLabel(devices, device.id, bayOccupancyByDeviceId, sotBayParentDevice ? { parentDeviceId: selectedDeviceId, childCount: sotBayChildren.length, slotCount: sotBaySlotCount } : null) : "Device"}
                     </div>
                     <div className="flex-none text-[10px] text-slate-50/90">
                       U{slot.uStart}–U{slot.uStart + slot.height - 1}
@@ -3262,6 +3373,34 @@ const MasterCanvasInner: React.FC<Props> = ({
                 </div>
               )}
 
+              {/* Multi-select action bar for Card/Module installation */}
+              {devicesSource === "sotdb" && selectedCardModuleIds.size > 0 && (
+                <div className="mb-2 px-2 py-1.5 bg-cyan-900/30 border border-cyan-700/50 rounded text-xs flex items-center justify-between gap-2">
+                  <span className="text-cyan-300">{selectedCardModuleIds.size} card/module(s) selected</span>
+                  <div className="flex items-center gap-1">
+                    {sotBayParentDevice && (
+                      <button
+                        type="button"
+                        className="px-2 py-1 rounded bg-emerald-600 hover:bg-emerald-500 text-white text-[10px] font-semibold disabled:opacity-50"
+                        disabled={installingToSlot}
+                        onClick={() => {
+                          void installCardsToFrame(sotBayParentDevice.id, [...selectedCardModuleIds]);
+                        }}
+                      >
+                        {installingToSlot ? "Installing…" : `Install into ${sotBayParentDevice.name}`}
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      className="px-2 py-1 rounded bg-slate-700 hover:bg-slate-600 text-slate-300 text-[10px]"
+                      onClick={() => setSelectedCardModuleIds(new Set())}
+                    >
+                      Clear
+                    </button>
+                  </div>
+                </div>
+              )}
+
               {/* Filter input */}
               <div className="mb-2">
                 <input
@@ -3383,6 +3522,8 @@ const MasterCanvasInner: React.FC<Props> = ({
                       const roleName = device.role?.name || device.device_role?.name || "—";
                       // Check if device is already in project
                       const inProject = devices.some((d) => (d as any).sotDbDeviceId === device.id);
+                      const isCardOrModule = device.bay_role === "card" || device.bay_role === "module";
+                      const isMultiSelected = selectedCardModuleIds.has(device.id);
                       return (
                         <tr
                           key={`sotdb-${device.id}`}
@@ -3396,14 +3537,58 @@ const MasterCanvasInner: React.FC<Props> = ({
                               e.dataTransfer.setData("application/x-sotdb-device-role-color", roleColor);
                             }
                           }}
-                          className="border-t border-slate-700 cursor-move hover:bg-slate-800/60"
+                          onClick={(e) => {
+                            if (isCardOrModule && (e.ctrlKey || e.metaKey)) {
+                              // Multi-select cards/modules with Ctrl+click
+                              setSelectedCardModuleIds((prev) => {
+                                const next = new Set(prev);
+                                if (next.has(device.id)) next.delete(device.id);
+                                else next.add(device.id);
+                                return next;
+                              });
+                              e.stopPropagation();
+                            }
+                          }}
+                          className={`border-t border-slate-700 cursor-move hover:bg-slate-800/60 ${
+                            isMultiSelected ? "bg-cyan-900/30 ring-1 ring-cyan-500/40" : ""
+                          }`}
                         >
                           <td className="py-1 pr-2">
+                            {isCardOrModule && (
+                              <input
+                                type="checkbox"
+                                className="mr-1.5 accent-cyan-500"
+                                checked={isMultiSelected}
+                                onChange={(e) => {
+                                  e.stopPropagation();
+                                  setSelectedCardModuleIds((prev) => {
+                                    const next = new Set(prev);
+                                    if (next.has(device.id)) next.delete(device.id);
+                                    else next.add(device.id);
+                                    return next;
+                                  });
+                                }}
+                              />
+                            )}
                             <span
                               className="mr-2 inline-block h-2 w-2 rounded-full"
                               style={{ backgroundColor: roleColor || "#64748b" }}
                             />
                             {device.name}
+                            {device.bay_role && (
+                              <span className={`ml-1.5 text-[10px] px-1 py-0.5 rounded ${
+                                device.bay_role === "frame" || device.bay_role === "holder"
+                                  ? "bg-emerald-900/50 text-emerald-300"
+                                  : "bg-amber-900/50 text-amber-300"
+                              }`}>
+                                {device.bay_role}
+                              </span>
+                            )}
+                            {device.parent_device_id && (
+                              <span className="ml-1 text-[10px] text-slate-500">
+                                (in {sotDevices.find((d) => d.id === device.parent_device_id)?.name || "?"})
+                              </span>
+                            )}
                           </td>
                           <td className="py-1 pr-2">
                             {device.device_type?.manufacturer?.name} {device.device_type?.model}
@@ -3689,7 +3874,7 @@ const MasterCanvasInner: React.FC<Props> = ({
                       }}
                     >
                       <option value="">Select site…</option>
-                      {sotSites.map((s) => (
+                      {displaySotSites.map((s) => (
                         <option key={s.id} value={s.id}>
                           {s.name}
                         </option>
@@ -3941,6 +4126,180 @@ const MasterCanvasInner: React.FC<Props> = ({
                         </div>
                       </div>
                     </div>
+
+                    {/* SoT-DB Bay Children for Frame/Holder */}
+                    {sotBayParentDevice && selectedDeviceId && (
+                      <div className="mt-4 border border-emerald-800 rounded bg-slate-950">
+                        <div className="px-3 py-2 text-xs font-semibold uppercase tracking-wide text-emerald-400 flex items-center justify-between">
+                          <span>
+                            {sotBayParentDevice.bay_role === "frame" ? "Frame" : "Holder"}: {sotBayParentDevice.name}
+                            {" "}({sotBayChildren.length}/{sotBaySlotCount || "?"})
+                          </span>
+                          <span className="text-emerald-400/60 text-[10px] normal-case">SoT-DB</span>
+                        </div>
+                        <div className="divide-y divide-slate-800">
+                          {sotBaySlotCount > 0 && Array.from({ length: sotBaySlotCount }, (_, i) => {
+                            const slotNum = i + 1;
+                            const child = sotBayChildren[i] ?? null;
+                            const leonardoChildDevice = child
+                              ? devices.find((d) => (d as any).sotDbDeviceId === child.id) ?? null
+                              : null;
+                            const roleColor = child?.role?.color
+                              ? `#${child.role.color}`
+                              : child?.device_role?.color
+                                ? `#${child.device_role.color}`
+                                : null;
+                            const isSelected = leonardoChildDevice && selectedBayChildDeviceId === leonardoChildDevice.id;
+                            return (
+                              <div
+                                key={`sot-bay-${slotNum}`}
+                                className={`flex items-center justify-between px-3 py-2 text-xs ${
+                                  isSelected ? "ring-2 ring-cyan-400" : ""
+                                } ${child ? "cursor-pointer hover:bg-slate-800/60" : "opacity-50"}`}
+                                style={child && roleColor ? { backgroundColor: roleColor + "33" } : undefined}
+                                onClick={() => {
+                                  if (leonardoChildDevice) {
+                                    setFocusedDeviceId(leonardoChildDevice.id);
+                                    setSelectedBayChildDeviceId(leonardoChildDevice.id);
+                                  }
+                                }}
+                              >
+                                <div className="flex items-center gap-2">
+                                  <span className="text-slate-500 font-mono w-5">{slotNum}</span>
+                                  {roleColor && (
+                                    <span
+                                      className="inline-block w-2 h-2 rounded-full"
+                                      style={{ backgroundColor: roleColor }}
+                                    />
+                                  )}
+                                  {child ? (
+                                    <div className="flex flex-col">
+                                      <span className="font-semibold text-slate-100">{child.name}</span>
+                                      <span className="text-[10px] text-slate-400">
+                                        {[
+                                          child.bay_role ? child.bay_role.toUpperCase() : null,
+                                          child.device_type?.manufacturer?.name,
+                                          child.device_type?.model,
+                                          child.role?.name || child.device_role?.name,
+                                        ].filter(Boolean).join(" \u2022 ")}
+                                      </span>
+                                    </div>
+                                  ) : (
+                                    <span className="text-slate-500 italic">
+                                      Empty slot
+                                      {selectedCardModuleIds.size > 0 && " — click to install"}
+                                    </span>
+                                  )}
+                                </div>
+                                {!child && selectedCardModuleIds.size > 0 && sotBayParentDevice && (
+                                  <button
+                                    type="button"
+                                    className="px-2 py-0.5 rounded bg-cyan-600 hover:bg-cyan-500 text-[10px] text-white font-semibold disabled:opacity-50"
+                                    disabled={installingToSlot}
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      // Take the first selected card/module and install it here
+                                      const firstId = [...selectedCardModuleIds][0];
+                                      if (firstId != null) {
+                                        void installCardsToFrame(sotBayParentDevice.id, [firstId]);
+                                      }
+                                    }}
+                                  >
+                                    Install
+                                  </button>
+                                )}
+                                {child && !leonardoChildDevice && (
+                                  <div className="flex items-center gap-1">
+                                    <span className="text-[10px] text-slate-500">Not in project</span>
+                                    <button
+                                      type="button"
+                                      className="px-1.5 py-0.5 rounded bg-rose-700 hover:bg-rose-600 text-[9px] text-white"
+                                      title="Remove from frame"
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        void uninstallFromFrame(child.id);
+                                      }}
+                                    >
+                                      Remove
+                                    </button>
+                                  </div>
+                                )}
+                                {leonardoChildDevice && (
+                                  <div className="flex items-center gap-1">
+                                    <span className="text-[10px] text-emerald-400 bg-emerald-400/20 px-1.5 py-0.5 rounded">In Project</span>
+                                    {child && (
+                                      <button
+                                        type="button"
+                                        className="px-1.5 py-0.5 rounded bg-rose-700 hover:bg-rose-600 text-[9px] text-white"
+                                        title="Remove from frame"
+                                        onClick={(e) => {
+                                          e.stopPropagation();
+                                          void uninstallFromFrame(child.id);
+                                        }}
+                                      >
+                                        Remove
+                                      </button>
+                                    )}
+                                  </div>
+                                )}
+                              </div>
+                            );
+                          })}
+                          {sotBaySlotCount === 0 && sotBayChildren.length > 0 && sotBayChildren.map((child, i) => {
+                            const leonardoChildDevice = devices.find((d) => (d as any).sotDbDeviceId === child.id) ?? null;
+                            const roleColor = child.role?.color
+                              ? `#${child.role.color}`
+                              : child.device_role?.color
+                                ? `#${child.device_role.color}`
+                                : null;
+                            return (
+                              <div
+                                key={`sot-child-${child.id}`}
+                                className="flex items-center justify-between px-3 py-2 text-xs cursor-pointer hover:bg-slate-800/60"
+                                style={roleColor ? { backgroundColor: roleColor + "33" } : undefined}
+                                onClick={() => {
+                                  if (leonardoChildDevice) {
+                                    setFocusedDeviceId(leonardoChildDevice.id);
+                                    setSelectedBayChildDeviceId(leonardoChildDevice.id);
+                                  }
+                                }}
+                              >
+                                <div className="flex items-center gap-2">
+                                  <span className="text-slate-500 font-mono w-5">{i + 1}</span>
+                                  {roleColor && (
+                                    <span
+                                      className="inline-block w-2 h-2 rounded-full"
+                                      style={{ backgroundColor: roleColor }}
+                                    />
+                                  )}
+                                  <div className="flex flex-col">
+                                    <span className="font-semibold text-slate-100">{child.name}</span>
+                                    <span className="text-[10px] text-slate-400">
+                                      {[
+                                        child.bay_role ? child.bay_role.toUpperCase() : null,
+                                        child.device_type?.manufacturer?.name,
+                                        child.device_type?.model,
+                                        child.role?.name || child.device_role?.name,
+                                      ].filter(Boolean).join(" \u2022 ")}
+                                    </span>
+                                  </div>
+                                </div>
+                                {leonardoChildDevice ? (
+                                  <span className="text-[10px] text-emerald-400 bg-emerald-400/20 px-1.5 py-0.5 rounded">In Project</span>
+                                ) : (
+                                  <span className="text-[10px] text-slate-500">Not in project</span>
+                                )}
+                              </div>
+                            );
+                          })}
+                          {sotBayChildren.length === 0 && sotBaySlotCount === 0 && (
+                            <div className="px-3 py-2 text-xs text-slate-500 italic">
+                              No slots configured. Set device bays on the device type.
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                    )}
 
                     {selectedBayParentDevice && selectedBayChildren.length > 0 && (
                       <div className="mt-4 border border-slate-800 rounded bg-slate-950">
