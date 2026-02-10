@@ -136,6 +136,9 @@ class ProjectCreate(BaseModel):
     name: Optional[str] = None
     state: Optional[ProjectState] = None
     sourceOfTruth: Optional[str] = "netbox"  # "netbox" or "sotdb"
+    # SoT-DB project-scoped site/location selection
+    sotdbSiteId: Optional[int] = None
+    sotdbLocationIds: Optional[List[int]] = None
 
 class ProjectDTO(BaseModel):
     id: str
@@ -147,6 +150,8 @@ class ProjectDTO(BaseModel):
     state: ProjectState
     version: int
     sourceOfTruth: Optional[str] = "netbox"  # "netbox" or "sotdb"
+    sotdbSiteId: Optional[int] = None
+    sotdbLocationIds: Optional[List[int]] = None
 
 
 class ProjectSummary(BaseModel):
@@ -158,6 +163,8 @@ class ProjectSummary(BaseModel):
     updatedAt: str
     stateSummary: dict | None = None
     sourceOfTruth: str | None = "netbox"  # "netbox" or "sotdb"
+    sotdbSiteId: int | None = None
+    sotdbLocationIds: List[int] | None = None
 
 class PartialProjectState(BaseModel):
     """
@@ -1190,6 +1197,8 @@ def create_project(body: ProjectCreate, user: User = Depends(get_current_user)):
         "state": (body.state or ProjectState()).model_dump(),
         "version": 1,
         "sourceOfTruth": body.sourceOfTruth or "netbox",
+        "sotdbSiteId": body.sotdbSiteId,
+        "sotdbLocationIds": body.sotdbLocationIds,
     }
     # Persist the new project immediately and capture an initial history snapshot.
     save_project(project)

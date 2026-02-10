@@ -60,8 +60,28 @@ export default function SotDbEditModal({
       for (const f of fields) {
         const newVal = values[f.key];
         const oldVal = initialValues[f.key];
-        if (newVal !== oldVal && newVal !== "" && newVal !== undefined) {
-          payload[f.key] = f.type === "number" ? Number(newVal) : newVal;
+        // Normalise for comparison: select options that are numbers become
+        // strings in the DOM, so compare as strings.
+        const normNew = newVal === "" || newVal == null ? "" : String(newVal);
+        const normOld = oldVal === "" || oldVal == null ? "" : String(oldVal);
+        if (normNew === normOld) continue;
+
+        if (f.type === "number") {
+          payload[f.key] = newVal === "" || newVal == null ? null : Number(newVal);
+        } else if (f.type === "select") {
+          // For selects with numeric option values (e.g. FK ids), send number or null
+          const hasNumericOptions = f.options?.some((o) => typeof o.value === "number");
+          if (newVal === "" || newVal == null) {
+            payload[f.key] = null;
+          } else if (hasNumericOptions) {
+            payload[f.key] = Number(newVal);
+          } else {
+            payload[f.key] = newVal;
+          }
+        } else {
+          if (newVal !== "" && newVal !== undefined) {
+            payload[f.key] = newVal;
+          }
         }
       }
       if (Object.keys(payload).length === 0) {
