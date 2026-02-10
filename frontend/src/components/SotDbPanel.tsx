@@ -2277,6 +2277,35 @@ export default function SotDbPanel({ open, onClose, navigateToDeviceId, onNaviga
                       }}
                     />
                   </div>
+                  <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12, marginBottom: 12 }}>
+                    <input
+                      placeholder="Part Number / Model Code (optional)"
+                      value={createFormData.part_number || ""}
+                      onChange={(e) => setCreateFormData({ ...createFormData, part_number: e.target.value })}
+                      style={{
+                        padding: "8px 12px",
+                        background: "#0f172a",
+                        border: "1px solid #334155",
+                        borderRadius: 6,
+                        color: "#e2e8f0",
+                      }}
+                    />
+                    <textarea
+                      placeholder="Description (optional)"
+                      value={createFormData.description || ""}
+                      onChange={(e) => setCreateFormData({ ...createFormData, description: e.target.value })}
+                      rows={1}
+                      style={{
+                        padding: "8px 12px",
+                        background: "#0f172a",
+                        border: "1px solid #334155",
+                        borderRadius: 6,
+                        color: "#e2e8f0",
+                        resize: "vertical",
+                        fontFamily: "inherit",
+                      }}
+                    />
+                  </div>
                   <div style={{ display: "flex", gap: 8 }}>
                     <button
                       onClick={handleCreate}

@@ -1137,6 +1137,7 @@ export type ExcelProductRow = {
   supplier?: string | null;
   manufacturer?: string | null;
   model_code?: string | null;
+  model?: string | null;
   description?: string | null;
   description_en?: string | null;
   quantity?: number;
@@ -1150,6 +1151,8 @@ export type ExcelParseResult = {
   ok: boolean;
   sheet_name?: string | null;
   total_rows: number;
+  unique_products: number;
+  duplicates_merged: number;
   products: ExcelProductRow[];
   errors: string[];
   unique_manufacturers: string[];
@@ -1160,7 +1163,8 @@ export type EnrichedProduct = ExcelProductRow & {
   ai_role?: string;
   ai_u_height?: number;
   ai_ports?: Array<{ name: string; type: string; direction: string }>;
-  ai_manufacturer_normalized?: string;
+  ai_manufacturer?: string;
+  ai_name_prefix?: string;
   ai_is_full_depth?: boolean;
   ai_description?: string;
   is_device?: boolean;
@@ -1177,6 +1181,7 @@ export type ImportCommitResult = {
     devices: number;
   };
   errors: string[];
+  skipped_existing: string[];
 };
 
 export async function parseEquipmentExcel(

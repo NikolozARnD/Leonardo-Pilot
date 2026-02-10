@@ -25,6 +25,33 @@ logger = logging.getLogger("leonardo.sotdb.router")
 
 router = APIRouter(prefix="/api/sotdb", tags=["sotdb"])
 
+# Canonical role → hex color mapping for SoT-DB (Source of Truth)
+ROLE_COLOR_MAP: dict[str, str] = {
+    "camera": "2196f3", "ccu": "1565c0", "switcher": "e91e63",
+    "router": "9c27b0", "multiviewer": "673ab7", "processor": "3f51b5",
+    "converter": "00bcd4", "framesync": "0097a7", "embedder": "009688",
+    "deembedder": "00796b", "distribution_amp": "26a69a", "sync": "00897b",
+    "recorder": "4caf50", "media_player": "66bb6a", "graphics": "43a047",
+    "server": "2e7d32", "encoder": "ff9800", "decoder": "f57c00",
+    "transmitter": "ef6c00", "receiver": "e65100", "monitor": "ffc107",
+    "test_generator": "fdd835", "tally": "ffeb3b", "audio_mixer": "795548",
+    "intercom": "8d6e63", "network_switch": "607d8b", "patch_panel": "78909c",
+    "frame": "546e7a", "power_supply": "455a64", "control_panel": "90a4ae",
+    "antenna": "f44336", "other": "9e9e9e",
+}
+
+NAME_PREFIX_MAP: dict[str, str] = {
+    "camera": "CAM", "switcher": "SWR", "router": "RTR", "monitor": "MON",
+    "multiviewer": "MVW", "recorder": "REC", "encoder": "ENC", "decoder": "DEC",
+    "deembedder": "DEMB", "embedder": "EMB", "distribution_amp": "DA",
+    "framesync": "FS", "ccu": "CCU", "sync": "SYNC", "intercom": "ICP",
+    "server": "SRV", "network_switch": "NSW", "audio_mixer": "MIX",
+    "test_generator": "TSG", "converter": "CNV", "patch_panel": "PP",
+    "graphics": "GFX", "power_supply": "PSU", "frame": "FRM", "processor": "PRC",
+    "control_panel": "CPNL", "media_player": "MPL", "transmitter": "TX",
+    "receiver": "RX", "tally": "TLY", "antenna": "ANT", "other": "DEV",
+}
+
 # Database session management
 USE_DB = os.getenv("USE_DB", "0") == "1"
 
@@ -1869,38 +1896,53 @@ async def ai_enrich_products(
     # Process all products in batches to avoid token overflow
     MAX_BATCH = 30
 
-    system_prompt = """You are a broadcast systems engineer assistant. You receive a list of products from a supplier/equipment proposal. Your FIRST job is to classify each item as either an actual DEVICE or a NON-DEVICE.
+    system_prompt = """You are a broadcast systems engineer. You receive a list of broadcast/AV equipment from a supplier proposal. Each item has a product code, model name, description, quantity, and a "supplier" name (which may be the actual manufacturer OR a reseller/distributor).
 
-DEVICES are items that have active engineering logic — they process, convert, route, switch, generate, encode, decode, display, or otherwise actively handle signals. They typically have inputs, outputs, or both. Examples: cameras, switchers, routers, monitors, encoders, decoders, frame syncs, multiviewers, servers, network switches, CCUs, audio mixers, intercoms, distribution amplifiers, converters, embedders, media players, recorders, test signal generators.
+## JOB 1: Classify DEVICE vs NON-DEVICE
 
-NON-DEVICES are passive or accessory items that do NOT process signals. They should be EXCLUDED. Examples:
-- Cables (SDI, HDMI, power, fiber, XLR, ethernet, any cable)
-- Adapters and connectors (BNC-to-BNC, HDMI-to-DVI, barrel connectors)
-- Tripods, mounts, brackets, arms, stands, pedestals
-- Cases, bags, covers, rain covers
-- Cleaning supplies, chemicals, fluids
-- Batteries, battery plates, chargers (standalone, not built into devices)
-- Lens caps, lens accessories (unless the lens itself has active electronics)
-- Rack screws, blanking panels, cage nuts, rack rails
-- Software licenses (standalone, not a device)
-- Memory cards, storage media (SD, CF, SSD unless it's a full recorder)
-- Labels, overlays, stickers
-- Manuals, documentation
-- Extended warranties, service contracts
-- Generic IT peripherals: keyboards, mice, USB hubs without signal processing
+DEVICES have active engineering logic — they process, convert, route, switch, generate, encode, decode, display, or handle signals. They have inputs, outputs, or both.
 
-For each product, respond with a JSON object containing:
+NON-DEVICES must be EXCLUDED:
+- Software/feature/option licenses ("Software License enabling...", "Perpetual UHD option", "License;...")
+- Cables, adapters, connectors, SFP modules
+- Training, maintenance, service contracts, warranties ("hiData", "hiTrainingDay")
+- Batteries, chargers, spare parts
+- Rack mount kits, shelves, blanking panels, screws ("KPU-SHELF", "2RU Shelf")
+- Mounting hardware, brackets, arms, stands, tripods
+- Cases, bags, covers
+- Storage media (SSD modules, memory cards — "PAK2000-X4", "SSD Module")
+- Power adapters/cables ("20W USB-C Power Adapter", "C13PWREU")
+- Docking stations ("PAK-DOCK-PRO")
+- CAN-USB adapters, remote maintenance dongles
+- Software-only base licenses ("hiBase", "hiGlue")
+- iPads, tablets, consumer electronics used as accessories
+- Hydraulic components, vehicle parts, cleaning supplies
 
-1. "is_device" — boolean. true ONLY for items that are actual signal-processing devices. false for cables, accessories, passive items, etc.
-2. "skip_reason" — string or null. If is_device is false, briefly explain why (e.g., "passive cable", "mounting accessory", "cleaning supply"). null if is_device is true.
-3. "role" — the device role (ONLY if is_device is true, otherwise null). Use ONLY one of: camera, switcher, router, monitor, recorder, encoder, decoder, embedder, distribution_amp, ccu, multiviewer, sync, framesync, converter, patch_panel, power_supply, server, network_switch, audio_mixer, intercom, test_generator, media_player, graphics, tally, antenna, transmitter, receiver, other
-4. "u_height" — estimated rack unit height (integer, 0 for non-rack items like cameras, 1-4 typical for rack gear). Only if is_device is true, otherwise 0.
-5. "ports" — array of port specifications the device typically has (ONLY if is_device is true, otherwise empty []). Each port: {"name": "SDI Out 1", "type": "sdi", "direction": "output"}. Port types: sdi, hdsdi, 3gsdi, 12gsdi, hdmi, displayport, vga, dvi, fiber, ethernet, xlr_analog, xlr_aes, bnc, rj45, usb, serial, gpio, coax, dante, ndi, madi, aes67, other. Directions: input, output, bidirectional. Only include the MOST COMMON/PRIMARY ports, max 12 per device.
-6. "manufacturer_normalized" — corrected/full manufacturer name (e.g., "Blackmagic Design" not "BMD")
-7. "is_full_depth" — boolean, whether the device is full rack depth. Only meaningful if is_device is true.
-8. "description_enriched" — a clean 1-line English description. For non-devices, still provide this.
+## JOB 2: Determine REAL manufacturer
 
-Respond with ONLY a JSON array where index matches the input numbering (0-indexed). No prose, no markdown fences."""
+The "Supplier" column often lists a distributor, NOT the manufacturer. You MUST determine the actual equipment manufacturer:
+- "UAB ACC Distribution" selling "KA7170" or "KN1116VA" → actual manufacturer is "ATEN"
+- "UAB iDeal LT" selling "MC9W4HC/A" or Apple products → "Apple"
+- "Thomann GmbH" selling "LIVE 12 INTRO" → "Ableton"
+- "Vocas Sales & Services" selling "V150MICRO" → "BeBob" or determine from model
+- "Broadcast Solutions Produkte und Service GmbH" selling "KVM-IP-Rx-P" → determine actual OEM
+- If the supplier IS the manufacturer (e.g., "AJA VIDEO SYSTEMS INC", "Grass Valley Nederland BV", "Sony Europe B.V."), normalize the name: "AJA VIDEO SYSTEMS INC" → "AJA Video Systems", "Grass Valley Nederland BV" → "Grass Valley", "Sony Europe B.V." → "Sony", "RIEDEL Communications GmbH Co KG" → "Riedel Communications", "ROSS VIDEO LIMITED" → "Ross Video", "Blackmagic Design Limited NL" → "Blackmagic Design", "EVS Broadcast Equipment S.A." → "EVS", "LYNX Technik AG." → "Lynx Technik", "Lawo AG" → "Lawo", "Cobalt Digital Inc." → "Cobalt Digital", "Wohler Technologies Inc." → "Wohler", "DirectOut GmbH" → "DirectOut", "TELESTREAM" → "Telestream"
+
+## JOB 3: For each DEVICE, provide specifications
+
+For each item, respond with a JSON object:
+
+1. "is_device" — boolean
+2. "skip_reason" — string or null (if non-device: "software license", "cable", "rack shelf", "storage media", "power adapter", "tablet accessory", etc.)
+3. "manufacturer" — the REAL manufacturer name, normalized and clean
+4. "role" — one of: camera, switcher, router, monitor, recorder, encoder, decoder, embedder, deembedder, distribution_amp, ccu, multiviewer, sync, framesync, converter, patch_panel, power_supply, server, network_switch, audio_mixer, intercom, test_generator, media_player, graphics, tally, antenna, transmitter, receiver, control_panel, frame, processor, other
+5. "name_prefix" — broadcast device naming prefix: CAM, SWR, RTR, MON, MVW, REC, ENC, DEC, DEMB, EMB, DA, FS, CCU, SYNC, ICP, ICM, SRV, NSW, MIX, TSG, CNV, PP, GFX, PSU, FRM, PRC, CPNL, MPL, TX, RX, TLY, ANT, DEV
+6. "u_height" — integer, use description clues ("1RU"=1, "2RU"=2, "8RU"=8, 0 for non-rack items)
+7. "ports" — array of typical ports for this device (max 12). Each: {"name": "SDI Out 1", "type": "12gsdi", "direction": "output"}. Types: sdi, hdsdi, 3gsdi, 12gsdi, hdmi, displayport, vga, dvi, fiber, ethernet, xlr_analog, xlr_aes, bnc, rj45, usb, serial, gpio, coax, dante, ndi, madi, aes67, other. Directions: input, output, bidirectional
+8. "is_full_depth" — boolean
+9. "description_enriched" — clean 1-line English description
+
+Respond ONLY with a JSON array matching input order (0-indexed). No prose, no markdown fences."""
 
     # Try OpenAI first, fall back to Anthropic
     api_key = os.getenv("OPENAI_API_KEY", "")
@@ -1923,11 +1965,11 @@ Respond with ONLY a JSON array where index matches the input numbering (0-indexe
             product_lines = []
             for i, p in enumerate(batch):
                 product_lines.append(
-                    f"{i+1}. Manufacturer: {p.get('manufacturer','?')} | "
-                    f"Model: {p.get('model_code','?')} | "
+                    f"{i+1}. Product Code: {p.get('model_code','?')} | "
+                    f"Model: {p.get('model') or p.get('model_code','?')} | "
                     f"Description: {p.get('description') or p.get('description_en') or '?'} | "
-                    f"Weight: {p.get('weight','?')} | Height: {p.get('height','?')} | "
-                    f"Width: {p.get('width','?')} | Power: {p.get('power','?')}"
+                    f"Qty: {p.get('quantity', 1)} | "
+                    f"Supplier: {p.get('manufacturer') or p.get('supplier') or '?'}"
                 )
             user_prompt = "Equipment list:\n" + "\n".join(product_lines)
 
@@ -1986,9 +2028,10 @@ Respond with ONLY a JSON array where index matches the input numbering (0-indexe
                         merged["ai_role"] = ai.get("role", "other")
                         merged["ai_u_height"] = ai.get("u_height", 1)
                         merged["ai_ports"] = ai.get("ports", [])
-                        merged["ai_manufacturer_normalized"] = ai.get(
-                            "manufacturer_normalized", product.get("manufacturer")
+                        merged["ai_manufacturer"] = ai.get(
+                            "manufacturer", product.get("manufacturer", "Unknown")
                         )
+                        merged["ai_name_prefix"] = ai.get("name_prefix", "DEV")
                         merged["ai_is_full_depth"] = ai.get("is_full_depth", False)
                         merged["ai_description"] = ai.get(
                             "description_enriched", product.get("description")
@@ -1999,7 +2042,8 @@ Respond with ONLY a JSON array where index matches the input numbering (0-indexe
                         merged["ai_role"] = "other"
                         merged["ai_u_height"] = 1
                         merged["ai_ports"] = []
-                        merged["ai_manufacturer_normalized"] = product.get("manufacturer")
+                        merged["ai_manufacturer"] = product.get("manufacturer", "Unknown")
+                        merged["ai_name_prefix"] = "DEV"
                         merged["ai_is_full_depth"] = False
                         merged["ai_description"] = product.get("description")
                         merged["is_device"] = True
@@ -2016,7 +2060,8 @@ Respond with ONLY a JSON array where index matches the input numbering (0-indexe
                         "ai_role": "other",
                         "ai_u_height": 1,
                         "ai_ports": [],
-                        "ai_manufacturer_normalized": product.get("manufacturer"),
+                        "ai_manufacturer": product.get("manufacturer", "Unknown"),
+                        "ai_name_prefix": "DEV",
                         "ai_is_full_depth": False,
                         "ai_description": product.get("description"),
                         "is_device": True,
@@ -2049,10 +2094,11 @@ def commit_import(
     Expects: { "products": [...enriched products], "site_id": int | null, "create_devices": bool }
     Returns: { "created": { ... }, "errors": [...] }
     """
+    import re as _re
+
     products = body.get("products", [])
     site_id = body.get("site_id")
     create_devices = body.get("create_devices", False)
-    role_colors = body.get("role_colors") or {}  # role_name/slug -> hex color
 
     if not products:
         raise HTTPException(status_code=400, detail="No products to commit")
@@ -2065,10 +2111,33 @@ def commit_import(
     role_cache: dict[str, int] = {}
     dt_cache: dict[str, int] = {}
 
-    # Track device names already used in this import batch (per site) to avoid
-    # UniqueViolation on the (site_id, name) constraint when multiple products
-    # share the same model code.
-    used_device_names: dict[str, int] = {}  # "site:name" -> count of times used
+    # Build set of existing part_numbers for duplicate detection
+    existing_part_numbers: set[str] = set()
+    try:
+        all_dts = repo.list_device_types(session)
+        for dt in all_dts:
+            pn = dt.get("part_number")
+            if pn:
+                existing_part_numbers.add(pn.strip().lower())
+    except Exception:
+        logger.warning("Could not pre-load existing device types for dedup check")
+
+    skipped_existing: list[str] = []
+    name_counters: dict[str, int] = {}
+
+    # Pre-load existing device name counters to continue numbering
+    if create_devices and site_id:
+        try:
+            existing_devices = repo.list_devices(session, site_id=site_id)
+            for dev in existing_devices:
+                dev_name = dev.get("name", "")
+                match = _re.match(r'^([A-Z]+)\.(\d+)$', dev_name)
+                if match:
+                    prefix = match.group(1)
+                    num = int(match.group(2))
+                    name_counters[prefix] = max(name_counters.get(prefix, 0), num)
+        except Exception:
+            logger.warning("Could not pre-load device names for counter init")
 
     # Pre-load existing manufacturers and roles for matching
     all_manufacturers = repo.list_manufacturers(session)
@@ -2085,12 +2154,19 @@ def commit_import(
         # cascade errors to all subsequent products.
         sp = session.begin_nested()
         try:
+            # Check model code uniqueness — skip if already in SoT-DB
+            model_code = product.get("model_code", "").strip()
+            if model_code and model_code.lower() in existing_part_numbers:
+                skipped_existing.append(model_code)
+                sp.commit()
+                continue
+
             manufacturer_name = (
-                product.get("ai_manufacturer_normalized")
+                product.get("ai_manufacturer")
+                or product.get("ai_manufacturer_normalized")
                 or product.get("manufacturer")
                 or "Unknown"
             )
-            model_code = product.get("model_code") or "Unknown"
             role_name = product.get("ai_role") or "other"
             u_height = product.get("ai_u_height", 1) or 1
             ai_ports = product.get("ai_ports") or []
@@ -2109,12 +2185,7 @@ def commit_import(
             # 2. Find-or-create DeviceRole
             role_key = role_name.lower().strip()
             if role_key not in role_cache:
-                # Use custom color from user if provided, otherwise default
-                role_color = (
-                    role_colors.get(role_name)
-                    or role_colors.get(role_key)
-                    or "0ea5e9"
-                )
+                role_color = ROLE_COLOR_MAP.get(role_name, "9e9e9e")
                 created_role = repo.create_device_role(
                     session, name=role_name, color=role_color
                 )
@@ -2123,13 +2194,14 @@ def commit_import(
             role_id = role_cache[role_key]
 
             # 3. Find-or-create DeviceType
-            dt_key = f"{mfr_id}:{model_code.lower().strip()}"
+            model_name = product.get("model") or product.get("model_code") or "Unknown"
+            dt_key = model_code.lower() if model_code else f"{mfr_id}:{model_name.lower().strip()}"
             if dt_key not in dt_cache:
                 # Check existing device types for this manufacturer
                 existing_dts = repo.list_device_types(session, manufacturer_id=mfr_id)
                 found_dt = None
                 for dt in existing_dts:
-                    if dt.get("model", "").lower().strip() == model_code.lower().strip():
+                    if dt.get("model", "").lower().strip() == model_name.lower().strip():
                         found_dt = dt
                         break
 
@@ -2139,10 +2211,10 @@ def commit_import(
                     created_dt = repo.create_device_type(
                         session,
                         manufacturer_id=mfr_id,
-                        model=model_code,
+                        model=model_name,
                         u_height=u_height,
                         is_full_depth=is_full_depth,
-                        part_number=product.get("part_number") or product.get("material_id"),
+                        part_number=model_code or product.get("part_number") or product.get("material_id"),
                         description=description,
                     )
                     dt_cache[dt_key] = created_dt["id"]
@@ -2169,19 +2241,12 @@ def commit_import(
 
             # 4. Optionally create Device instances
             if create_devices and site_id:
+                ai_prefix = product.get("ai_name_prefix") or NAME_PREFIX_MAP.get(role_name, "DEV")
+                name_prefix = ai_prefix.upper()
                 for q in range(quantity):
-                    suffix = f".{q+1:02d}" if quantity > 1 else ""
-                    base_name = f"{model_code}{suffix}"
-
-                    # Deduplicate: if this name was already used for this site
-                    # (by a previous product in the same import), append #N
-                    name_key = f"{site_id}:{base_name.lower()}"
-                    if name_key in used_device_names:
-                        used_device_names[name_key] += 1
-                        device_name = f"{base_name} #{used_device_names[name_key]}"
-                    else:
-                        used_device_names[name_key] = 1
-                        device_name = base_name
+                    device_number = name_counters.get(name_prefix, 0) + 1
+                    name_counters[name_prefix] = device_number
+                    device_name = f"{name_prefix}.{device_number:02d}"
 
                     try:
                         # Use a savepoint so that a single device failure
@@ -2268,4 +2333,8 @@ def commit_import(
             errors.append(f"Product #{idx+1} ({product.get('model_code', '?')}): {exc}")
             logger.warning("Import error for product %d: %s", idx, exc)
 
-    return {"created": stats, "errors": errors}
+    return {
+        "created": stats,
+        "errors": errors,
+        "skipped_existing": skipped_existing,
+    }

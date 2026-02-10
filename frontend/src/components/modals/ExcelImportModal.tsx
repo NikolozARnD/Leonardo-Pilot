@@ -141,6 +141,7 @@ export default function ExcelImportModal({
           supplier: p.supplier,
           manufacturer: p.manufacturer,
           model_code: p.model_code,
+          model: p.model,
           description: p.description,
           description_en: p.description_en,
           quantity: p.quantity,
@@ -366,11 +367,13 @@ export default function ExcelImportModal({
                   >
                     <span style={{ color: "#e2e8f0", fontSize: 14 }}>
                       Found{" "}
-                      <strong>{parseResult.total_rows}</strong> products from{" "}
-                      <strong>
-                        {parseResult.unique_manufacturers.length}
-                      </strong>{" "}
-                      manufacturers
+                      <strong>{parseResult.unique_products || parseResult.products.length}</strong> unique products from{" "}
+                      <strong>{parseResult.total_rows}</strong> rows
+                      {(parseResult.duplicates_merged ?? 0) > 0 && (
+                        <span style={{ color: "#94a3b8", fontSize: 12, marginLeft: 8 }}>
+                          ({parseResult.duplicates_merged} duplicates merged)
+                        </span>
+                      )}
                     </span>
                     <span
                       style={{ color: "#64748b", fontSize: 12 }}
@@ -403,9 +406,9 @@ export default function ExcelImportModal({
                             top: 0,
                           }}
                         >
-                          <th style={thStyle}>#</th>
-                          <th style={thStyle}>Manufacturer</th>
+                          <th style={thStyle}>Model Code</th>
                           <th style={thStyle}>Model</th>
+                          <th style={thStyle}>Manufacturer</th>
                           <th style={thStyle}>Description</th>
                           <th style={thStyle}>Qty</th>
                         </tr>
@@ -418,9 +421,9 @@ export default function ExcelImportModal({
                               background: i % 2 === 0 ? "#0f172a" : "#131c2e",
                             }}
                           >
-                            <td style={tdStyle}>{p.row_number}</td>
+                            <td style={{ ...tdStyle, fontFamily: "monospace", fontSize: 11 }}>{p.model_code || "-"}</td>
+                            <td style={tdStyle}>{p.model || p.model_code || "-"}</td>
                             <td style={tdStyle}>{p.manufacturer || "-"}</td>
-                            <td style={tdStyle}>{p.model_code || "-"}</td>
                             <td
                               style={{
                                 ...tdStyle,
@@ -454,8 +457,8 @@ export default function ExcelImportModal({
                   <div style={{ marginTop: 16, textAlign: "right" }}>
                     <button onClick={handleEnrich} disabled={enriching} style={primaryBtnStyle}>
                       {enriching
-                        ? `AI is analyzing ${parseResult.total_rows} products (in batches of 30)...`
-                        : `Enrich ${parseResult.total_rows} products with AI`}
+                        ? `AI is analyzing ${parseResult.products.length} products (in batches of 30)...`
+                        : `Enrich ${parseResult.products.length} products with AI`}
                     </button>
                   </div>
 
@@ -486,11 +489,13 @@ export default function ExcelImportModal({
                   marginBottom: 12,
                 }}
               >
-                <span style={{ color: "#e2e8f0", fontSize: 16 }}>
-                  {selectedCount} of {enriched.length} products selected
+                <span style={{ color: "#e2e8f0", fontSize: 14 }}>
+                  <span style={{ color: "#4ade80", fontWeight: 600 }}>
+                    {deviceCount} device{deviceCount !== 1 ? "s" : ""} selected
+                  </span>
                   {nonDeviceCount > 0 && (
-                    <span style={{ color: "#94a3b8", fontSize: 13, marginLeft: 12 }}>
-                      ({deviceCount} device{deviceCount !== 1 ? "s" : ""}, {nonDeviceCount} non-device{nonDeviceCount !== 1 ? "s" : ""} detected)
+                    <span style={{ color: "#94a3b8", marginLeft: 12 }}>
+                      {nonDeviceCount} non-device{nonDeviceCount !== 1 ? "s" : ""} excluded
                     </span>
                   )}
                 </span>
@@ -536,12 +541,12 @@ export default function ExcelImportModal({
                       }}
                     >
                       <th style={thStyle}></th>
-                      <th style={thStyle}>Manufacturer</th>
+                      <th style={thStyle}>Model Code</th>
                       <th style={thStyle}>Model</th>
+                      <th style={thStyle}>Manufacturer</th>
                       <th style={thStyle}>Role</th>
+                      <th style={thStyle}>Prefix</th>
                       <th style={thStyle}>U</th>
-                      <th style={thStyle}>Ports</th>
-                      <th style={thStyle}>Description</th>
                       <th style={thStyle}>Qty</th>
                     </tr>
                   </thead>
@@ -550,10 +555,6 @@ export default function ExcelImportModal({
                       const isNonDevice = p.is_device === false;
                       const roleColor = roleColors[p.ai_role || "other"] || roleColors[p.ai_role || ""] || "";
                       const portCount = p.ai_ports?.length ?? 0;
-                      const interfaces = p.ai_ports?.filter((pt) => pt.direction === "interface" || pt.type?.includes("base") || pt.type === "virtual" || pt.type === "other") || [];
-                      const rearPorts = p.ai_ports?.filter((pt) => pt.direction === "rear" || pt.type?.includes("p8c") || pt.type?.includes("bnc") || pt.type?.includes("lc") || pt.type?.includes("fc") || pt.type?.includes("sc") || pt.type === "8p8c") || [];
-                      // If no clear categorization, show all as generic ports
-                      const hasCategories = interfaces.length > 0 || rearPorts.length > 0;
                       const isExpanded = expandedRow === i;
                       return (
                         <React.Fragment key={i}>
@@ -571,10 +572,23 @@ export default function ExcelImportModal({
                                 style={{ width: 16, height: 16 }}
                               />
                             </td>
-                            <td style={{ ...tdStyle, fontWeight: 500, color: isNonDevice ? "#64748b" : "#e2e8f0" }}>
-                              {p.ai_manufacturer_normalized || p.manufacturer || "-"}
+                            <td style={{ ...tdStyle, fontFamily: "monospace", fontSize: 11, color: isNonDevice ? "#64748b" : "#e2e8f0" }}>
+                              {p.model_code || "-"}
                             </td>
-                            <td style={{ ...tdStyle, fontWeight: 600, color: isNonDevice ? "#64748b" : "#e2e8f0" }}>{p.model_code || "-"}</td>
+                            <td style={{ ...tdStyle, fontWeight: 500, color: isNonDevice ? "#64748b" : "#e2e8f0" }}>
+                              {p.model || p.model_code || "-"}
+                            </td>
+                            <td style={{ ...tdStyle, color: isNonDevice ? "#64748b" : "#e2e8f0" }}>
+                              {isNonDevice ? (
+                                <span style={{ color: "#64748b", fontSize: 11 }}>
+                                  {p.ai_manufacturer || p.manufacturer || "-"}
+                                </span>
+                              ) : (
+                                <span title={`Excel: ${p.manufacturer || "?"}`}>
+                                  {p.ai_manufacturer || p.manufacturer || "-"}
+                                </span>
+                              )}
+                            </td>
                             <td style={tdStyle}>
                               {isNonDevice ? (
                                 <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
@@ -676,6 +690,9 @@ export default function ExcelImportModal({
                               </div>
                               )}
                             </td>
+                            <td style={{ ...tdStyle, fontFamily: "monospace", fontSize: 11, color: isNonDevice ? "#64748b" : "#93c5fd" }}>
+                              {isNonDevice ? "-" : (p.ai_name_prefix || "DEV")}
+                            </td>
                             <td style={{ ...tdStyle, color: isNonDevice ? "#64748b" : "#e2e8f0" }}>
                               {isNonDevice ? (
                                 <span style={{ color: "#64748b" }}>-</span>
@@ -700,48 +717,9 @@ export default function ExcelImportModal({
                               />
                               )}
                             </td>
-                            <td style={tdStyle}>
-                              {isNonDevice ? (
-                                <span style={{ color: "#64748b" }}>-</span>
-                              ) : portCount > 0 ? (
-                                <button
-                                  onClick={() => setExpandedRow(isExpanded ? null : i)}
-                                  style={{
-                                    background: "none",
-                                    border: "1px solid #334155",
-                                    borderRadius: 4,
-                                    color: "#60a5fa",
-                                    cursor: "pointer",
-                                    fontSize: 12,
-                                    padding: "2px 8px",
-                                    display: "flex",
-                                    alignItems: "center",
-                                    gap: 4,
-                                  }}
-                                >
-                                  <span>{portCount} port{portCount > 1 ? "s" : ""}</span>
-                                  <span style={{ fontSize: 10 }}>{isExpanded ? "\u25B2" : "\u25BC"}</span>
-                                </button>
-                              ) : (
-                                <span style={{ color: "#64748b" }}>-</span>
-                              )}
-                            </td>
-                            <td
-                              style={{
-                                ...tdStyle,
-                                maxWidth: 220,
-                                overflow: "hidden",
-                                textOverflow: "ellipsis",
-                                whiteSpace: "nowrap",
-                                color: isNonDevice ? "#64748b" : "#e2e8f0",
-                              }}
-                              title={p.ai_description || p.description || ""}
-                            >
-                              {p.ai_description || p.description || "-"}
-                            </td>
                             <td style={{ ...tdStyle, textAlign: "center", color: isNonDevice ? "#64748b" : "#e2e8f0" }}>{p.quantity ?? 1}</td>
                           </tr>
-                          {/* Expanded port detail row */}
+                          {/* Expanded port detail row (click row to toggle) */}
                           {isExpanded && portCount > 0 && (
                             <tr style={{ background: "#0a1628" }}>
                               <td colSpan={8} style={{ padding: "8px 16px 12px 40px", borderBottom: "1px solid #1e293b" }}>
@@ -753,7 +731,7 @@ export default function ExcelImportModal({
                                     <tr style={{ borderBottom: "1px solid #1e293b" }}>
                                       <th style={{ textAlign: "left", padding: "4px 8px", color: "#64748b", fontSize: 11, fontWeight: 500 }}>Name</th>
                                       <th style={{ textAlign: "left", padding: "4px 8px", color: "#64748b", fontSize: 11, fontWeight: 500 }}>Type</th>
-                                      <th style={{ textAlign: "left", padding: "4px 8px", color: "#64748b", fontSize: 11, fontWeight: 500 }}>Direction / Kind</th>
+                                      <th style={{ textAlign: "left", padding: "4px 8px", color: "#64748b", fontSize: 11, fontWeight: 500 }}>Direction</th>
                                     </tr>
                                   </thead>
                                   <tbody>
@@ -775,22 +753,17 @@ export default function ExcelImportModal({
                                           <span style={{
                                             padding: "1px 6px",
                                             borderRadius: 3,
-                                            background: port.direction === "OUT" ? "#1a1a2e" : port.direction === "IN" ? "#0f2a1a" : "#1e293b",
-                                            color: port.direction === "OUT" ? "#f87171" : port.direction === "IN" ? "#4ade80" : "#94a3b8",
+                                            background: port.direction === "output" ? "#1a1a2e" : port.direction === "input" ? "#0f2a1a" : "#1e293b",
+                                            color: port.direction === "output" ? "#f87171" : port.direction === "input" ? "#4ade80" : "#94a3b8",
                                             fontSize: 11,
                                           }}>
-                                            {port.direction || "interface"}
+                                            {port.direction || "bidirectional"}
                                           </span>
                                         </td>
                                       </tr>
                                     ))}
                                   </tbody>
                                 </table>
-                                {!hasCategories && (
-                                  <div style={{ marginTop: 4, color: "#64748b", fontSize: 11, fontStyle: "italic" }}>
-                                    All ports listed as generic interface ports. Port types will be determined during commit.
-                                  </div>
-                                )}
                               </td>
                             </tr>
                           )}
@@ -1064,6 +1037,25 @@ export default function ExcelImportModal({
                     </div>
                   </div>
 
+                  {commitResult.skipped_existing?.length > 0 && (
+                    <div
+                      style={{
+                        padding: 12,
+                        background: "#131c2e",
+                        border: "1px solid #334155",
+                        borderRadius: 8,
+                        marginBottom: 16,
+                      }}
+                    >
+                      <div style={{ color: "#fbbf24", fontSize: 13, marginBottom: 4, fontWeight: 600 }}>
+                        Skipped {commitResult.skipped_existing.length} already in SoT-DB:
+                      </div>
+                      <div style={{ color: "#94a3b8", fontSize: 12, fontFamily: "monospace" }}>
+                        {commitResult.skipped_existing.join(", ")}
+                      </div>
+                    </div>
+                  )}
+
                   {commitResult.errors.length > 0 && (
                     <div
                       style={{
@@ -1128,6 +1120,7 @@ const ROLE_OPTIONS = [
   "encoder",
   "decoder",
   "embedder",
+  "deembedder",
   "distribution_amp",
   "ccu",
   "multiviewer",
@@ -1147,6 +1140,9 @@ const ROLE_OPTIONS = [
   "antenna",
   "transmitter",
   "receiver",
+  "control_panel",
+  "frame",
+  "processor",
   "other",
 ];
 
