@@ -133,32 +133,6 @@ body {
   100% { filter: drop-shadow(0 0 12px rgba(239, 68, 68, 0.6)); }
 }
 
-/* Hard Edge Blueprint – pulsing top-edge glow for selected devices */
-@keyframes heb-pulse-glow {
-  0%, 100% { opacity: 0.8; }
-  50% { opacity: 0.45; }
-}
-
-/* ═══ Hard Edge Blueprint – Global overrides ═══
-   Enforces 0px border-radius everywhere for the blueprint aesthetic.
-   This covers modals, buttons, inputs, badges, tabs, and panels. */
-.zoom-scope *,
-.zoom-scope *::before,
-.zoom-scope *::after {
-  border-radius: 0 !important;
-}
-/* Preserve fully-round indicators (status dots, presence dots) */
-.zoom-scope .rounded-full[class*="w-2"][class*="h-2"],
-.zoom-scope .rounded-full[class*="w-1"][class*="h-1"] {
-  border-radius: 9999px !important;
-}
-/* Preserve the Leonardo logo circles — they are intentionally round */
-.zoom-scope [style*="logo-rotate-red"],
-.zoom-scope [style*="logo-rotate-green"],
-.zoom-scope [style*="logo-rotate-blue"] {
-  border-radius: 9999px !important;
-}
-
 /* Legacy animations for backwards compatibility */
 @keyframes logo-rotate {
   from { transform: rotate(0deg); }
