@@ -2835,23 +2835,52 @@ const MasterCanvasInner: React.FC<Props> = ({
       }
     }
 
-    // Check if the device is a frame/holder and remove child cards from the rack too
+    // Clear SoT-DB rack info for this device (set rack_id, position, face to null)
     const device = devices.find((d) => d.id === deviceId);
     const sotDbDevId = (device as any)?.sotDbDeviceId;
+    if (sotDbDevId) {
+      void updateSotDevice(sotDbDevId, {
+        rack_id: null,
+        position: null,
+        face: null,
+      }).then(() => {
+        window.dispatchEvent(new CustomEvent("sotdb-device-updated", { detail: { deviceId: sotDbDevId } }));
+      }).catch((err: any) => {
+        console.warn("[SoT-DB] Failed to clear rack info:", err?.message);
+      });
+    }
+
+    // Check if the device is a frame/holder and remove child cards from the rack too
+    // Use both sotBayChildren (loaded for the current frame) and sotDevices (main list)
     const childDeviceIds: string[] = [];
     if (sotDbDevId) {
-      // Find all project devices that are children of this frame/holder in SoT-DB
-      for (const d of devices) {
-        const childSotDbId = (d as any)?.sotDbDeviceId;
-        if (!childSotDbId) continue;
-        const sotDev = sotDevices.find((sd) => sd.id === childSotDbId);
-        if (sotDev && sotDev.parent_device_id === sotDbDevId) {
-          childDeviceIds.push(d.id);
-          // Uninstall child from frame in SoT-DB (set parent_device_id to null)
-          void updateSotDevice(childSotDbId, { parent_device_id: null }).catch((err: any) => {
-            console.warn("[SoT-DB] Failed to uninstall card from frame:", err?.message);
-          });
+      // Build a set of SoT-DB IDs that are children of this frame/holder
+      const childSotDbIds = new Set<number>();
+
+      // Check sotBayChildren first (loaded specifically for this frame if it was selected)
+      if (sotBayParentDevice?.id === sotDbDevId) {
+        for (const child of sotBayChildren) {
+          childSotDbIds.add(child.id);
         }
+      }
+
+      // Also check sotDevices list for any children
+      for (const sd of sotDevices) {
+        if (sd.parent_device_id === sotDbDevId) {
+          childSotDbIds.add(sd.id);
+        }
+      }
+
+      // Find project devices matching these child SoT-DB IDs
+      for (const childSotDbId of childSotDbIds) {
+        const projectChild = devices.find((d) => (d as any).sotDbDeviceId === childSotDbId);
+        if (projectChild) {
+          childDeviceIds.push(projectChild.id);
+        }
+        // Uninstall child from frame in SoT-DB (set parent_device_id to null)
+        void updateSotDevice(childSotDbId, { parent_device_id: null }).catch((err: any) => {
+          console.warn("[SoT-DB] Failed to uninstall card from frame:", err?.message);
+        });
       }
     }
 
@@ -2869,10 +2898,19 @@ const MasterCanvasInner: React.FC<Props> = ({
       clearDeviceRackPlacement(childId);
     }
 
-    // Refresh bay children if this was a frame/holder
-    if (childDeviceIds.length > 0 && sotBayParentDevice?.id === sotDbDevId) {
+    // Clear bay state if we just removed the frame/holder that was being displayed
+    if (sotDbDevId && sotBayParentDevice?.id === sotDbDevId) {
+      setSotBayParentDevice(null);
       setSotBayChildren([]);
+      setSotBaySlotCount(0);
     }
+
+    // Clear focused device so the frame section disappears
+    if (focusedDeviceId === deviceId) {
+      setFocusedDeviceId(null);
+    }
+    setSelectedBayChildDeviceId(null);
+    setSelectedBayChildIds(new Set());
   };
 
   function handleDropDeviceOnRack(

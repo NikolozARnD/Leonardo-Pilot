@@ -702,9 +702,9 @@ export async function updateSotDevice(
     role_id: number;
     site_id: number;
     location_id: number;
-    rack_id: number;
-    position: number;
-    face: string;
+    rack_id: number | null;
+    position: number | null;
+    face: string | null;
     status: string;
     serial: string;
     asset_tag: string;
