@@ -4,6 +4,7 @@ import type { GraphState } from "../lib/editor";
 import { getDeviceUiName } from "../lib/deviceDisplay";
 import { useNetboxRegistry } from "../hooks/useNetboxRegistry";
 import { useStore } from "../store/useStore";
+import { fetchSotDevice, fetchSotDevices, type SotDevice } from "../lib/sotdb";
 
 interface PropertiesTabProps {
   graph: GraphState;
@@ -23,45 +24,12 @@ function getDisplayUnitHeight(device: any): number | null {
   return null;
 }
 
-/** Find child devices installed in a frame/holder */
-function getInstalledChildren(graph: GraphState, selectedDevice: any): any[] {
-  const seen = new Set<string>();
-  const children: any[] = [];
-  const addChild = (d: any) => {
-    if (!seen.has(d.id)) {
-      seen.add(d.id);
-      children.push(d);
-    }
-  };
-
-  // Method 1: sotDb parentDeviceId match
-  const sotDbId = selectedDevice?.sotDbDeviceId;
-  if (sotDbId) {
-    for (const d of graph.devices) {
-      if ((d as any)?.sotDbMeta?.parentDeviceId === sotDbId) addChild(d);
-    }
-  }
-
-  // Method 2: graph-level parentDeviceId
-  for (const d of graph.devices) {
-    if (d.parentDeviceId === selectedDevice.id) addChild(d);
-  }
-
-  // Method 3: installedIn relationship
-  for (const d of graph.devices) {
-    if (d.installedIn?.parentDeviceId === selectedDevice.id) addChild(d);
-  }
-
-  // Method 4: deviceBays occupants
-  const bays = selectedDevice.deviceBays ?? [];
-  for (const bay of bays) {
-    if (bay.occupantDeviceId) {
-      const occ = graph.devices.find((d: any) => d.id === bay.occupantDeviceId);
-      if (occ) addChild(occ);
-    }
-  }
-
-  return children;
+/** Merged child info: SoT-DB child + optional canvas device match */
+interface CardChild {
+  key: string; // unique key for rendering
+  sotDevice: SotDevice | null;
+  canvasDevice: any | null;
+  slotNumber: number;
 }
 
 function InstalledCardsInfo({
@@ -74,21 +42,107 @@ function InstalledCardsInfo({
   displayNameForDeviceId: (id?: string | null) => string;
 }) {
   const [expandedCards, setExpandedCards] = React.useState<Set<string>>(new Set());
+  const [sotChildren, setSotChildren] = React.useState<SotDevice[]>([]);
+  const [loading, setLoading] = React.useState(false);
 
-  const children = React.useMemo(
-    () => getInstalledChildren(graph, selectedDevice),
-    [graph, selectedDevice]
-  );
+  const sotDbId = (selectedDevice as any)?.sotDbDeviceId;
 
-  if (children.length === 0) return null;
+  // Fetch children from SoT-DB when frame/holder device is selected
+  React.useEffect(() => {
+    if (!sotDbId) {
+      setSotChildren([]);
+      return;
+    }
+    let cancelled = false;
+    setLoading(true);
+    (async () => {
+      try {
+        const sotDev = await fetchSotDevice(sotDbId);
+        if (cancelled) return;
+        const role = sotDev.bay_role;
+        if (role === "frame" || role === "holder") {
+          const allDevices = await fetchSotDevices(
+            sotDev.site_id ? { site_id: sotDev.site_id } : undefined
+          );
+          if (cancelled) return;
+          const children = allDevices.filter((d) => d.parent_device_id === sotDev.id);
+          setSotChildren(children);
+        } else {
+          setSotChildren([]);
+        }
+      } catch {
+        if (!cancelled) setSotChildren([]);
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [sotDbId]);
+
+  // Also find canvas-only children (parentDeviceId, installedIn, deviceBays)
+  const canvasOnlyChildren = React.useMemo(() => {
+    const sotChildIds = new Set(sotChildren.map((c) => c.id));
+    const seen = new Set<string>();
+    const result: any[] = [];
+    const add = (d: any) => {
+      if (!seen.has(d.id)) {
+        // Skip if already covered by SoT-DB children
+        const dSotId = (d as any).sotDbDeviceId;
+        if (dSotId && sotChildIds.has(dSotId)) return;
+        seen.add(d.id);
+        result.push(d);
+      }
+    };
+    for (const d of graph.devices) {
+      if (d.parentDeviceId === selectedDevice.id) add(d);
+    }
+    for (const d of graph.devices) {
+      if (d.installedIn?.parentDeviceId === selectedDevice.id) add(d);
+    }
+    for (const bay of (selectedDevice.deviceBays ?? [])) {
+      if (bay.occupantDeviceId) {
+        const occ = graph.devices.find((dd: any) => dd.id === bay.occupantDeviceId);
+        if (occ) add(occ);
+      }
+    }
+    return result;
+  }, [graph.devices, selectedDevice, sotChildren]);
+
+  // Merge SoT-DB children with optional canvas device match
+  const mergedChildren: CardChild[] = React.useMemo(() => {
+    const result: CardChild[] = [];
+    for (let i = 0; i < sotChildren.length; i++) {
+      const sot = sotChildren[i];
+      const canvasMatch = graph.devices.find((d) => (d as any).sotDbDeviceId === sot.id) || null;
+      result.push({
+        key: `sot-${sot.id}`,
+        sotDevice: sot,
+        canvasDevice: canvasMatch,
+        slotNumber: i + 1,
+      });
+    }
+    // Add canvas-only children
+    for (let i = 0; i < canvasOnlyChildren.length; i++) {
+      const d = canvasOnlyChildren[i];
+      result.push({
+        key: `canvas-${d.id}`,
+        sotDevice: null,
+        canvasDevice: d,
+        slotNumber: sotChildren.length + i + 1,
+      });
+    }
+    return result;
+  }, [sotChildren, canvasOnlyChildren, graph.devices]);
+
+  if (mergedChildren.length === 0 && !loading) return null;
 
   const frameRack = (selectedDevice as any)?.sotDbMeta?.rack?.name || null;
 
-  const toggleCard = (cardId: string) => {
+  const toggleCard = (key: string) => {
     setExpandedCards((prev) => {
       const next = new Set(prev);
-      if (next.has(cardId)) next.delete(cardId);
-      else next.add(cardId);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
       return next;
     });
   };
@@ -96,98 +150,130 @@ function InstalledCardsInfo({
   return (
     <div className="px-3 pb-2">
       <div className="text-xs uppercase tracking-wide text-emerald-400 mb-1">
-        Cards / Modules ({children.length})
+        Cards / Modules {loading ? "(loading...)" : `(${mergedChildren.length})`}
       </div>
-      <div className="rounded border border-emerald-800/60 bg-slate-900/60 divide-y divide-slate-800">
-        {children.map((child, idx) => {
-          const slot = (child as any)?.sotDbMeta?.slotNumber ?? (idx + 1);
-          const roleName = (child as any)?.role || (child as any)?.sotDbMeta?.role?.name || "";
-          const model = (child as any)?.model || (child as any)?.sotDbMeta?.deviceType?.model || "";
-          const manufacturer = (child as any)?.manufacturer || (child as any)?.sotDbMeta?.deviceType?.manufacturer?.name || "";
-          const isExpanded = expandedCards.has(child.id);
-          const childPorts = child.ports ?? [];
-          const childConnections = (graph.connections ?? []).filter(
-            (c: any) => c.from.deviceId === child.id || c.to.deviceId === child.id
-          );
+      {mergedChildren.length === 0 && !loading ? null : (
+        <div className="rounded border border-emerald-800/60 bg-slate-900/60 divide-y divide-slate-800">
+          {mergedChildren.map((child) => {
+            const sot = child.sotDevice;
+            const canvas = child.canvasDevice;
+            const name = canvas?.customName || canvas?.name || sot?.name || "Device";
+            const roleName = sot?.bay_role || (canvas as any)?.role || (canvas as any)?.sotDbMeta?.role?.name || "";
+            const model = sot?.device_type?.model || (canvas as any)?.model || (canvas as any)?.sotDbMeta?.deviceType?.model || "";
+            const manufacturer = sot?.device_type?.manufacturer?.name || (canvas as any)?.manufacturer || (canvas as any)?.sotDbMeta?.deviceType?.manufacturer?.name || "";
+            const isExpanded = expandedCards.has(child.key);
+            const childPorts = canvas?.ports ?? [];
+            const canvasId = canvas?.id;
+            const childConnections = canvasId
+              ? (graph.connections ?? []).filter(
+                  (c: any) => c.from.deviceId === canvasId || c.to.deviceId === canvasId
+                )
+              : [];
+            // SoT-DB interfaces/ports for non-canvas children
+            const sotInterfaces = sot?.interfaces ?? [];
+            const sotRearPorts = sot?.rear_ports ?? [];
+            const sotFrontPorts = sot?.front_ports ?? [];
+            const hasSotPorts = sotInterfaces.length > 0 || sotRearPorts.length > 0 || sotFrontPorts.length > 0;
 
-          return (
-            <div key={child.id} className="text-[11px]">
-              {/* Card header row */}
-              <div
-                className="px-3 py-1.5 flex items-center gap-2 cursor-pointer hover:bg-slate-800/40"
-                onClick={() => toggleCard(child.id)}
-              >
-                <span
-                  className={`text-slate-400 text-[10px] transition-transform ${isExpanded ? "rotate-90" : ""}`}
-                  style={{ display: "inline-block", width: "10px" }}
+            return (
+              <div key={child.key} className="text-[11px]">
+                {/* Card header row */}
+                <div
+                  className="px-3 py-1.5 flex items-center gap-2 cursor-pointer hover:bg-slate-800/40"
+                  onClick={() => toggleCard(child.key)}
                 >
-                  ▶
-                </span>
-                <span className="text-slate-500 font-mono w-4">{slot}</span>
-                <span className="font-medium text-slate-100 truncate">
-                  {child.customName || child.name || "Device"}
-                </span>
-                {roleName && (
-                  <span className="text-emerald-400/70 text-[9px] uppercase flex-shrink-0">{roleName}</span>
-                )}
-                {(childPorts.length > 0 || childConnections.length > 0) && (
-                  <span className="text-slate-500 text-[9px] ml-auto flex-shrink-0">
-                    {childPorts.length}P / {childConnections.length}C
+                  <span
+                    className={`text-slate-400 text-[10px] transition-transform ${isExpanded ? "rotate-90" : ""}`}
+                    style={{ display: "inline-block", width: "10px" }}
+                  >
+                    ▶
                   </span>
+                  <span className="text-slate-500 font-mono w-4">{child.slotNumber}</span>
+                  <span className="font-medium text-slate-100 truncate">{name}</span>
+                  {roleName && (
+                    <span className="text-emerald-400/70 text-[9px] uppercase flex-shrink-0">{roleName}</span>
+                  )}
+                  {(childPorts.length > 0 || childConnections.length > 0 || hasSotPorts) && (
+                    <span className="text-slate-500 text-[9px] ml-auto flex-shrink-0">
+                      {canvas ? `${childPorts.length}P / ${childConnections.length}C` : `${sotInterfaces.length + sotRearPorts.length + sotFrontPorts.length}P (db)`}
+                    </span>
+                  )}
+                  {!canvas && <span className="text-amber-500/60 text-[9px] flex-shrink-0">db only</span>}
+                </div>
+                {/* Card meta */}
+                <div className="ml-9 px-3 pb-1 text-[10px] text-slate-400">
+                  {[manufacturer, model].filter(Boolean).join(" • ")}
+                  {frameRack && <span className="ml-2 text-slate-500">Rack: {frameRack}</span>}
+                </div>
+
+                {/* Expanded: ports & connections */}
+                {isExpanded && (
+                  <div className="mx-3 mb-2 rounded border border-slate-700/50 bg-slate-800/30">
+                    {/* Card Ports - from canvas or SoT-DB */}
+                    <div className="px-2 py-1">
+                      <div className="text-[10px] uppercase tracking-wide text-slate-400 mb-0.5">Ports</div>
+                      {canvas && childPorts.length > 0 ? (
+                        <ul className="divide-y divide-slate-700/40 text-[10px]">
+                          {childPorts.map((p: any) => (
+                            <li key={p.id} className="py-0.5 flex justify-between gap-1">
+                              <span className="font-medium text-slate-100">{p.name}</span>
+                              <span className="text-slate-400">
+                                {p.direction} · {p.type || p.family || "—"}
+                              </span>
+                            </li>
+                          ))}
+                        </ul>
+                      ) : hasSotPorts ? (
+                        <ul className="divide-y divide-slate-700/40 text-[10px]">
+                          {sotInterfaces.map((iface) => (
+                            <li key={`if-${iface.id}`} className="py-0.5 flex justify-between gap-1">
+                              <span className="font-medium text-slate-100">{iface.name}</span>
+                              <span className="text-slate-400">interface · {iface.type || "—"}</span>
+                            </li>
+                          ))}
+                          {sotRearPorts.map((rp) => (
+                            <li key={`rp-${rp.id}`} className="py-0.5 flex justify-between gap-1">
+                              <span className="font-medium text-slate-100">{rp.name}</span>
+                              <span className="text-slate-400">rear · {rp.type || "—"}</span>
+                            </li>
+                          ))}
+                          {sotFrontPorts.map((fp) => (
+                            <li key={`fp-${fp.id}`} className="py-0.5 flex justify-between gap-1">
+                              <span className="font-medium text-slate-100">{fp.name}</span>
+                              <span className="text-slate-400">front · {fp.type || "—"}</span>
+                            </li>
+                          ))}
+                        </ul>
+                      ) : (
+                        <div className="text-[10px] text-slate-500">No ports.</div>
+                      )}
+                    </div>
+                    {/* Card Connections */}
+                    <div className="px-2 py-1 border-t border-slate-700/40">
+                      <div className="text-[10px] uppercase tracking-wide text-slate-400 mb-0.5">Cables</div>
+                      {childConnections.length === 0 ? (
+                        <div className="text-[10px] text-slate-500">No cables.</div>
+                      ) : (
+                        <ul className="divide-y divide-slate-700/40 text-[10px]">
+                          {childConnections.map((c: any) => (
+                            <li key={c.id} className="py-0.5">
+                              <div className="text-slate-100">
+                                {displayNameForDeviceId(c.from.deviceId)}:{c.from.portName} →{" "}
+                                {displayNameForDeviceId(c.to.deviceId)}:{c.to.portName}
+                              </div>
+                              {c.label && <div className="text-slate-500">{c.label}</div>}
+                            </li>
+                          ))}
+                        </ul>
+                      )}
+                    </div>
+                  </div>
                 )}
               </div>
-              {/* Card meta */}
-              <div className="ml-9 px-3 pb-1 text-[10px] text-slate-400">
-                {[manufacturer, model].filter(Boolean).join(" • ")}
-                {frameRack && <span className="ml-2 text-slate-500">Rack: {frameRack}</span>}
-              </div>
-
-              {/* Expanded: ports & connections */}
-              {isExpanded && (
-                <div className="mx-3 mb-2 rounded border border-slate-700/50 bg-slate-800/30">
-                  {/* Card Ports */}
-                  <div className="px-2 py-1">
-                    <div className="text-[10px] uppercase tracking-wide text-slate-400 mb-0.5">Ports</div>
-                    {childPorts.length === 0 ? (
-                      <div className="text-[10px] text-slate-500">No ports.</div>
-                    ) : (
-                      <ul className="divide-y divide-slate-700/40 text-[10px]">
-                        {childPorts.map((p: any) => (
-                          <li key={p.id} className="py-0.5 flex justify-between gap-1">
-                            <span className="font-medium text-slate-100">{p.name}</span>
-                            <span className="text-slate-400">
-                              {p.direction} · {p.type || p.family || "—"}
-                            </span>
-                          </li>
-                        ))}
-                      </ul>
-                    )}
-                  </div>
-                  {/* Card Connections */}
-                  <div className="px-2 py-1 border-t border-slate-700/40">
-                    <div className="text-[10px] uppercase tracking-wide text-slate-400 mb-0.5">Cables</div>
-                    {childConnections.length === 0 ? (
-                      <div className="text-[10px] text-slate-500">No cables.</div>
-                    ) : (
-                      <ul className="divide-y divide-slate-700/40 text-[10px]">
-                        {childConnections.map((c: any) => (
-                          <li key={c.id} className="py-0.5">
-                            <div className="text-slate-100">
-                              {displayNameForDeviceId(c.from.deviceId)}:{c.from.portName} →{" "}
-                              {displayNameForDeviceId(c.to.deviceId)}:{c.to.portName}
-                            </div>
-                            {c.label && <div className="text-slate-500">{c.label}</div>}
-                          </li>
-                        ))}
-                      </ul>
-                    )}
-                  </div>
-                </div>
-              )}
-            </div>
-          );
-        })}
-      </div>
+            );
+          })}
+        </div>
+      )}
     </div>
   );
 }

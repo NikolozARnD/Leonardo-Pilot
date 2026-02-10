@@ -116,6 +116,7 @@ import {
   updateSotDevice,
   updateSotDeviceType,
   fetchSotDevice,
+  fetchSotDevices,
   createSotDevice,
   createSotInterface,
   deleteSotInterface,
@@ -126,6 +127,7 @@ import {
   fetchSotInterfaces,
   fetchSotRearPorts,
   fetchSotFrontPorts,
+  type SotDevice,
 } from "./lib/sotdb";
 import { DEFAULT_ROUTE_STYLE, RouteAnchor, RoutePoint, RouteShape, RouteStyle } from "./lib/routes";
 import { createEmptyRackLayout, type Rack, type RackLayoutState } from "./lib/racks";
@@ -996,6 +998,8 @@ function LeonardoApp({
   const [selectedPortIds, setSelectedPortIds] = useState<Set<string>>(new Set());
   const [portDragIdx, setPortDragIdx] = useState<number | null>(null);
   const [expandedControlCards, setExpandedControlCards] = useState<Set<string>>(new Set());
+  const [controlSotChildren, setControlSotChildren] = useState<SotDevice[]>([]);
+  const [controlSotChildrenLoading, setControlSotChildrenLoading] = useState(false);
   // Designated patch panel device (selected via Cross Points tab "Set as Patch Panel" button)
   const [designatedPatchPanelDeviceId, setDesignatedPatchPanelDeviceId] = useState<number | null>(null);
 
@@ -4331,6 +4335,40 @@ function LeonardoApp({
     setSelectedCableIds(new Set());
   }, [rightTab]);
 
+  // Fetch SoT-DB children for the selected device (for Cards/Modules in Control tab)
+  useEffect(() => {
+    const devId = Array.from(selectedIds)[0];
+    const dev = graph.devices.find((d) => d.id === devId);
+    const sotDbId = (dev as any)?.sotDbDeviceId;
+    if (!sotDbId) {
+      setControlSotChildren([]);
+      return;
+    }
+    let cancelled = false;
+    setControlSotChildrenLoading(true);
+    (async () => {
+      try {
+        const sotDev = await fetchSotDevice(sotDbId);
+        if (cancelled) return;
+        const role = sotDev.bay_role;
+        if (role === "frame" || role === "holder") {
+          const allDevices = await fetchSotDevices(
+            sotDev.site_id ? { site_id: sotDev.site_id } : undefined
+          );
+          if (cancelled) return;
+          setControlSotChildren(allDevices.filter((d) => d.parent_device_id === sotDev.id));
+        } else {
+          setControlSotChildren([]);
+        }
+      } catch {
+        if (!cancelled) setControlSotChildren([]);
+      } finally {
+        if (!cancelled) setControlSotChildrenLoading(false);
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [selectedIds, graph.devices]);
+
   // Get all connections touching a device, decorated with "other end"
   function getDeviceCables(devId: string) {
     return graph.connections
@@ -7085,44 +7123,16 @@ function LeonardoApp({
                         </label>
                       </div>
 
-                      {/* Cards/Modules section - shown for frame/holder devices */}
+                      {/* Cards/Modules section - uses SoT-DB children */}
                       {(() => {
-                        // Find child devices using multiple detection methods
-                        const seen = new Set<string>();
-                        const children: typeof graph.devices = [];
-                        const addChild = (d: typeof graph.devices[0]) => {
-                          if (!seen.has(d.id) && d.id !== dev.id) { seen.add(d.id); children.push(d); }
-                        };
-                        // sotDb parent
-                        const sotDbId = (dev as any).sotDbDeviceId;
-                        if (sotDbId) {
-                          for (const d of graph.devices) {
-                            if ((d as any)?.sotDbMeta?.parentDeviceId === sotDbId) addChild(d);
-                          }
-                        }
-                        // graph-level parentDeviceId
-                        for (const d of graph.devices) {
-                          if (d.parentDeviceId === dev.id) addChild(d);
-                        }
-                        // installedIn relationship
-                        for (const d of graph.devices) {
-                          if (d.installedIn?.parentDeviceId === dev.id) addChild(d);
-                        }
-                        // deviceBays occupants
-                        for (const bay of (dev.deviceBays ?? [])) {
-                          if (bay.occupantDeviceId) {
-                            const occ = graph.devices.find((d) => d.id === bay.occupantDeviceId);
-                            if (occ) addChild(occ);
-                          }
-                        }
-                        if (children.length === 0) return null;
+                        if (controlSotChildren.length === 0 && !controlSotChildrenLoading) return null;
                         const frameRackName = (dev as any).sotDbMeta?.rack?.name || null;
 
-                        const toggleControlCard = (cardId: string) => {
+                        const toggleControlCard = (key: string) => {
                           setExpandedControlCards((prev) => {
                             const next = new Set(prev);
-                            if (next.has(cardId)) next.delete(cardId);
-                            else next.add(cardId);
+                            if (next.has(key)) next.delete(key);
+                            else next.add(key);
                             return next;
                           });
                         };
@@ -7130,25 +7140,32 @@ function LeonardoApp({
                         return (
                           <div className="rounded border border-emerald-800 p-2 mt-2">
                             <div className="text-xs font-semibold text-emerald-400 mb-1">
-                              Cards / Modules ({children.length})
+                              Cards / Modules {controlSotChildrenLoading ? "(loading...)" : `(${controlSotChildren.length})`}
                             </div>
                             <div className="space-y-1">
-                              {children.map((child, idx) => {
-                                const slotNum = (child as any).sotDbMeta?.slotNumber ?? (idx + 1);
-                                const roleName = (child as any).sotDbMeta?.role?.name || (child as any).role || "";
-                                const model = (child as any).model || (child as any).sotDbMeta?.deviceType?.model || "";
-                                const manufacturer = (child as any).manufacturer || (child as any).sotDbMeta?.deviceType?.manufacturer?.name || "";
-                                const rackName = frameRackName || (child as any).sotDbMeta?.rack?.name || "";
-                                const isExpanded = expandedControlCards.has(child.id);
-                                const childPorts = child.ports ?? [];
-                                const childCables = getDeviceCables(child.id);
+                              {controlSotChildren.map((sotChild, idx) => {
+                                const canvasChild = graph.devices.find((d) => (d as any).sotDbDeviceId === sotChild.id) || null;
+                                const key = `sot-${sotChild.id}`;
+                                const slotNum = idx + 1;
+                                const name = canvasChild?.customName || canvasChild?.name || sotChild.name || "Device";
+                                const roleName = sotChild.bay_role || (canvasChild as any)?.role || "";
+                                const model = sotChild.device_type?.model || (canvasChild as any)?.model || "";
+                                const manufacturer = sotChild.device_type?.manufacturer?.name || (canvasChild as any)?.manufacturer || "";
+                                const rackName = frameRackName || "";
+                                const isExpanded = expandedControlCards.has(key);
+                                const childPorts = canvasChild?.ports ?? [];
+                                const childCables = canvasChild ? getDeviceCables(canvasChild.id) : [];
+                                const sotInterfaces = sotChild.interfaces ?? [];
+                                const sotRearPorts = sotChild.rear_ports ?? [];
+                                const sotFrontPorts = sotChild.front_ports ?? [];
+                                const hasSotPorts = sotInterfaces.length > 0 || sotRearPorts.length > 0 || sotFrontPorts.length > 0;
 
                                 return (
-                                  <div key={child.id}>
+                                  <div key={key}>
                                     {/* Card header */}
                                     <div
                                       className="flex items-center justify-between px-2 py-1 rounded bg-slate-800/60 text-[11px] cursor-pointer hover:bg-slate-700/60"
-                                      onClick={() => toggleControlCard(child.id)}
+                                      onClick={() => toggleControlCard(key)}
                                     >
                                       <div className="flex items-center gap-2">
                                         <span
@@ -7158,12 +7175,17 @@ function LeonardoApp({
                                           ▶
                                         </span>
                                         <span className="text-slate-500 font-mono w-4">{slotNum}</span>
-                                        <span className="text-slate-100 font-medium truncate">{child.customName || child.name || "Device"}</span>
+                                        <span className="text-slate-100 font-medium truncate">{name}</span>
                                       </div>
                                       <div className="flex items-center gap-2">
                                         {rackName && <span className="text-slate-500 text-[10px]">{rackName}</span>}
                                         <span className="text-slate-400">{roleName || model}</span>
-                                        <span className="text-slate-500 text-[9px]">{childPorts.length}P/{childCables.length}C</span>
+                                        {canvasChild ? (
+                                          <span className="text-slate-500 text-[9px]">{childPorts.length}P/{childCables.length}C</span>
+                                        ) : hasSotPorts ? (
+                                          <span className="text-slate-500 text-[9px]">{sotInterfaces.length + sotRearPorts.length + sotFrontPorts.length}P (db)</span>
+                                        ) : null}
+                                        {!canvasChild && <span className="text-amber-500/60 text-[9px]">db only</span>}
                                       </div>
                                     </div>
                                     {/* Card meta */}
@@ -7178,28 +7200,28 @@ function LeonardoApp({
                                       <div className="ml-2 mr-1 my-1 rounded border border-slate-700/50 bg-slate-800/30 p-2 space-y-2">
                                         {/* Card Ports */}
                                         <div>
-                                          <div className="text-[10px] font-semibold text-slate-300 mb-1">Ports ({childPorts.length})</div>
-                                          {childPorts.length === 0 ? (
-                                            <div className="text-slate-500 text-[10px]">No ports.</div>
-                                          ) : (
+                                          <div className="text-[10px] font-semibold text-slate-300 mb-1">
+                                            Ports ({canvasChild ? childPorts.length : sotInterfaces.length + sotRearPorts.length + sotFrontPorts.length})
+                                          </div>
+                                          {canvasChild && childPorts.length > 0 ? (
                                             <div className="space-y-0.5 max-h-[200px] overflow-y-auto">
                                               {childPorts.map((p) => (
                                                 <div key={p.id} className="flex items-center gap-1 text-[10px] rounded px-1 py-0.5 hover:bg-slate-700/30">
                                                   <input
                                                     value={p.name}
                                                     onChange={(e) => {
-                                                      const name = e.target.value;
+                                                      const pName = e.target.value;
                                                       const prevName = p.name;
                                                       updateGraph((g) => ({
                                                         ...g,
                                                         devices: g.devices.map((d) => {
-                                                          if (d.id !== child.id) return d;
-                                                          return { ...d, ports: d.ports.map((port) => port.id === p.id ? { ...port, name } : port) };
+                                                          if (d.id !== canvasChild.id) return d;
+                                                          return { ...d, ports: d.ports.map((port) => port.id === p.id ? { ...port, name: pName } : port) };
                                                         }),
                                                         connections: g.connections.map((c) => {
                                                           const updateEnd = (end: any) =>
-                                                            end.deviceId === child.id && (end.portId === p.id || end.portName === prevName)
-                                                              ? { ...end, portName: name }
+                                                            end.deviceId === canvasChild.id && (end.portId === p.id || end.portName === prevName)
+                                                              ? { ...end, portName: pName }
                                                               : end;
                                                           return { ...c, from: updateEnd(c.from), to: updateEnd(c.to) };
                                                         }),
@@ -7209,14 +7231,13 @@ function LeonardoApp({
                                                   />
                                                   <span className="text-slate-500 text-[9px] whitespace-nowrap">({p.type || "—"})</span>
                                                   <span className="text-slate-600 text-[9px]">{p.direction}</span>
-                                                  {/* Switch direction */}
                                                   <button
                                                     className="px-1 py-0 rounded bg-slate-700 hover:bg-slate-600 text-[9px] text-slate-300"
                                                     onClick={() => {
                                                       updateGraph((g) => ({
                                                         ...g,
                                                         devices: g.devices.map((d) => {
-                                                          if (d.id !== child.id) return d;
+                                                          if (d.id !== canvasChild.id) return d;
                                                           return { ...d, ports: d.ports.map((port) => port.id === p.id ? { ...port, direction: port.direction === "IN" ? "OUT" as const : "IN" as const } : port) };
                                                         }),
                                                       }));
@@ -7225,23 +7246,22 @@ function LeonardoApp({
                                                   >
                                                     {p.direction === "IN" ? ">" : "<"}
                                                   </button>
-                                                  {/* Delete port */}
                                                   <button
                                                     className="px-1 py-0 rounded bg-slate-700 hover:bg-red-700 text-[9px] text-slate-300"
                                                     onClick={() => {
                                                       const deletedLabels = graph.connections
                                                         .filter((c) => {
-                                                          const fh = c.from?.deviceId === child.id && (c.from?.portName === p.name || c.from?.portId === p.id);
-                                                          const th = c.to?.deviceId === child.id && (c.to?.portName === p.name || c.to?.portId === p.id);
+                                                          const fh = c.from?.deviceId === canvasChild.id && (c.from?.portName === p.name || c.from?.portId === p.id);
+                                                          const th = c.to?.deviceId === canvasChild.id && (c.to?.portName === p.name || c.to?.portId === p.id);
                                                           return (fh || th) && c.label;
                                                         })
                                                         .map((c) => c.label!);
                                                       updateGraph((g) => ({
                                                         ...g,
-                                                        devices: g.devices.map((d) => d.id === child.id ? { ...d, ports: d.ports.filter((x) => x.id !== p.id) } : d),
+                                                        devices: g.devices.map((d) => d.id === canvasChild.id ? { ...d, ports: d.ports.filter((x) => x.id !== p.id) } : d),
                                                         connections: g.connections.filter((c) => {
-                                                          const fh = c.from?.deviceId === child.id && (c.from?.portName === p.name || c.from?.portId === p.id);
-                                                          const th = c.to?.deviceId === child.id && (c.to?.portName === p.name || c.to?.portId === p.id);
+                                                          const fh = c.from?.deviceId === canvasChild.id && (c.from?.portName === p.name || c.from?.portId === p.id);
+                                                          const th = c.to?.deviceId === canvasChild.id && (c.to?.portName === p.name || c.to?.portId === p.id);
                                                           return !(fh || th);
                                                         }),
                                                       }));
@@ -7256,6 +7276,29 @@ function LeonardoApp({
                                                 </div>
                                               ))}
                                             </div>
+                                          ) : hasSotPorts ? (
+                                            <div className="space-y-0.5 max-h-[200px] overflow-y-auto text-[10px]">
+                                              {sotInterfaces.map((iface) => (
+                                                <div key={`if-${iface.id}`} className="flex justify-between px-1 py-0.5">
+                                                  <span className="text-slate-100">{iface.name}</span>
+                                                  <span className="text-slate-400">interface · {iface.type || "—"}</span>
+                                                </div>
+                                              ))}
+                                              {sotRearPorts.map((rp) => (
+                                                <div key={`rp-${rp.id}`} className="flex justify-between px-1 py-0.5">
+                                                  <span className="text-slate-100">{rp.name}</span>
+                                                  <span className="text-slate-400">rear · {rp.type || "—"}</span>
+                                                </div>
+                                              ))}
+                                              {sotFrontPorts.map((fp) => (
+                                                <div key={`fp-${fp.id}`} className="flex justify-between px-1 py-0.5">
+                                                  <span className="text-slate-100">{fp.name}</span>
+                                                  <span className="text-slate-400">front · {fp.type || "—"}</span>
+                                                </div>
+                                              ))}
+                                            </div>
+                                          ) : (
+                                            <div className="text-slate-500 text-[10px]">No ports.</div>
                                           )}
                                         </div>
 
