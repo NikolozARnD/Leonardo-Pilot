@@ -1376,11 +1376,13 @@ const MasterCanvasInner: React.FC<Props> = ({
       occupantModel: child.occupantModel ?? null,
     }));
   }, [bayChildrenByDeviceId, bayOccupancyByDeviceId, selectedBayParentNetboxId]);
+  // activeDeviceId: always prefer the selected bay child (card/module) when set,
+  // even if the device hasn't appeared in the devices array yet (async state update).
+  const activeDeviceId = selectedBayChildDeviceId || selectedDeviceId;
   const activeDevice = useMemo(() => {
-    if (!selectedBayChildDeviceId) return selectedDevice;
-    return devices.find((d) => d.id === selectedBayChildDeviceId) ?? selectedDevice;
-  }, [devices, selectedBayChildDeviceId, selectedDevice]);
-  const activeDeviceId = activeDevice?.id ?? null;
+    if (!activeDeviceId) return null;
+    return devices.find((d) => d.id === activeDeviceId) ?? selectedDevice;
+  }, [devices, activeDeviceId, selectedDevice]);
 
   useEffect(() => {
     onDeviceSelected?.(activeDeviceId);

@@ -1108,6 +1108,7 @@ export default function SotDbPanel({ open, onClose, navigateToDeviceId, onNaviga
         loadSites();
         loadRoles();
         loadDeviceTypes();
+        loadRacks();
         loadDevices();
         break;
       case "interfaces-ports":
@@ -1156,7 +1157,7 @@ export default function SotDbPanel({ open, onClose, navigateToDeviceId, onNaviga
   useEffect(() => {
     if (activeTab === "locations") loadLocations();
     if (activeTab === "racks") loadRacks();
-    if (activeTab === "devices") loadDevices();
+    if (activeTab === "devices") { loadRacks(); loadDevices(); }
   }, [selectedSite, selectedLocation]);
 
   // Reload interfaces/ports when device filter changes
