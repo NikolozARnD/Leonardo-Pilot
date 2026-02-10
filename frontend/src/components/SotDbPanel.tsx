@@ -742,8 +742,10 @@ export default function SotDbPanel({ open, onClose, navigateToDeviceId, onNaviga
       { key: "asset_tag", label: "Asset Tag", type: "text" },
       { key: "description", label: "Description", type: "textarea" },
     ], dev, async (vals) => {
-      await updateSotDevice(dev.id, vals);
+      const updated = await updateSotDevice(dev.id, vals);
       await loadDevices();
+      // Notify canvases that a SoT-DB device was updated so they can refresh
+      window.dispatchEvent(new CustomEvent("sotdb-device-updated", { detail: { deviceId: dev.id, device: updated } }));
     });
   };
 
@@ -1062,6 +1064,17 @@ export default function SotDbPanel({ open, onClose, navigateToDeviceId, onNaviga
       })
     );
   }, []);
+
+  // Listen for external SoT-DB device updates (e.g., rack position synced from Master Canvas)
+  useEffect(() => {
+    const handler = () => {
+      if (open && activeTab === "devices") {
+        loadDevices();
+      }
+    };
+    window.addEventListener("sotdb-device-updated", handler);
+    return () => window.removeEventListener("sotdb-device-updated", handler);
+  }, [open, activeTab, loadDevices]);
 
   // Load data when tab changes
   useEffect(() => {
@@ -3750,19 +3763,14 @@ export default function SotDbPanel({ open, onClose, navigateToDeviceId, onNaviga
                     >
                       <td style={{ padding: 8, color: "#e2e8f0" }}>
                         {device.name}
-                        {isParent && device.bay_capacity && (
+                        {isParent && (device.bay_capacity || childDevices.length > 0) && (
                           <span style={{ color: "#64748b", fontSize: 11, marginLeft: 6 }}>
-                            ({childDevices.length}/{device.bay_capacity})
+                            ({childDevices.length}/{device.bay_capacity || dt?.device_bays?.length || dt?.module_bays?.length || "?"})
                           </span>
                         )}
                         {parentDevice && (
                           <span style={{ color: "#64748b", fontSize: 11, marginLeft: 6 }}>
                             (in {parentDevice.bay_role === "frame" ? "Frame" : parentDevice.bay_role === "holder" ? "Holder" : ""}: {parentDevice.name})
-                          </span>
-                        )}
-                        {isParent && childDevices.length > 0 && (
-                          <span style={{ color: "#22c55e", fontSize: 11, marginLeft: 6 }}>
-                            ({childDevices.length}/{dt?.device_bays?.length || dt?.module_bays?.length || "?"})
                           </span>
                         )}
                       </td>

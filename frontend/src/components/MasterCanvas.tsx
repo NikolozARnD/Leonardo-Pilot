@@ -525,6 +525,9 @@ const MasterCanvasInner: React.FC<Props> = ({
   const [selectedCardModuleIds, setSelectedCardModuleIds] = useState<Set<number>>(new Set());
   const [installingToSlot, setInstallingToSlot] = useState(false);
 
+  // Multi-select for bay children (cards/modules in frame section below rack)
+  const [selectedBayChildIds, setSelectedBayChildIds] = useState<Set<string>>(new Set());
+
   // Load SoT-DB data
   const loadSotData = useCallback(async () => {
     setLoadingSotData(true);
@@ -788,6 +791,111 @@ const MasterCanvasInner: React.FC<Props> = ({
     } finally {
       setInstallingToSlot(false);
     }
+  };
+
+  // Add a SoT-DB device to the master canvas project (without placing in rack)
+  const addSotDeviceToProject = (sotDevice: SotDevice): Device | null => {
+    // Check if device already in project
+    const existing = devices.find((d) => (d as any).sotDbDeviceId === sotDevice.id);
+    if (existing) return existing;
+
+    const newDeviceId = `sotdb-device-${sotDevice.id}-${Date.now()}`;
+    const ports: Port[] = [];
+
+    if (sotDevice.interfaces) {
+      sotDevice.interfaces.forEach((iface: any) => {
+        const dir = portDirectionFromText(iface.name, iface.description);
+        ports.push({
+          id: `${newDeviceId}-iface-${iface.id}`,
+          name: iface.name,
+          type: (iface.type || "other").toUpperCase(),
+          direction: dir,
+          kind: "interface",
+          source: "leonardo",
+          description: iface.description,
+        });
+      });
+    }
+    if (sotDevice.rear_ports) {
+      sotDevice.rear_ports.forEach((rp: any) => {
+        const dir = portDirectionFromText(rp.name, rp.description);
+        ports.push({
+          id: `${newDeviceId}-rp-${rp.id}`,
+          name: rp.name,
+          type: (rp.type || "other").toUpperCase(),
+          direction: dir,
+          kind: "rear_port",
+          source: "leonardo",
+          positions: rp.positions,
+          description: rp.description,
+        });
+      });
+    }
+    if (sotDevice.front_ports) {
+      sotDevice.front_ports.forEach((fp: any) => {
+        const dir = portDirectionFromText(fp.name, fp.description);
+        ports.push({
+          id: `${newDeviceId}-fp-${fp.id}`,
+          name: fp.name,
+          type: (fp.type || "other").toUpperCase(),
+          direction: dir,
+          kind: "front_port",
+          source: "leonardo",
+          description: fp.description,
+        });
+      });
+    }
+
+    const roleColorRaw = sotDevice.role?.color;
+    const normalizedRoleColor = roleColorRaw
+      ? normalizeHexColor(`#${roleColorRaw.replace(/^#/, "")}`)
+      : null;
+
+    const createdDevice = {
+      id: newDeviceId,
+      type: sotDevice.device_type?.model || "Device",
+      x: 100,
+      y: 100,
+      w: 200,
+      h: 100,
+      ports,
+      name: sotDevice.name,
+      customName: sotDevice.name,
+      model: sotDevice.device_type?.model,
+      manufacturer: sotDevice.device_type?.manufacturer?.name,
+      role: sotDevice.role?.slug,
+      uHeight: sotDevice.device_type?.u_height || 1,
+      sotDbDeviceId: sotDevice.id,
+      source: "sotdb",
+      sotDbRoleColor: normalizedRoleColor,
+      color: normalizedRoleColor || "#1f2937",
+      sotDbMeta: {
+        site: sotDevice.site ? { id: sotDevice.site.id, name: sotDevice.site.name, slug: sotDevice.site.slug } : null,
+        location: sotDevice.location ? { id: sotDevice.location.id, name: sotDevice.location.name, slug: sotDevice.location.slug } : null,
+        role: sotDevice.role ? { id: sotDevice.role.id, name: sotDevice.role.name, slug: sotDevice.role.slug, color: sotDevice.role.color } : null,
+        deviceType: sotDevice.device_type ? {
+          id: sotDevice.device_type.id,
+          model: sotDevice.device_type.model,
+          slug: sotDevice.device_type.slug,
+          u_height: sotDevice.device_type.u_height,
+          manufacturer: sotDevice.device_type.manufacturer ? {
+            id: sotDevice.device_type.manufacturer.id,
+            name: sotDevice.device_type.manufacturer.name,
+            slug: sotDevice.device_type.manufacturer.slug,
+          } : null,
+        } : null,
+        rack: sotDevice.rack ? { id: sotDevice.rack.id, name: sotDevice.rack.name } : null,
+        position: sotDevice.position,
+        face: sotDevice.face,
+      },
+    } as Device;
+
+    setGraphs((prev) => ({
+      ...prev,
+      master: { ...prev.master, devices: [...(prev.master.devices || []), createdDevice] },
+    }));
+
+    return createdDevice;
   };
 
   // Uninstall a device from a Frame/Holder
@@ -1275,8 +1383,8 @@ const MasterCanvasInner: React.FC<Props> = ({
   const activeDeviceId = activeDevice?.id ?? null;
 
   useEffect(() => {
-    onDeviceSelected?.(selectedDeviceId);
-  }, [onDeviceSelected, selectedDeviceId]);
+    onDeviceSelected?.(activeDeviceId);
+  }, [onDeviceSelected, activeDeviceId]);
 
   useEffect(() => {
     if (!selectedDeviceId && !selectedBayChildDeviceId) {
@@ -1319,10 +1427,11 @@ const MasterCanvasInner: React.FC<Props> = ({
           if (cancelled) return;
           const children = allDevices.filter((d) => d.parent_device_id === sotDev.id);
           setSotBayChildren(children);
-          // Slot count: from device type device_bays or a bay_count field
+          // Slot count: prefer bay_capacity from device, fallback to device type bays
+          const deviceBayCapacity = sotDev.bay_capacity ?? 0;
           const dtBays = sotDev.device_type?.device_bays?.length ?? 0;
           const dtModuleBays = sotDev.device_type?.module_bays?.length ?? 0;
-          setSotBaySlotCount(dtBays + dtModuleBays);
+          setSotBaySlotCount(deviceBayCapacity > 0 ? deviceBayCapacity : dtBays + dtModuleBays);
         } else {
           setSotBayParentDevice(null);
           setSotBayChildren([]);
@@ -1375,11 +1484,17 @@ const MasterCanvasInner: React.FC<Props> = ({
       const meta = LAYER_META.find((m) => m.key === e.key);
       if (!meta) return;
       e.preventDefault();
-      onAssignDeviceToLayer?.(activeDeviceId, meta.id);
+      // Send all selected bay children (multi-select), or just the active device
+      const idsToSend = selectedBayChildIds.size > 0
+        ? [...selectedBayChildIds]
+        : [activeDeviceId];
+      for (const devId of idsToSend) {
+        onAssignDeviceToLayer?.(devId, meta.id);
+      }
     }
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [activeDeviceId, onAssignDeviceToLayer]);
+  }, [activeDeviceId, selectedBayChildIds, onAssignDeviceToLayer]);
 
   const deviceTypeHeightCache = useRef<Map<string, number | null>>(new Map());
 
@@ -2859,6 +2974,24 @@ const MasterCanvasInner: React.FC<Props> = ({
     });
     if (blocked) {
       showRackNotice("Device already in rack", "error");
+    } else {
+      // Auto-sync rack position to SoT-DB when a SoT-DB device is placed in a rack
+      const placedDevice = createdDevice ?? devices.find((d) => d.id === resolvedDeviceId);
+      const sotDbDevId = (placedDevice as any)?.sotDbDeviceId ?? sotDbDeviceData?.id;
+      const rack = rackLayout.racks.find((r) => r.id === rackId);
+      const sotDbRackIdVal = (rack as any)?.sotDbRackId;
+      if (sotDbDevId && sotDbRackIdVal) {
+        const uStart = dropU - unitHeight + 1;
+        void updateSotDevice(sotDbDevId, {
+          rack_id: sotDbRackIdVal,
+          position: uStart,
+          face,
+        }).then(() => {
+          window.dispatchEvent(new CustomEvent("sotdb-device-updated", { detail: { deviceId: sotDbDevId } }));
+        }).catch((err: any) => {
+          console.warn("[SoT-DB] Failed to auto-sync rack position:", err);
+        });
+      }
     }
   }
 
@@ -2912,6 +3045,24 @@ const MasterCanvasInner: React.FC<Props> = ({
       });
       return { ...prev, racks };
     });
+
+    // Auto-sync moved position to SoT-DB
+    const movedDevice = devices.find((d) => d.id === assignment.deviceId);
+    const sotDbDevId = (movedDevice as any)?.sotDbDeviceId;
+    const rack = rackLayout.racks.find((r) => r.id === assignment.rackId);
+    const sotDbRackIdVal = (rack as any)?.sotDbRackId;
+    if (sotDbDevId && sotDbRackIdVal) {
+      const movedSlot = rack?.devices.find((d) => d.deviceId === assignment.deviceId && !(d as any).isGhost);
+      const height = movedSlot?.height ?? 1;
+      const newStart = dropU - height + 1;
+      void updateSotDevice(sotDbDevId, {
+        rack_id: sotDbRackIdVal,
+        position: newStart,
+        face,
+      }).catch((err: any) => {
+        console.warn("[SoT-DB] Failed to auto-sync rack move:", err);
+      });
+    }
   }
 
   const handleDeleteDeviceEverywhere = (deviceId: string) => {
@@ -3087,6 +3238,7 @@ const MasterCanvasInner: React.FC<Props> = ({
                     uStart: target.uStart,
                   });
                   setFocusedDeviceId(target.deviceId);
+                  setSelectedBayChildIds(new Set());
                   setSelectedBayChildDeviceId(null);
                 }}
               >
@@ -3257,20 +3409,36 @@ const MasterCanvasInner: React.FC<Props> = ({
         </div>
       )}
 
-      {selectedDeviceId && (
+      {activeDeviceId && (
         <div className="mb-2 flex flex-wrap items-center gap-2 text-xs">
           <span className="text-slate-300">
-            Selected device:{" "}
-            <span className="font-semibold">
-              {getDeviceUiName(devices.find((device) => device.id === selectedDeviceId))}
-            </span>
+            {selectedBayChildIds.size > 1 ? (
+              <>
+                Selected: <span className="font-semibold">{selectedBayChildIds.size} devices</span>
+              </>
+            ) : (
+              <>
+                Selected device:{" "}
+                <span className="font-semibold">
+                  {getDeviceUiName(devices.find((device) => device.id === activeDeviceId))}
+                </span>
+              </>
+            )}
           </span>
           <span className="text-slate-500">Send to:</span>
           {LAYER_META.map(({ id, label, key }) => (
             <button
               key={id}
               className="rounded bg-slate-700 px-2 py-1 hover:bg-slate-600"
-              onClick={() => onAssignDeviceToLayer?.(selectedDeviceId, id)}
+              onClick={() => {
+                // Send all selected bay children (multi-select), or just the active device
+                const idsToSend = selectedBayChildIds.size > 0
+                  ? [...selectedBayChildIds]
+                  : [activeDeviceId];
+                for (const devId of idsToSend) {
+                  onAssignDeviceToLayer?.(devId, id);
+                }
+              }}
             >
               {label} <span className="opacity-70">({key})</span>
             </button>
@@ -3938,7 +4106,9 @@ const MasterCanvasInner: React.FC<Props> = ({
                       locationId: selectedSotRack.location_id ? String(selectedSotRack.location_id) : undefined,
                       uHeight: selectedSotRack.u_height || 42,
                       devices: [],
-                    };
+                      // Store SoT-DB rack ID for auto-sync of device positions
+                      sotDbRackId: selectedSotRack.id,
+                    } as Rack & { sotDbRackId?: number };
                     setRackLayout((prev) => ({
                       ...prev,
                       racks: [...prev.racks, newRack],
@@ -4149,7 +4319,8 @@ const MasterCanvasInner: React.FC<Props> = ({
                               : child?.device_role?.color
                                 ? `#${child.device_role.color}`
                                 : null;
-                            const isSelected = leonardoChildDevice && selectedBayChildDeviceId === leonardoChildDevice.id;
+                            const childDeviceId = leonardoChildDevice?.id ?? null;
+                            const isSelected = childDeviceId != null && (selectedBayChildDeviceId === childDeviceId || selectedBayChildIds.has(childDeviceId));
                             return (
                               <div
                                 key={`sot-bay-${slotNum}`}
@@ -4157,11 +4328,32 @@ const MasterCanvasInner: React.FC<Props> = ({
                                   isSelected ? "ring-2 ring-cyan-400" : ""
                                 } ${child ? "cursor-pointer hover:bg-slate-800/60" : "opacity-50"}`}
                                 style={child && roleColor ? { backgroundColor: roleColor + "33" } : undefined}
-                                onClick={() => {
-                                  if (leonardoChildDevice) {
-                                    setFocusedDeviceId(leonardoChildDevice.id);
-                                    setSelectedBayChildDeviceId(leonardoChildDevice.id);
+                                onClick={(e) => {
+                                  if (!child) return;
+                                  let targetDevice = leonardoChildDevice;
+                                  // If card/module not in project, add it first
+                                  if (!targetDevice) {
+                                    targetDevice = addSotDeviceToProject(child);
+                                    if (!targetDevice) return;
+                                    showRackNotice(`Added "${child.name}" to project`, "success");
                                   }
+                                  const devId = targetDevice.id;
+                                  // Multi-select with Ctrl/Cmd
+                                  if (e.ctrlKey || e.metaKey) {
+                                    setSelectedBayChildIds((prev) => {
+                                      const next = new Set(prev);
+                                      if (next.has(devId)) {
+                                        next.delete(devId);
+                                      } else {
+                                        next.add(devId);
+                                      }
+                                      return next;
+                                    });
+                                  } else {
+                                    setSelectedBayChildIds(new Set([devId]));
+                                  }
+                                  // Set single selection for control tab display
+                                  setSelectedBayChildDeviceId(devId);
                                 }}
                               >
                                 <div className="flex items-center gap-2">
