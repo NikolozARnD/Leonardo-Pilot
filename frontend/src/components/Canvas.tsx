@@ -161,9 +161,12 @@ const ID_BADGE_ZOOM_THRESHOLD = 0.65;
 
 // Pin geometry (within body only)
 const PIN_INSET = 7;
-const PORT_FONT = 10;
+const PORT_FONT = 13;
 const BODY_PAD_TOP = 72;
 const BODY_PAD_BOTTOM = 18;
+
+// Zima Blue — universal selection accent
+const ZIMA = "#00b4d8";
 const DEBUG_PATCH_PANEL_MAINRUN = false;
 
 /**
@@ -2207,7 +2210,22 @@ export function Canvas({
     stopInertia();
     const factor = e.deltaY > 0 ? 0.9 : 1.1;
     const next = clampZoom(zoom * factor);
-    if (next !== zoom) onViewChange({ zoom: next });
+    if (next === zoom) return;
+    // Mouse-point oriented zoom: keep the point under cursor fixed
+    const rect = canvasRef.current?.getBoundingClientRect();
+    if (rect) {
+      const mx = e.clientX - rect.left;
+      const my = e.clientY - rect.top;
+      // World point under cursor: wx = (mx - pan.x) / zoom
+      const wx = (mx - pan.x) / zoom;
+      const wy = (my - pan.y) / zoom;
+      // New pan so that same world point stays under cursor
+      const newPanX = mx - wx * next;
+      const newPanY = my - wy * next;
+      onViewChange({ zoom: next, pan: { x: newPanX, y: newPanY } });
+    } else {
+      onViewChange({ zoom: next });
+    }
   };
 
   const cancelRouteMove = useCallback(() => {
@@ -3402,7 +3420,7 @@ export function Canvas({
     const inPortPositions = INs.map((p, idx) => {
       const xyName = (p.commentIn ?? "").trim();
       const portNameWidth = Math.max(0, (p.name?.length ?? 0) * PORT_FONT * 0.6);
-      const xyNameWidth = xyName ? xyName.length * 8 * 0.6 : 0;
+      const xyNameWidth = xyName ? xyName.length * 11 * 0.6 : 0;
       // Total text width: port circle + gap + port name + gap + xy name
       const totalTextEndX = PIN_INSET + 9 + portNameWidth + (xyName ? 8 + xyNameWidth : 0);
       return {
@@ -3420,7 +3438,7 @@ export function Canvas({
     const outPortPositions = OUTs.map((p, idx) => {
       const xyName = (p.commentOut ?? "").trim();
       const portNameWidth = Math.max(0, (p.name?.length ?? 0) * PORT_FONT * 0.6);
-      const xyNameWidth = xyName ? xyName.length * 8 * 0.6 : 0;
+      const xyNameWidth = xyName ? xyName.length * 11 * 0.6 : 0;
       // Total text start position from the right
       const totalTextStartX = (w - PIN_INSET) - 9 - portNameWidth - (xyName ? 8 + xyNameWidth : 0);
       return {
@@ -3526,7 +3544,7 @@ export function Canvas({
                 <text
                   x={cx + 9 + portNameWidth + 6}
                   y={cy + 0.5}
-                  fontSize={8}
+                  fontSize={11}
                   fill="#a3e635"
                   dominantBaseline="middle"
                   pointerEvents="none"
@@ -3587,8 +3605,8 @@ export function Canvas({
                 <text
                   x={xyNameX}
                   y={cy + 0.5}
-                  fontSize={8}
-                  fill={signalColor}
+                  fontSize={11}
+                  fill="#38bdf8"
                   dominantBaseline="middle"
                   textAnchor="end"
                   pointerEvents="none"
@@ -5082,12 +5100,12 @@ export function Canvas({
                   top: y,
                   width: w,
                   height: h,
-                  background: `color-mix(in srgb, ${bodyColor} 30%, #0f172a)`,
+                  background: `color-mix(in srgb, ${bodyColor} 25%, #0f172a)`,
                   border: selected
-                    ? `2px solid ${bodyColor}`
+                    ? `2px solid ${ZIMA}`
                     : "1px solid rgba(148,163,184,0.15)",
                   boxShadow: selected
-                    ? `0 0 0 2px ${bodyColor}90, 0 0 24px ${bodyColor}50, 0 0 48px ${bodyColor}25, 0 8px 32px rgba(0,0,0,0.4)`
+                    ? `0 0 0 2px ${ZIMA}70, 0 0 20px ${ZIMA}40, 0 0 40px ${ZIMA}18, 0 8px 32px rgba(0,0,0,0.4)`
                     : "0 2px 8px rgba(0,0,0,0.25), 0 4px 16px rgba(0,0,0,0.15)",
                   transition: "box-shadow 200ms ease, border-color 200ms ease, filter 200ms ease",
                   filter: bwMode ? "grayscale(100%)" : undefined,
@@ -5099,31 +5117,35 @@ export function Canvas({
                     className="absolute inset-x-0 top-0 px-2 pt-1.5 pb-2 text-slate-100 pointer-events-none z-10 rounded-t-xl"
                     style={{
                       background: bodyColor,
-                      borderBottom: `1px solid rgba(255,255,255,0.1)`,
-                      border: `1px solid ${bodyColor}aa`,
+                      border: selected ? `1px solid ${ZIMA}90` : `1px solid ${bodyColor}aa`,
+                      borderBottom: selected ? `2px solid ${ZIMA}` : `1px solid ${bodyColor}60`,
                       borderRadius: "0.75rem 0.75rem 0 0",
-                      boxShadow: `inset 0 1px 0 rgba(255,255,255,0.15), 0 2px 12px ${bodyColor}40`,
+                      boxShadow: selected
+                        ? `inset 0 1px 0 rgba(255,255,255,0.15), 0 2px 14px ${ZIMA}30`
+                        : `inset 0 1px 0 rgba(255,255,255,0.15), 0 2px 12px ${bodyColor}40`,
                       minHeight: headerMinHeight,
+                      fontFamily: "'Inter', system-ui, -apple-system, 'Segoe UI', sans-serif",
                     }}
                   >
-                    <div className="text-[12px] flex items-start justify-between leading-tight gap-2">
+                    <div className="flex items-start justify-between leading-tight gap-2" style={{ fontSize: 17 }}>
                       <div className="min-w-0 flex-1 space-y-0.5">
                         {showDetails ? (
                           <div className="font-semibold truncate" style={{ textShadow: "0 1px 3px rgba(0,0,0,0.5)" }}>{displayName}</div>
                         ) : null}
                         {showDetails && displayDeviceTypeLabel ? (
-                          <div className="text-[11px] text-slate-200/80 leading-tight truncate">{displayDeviceTypeLabel}</div>
+                          <div className="text-slate-200/80 leading-tight truncate" style={{ fontSize: 14 }}>{displayDeviceTypeLabel}</div>
                         ) : null}
                         {showDetails && manufacturerModelLabel ? (
-                          <div className="text-[11px] text-slate-200/80 leading-tight truncate">
+                          <div className="text-slate-200/80 leading-tight truncate" style={{ fontSize: 14 }}>
                             {manufacturerModelLabel}
                           </div>
                         ) : null}
                       </div>
                       {showDetails && upperRoleLabel ? (
                         <div
-                          className="ml-2 text-right text-[9px] font-bold uppercase leading-tight tracking-wider"
+                          className="ml-2 text-right font-bold uppercase leading-tight tracking-wider"
                           style={{
+                            fontSize: 11,
                             color: "rgba(255,255,255,0.85)",
                             background: "rgba(0,0,0,0.25)",
                             padding: "2px 6px",
