@@ -1558,7 +1558,7 @@ export function Canvas({
     vertex: DeviceVertex,
     rect: { left: number; top: number; right: number; bottom: number }
   ) {
-    const pad = 4;
+    const pad = 10;
     const vx1 = vertex.x - pad;
     const vx2 = vertex.x + pad;
     const vy1 = Math.min(vertex.yTop, vertex.yBottom);
@@ -3959,10 +3959,25 @@ export function Canvas({
             });
           };
 
+          const hitPad = 8; // extra px each side for easier clicking
           return (
             <React.Fragment key={v.id}>
+              {/* Wider transparent hit area for easier selection */}
               <div
                 className="absolute"
+                style={{
+                  left: v.x - hitPad,
+                  top: v.yTop,
+                  width: 2 + hitPad * 2,
+                  height: lineH,
+                  cursor: "ew-resize",
+                  zIndex: 9,
+                }}
+                onMouseDown={(e) => startDrag(e, "move")}
+              />
+              {/* Visible vertex line */}
+              <div
+                className="absolute pointer-events-none"
                 style={{
                   left: v.x,
                   top: v.yTop,
@@ -3970,10 +3985,8 @@ export function Canvas({
                   height: lineH,
                   backgroundColor: "#22c55e",
                   opacity: isSelected ? 1 : 0.7,
-                  cursor: "ew-resize",
                   zIndex: 10,
                 }}
-                onMouseDown={(e) => startDrag(e, "move")}
               />
 
               <div
