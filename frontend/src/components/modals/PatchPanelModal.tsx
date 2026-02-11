@@ -771,8 +771,9 @@ export default function PatchPanelModal({
                           // Determine what to show for routed port info
                           let routedToInfo: string | null = null;
                           if (existingRoute) {
-                            routedToInfo = existingRoute.outPortName ?? existingRoute.inPortName ??
-                              (row === "A" ? `B-${existingRoute.outPortId}` : `A-${existingRoute.inPortId}`);
+                            const r = existingRoute as any;
+                            routedToInfo = r.outPortName ?? r.inPortName ??
+                              (row === "A" ? `B-${r.outPortId}` : `A-${r.inPortId}`);
                           }
 
                           const baseColor = row === "A" ? "rgba(34, 197, 94, 0.2)" : "rgba(59, 130, 246, 0.2)";

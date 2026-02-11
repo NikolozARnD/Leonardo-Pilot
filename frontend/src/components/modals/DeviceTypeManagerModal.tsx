@@ -206,7 +206,7 @@ export default function DeviceTypeManagerModal({ open, onClose, onRefreshTypes }
                         setDraft((prev) => ({
                           ...(prev || {}),
                           manufacturer:
-                            mfgs.find((m) => String(m.id) === e.target.value) ||
+                            (mfgs.find((m) => String(m.id) === e.target.value) as any) ||
                             (e.target.value
                               ? {
                                   id: Number(e.target.value),

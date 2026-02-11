@@ -887,7 +887,7 @@ function SurfaceGridOverlay({
   }, [isDragging, onDragEnd]);
 
   // Surface interaction handler - responds to any visible surface
-  const handleSurfaceInteraction = useCallback((e: ThreeEvent<PointerEvent>, surface: string, isClick: boolean) => {
+  const handleSurfaceInteraction = useCallback((e: ThreeEvent<PointerEvent | MouseEvent>, surface: string, isClick: boolean) => {
     e.stopPropagation();
 
     const cellId = getCellIdFromPoint(e.point, surface);

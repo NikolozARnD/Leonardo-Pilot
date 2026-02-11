@@ -198,7 +198,7 @@ function getDeviceDisplayMeta(device?: Device | null) {
   const normalizedModel = typeof modelName === "string" ? modelName.trim() : modelName?.toString().trim();
   const normalizedDeviceType =
     typeof deviceTypeName === "string" ? deviceTypeName.trim() : deviceTypeName?.toString().trim();
-  const normalizedRoleName = typeof roleName === "string" ? roleName.trim() : roleName?.toString().trim();
+  const normalizedRoleName = typeof roleName === "string" ? roleName.trim() : (roleName != null ? String(roleName).trim() : undefined);
 
   return {
     manufacturerName: normalizedManufacturer || null,
@@ -1010,7 +1010,7 @@ const MasterCanvasInner: React.FC<Props> = ({
     const sourceIdx = newChildren.findIndex((c) => c.id === sourceChild.id);
     if (sourceIdx >= 0) newChildren.splice(sourceIdx, 1);
     // Remove target if exists (for swap)
-    let targetItem: typeof targetChild = null;
+    let targetItem: typeof targetChild | null = null;
     if (targetChild) {
       const targetIdx = newChildren.findIndex((c) => c.id === targetChild.id);
       if (targetIdx >= 0) {
@@ -1633,7 +1633,7 @@ const MasterCanvasInner: React.FC<Props> = ({
         ? [...selectedBayChildIds]
         : [activeDeviceId];
       for (const devId of idsToSend) {
-        onAssignDeviceToLayer?.(devId, meta.id);
+        if (meta.id && devId) onAssignDeviceToLayer?.(devId, meta.id);
       }
     }
     window.addEventListener("keydown", onKeyDown);
@@ -2701,7 +2701,7 @@ const MasterCanvasInner: React.FC<Props> = ({
         rackRecord = await ensureNetboxRack({
           site: siteSlug,
           name: rack.name || rack.id,
-          location_id: locationId ?? undefined,
+          location_id: locationId != null ? Number(locationId) : undefined,
           slug: rack.id,
           u_height: rack.uHeight || 42,
         });
@@ -2712,7 +2712,7 @@ const MasterCanvasInner: React.FC<Props> = ({
         throw new Error("Unable to resolve NetBox rack id");
       }
 
-      const patchPayload: Partial<{ name: string; location: number | null; u_height: number | null }> = {};
+      const patchPayload: Partial<{ name: string; location: number | null; u_height: number; status: string }> = {};
       if (rack.name && rack.name !== rackRecord.name) {
         patchPayload.name = rack.name;
       }
@@ -2948,11 +2948,6 @@ const MasterCanvasInner: React.FC<Props> = ({
       ui: { ...prev.ui, activeRackId: nextSelected },
     }));
     setActiveRackId(nextSelected);
-
-    setAssignmentForms((prev) => {
-      const { [rack.id]: _omit, ...rest } = prev;
-      return rest;
-    });
 
     if (selectedAssignment?.rackId === rack.id) {
       setSelectedAssignment(null);

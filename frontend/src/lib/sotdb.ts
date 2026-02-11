@@ -92,6 +92,8 @@ export type SotDevice = {
     slug: string;
     u_height?: number;
     manufacturer?: { id: number; name: string; slug: string } | null;
+    device_bays?: Array<{ id: number; name: string; position?: number | null }>;
+    module_bays?: Array<{ id: number; name: string; position?: number | null }>;
   } | null;
   role_id: number;
   device_role?: { id: number; name: string; slug: string; color: string } | null;

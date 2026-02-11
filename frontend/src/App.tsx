@@ -232,7 +232,8 @@ type Mode =
   | "vertexConnect"
   | "patchPanel"
   | "crossPoints"
-  | "videoFlow";
+  | "videoFlow"
+  | "networkConfig";
 
 /** Local project storage key (legacy autosave for canvas content) */
 const LS_KEY = "leonardo.graph.v1";
@@ -496,7 +497,7 @@ function LeonardoApp({
 
     async function restoreLastProject() {
       try {
-        const proj = await getProject(initialProjectId);
+        const proj = await getProject(initialProjectId!);
         if (!cancelled) applyLoadedProject(proj, proj.name || "Imported Project");
       } catch (e) {
         console.warn("Failed to restore last project", e);
@@ -656,7 +657,7 @@ function LeonardoApp({
       snapshot.site =
         snapshot.site ??
         (rackMatch.netboxSiteId || rackMatch.site
-          ? { id: rackMatch.netboxSiteId ?? rackMatch.site, name: rackMatch.site ?? undefined, slug: rackMatch.site ?? undefined }
+          ? { id: rackMatch.netboxSiteId ?? rackMatch.site ?? undefined, name: rackMatch.site ?? undefined, slug: rackMatch.site ?? undefined }
           : undefined);
     }
 
@@ -872,7 +873,7 @@ function LeonardoApp({
   const refreshNbSites = useCallback(async (force = false) => {
     const previous = nbSites;
     try {
-      const sites = await reloadRegistrySites(force);
+      const sites = await reloadRegistrySites({ force });
       if (sites) {
         setNbSites(sites);
         setNbSitesList(sites);
@@ -887,7 +888,7 @@ function LeonardoApp({
   const refreshNbRoles = useCallback(async (force = false) => {
     const previous = nbRoles;
     try {
-      const roles = await reloadRegistryRoles(force);
+      const roles = await reloadRegistryRoles({ force });
       if (roles) {
         setNbRoles(roles);
         setNbRolesList(roles);
@@ -902,7 +903,7 @@ function LeonardoApp({
   const refreshNbManufacturers = useCallback(async (force = false) => {
     const previous = nbManufacturers;
     try {
-      const mfgs = await reloadRegistryManufacturers(force);
+      const mfgs = await reloadRegistryManufacturers({ force });
       if (mfgs) {
         setNbManufacturers(mfgs);
         setNbMfgsList(mfgs);
@@ -919,7 +920,7 @@ function LeonardoApp({
     try {
       const extras = loadDeviceTypeExtrasMap(currentProjectId);
       setDeviceTypeExtras(extras);
-      const types = await reloadRegistryDeviceTypes(force);
+      const types = await reloadRegistryDeviceTypes({ force });
       const merged = mergeExtras(types || [], extras);
       setNbTypes(merged as NetboxDeviceType[]);
       setNbTypesList(merged as NetboxDeviceType[]);
@@ -963,7 +964,7 @@ function LeonardoApp({
     if (!siteSlug) return [] as NetboxRack[];
     const previous = nbRacksBySite[siteSlug] ?? [];
     try {
-      const racks = await reloadRegistryRacks({ site: siteSlug, limit: 500 });
+      const racks = await reloadRegistryRacks({ site: siteSlug });
       if (racks) {
         setNbRacksBySite((prev) => ({ ...prev, [siteSlug]: racks }));
       }
@@ -1820,7 +1821,7 @@ function LeonardoApp({
                 const r = isDevice ? remoteDevice : remoteVertex;
                 const l = isDevice ? localDevice : localVertex;
                 console.warn(
-                  `[SnapBack Guard] ${entityType} ${info.id.slice(-8)}@${info.canvas}: remote (${r?.x},${r?.y ?? r?.yTop}) != local (${l?.x},${l?.y ?? l?.yTop}) at v${remoteVersion} (recorded v${info.version}). Keeping protection.`
+                  `[SnapBack Guard] ${entityType} ${info.id.slice(-8)}@${info.canvas}: remote (${r?.x},${r?.y ?? (r as any)?.yTop}) != local (${l?.x},${l?.y ?? (l as any)?.yTop}) at v${remoteVersion} (recorded v${info.version}). Keeping protection.`
                 );
                 const bucket = getTransientBucket(info.canvas);
                 if (isDevice) bucket.deviceIds.add(info.id);
@@ -2025,7 +2026,7 @@ function LeonardoApp({
       if (targetCanvas === "master") {
         targetGraph = { ...updatedGraphs.master };
       } else {
-        targetGraph = { ...(updatedGraphs.layers[targetCanvas] || { devices: [], connections: [], deviceVertices: [], routes: [] }) };
+        targetGraph = { ...(updatedGraphs.layers[targetCanvas as LayerId] || { devices: [], connections: [], deviceVertices: [], routes: [] }) };
       }
 
       // Ensure arrays exist
@@ -2158,7 +2159,7 @@ function LeonardoApp({
       if (targetCanvas === "master") {
         updatedGraphs.master = targetGraph;
       } else {
-        updatedGraphs.layers[targetCanvas] = targetGraph;
+        updatedGraphs.layers[targetCanvas as LayerId] = targetGraph;
       }
 
       return updatedGraphs;
@@ -3353,7 +3354,7 @@ function LeonardoApp({
       const sourceDevice = prev.master.devices.find((d) => d.id === deviceId);
       if (sourceDevice && (sourceDevice.ports === null || sourceDevice.ports === undefined)) {
         needsPortFetch = true;
-        deviceNetboxId = sourceDevice.netboxId ?? null;
+        deviceNetboxId = sourceDevice.netboxId != null ? Number(sourceDevice.netboxId) : null;
       }
       return prev; // No change yet
     }, { skipHistory: true, markDirty: false });
@@ -4516,6 +4517,17 @@ function LeonardoApp({
     deviceRoleId?: number;
     deviceRoleName?: string;
     deviceRoleColor?: string;
+    deviceRoleSlug?: string;
+    locationId?: number;
+    roleSource?: "netbox" | "custom";
+    customRole?: string;
+    manufacturerSource?: "netbox" | "custom";
+    customManufacturer?: string;
+    deviceTypeSource?: "netbox" | "custom";
+    customDeviceType?: string;
+    customModel?: string;
+    netboxManufacturerName?: string;
+    netboxDeviceTypeModel?: string;
     // single-group (back-compat)
     interfaces?: { type: string; quantity: number; direction?: "IN" | "OUT" | "BIDI" | "BOTH" };
     rearPorts?: { type: string; quantity: number; direction?: "IN" | "OUT" };
@@ -5859,7 +5871,7 @@ function LeonardoApp({
             {/* 3D Canvas button */}
             <button
               type="button"
-              className={`w-8 h-8 grid place-items-center rounded-lg border transition-all duration-150 ${canvasKind === "3d" ? "bg-orange-500/20 border-orange-400/50 text-orange-300 shadow-[0_0_8px_rgba(249,115,22,0.15)]" : "bg-slate-900/80 border-slate-700/50 text-slate-400 hover:text-slate-200 hover:border-slate-600 hover:bg-slate-800/80"}`}
+              className={`w-8 h-8 grid place-items-center rounded-lg border transition-all duration-150 ${(canvasKind as string) === "3d" ? "bg-orange-500/20 border-orange-400/50 text-orange-300 shadow-[0_0_8px_rgba(249,115,22,0.15)]" : "bg-slate-900/80 border-slate-700/50 text-slate-400 hover:text-slate-200 hover:border-slate-600 hover:bg-slate-800/80"}`}
               onClick={handleOpen3DCanvas}
               title="3D Canvas - Cable Length Calculator"
             >
@@ -6827,7 +6839,7 @@ function LeonardoApp({
                   const resolvedDeviceColor =
                     normalizeHexColor((dev as any).color) ??
                     normalizeHexColor((dev as any).netboxRoleColor) ??
-                    normalizeHexColor(devNetbox?.role?.color ?? devNetbox?.role?.colour ?? null) ??
+                    normalizeHexColor(devNetbox?.role?.color ?? (devNetbox?.role as any)?.colour ?? null) ??
                     "#334155";
                   const placementFromNetbox =
                     typeof devNetbox.position === "object" && devNetbox.position
@@ -6946,7 +6958,7 @@ function LeonardoApp({
                               normalizeHexColor((dev as any).sotDbRoleColor) ??
                               normalizeHexColor((dev as any).sotDbMeta?.role?.color) ??
                               normalizeHexColor((dev as any).netboxRoleColor) ??
-                              normalizeHexColor(devNetbox?.role?.color ?? devNetbox?.role?.colour ?? null);
+                              normalizeHexColor(devNetbox?.role?.color ?? (devNetbox?.role as any)?.colour ?? null);
                             if (!roleColor) return null;
                             return (
                               <button
@@ -9009,9 +9021,10 @@ function LeonardoApp({
       <NetboxExportPortsModal
         open={exportPortsOpen}
         onClose={() => setExportPortsOpen(false)}
-        sourceDevice={(function () {
+        defaultName={(function () {
           const id = Array.from(selectedIds)[0];
-          return graph.devices.find((d) => d.id === id) || null;
+          const dev = graph.devices.find((d) => d.id === id);
+          return dev?.customName || dev?.name || dev?.id || "";
         })()}
       />
 

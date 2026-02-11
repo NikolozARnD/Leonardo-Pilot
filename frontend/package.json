@@ -16,6 +16,9 @@
     "zustand": "^4.4.0"
   },
   "devDependencies": {
+    "@types/node": "^20.11.0",
+    "@types/react": "^18.2.0",
+    "@types/react-dom": "^18.2.0",
     "@types/three": "^0.160.0",
     "@vitejs/plugin-react": "^5.0.3",
     "autoprefixer": "^10.4.0",

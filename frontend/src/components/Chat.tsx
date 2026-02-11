@@ -44,7 +44,7 @@ function toModelGraph(graph?: GraphState | null) {
     ports: (d.ports || []).map((p, idx) => ({
       id: p.id || p.name || `Port ${idx + 1}`,
       family: typeof p.type === "string" ? p.type.toUpperCase() : "SDI",
-      direction: p.direction === "OUT" || p.direction === "Output" ? "Output" : "Input",
+      direction: p.direction === "OUT" ? "Output" : "Input",
       index: (p as any).index ?? idx + 1,
     })),
   }));

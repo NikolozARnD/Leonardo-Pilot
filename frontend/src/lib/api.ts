@@ -190,7 +190,9 @@ export type NetboxRack = {
   id: number;
   name: string;
   slug?: string;
+  display?: string;
   site?: { id?: number; name?: string; slug?: string };
+  site_slug?: string;
   location?: { id?: number; name?: string; slug?: string } | null;
   status?: string;
   site_id?: number;
@@ -331,17 +333,6 @@ export async function netboxApplyExport(
     method: "POST",
     body: JSON.stringify(payload),
   });
-
-  const data = await res.json().catch(() => null);
-
-  if (!res.ok) {
-    const msg =
-      (data && (data.detail || data.error || data.message)) ||
-      `NetBox apply-export failed with status ${res.status}`;
-    throw new Error(msg);
-  }
-
-  return data;
 }
 
 export async function netboxListCables(params: {
@@ -996,6 +987,7 @@ export async function ensureNetboxRack(input: {
   location_id?: number;
   status?: string;
   slug?: string;
+  u_height?: number;
 }): Promise<NetboxRack> {
   const racks = await fetchNetboxRacks({
     site: input.site,

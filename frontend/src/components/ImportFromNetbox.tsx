@@ -1,5 +1,5 @@
 import React, { useState } from "react";
-import { fetchNetboxDevices, type NetboxDevice } from "../lib/api";
+import { fetchNetboxDevicesBySite, type NetboxDevice } from "../lib/api";
 import type { GraphState, Device as LDevice } from "../lib/editor";
 
 type Props = {
@@ -16,7 +16,7 @@ export default function ImportFromNetbox({ graph, setGraph }: Props) {
     try {
       setLoading(true);
       setErr(null);
-      const devices = await fetchNetboxDevices(100);
+      const devices = await fetchNetboxDevicesBySite("", 100);
 
       // map NetBox devices -> Leonardo nodes
       const existingIds = new Set(graph.devices.map(d => d.id));

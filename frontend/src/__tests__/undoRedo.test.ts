@@ -186,6 +186,7 @@ function makeDrawingState(objectCount: number): DrawingsState {
       y: i * 10,
       width: 100,
       height: 50,
+      strokeWidth: 2,
       color: "#ef4444",
       zIndex: i,
       label: "",
