@@ -163,7 +163,7 @@ type Props = {
 const BOX_W = 160;
 // IMPORTANT: `h` and `w` refer to the BODY ONLY (no header).
 const BOX_H = 128;
-const ID_BADGE_ZOOM_THRESHOLD = 0.65;
+const ID_BADGE_ZOOM_THRESHOLD = 0.5;
 
 // Pin geometry (within body only)
 const PIN_INSET = 7;
