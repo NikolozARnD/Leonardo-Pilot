@@ -3153,6 +3153,7 @@ export default function SotDbPanel({ open, onClose, navigateToDeviceId, onNaviga
                     <th style={{ textAlign: "center", padding: 8, color: "#94a3b8", fontSize: 12 }}>Interfaces</th>
                     <th style={{ textAlign: "center", padding: 8, color: "#94a3b8", fontSize: 12 }}>Rear Ports</th>
                     <th style={{ textAlign: "center", padding: 8, color: "#94a3b8", fontSize: 12 }}>Front Ports</th>
+                    <th style={{ textAlign: "center", padding: 8, color: "#94a3b8", fontSize: 12 }}>Devices</th>
                     <th style={{ textAlign: "left", padding: 8, color: "#94a3b8", fontSize: 12 }}>Sub Role</th>
                     <th style={{ textAlign: "right", padding: 8, color: "#94a3b8", fontSize: 12 }}>Actions</th>
                   </tr>
@@ -3178,6 +3179,7 @@ export default function SotDbPanel({ open, onClose, navigateToDeviceId, onNaviga
                       <td style={{ padding: 8, textAlign: "center", color: ifaceCount ? "#60a5fa" : "#475569" }}>{ifaceCount || "-"}</td>
                       <td style={{ padding: 8, textAlign: "center", color: rearCount ? "#60a5fa" : "#475569" }}>{rearCount || "-"}</td>
                       <td style={{ padding: 8, textAlign: "center", color: frontCount ? "#60a5fa" : "#475569" }}>{frontCount || "-"}</td>
+                      <td style={{ padding: 8, textAlign: "center", color: dt.device_count ? "#22c55e" : "#475569" }}>{dt.device_count || "-"}</td>
                       <td style={{ padding: 8 }}>
                         {dt.subdevice_role === "parent" && (
                           <span style={{ fontSize: 11, padding: "2px 6px", borderRadius: 3, background: "#1e40af", color: "#93c5fd" }}>

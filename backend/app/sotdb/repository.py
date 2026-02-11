@@ -481,6 +481,7 @@ class SotDbRepository:
             "is_full_depth": dt.is_full_depth,
             "subdevice_role": dt.subdevice_role,
             "description": dt.description,
+            "device_count": len(dt.devices) if dt.devices is not None else 0,
             "interface_templates": interface_templates,
             "rear_port_templates": rear_port_templates,
             "front_port_templates": front_port_templates,
