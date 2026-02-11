@@ -78,6 +78,7 @@ export type SotDeviceType = {
   interface_templates?: Array<{ id: number; name: string; label?: string | null; type: string; kind?: string | null }>;
   rear_port_templates?: Array<{ id: number; name: string; label?: string | null; type: string; kind?: string | null; positions: number }>;
   front_port_templates?: Array<{ id: number; name: string; label?: string | null; type: string; kind?: string | null }>;
+  device_count?: number;
   device_bays?: Array<{ id: number; name: string; position?: number | null }>;
   module_bays?: Array<{ id: number; name: string; position?: number | null }>;
 };
