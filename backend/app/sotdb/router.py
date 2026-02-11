@@ -1368,6 +1368,21 @@ def delete_front_port(
 
 
 # ==================
+# Ghost Port Cleanup
+# ==================
+
+@router.post("/cleanup-ghost-ports")
+def cleanup_ghost_ports(
+    session: Session = Depends(get_session),
+    repo: SotDbRepository = Depends(get_repo),
+    user: User = Depends(get_current_user),
+):
+    """Remove orphaned interfaces and ports whose parent device no longer exists."""
+    result = repo.cleanup_ghost_ports(session)
+    return result
+
+
+# ==================
 # Port Type Choices (NetBox-compatible)
 # ==================
 

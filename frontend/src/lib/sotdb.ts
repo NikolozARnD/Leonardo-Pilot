@@ -1295,3 +1295,16 @@ export async function commitImport(
   if (!res.ok) throw new Error(`Commit failed: ${res.status}`);
   return res.json();
 }
+
+// ==================
+// Ghost Port Cleanup
+// ==================
+
+export async function cleanupGhostPorts(): Promise<{
+  deleted_interfaces: number;
+  deleted_rear_ports: number;
+  deleted_front_ports: number;
+  total_deleted: number;
+}> {
+  return http("/sotdb/cleanup-ghost-ports", { method: "POST" });
+}
