@@ -5,7 +5,7 @@ import type { GraphState, Device, Port, Connection } from "./editor";
 import type { DrawingsState, DrawingObject, ShapePresetType } from "./drawing";
 import { getShapePreviewPath, LINE_VARIANTS } from "./drawing";
 import type { RouteShape, RouteStyle } from "./routes";
-import { getPortTypeColor } from "./portTypeStyles";
+import { getPortTypeColor, getPortShape, portShapeSvgAttrs } from "./portTypeStyles";
 
 // Page dimensions in mm
 const PAGE_SIZES: Record<string, { w: number; h: number }> = {
@@ -190,11 +190,48 @@ function renderDevice(dev: Device, bwMode: boolean): string {
       const py = BODY_PAD_TOP + i * spacing;
       const px = side === "left" ? 0 : w;
       const portColor = bwMode ? "#000" : (getPortTypeColor(port) || "#94a3b8");
+      const strokeCol = bwMode ? "#000" : "#1e293b";
+      const shapeInfo = getPortShape(port);
+      const r = 4;
 
-      // Port circle
-      lines.push(
-        `  <circle cx="${px}" cy="${py}" r="4" fill="${portColor}" stroke="${bwMode ? "#000" : "#1e293b"}" stroke-width="1" />`
-      );
+      // Port shape (connector-type aware)
+      if (shapeInfo.shape === "square-letter") {
+        lines.push(
+          `  <rect x="${px - r}" y="${py - r}" width="${r * 2}" height="${r * 2}" rx="1" fill="${bwMode ? "#000" : "#1e293b"}" stroke="${strokeCol}" stroke-width="1" />`
+        );
+        if (shapeInfo.letter) {
+          lines.push(
+            `  <text x="${px}" y="${py}" text-anchor="middle" dominant-baseline="middle" font-size="${r * 1.3}" fill="#fff" font-weight="bold">${shapeInfo.letter}</text>`
+          );
+        }
+      } else {
+        const attrs = portShapeSvgAttrs(shapeInfo.shape, r);
+        const tag = attrs._tag;
+        const fill = portColor;
+        if (tag === "circle") {
+          lines.push(
+            `  <circle cx="${px}" cy="${py}" r="${r}" fill="${fill}" stroke="${strokeCol}" stroke-width="1" />`
+          );
+        } else if (tag === "rect") {
+          lines.push(
+            `  <rect x="${px + Number(attrs.x)}" y="${py + Number(attrs.y)}" width="${attrs.width}" height="${attrs.height}" rx="${attrs.rx || 0}" fill="${fill}" stroke="${strokeCol}" stroke-width="1" />`
+          );
+        } else if (tag === "polygon") {
+          // Offset points by px,py
+          const pts = (attrs.points || "").split(" ").map(p => {
+            const [x, y] = p.split(",").map(Number);
+            return `${px + x},${py + y}`;
+          }).join(" ");
+          lines.push(
+            `  <polygon points="${pts}" fill="${fill}" stroke="${strokeCol}" stroke-width="1" />`
+          );
+        } else if (tag === "path") {
+          // For d-shape, we need to translate the path
+          lines.push(
+            `  <g transform="translate(${px},${py})"><path d="${attrs.d}" fill="${fill}" stroke="${strokeCol}" stroke-width="1" /></g>`
+          );
+        }
+      }
 
       // Port label
       const textX = side === "left" ? PIN_INSET + 8 : w - PIN_INSET - 8;
