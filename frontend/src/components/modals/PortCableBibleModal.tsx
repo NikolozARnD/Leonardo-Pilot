@@ -1,4 +1,13 @@
 import React, { useState, useEffect, useCallback } from "react";
+import {
+  ALL_SIGNAL_DEFAULTS,
+  loadCustomColors,
+  saveCustomColors,
+  clearCustomColors,
+  invalidateCache,
+  getSignalColor,
+  type SignalColorDef,
+} from "../../lib/cableColorConfig";
 
 /* ================================================================
    TYPES
@@ -11,13 +20,6 @@ type ConnectorDef = {
   abbrev: string;
   shape: "circle" | "trapezoid" | "rectangle" | "diamond" | "d-shape" | "square";
   category: "video" | "audio" | "network" | "control" | "fiber" | "power" | "general";
-};
-
-type SignalColorDef = {
-  id: string;
-  label: string;
-  defaultColor: string;
-  lineStyle?: "double";
 };
 
 type Props = {
@@ -123,69 +125,8 @@ const CONNECTORS: ConnectorDef[] = [
   { name: "FIS CCU",       abbrev: "",    shape: "rectangle", category: "general" },
 ];
 
-/* ================================================================
-   CABLE COLOR DEFAULTS — by signal type per category
-   ================================================================ */
-const DEFAULT_VIDEO_COLORS: SignalColorDef[] = [
-  { id: "v_12gsdi",    label: "12G-SDI",              defaultColor: "#E53935" },
-  { id: "v_asi",       label: "ASI",                  defaultColor: "#78909C" },
-  { id: "v_cvbs",      label: "CVBS / Analog Video",  defaultColor: "#4CAF50" },
-  { id: "v_dvi",       label: "DVI",                  defaultColor: "#212121" },
-  { id: "v_fibermm",   label: "Fiber MM",             defaultColor: "#9E9E9E" },
-  { id: "v_fibersm",   label: "Fiber SM",             defaultColor: "#2196F3" },
-  { id: "v_hdsdi",     label: "HD-SDI",               defaultColor: "#9C27B0" },
-  { id: "v_hdmi",      label: "HDMI / DisplayPort",   defaultColor: "#37474F" },
-  { id: "v_bb",        label: "BB / Trilevel Sync",   defaultColor: "#455A64" },
-  { id: "v_rf",        label: "RF",                   defaultColor: "#546E7A" },
-  { id: "v_sdsdi",     label: "SD-SDI",               defaultColor: "#FF9800" },
-  { id: "v_special",   label: "Special Signal",       defaultColor: "#78909C" },
-  { id: "v_vga",       label: "VGA",                  defaultColor: "#66BB6A" },
-];
-
-const DEFAULT_AUDIO_COLORS: SignalColorDef[] = [
-  { id: "a_aes110",    label: "AES 110\u03A9",        defaultColor: "#1E88E5" },
-  { id: "a_aes75",     label: "AES 75\u03A9",         defaultColor: "#EC407A" },
-  { id: "a_analog",    label: "Analog Audio",         defaultColor: "#43A047" },
-  { id: "a_fibermm",   label: "Fiber MM",             defaultColor: "#9E9E9E" },
-  { id: "a_fibersm",   label: "Fiber SM",             defaultColor: "#2196F3" },
-  { id: "a_intercom",  label: "Intercom",             defaultColor: "#EF5350" },
-  { id: "a_speaker",   label: "Loudspeaker",          defaultColor: "#37474F" },
-  { id: "a_ltc",       label: "LTC",                  defaultColor: "#546E7A" },
-  { id: "a_netaudio",  label: "Network Audio",        defaultColor: "#00BCD4" },
-  { id: "a_spdif",     label: "S/PDIF",               defaultColor: "#455A64" },
-  { id: "a_telephone", label: "Telephone",            defaultColor: "#00ACC1" },
-  { id: "a_special",   label: "Special Signal",       defaultColor: "#607D8B" },
-  { id: "a_wordclock", label: "Wordclock",            defaultColor: "#455A64" },
-];
-
-const DEFAULT_POWER_COLORS: SignalColorDef[] = [
-  { id: "p_230perm",   label: "230V AC Permanent",    defaultColor: "#D32F2F", lineStyle: "double" },
-  { id: "p_230sw",     label: "230V AC Switched",     defaultColor: "#F57C00", lineStyle: "double" },
-  { id: "p_utility",   label: "Utility Power",        defaultColor: "#757575", lineStyle: "double" },
-  { id: "p_lowvolt",   label: "Low Voltage",          defaultColor: "#1976D2" },
-];
-
-const DEFAULT_CONTROL_COLORS: SignalColorDef[] = [
-  { id: "c_dvi",       label: "DVI",                  defaultColor: "#212121" },
-  { id: "c_fibermm",   label: "Fiber MM",             defaultColor: "#9E9E9E" },
-  { id: "c_fibersm",   label: "Fiber SM",             defaultColor: "#2196F3" },
-  { id: "c_gpi",       label: "GPI",                  defaultColor: "#455A64" },
-  { id: "c_hdmi",      label: "HDMI / DisplayPort",   defaultColor: "#E91E63" },
-  { id: "c_kvm",       label: "KVM",                  defaultColor: "#37474F" },
-  { id: "c_midi",      label: "MIDI",                 defaultColor: "#546E7A" },
-  { id: "c_network",   label: "Network",              defaultColor: "#42A5F5" },
-  { id: "c_serial",    label: "Serial",               defaultColor: "#455A64" },
-  { id: "c_usb",       label: "USB",                  defaultColor: "#FF9800" },
-  { id: "c_special",   label: "Special Signal",       defaultColor: "#607D8B" },
-  { id: "c_vga",       label: "VGA",                  defaultColor: "#4CAF50" },
-];
-
-const ALL_DEFAULTS: Record<string, SignalColorDef[]> = {
-  video: DEFAULT_VIDEO_COLORS,
-  audio: DEFAULT_AUDIO_COLORS,
-  power: DEFAULT_POWER_COLORS,
-  control: DEFAULT_CONTROL_COLORS,
-};
+/* ── Re-export shared defaults for template reference ── */
+const ALL_DEFAULTS = ALL_SIGNAL_DEFAULTS;
 
 const CABLE_CATEGORY_META: { id: CableCategory; label: string; color: string }[] = [
   { id: "video",   label: "Video",   color: "#a855f7" },
@@ -193,24 +134,6 @@ const CABLE_CATEGORY_META: { id: CableCategory; label: string; color: string }[]
   { id: "power",   label: "Power",   color: "#ef4444" },
   { id: "control", label: "Control", color: "#06b6d4" },
 ];
-
-/* ================================================================
-   LOCAL STORAGE PERSISTENCE
-   ================================================================ */
-const STORAGE_KEY = "leonardo-bible-cable-colors";
-
-function loadCustomColors(): Record<string, string> {
-  try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    return raw ? JSON.parse(raw) : {};
-  } catch {
-    return {};
-  }
-}
-
-function saveCustomColors(colors: Record<string, string>) {
-  localStorage.setItem(STORAGE_KEY, JSON.stringify(colors));
-}
 
 /* ================================================================
    CONNECTOR SVG RENDERER
@@ -358,20 +281,22 @@ export default function PortCableBibleModal({ open, onClose }: Props) {
   }, []);
 
   const getColor = useCallback((signal: SignalColorDef): string => {
-    return customColors[signal.id] ?? signal.defaultColor;
-  }, [customColors]);
+    return getSignalColor(signal.id);
+  }, [customColors]); // eslint-disable-line react-hooks/exhaustive-deps -- reads cache synced via customColors
 
   const setColor = useCallback((id: string, color: string) => {
     setCustomColors(prev => {
       const next = { ...prev, [id]: color };
       saveCustomColors(next);
+      invalidateCache();
       return next;
     });
   }, []);
 
   const resetAllColors = useCallback(() => {
     setCustomColors({});
-    localStorage.removeItem(STORAGE_KEY);
+    clearCustomColors();
+    invalidateCache();
     setEditingColor(null);
   }, []);
 
@@ -384,6 +309,7 @@ export default function PortCableBibleModal({ open, onClose }: Props) {
         delete next[def.id];
       }
       saveCustomColors(next);
+      invalidateCache();
       return next;
     });
   }, []);
@@ -663,6 +589,7 @@ export default function PortCableBibleModal({ open, onClose }: Props) {
                                 const next = { ...prev };
                                 delete next[signal.id];
                                 saveCustomColors(next);
+                                invalidateCache();
                                 return next;
                               });
                             }}

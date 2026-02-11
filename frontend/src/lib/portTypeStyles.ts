@@ -1,148 +1,40 @@
 import type { Port } from "./editor";
+import { resolveSignalColor } from "./cableColorConfig";
 
-/* ── Category colors aligned with layer tab colors (Canvas.tsx tabColorMap) ── */
-const VIDEO_COLOR      = "#a855f7";   // purple  – video tab
-const AUDIO_COLOR      = "#10b981";   // emerald – audio tab
-const SYNC_COLOR       = "#64748b";   // slate   – sync tab
-const CONTROL_COLOR    = "#06b6d4";   // cyan    – control tab
-const NETWORK_COLOR    = "#0ea5e9";   // sky     – network tab
-const FIBER_COLOR      = "#f59e0b";   // amber   – fiber tab
-const POWER_COLOR      = "#ef4444";   // red     – power tab
-const GENERAL_COLOR    = "#eab308";   // yellow  – general
+/* ── Port-type presets (for autocomplete / dropdown lists) ───── */
 
-type ColorRule = {
-  color: string;
-  includes?: string[];
-  exact?: string[];
-};
-
-const COLOR_RULES: ColorRule[] = [
-  {
-    color: VIDEO_COLOR,
-    includes: [
-      "BNC",
-      "MICRO-BNC",
-      "BNCLOOP",
-      "DIN1023",
-      "SDI",
-      "HDSDI",
-      "12GSDI",
-      "6GSDI",
-      "3GSDI",
-      "ASI",
-      "CVBS",
-      "ANALOGVIDEO",
-      "VIDEO",
-      "RCA",
-      "SCART",
-      "YCVIDEO",
-      "Y/C",
-      "RF",
-      "COAX",
-      "HDMI",
-      "DVI",
-      "DISPLAYPORT",
-      "DP",
-      "VGA",
-      "SMPTE",
-    ],
-    exact: ["F", "N", "SMA"],
-  },
-  {
-    color: AUDIO_COLOR,
-    includes: [
-      "XLR",
-      "JACK",
-      "AES",
-      "ANALOGAUDIO",
-      "ANALOG",
-      "SPDIF",
-      "TOSLINK",
-      "SPEAKON",
-      "INTERCOM",
-      "LOUDSPEAKER",
-      "MADI",
-      "DANTE",
-      "RAVENNA",
-      "AES67",
-    ],
-  },
-  {
-    color: SYNC_COLOR,
-    includes: [
-      "SYNC",
-      "GENLOCK",
-      "BLACKBURST",
-      "BBREF",
-      "WORDCLOCK",
-      "LTC",
-      "TIMECODE",
-      "PPS",
-      "TRILEVEL",
-    ],
-    exact: ["REF"],
-  },
-  {
-    color: NETWORK_COLOR,
-    includes: ["RJ45", "RJ12", "8P8C", "BASET", "ETHERNET", "NETWORK"],
-  },
-  {
-    color: CONTROL_COLOR,
-    includes: [
-      "USB",
-      "SERIAL",
-      "RS232",
-      "RS422",
-      "RS485",
-      "MIDI",
-      "GPI",
-      "GPIO",
-      "TALLY",
-      "KVM",
-      "PS2",
-      "FIREWIRE",
-      "THUNDERBOLT",
-      "PCIE",
-      "SAS",
-      "ESATA",
-      "SUBD",
-      "PHOENIX",
-      "CNA",
-    ],
-  },
-  {
-    color: FIBER_COLOR,
-    includes: [
-      "FIBER",
-      "LC",
-      "SC",
-      "ST",
-      "MTRJ",
-      "E2000",
-      "SFP",
-      "QSFP",
-      "MPO",
-      "MTP",
-    ],
-  },
-  {
-    color: POWER_COLOR,
-    includes: ["POWER", "PSU", "PWR", "IEC", "CEE", "WAGO", "POWERCON", "PWRCON"],
-  },
-  {
-    color: GENERAL_COLOR,
-    includes: ["MULTIPIN", "DHI", "DHCAM"],
-  },
+const ALL_PORT_TYPE_KEYWORDS = [
+  /* Video */
+  "BNC", "MICRO-BNC", "BNCLOOP", "DIN1023",
+  "SDI", "HDSDI", "12GSDI", "6GSDI", "3GSDI",
+  "ASI", "CVBS", "ANALOGVIDEO", "VIDEO",
+  "RCA", "SCART", "YCVIDEO", "Y/C", "RF", "COAX",
+  "HDMI", "DVI", "DISPLAYPORT", "DP", "VGA", "SMPTE",
+  "F", "N", "SMA",
+  /* Audio */
+  "XLR", "JACK", "AES", "ANALOGAUDIO", "ANALOG",
+  "SPDIF", "TOSLINK", "SPEAKON", "INTERCOM", "LOUDSPEAKER",
+  "MADI", "DANTE", "RAVENNA", "AES67",
+  /* Sync */
+  "SYNC", "GENLOCK", "BLACKBURST", "BBREF",
+  "WORDCLOCK", "LTC", "TIMECODE", "PPS", "TRILEVEL", "REF",
+  /* Network */
+  "RJ45", "RJ12", "8P8C", "BASET", "ETHERNET", "NETWORK",
+  /* Control */
+  "USB", "SERIAL", "RS232", "RS422", "RS485",
+  "MIDI", "GPI", "GPIO", "TALLY", "KVM", "PS2",
+  "FIREWIRE", "THUNDERBOLT", "PCIE", "SAS", "ESATA",
+  "SUBD", "PHOENIX", "CNA",
+  /* Fiber */
+  "FIBER", "LC", "SC", "ST", "MTRJ", "E2000",
+  "SFP", "QSFP", "MPO", "MTP",
+  /* Power */
+  "POWER", "PSU", "PWR", "IEC", "CEE", "WAGO", "POWERCON", "PWRCON",
+  /* General */
+  "MULTIPIN", "DHI", "DHCAM",
 ];
 
-export const PORT_TYPE_PRESETS = Array.from(
-  new Set(
-    COLOR_RULES.flatMap((rule) => [
-      ...(rule.exact ?? []),
-      ...(rule.includes ?? []),
-    ])
-  )
-).sort();
+export const PORT_TYPE_PRESETS = Array.from(new Set(ALL_PORT_TYPE_KEYWORDS)).sort();
 
 function normalizePortTypeKey(type: string): string {
   return type.toUpperCase().replace(/[^A-Z0-9]/g, "");
@@ -152,30 +44,21 @@ function normalizePatternKey(pattern: string): string {
   return pattern.toUpperCase().replace(/[^A-Z0-9]/g, "");
 }
 
-function matchesRule(typeKey: string, rule: ColorRule): boolean {
-  if (!typeKey) return false;
-  const exact = rule.exact?.map(normalizePatternKey) ?? [];
-  if (exact.includes(typeKey)) return true;
-  const includes = rule.includes?.map(normalizePatternKey) ?? [];
-  return includes.some((fragment) => fragment && typeKey.includes(fragment));
-}
-
+/**
+ * Resolve the cable colour for a port using signal-type-specific Bible colours.
+ * Respects user customisations stored in localStorage.
+ */
 export function getPortTypeColor(port?: Port | null): string | null {
   if (!port?.type) return null;
-  const typeKey = normalizePortTypeKey(String(port.type));
-  for (const rule of COLOR_RULES) {
-    if (matchesRule(typeKey, rule)) return rule.color;
-  }
-  return null;
+  return resolveSignalColor(String(port.type));
 }
 
+/**
+ * Resolve the cable colour from a raw type string.
+ */
 export function getPortTypeColorFromType(type?: string | null): string | null {
   if (!type) return null;
-  const typeKey = normalizePortTypeKey(String(type));
-  for (const rule of COLOR_RULES) {
-    if (matchesRule(typeKey, rule)) return rule.color;
-  }
-  return null;
+  return resolveSignalColor(String(type));
 }
 
 function inferInterfaceConnector(typeKey: string): string | null {
