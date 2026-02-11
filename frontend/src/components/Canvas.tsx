@@ -12,7 +12,7 @@ import { getDeviceUiName } from "../lib/deviceDisplay";
 import { clampZoom, addConnection, moveDevice, isFamilyInLayer } from "../lib/editor";
 import { checkPortCompatibility } from "../lib/portCompatibility";
 import { normalizeHexColor } from "../lib/colors";
-import { formatPortTypeLabel, getPortTypeColor, getPortTypeColorFromType } from "../lib/portTypeStyles";
+import { formatPortTypeLabel, getPortTypeColor, getPortTypeColorFromType, getPortShape, type PortShapeType } from "../lib/portTypeStyles";
 import {
   eventToCanvasPoint,
   worldToScreen,
@@ -3523,6 +3523,8 @@ export function Canvas({
           const signalColor = getPortTypeColor(port) ?? "#94a3b8";
           const fillColor = isInVideoFlow ? "#06b6d4" : signalColor;
           const strokeColor = isInVideoFlow ? "#22d3ee" : isSelectedPort ? "#bef264" : selected ? "#34d399" : "rgba(255,255,255,0.7)";
+          const sw = selected || isSelectedPort || isInVideoFlow ? 3 : 1.5;
+          const shapeInfo = getPortShape(port);
           return (
             <g
               key={port.id}
@@ -3533,14 +3535,28 @@ export function Canvas({
                 handlePortClick(d, port);
               }}
             >
-              <circle
-                cx={cx}
-                cy={cy}
-                r={radius}
-                fill={fillColor}
-                stroke={strokeColor}
-                strokeWidth={selected || isSelectedPort || isInVideoFlow ? 3 : 1.5}
-              />
+              {shapeInfo.shape === "circle" && (
+                <circle cx={cx} cy={cy} r={radius} fill={fillColor} stroke={strokeColor} strokeWidth={sw} />
+              )}
+              {shapeInfo.shape === "rectangle" && (
+                <rect x={cx - radius} y={cy - radius * 0.7} width={radius * 2} height={radius * 1.4} rx={1} fill={fillColor} stroke={strokeColor} strokeWidth={sw} />
+              )}
+              {shapeInfo.shape === "trapezoid" && (
+                <polygon points={`${cx - radius * 0.7},${cy - radius * 0.8} ${cx + radius * 0.7},${cy - radius * 0.8} ${cx + radius},${cy + radius * 0.8} ${cx - radius},${cy + radius * 0.8}`} fill={fillColor} stroke={strokeColor} strokeWidth={sw} />
+              )}
+              {shapeInfo.shape === "diamond" && (
+                <polygon points={`${cx},${cy - radius} ${cx + radius},${cy} ${cx},${cy + radius} ${cx - radius},${cy}`} fill={fillColor} stroke={strokeColor} strokeWidth={sw} />
+              )}
+              {shapeInfo.shape === "d-shape" && (
+                <path d={`M ${cx - radius * 0.5},${cy - radius} L ${cx + radius * 0.3},${cy - radius} A ${radius * 0.7} ${radius} 0 0 1 ${cx + radius * 0.3},${cy + radius} L ${cx - radius * 0.5},${cy + radius} Z`} fill={fillColor} stroke={strokeColor} strokeWidth={sw} />
+              )}
+              {shapeInfo.shape === "square" && (
+                <rect x={cx - radius * 0.85} y={cy - radius * 0.85} width={radius * 1.7} height={radius * 1.7} rx={1} fill={fillColor} stroke={strokeColor} strokeWidth={sw} />
+              )}
+              {shapeInfo.shape === "square-letter" && (<>
+                <rect x={cx - radius} y={cy - radius} width={radius * 2} height={radius * 2} rx={1} fill="#1e293b" stroke={strokeColor} strokeWidth={sw} />
+                <text x={cx} y={cy + 0.5} fontSize={radius * 1.3} fill="#fff" dominantBaseline="middle" textAnchor="middle" fontWeight="bold" pointerEvents="none">{shapeInfo.letter}</text>
+              </>)}
               <text x={cx + 9} y={cy + 0.5} fontSize={PORT_FONT} fill="#e2e8f0" dominantBaseline="middle">
                 {port.name}
               </text>
@@ -3572,6 +3588,8 @@ export function Canvas({
           const signalColor = getPortTypeColor(port) ?? "#94a3b8";
           const fillColor = isInVideoFlow ? "#06b6d4" : signalColor;
           const strokeColor = isInVideoFlow ? "#22d3ee" : isSelectedPort ? "#bef264" : selected ? "#60a5fa" : "rgba(255,255,255,0.7)";
+          const sw = selected || isSelectedPort || isInVideoFlow ? 3 : 1.5;
+          const shapeInfo = getPortShape(port);
 
           // Position text to the left of the port
           const labelX = cx - 9;
@@ -3587,14 +3605,28 @@ export function Canvas({
                 handlePortClick(d, port);
               }}
             >
-              <circle
-                cx={cx}
-                cy={cy}
-                r={radius}
-                fill={fillColor}
-                stroke={strokeColor}
-                strokeWidth={selected || isSelectedPort || isInVideoFlow ? 3 : 1.5}
-              />
+              {shapeInfo.shape === "circle" && (
+                <circle cx={cx} cy={cy} r={radius} fill={fillColor} stroke={strokeColor} strokeWidth={sw} />
+              )}
+              {shapeInfo.shape === "rectangle" && (
+                <rect x={cx - radius} y={cy - radius * 0.7} width={radius * 2} height={radius * 1.4} rx={1} fill={fillColor} stroke={strokeColor} strokeWidth={sw} />
+              )}
+              {shapeInfo.shape === "trapezoid" && (
+                <polygon points={`${cx - radius * 0.7},${cy - radius * 0.8} ${cx + radius * 0.7},${cy - radius * 0.8} ${cx + radius},${cy + radius * 0.8} ${cx - radius},${cy + radius * 0.8}`} fill={fillColor} stroke={strokeColor} strokeWidth={sw} />
+              )}
+              {shapeInfo.shape === "diamond" && (
+                <polygon points={`${cx},${cy - radius} ${cx + radius},${cy} ${cx},${cy + radius} ${cx - radius},${cy}`} fill={fillColor} stroke={strokeColor} strokeWidth={sw} />
+              )}
+              {shapeInfo.shape === "d-shape" && (
+                <path d={`M ${cx - radius * 0.5},${cy - radius} L ${cx + radius * 0.3},${cy - radius} A ${radius * 0.7} ${radius} 0 0 1 ${cx + radius * 0.3},${cy + radius} L ${cx - radius * 0.5},${cy + radius} Z`} fill={fillColor} stroke={strokeColor} strokeWidth={sw} />
+              )}
+              {shapeInfo.shape === "square" && (
+                <rect x={cx - radius * 0.85} y={cy - radius * 0.85} width={radius * 1.7} height={radius * 1.7} rx={1} fill={fillColor} stroke={strokeColor} strokeWidth={sw} />
+              )}
+              {shapeInfo.shape === "square-letter" && (<>
+                <rect x={cx - radius} y={cy - radius} width={radius * 2} height={radius * 2} rx={1} fill="#1e293b" stroke={strokeColor} strokeWidth={sw} />
+                <text x={cx} y={cy + 0.5} fontSize={radius * 1.3} fill="#fff" dominantBaseline="middle" textAnchor="middle" fontWeight="bold" pointerEvents="none">{shapeInfo.letter}</text>
+              </>)}
               <text
                 x={labelX}
                 y={cy + 0.5}
