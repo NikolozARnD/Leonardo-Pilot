@@ -4165,9 +4165,10 @@ export default function SotDbPanel({ open, onClose, navigateToDeviceId, onNaviga
                     const bayRole = device.bay_role || null;
                     const isFrame = bayRole === "frame";
                     const isHolder = bayRole === "holder";
+                    const isBay = bayRole === "bay";
                     const isCard = bayRole === "card";
                     const isModule = bayRole === "module";
-                    const isParent = isFrame || isHolder;
+                    const isParent = isFrame || isHolder || isBay;
                     const isChild = isCard || isModule;
                     const parentDevice = isChild && device.parent_device_id
                       ? devices.find((d) => d.id === device.parent_device_id) : null;
@@ -4199,7 +4200,7 @@ export default function SotDbPanel({ open, onClose, navigateToDeviceId, onNaviga
                         )}
                         {parentDevice && (
                           <span style={{ color: "#64748b", fontSize: 11, marginLeft: 6 }}>
-                            (in {parentDevice.bay_role === "frame" ? "Frame" : parentDevice.bay_role === "holder" ? "Holder" : ""}: {parentDevice.name})
+                            (in {parentDevice.bay_role === "frame" ? "Frame" : parentDevice.bay_role === "holder" ? "Holder" : parentDevice.bay_role === "bay" ? "Bay" : ""}: {parentDevice.name})
                           </span>
                         )}
                       </td>
@@ -4246,6 +4247,11 @@ export default function SotDbPanel({ open, onClose, navigateToDeviceId, onNaviga
                         {isHolder && (
                           <span style={{ fontSize: 11, padding: "2px 6px", borderRadius: 3, background: "#14532d", color: "#86efac" }}>
                             Holder
+                          </span>
+                        )}
+                        {isBay && (
+                          <span style={{ fontSize: 11, padding: "2px 6px", borderRadius: 3, background: "#14532d", color: "#86efac" }}>
+                            Bay
                           </span>
                         )}
                         {isCard && (
@@ -4301,9 +4307,9 @@ export default function SotDbPanel({ open, onClose, navigateToDeviceId, onNaviga
                               fontSize: 11,
                               fontWeight: isParent ? 600 : 400,
                             }}
-                            title="Set as Frame or Holder (parent device)"
+                            title="Set as Frame, Holder, or Bay (parent device)"
                           >
-                            {isFrame ? "Frame" : isHolder ? "Holder" : "Frame/Holder"}
+                            {isFrame ? "Frame" : isHolder ? "Holder" : isBay ? "Bay" : "F/H/B"}
                           </button>
                           {bayDropdownDeviceId === device.id && (
                             <div
@@ -4351,7 +4357,21 @@ export default function SotDbPanel({ open, onClose, navigateToDeviceId, onNaviga
                               >
                                 Holder {isHolder && "✓"}
                               </button>
-                              {/* Capacity selector - shown when device is Frame or Holder */}
+                              <button
+                                onClick={async () => {
+                                  setBayDropdownDeviceId(null);
+                                  try {
+                                    await updateSotDevice(device.id, { bay_role: "bay" });
+                                    await loadDevices();
+                                  } catch (err: any) { showAlert("Error", err?.message || "Failed"); }
+                                }}
+                                style={{ display: "block", width: "100%", textAlign: "left", padding: "6px 10px", background: isBay ? "#14532d" : "transparent", border: "none", color: "#86efac", cursor: "pointer", fontSize: 12, borderRadius: 4 }}
+                                onMouseEnter={(e) => (e.currentTarget.style.background = "#334155")}
+                                onMouseLeave={(e) => (e.currentTarget.style.background = isBay ? "#14532d" : "transparent")}
+                              >
+                                Bay {isBay && "✓"}
+                              </button>
+                              {/* Capacity selector - shown when device is Frame, Holder, or Bay */}
                               {isParent && (
                                 <>
                                   <div style={{ borderTop: "1px solid #334155", margin: "4px 0" }} />
@@ -4560,7 +4580,7 @@ export default function SotDbPanel({ open, onClose, navigateToDeviceId, onNaviga
                               fontSize: 11,
                               marginLeft: 4,
                             }}
-                            title={isFrame ? "Install cards into this frame" : "Install modules into this holder"}
+                            title={isFrame ? "Install cards into this frame" : isBay ? "Install cards and modules into this bay" : "Install modules into this holder"}
                           >
                             Install
                           </button>
@@ -4577,15 +4597,16 @@ export default function SotDbPanel({ open, onClose, navigateToDeviceId, onNaviga
                 const parentDev = devices.find((d) => d.id === installBayDeviceId);
                 const parentBayRole = parentDev?.bay_role;
                 const isFrameParent = parentBayRole === "frame";
-                // Frame accepts cards, Holder accepts modules
-                const acceptedRole = isFrameParent ? "card" : "module";
-                const acceptedLabel = isFrameParent ? "Cards" : "Modules";
+                const isBayParent = parentBayRole === "bay";
+                // Frame accepts cards, Holder accepts modules, Bay accepts both
+                const acceptedRole = isBayParent ? "card_or_module" : isFrameParent ? "card" : "module";
+                const acceptedLabel = isBayParent ? "Cards & Modules" : isFrameParent ? "Cards" : "Modules";
                 // Available devices: matching bay_role, not already installed in another parent
                 const installedDevices = devices.filter((d) => d.parent_device_id === installBayDeviceId);
                 const capacity = parentDev?.bay_capacity || 0;
                 const isFull = capacity > 0 && installedDevices.length >= capacity;
                 const availableDevices = devices.filter(
-                  (d) => d.bay_role === acceptedRole && !d.parent_device_id && d.id !== installBayDeviceId
+                  (d) => (isBayParent ? (d.bay_role === "card" || d.bay_role === "module") : d.bay_role === acceptedRole) && !d.parent_device_id && d.id !== installBayDeviceId
                 );
                 return (
                   <div
@@ -4665,7 +4686,7 @@ export default function SotDbPanel({ open, onClose, navigateToDeviceId, onNaviga
                       </div>
                       {availableDevices.length === 0 ? (
                         <div style={{ color: "#64748b", textAlign: "center", padding: 20 }}>
-                          No {acceptedLabel.toLowerCase()} available. Mark devices as {acceptedRole === "card" ? "Card" : "Module"} first.
+                          No {acceptedLabel.toLowerCase()} available. Mark devices as {acceptedRole === "card_or_module" ? "Card or Module" : acceptedRole === "card" ? "Card" : "Module"} first.
                         </div>
                       ) : (
                         <div>

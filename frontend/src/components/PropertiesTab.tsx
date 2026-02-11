@@ -108,7 +108,7 @@ function InstalledCardsInfo({
       try {
         const sotDev = await fetchSotDevice(sotDbId);
         if (cancelled) return;
-        if (sotDev.bay_role === "frame" || sotDev.bay_role === "holder") {
+        if (sotDev.bay_role === "frame" || sotDev.bay_role === "holder" || sotDev.bay_role === "bay") {
           const allDevices = await fetchSotDevices(sotDev.site_id ? { site_id: sotDev.site_id } : undefined);
           if (cancelled) return;
           setSotChildren(allDevices.filter((d) => d.parent_device_id === sotDev.id));

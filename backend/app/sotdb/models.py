@@ -308,7 +308,7 @@ class SotDevice(SotBase):
     parent_device_id: Mapped[int | None] = mapped_column(
         Integer, ForeignKey("sot_devices.id", ondelete="SET NULL"), nullable=True
     )
-    bay_role: Mapped[str | None] = mapped_column(String(50), nullable=True)  # "frame", "holder", "card", "module", or null
+    bay_role: Mapped[str | None] = mapped_column(String(50), nullable=True)  # "frame", "holder", "bay", "card", "module", or null
     bay_capacity: Mapped[int | None] = mapped_column(Integer, nullable=True)  # number of slots for frame/holder (1-20)
     status: Mapped[str] = mapped_column(String(50), default="active", nullable=False)
     serial: Mapped[str | None] = mapped_column(String(255), nullable=True)
