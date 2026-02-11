@@ -1185,9 +1185,10 @@ export type ExcelParseResult = {
 };
 
 export type EnrichedProduct = ExcelProductRow & {
+  ai_confidence?: "high" | "medium" | "low";
   ai_role?: string;
   ai_u_height?: number;
-  ai_ports?: Array<{ name: string; type: string; direction: string }>;
+  ai_ports?: Array<{ name: string; type: string; kind?: string; direction: string }>;
   ai_manufacturer?: string;
   ai_name_prefix?: string;
   ai_is_full_depth?: boolean;
@@ -1226,7 +1227,7 @@ export async function parseEquipmentExcel(
 
 export async function aiEnrichProducts(
   products: ExcelProductRow[],
-  onProgress?: (batch: number, totalBatches: number) => void,
+  onProgress?: (batch: number, totalBatches: number, phase?: string) => void,
 ): Promise<{ enriched: EnrichedProduct[]; total: number; batch_errors: string[] }> {
   const res = await fetch(`${API_ROOT}/sotdb/import/ai-enrich`, {
     method: "POST",
@@ -1256,9 +1257,11 @@ export async function aiEnrichProducts(
       if (!line.startsWith("data: ")) continue;
       try {
         const data = JSON.parse(line.slice(6));
-        if (data.type === "batch") {
+        if (data.type === "search_done") {
+          onProgress?.(0, 0, `Web search complete: ${data.with_results}/${data.searched} products found`);
+        } else if (data.type === "batch") {
           allEnriched.push(...data.products);
-          onProgress?.(data.batch, data.total_batches);
+          onProgress?.(data.batch, data.total_batches, "enriching");
         } else if (data.type === "done") {
           batchErrors = data.batch_errors || [];
         }

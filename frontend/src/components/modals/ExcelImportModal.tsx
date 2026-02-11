@@ -52,7 +52,7 @@ export default function ExcelImportModal({
   const [enriching, setEnriching] = useState(false);
   const [enriched, setEnriched] = useState<EnrichedProduct[]>([]);
   const [enrichError, setEnrichError] = useState<string | null>(null);
-  const [enrichProgress, setEnrichProgress] = useState<{ batch: number; total: number } | null>(null);
+  const [enrichProgress, setEnrichProgress] = useState<{ batch: number; total: number; phase?: string } | null>(null);
 
   // Commit state
   const [sites, setSites] = useState<SotSite[]>([]);
@@ -154,7 +154,7 @@ export default function ExcelImportModal({
           power: p.power,
           material_id: p.material_id,
         })),
-        (batch, total) => setEnrichProgress({ batch, total }),
+        (batch, total, phase) => setEnrichProgress({ batch, total, phase }),
       );
       const withSelection = result.enriched.map((p) => ({
         ...p,
@@ -218,6 +218,8 @@ export default function ExcelImportModal({
   const selectedCount = enriched.filter((p) => p._selected !== false).length;
   const deviceCount = enriched.filter((p) => p.is_device !== false).length;
   const nonDeviceCount = enriched.filter((p) => p.is_device === false).length;
+  const highConfCount = enriched.filter((p) => p.ai_confidence === "high" && p.is_device !== false).length;
+  const medConfCount = enriched.filter((p) => p.ai_confidence === "medium" && p.is_device !== false).length;
 
   return (
     <div
@@ -464,8 +466,12 @@ export default function ExcelImportModal({
                     <button onClick={handleEnrich} disabled={enriching} style={primaryBtnStyle}>
                       {enriching
                         ? enrichProgress
-                          ? `AI enriching batch ${enrichProgress.batch}/${enrichProgress.total}...`
-                          : `Starting AI enrichment of ${parseResult.products.length} products...`
+                          ? enrichProgress.phase === "enriching"
+                            ? `AI enriching batch ${enrichProgress.batch}/${enrichProgress.total}...`
+                            : enrichProgress.phase
+                              ? enrichProgress.phase
+                              : `Searching web for product specifications...`
+                          : `Starting web search for ${parseResult.products.length} products...`
                         : `Enrich ${parseResult.products.length} products with AI`}
                     </button>
                   </div>
@@ -501,6 +507,16 @@ export default function ExcelImportModal({
                   <span style={{ color: "#4ade80", fontWeight: 600 }}>
                     {deviceCount} device{deviceCount !== 1 ? "s" : ""} selected
                   </span>
+                  {highConfCount > 0 && (
+                    <span style={{ color: "#4ade80", marginLeft: 8, fontSize: 12 }}>
+                      ({highConfCount} high conf.)
+                    </span>
+                  )}
+                  {medConfCount > 0 && (
+                    <span style={{ color: "#facc15", marginLeft: 4, fontSize: 12 }}>
+                      ({medConfCount} medium conf.)
+                    </span>
+                  )}
                   {nonDeviceCount > 0 && (
                     <span style={{ color: "#94a3b8", marginLeft: 12 }}>
                       {nonDeviceCount} non-device{nonDeviceCount !== 1 ? "s" : ""} excluded
@@ -552,6 +568,7 @@ export default function ExcelImportModal({
                       <th style={thStyle}>Model Code</th>
                       <th style={thStyle}>Model</th>
                       <th style={thStyle}>Manufacturer</th>
+                      <th style={thStyle}>Confidence</th>
                       <th style={thStyle}>Role</th>
                       <th style={thStyle}>Prefix</th>
                       <th style={thStyle}>U</th>
@@ -596,6 +613,32 @@ export default function ExcelImportModal({
                                   {p.ai_manufacturer || p.manufacturer || "-"}
                                 </span>
                               )}
+                            </td>
+                            {/* Confidence */}
+                            <td style={tdStyle}>
+                              {(() => {
+                                const conf = p.ai_confidence || "low";
+                                const confColors: Record<string, { bg: string; border: string; text: string }> = {
+                                  high: { bg: "#052e16", border: "#166534", text: "#4ade80" },
+                                  medium: { bg: "#1c1a05", border: "#854d0e", text: "#facc15" },
+                                  low: { bg: "#1c1117", border: "#7f1d1d", text: "#fca5a5" },
+                                };
+                                const c = confColors[conf] || confColors.low;
+                                return (
+                                  <span style={{
+                                    padding: "2px 6px",
+                                    borderRadius: 4,
+                                    background: c.bg,
+                                    border: `1px solid ${c.border}`,
+                                    color: c.text,
+                                    fontSize: 10,
+                                    fontWeight: 600,
+                                    textTransform: "uppercase",
+                                  }}>
+                                    {conf}
+                                  </span>
+                                );
+                              })()}
                             </td>
                             <td style={tdStyle}>
                               {isNonDevice ? (
