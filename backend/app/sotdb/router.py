@@ -2184,6 +2184,121 @@ async def parse_excel_upload(
     return result.model_dump()
 
 
+async def _web_search_product(
+    client: "httpx.AsyncClient",
+    query: str,
+    brave_key: str | None = None,
+) -> str:
+    """Search the web for a broadcast product and return relevant snippets.
+
+    Uses Brave Search API if a key is available, otherwise falls back to
+    DuckDuckGo Lite HTML search (no API key required).
+    """
+    import re as _re
+
+    if not query or len(query.strip()) < 3:
+        return ""
+
+    try:
+        if brave_key:
+            resp = await client.get(
+                "https://api.search.brave.com/res/v1/web/search",
+                params={"q": query, "count": 3},
+                headers={
+                    "Accept": "application/json",
+                    "Accept-Encoding": "gzip",
+                    "X-Subscription-Token": brave_key,
+                },
+                timeout=10.0,
+            )
+            if resp.status_code == 200:
+                data = resp.json()
+                snippets = []
+                for r in (data.get("web", {}).get("results") or [])[:3]:
+                    title = r.get("title", "")
+                    desc = r.get("description", "")
+                    if title or desc:
+                        snippets.append(f"{title}: {desc}")
+                return " | ".join(snippets)
+
+        # Fallback: DuckDuckGo Lite HTML search
+        resp = await client.post(
+            "https://lite.duckduckgo.com/lite/",
+            data={"q": query},
+            headers={"User-Agent": "Mozilla/5.0 (compatible; Leonardo/1.0)"},
+            timeout=10.0,
+        )
+        if resp.status_code == 200:
+            text = resp.text
+            snippets = []
+            # DuckDuckGo Lite puts results in <td> with class "result-snippet"
+            for match in _re.finditer(
+                r'class="result-snippet"[^>]*>(.*?)</td>', text, _re.DOTALL
+            ):
+                snippet = _re.sub(r"<[^>]+>", "", match.group(1)).strip()
+                if snippet and len(snippet) > 20:
+                    snippets.append(snippet)
+                if len(snippets) >= 3:
+                    break
+            return " | ".join(snippets)
+    except Exception as exc:
+        logger.debug("Web search failed for %r: %s", query, exc)
+
+    return ""
+
+
+async def _batch_web_search(
+    products: list[dict],
+    brave_key: str | None = None,
+) -> dict[str, str]:
+    """Search the web for each unique model/manufacturer combination.
+
+    Returns a dict mapping "model_code" → search result snippets.
+    Deduplicates queries to avoid redundant searches.
+    """
+    import asyncio
+
+    unique_queries: dict[str, str] = {}  # model_code → search query
+    for p in products:
+        model_code = p.get("model_code", "").strip()
+        if not model_code or model_code in unique_queries:
+            continue
+        manufacturer = p.get("manufacturer") or p.get("supplier") or ""
+        model = p.get("model") or model_code
+        description = p.get("description") or ""
+        # Build a search query from available fields
+        query_parts = []
+        if manufacturer:
+            query_parts.append(manufacturer)
+        if model and model != model_code:
+            query_parts.append(model)
+        else:
+            query_parts.append(model_code)
+        # Add "broadcast" to help focus results
+        query_parts.append("broadcast specifications")
+        unique_queries[model_code] = " ".join(query_parts)
+
+    if not unique_queries:
+        return {}
+
+    results: dict[str, str] = {}
+    # Limit concurrency to avoid being rate-limited
+    sem = asyncio.Semaphore(5)
+
+    async def _search_one(client: "httpx.AsyncClient", mc: str, q: str):
+        async with sem:
+            result = await _web_search_product(client, q, brave_key)
+            results[mc] = result
+
+    async with httpx.AsyncClient() as client:
+        tasks = [
+            _search_one(client, mc, q) for mc, q in unique_queries.items()
+        ]
+        await asyncio.gather(*tasks, return_exceptions=True)
+
+    return results
+
+
 @router.post("/import/ai-enrich")
 async def ai_enrich_products(
     body: dict,
@@ -2195,6 +2310,9 @@ async def ai_enrich_products(
     - Port/interface specifications
     - U height estimation
     - Corrected manufacturer names
+
+    First performs web searches for each unique product to gather real-world
+    specifications, then sends the combined data to AI for classification.
 
     Uses Server-Sent Events (SSE) streaming to avoid gateway timeouts
     on large imports. Each batch of products is streamed as it completes.
@@ -2215,11 +2333,18 @@ async def ai_enrich_products(
 
     system_prompt = """You are a broadcast systems engineer. You receive a list of broadcast/AV equipment from a supplier proposal. Each item has a product code, model name, description, quantity, and a "supplier" name (which may be the actual manufacturer OR a reseller/distributor).
 
+CRITICAL RULES:
+- You will receive WEB SEARCH RESULTS for each product. Base your answers PRIMARILY on the web search data.
+- If web search returned no results and you cannot identify the EXACT product from the product code and model name, set "is_device" to false with "skip_reason" = "unrecognized_product".
+- Do NOT guess or predict. Do NOT fabricate specifications. Only classify a product as a device if you can identify it with certainty from the provided data (product code, model, description, or web search results).
+- If you are unsure about the role, ports, or manufacturer, set "is_device" to false with "skip_reason" = "insufficient_data".
+- NEVER invent port specifications from memory. Only provide ports if you have concrete data from the product description or web search results.
+
 ## JOB 1: Classify DEVICE vs NON-DEVICE
 
 DEVICES have active engineering logic — they process, convert, route, switch, generate, encode, decode, display, or handle signals. They have inputs, outputs, or both.
 
-NON-DEVICES must be EXCLUDED:
+NON-DEVICES must be EXCLUDED (set is_device=false):
 - Software/feature/option licenses ("Software License enabling...", "Perpetual UHD option", "License;...")
 - Cables, adapters, connectors, SFP modules
 - Training, maintenance, service contracts, warranties ("hiData", "hiTrainingDay")
@@ -2234,48 +2359,55 @@ NON-DEVICES must be EXCLUDED:
 - Software-only base licenses ("hiBase", "hiGlue")
 - iPads, tablets, consumer electronics used as accessories
 - Hydraulic components, vehicle parts, cleaning supplies
+- ANY product you cannot positively identify as a real broadcast/AV device
 
 ## JOB 2: Determine REAL manufacturer
 
-The "Supplier" column often lists a distributor, NOT the manufacturer. You MUST determine the actual equipment manufacturer:
+Use the web search results to confirm the actual manufacturer. The "Supplier" column often lists a distributor, NOT the manufacturer.
 - "UAB ACC Distribution" selling "KA7170" or "KN1116VA" → actual manufacturer is "ATEN"
 - "UAB iDeal LT" selling "MC9W4HC/A" or Apple products → "Apple"
 - "Thomann GmbH" selling "LIVE 12 INTRO" → "Ableton"
 - "Vocas Sales & Services" selling "V150MICRO" → "BeBob" or determine from model
 - "Broadcast Solutions Produkte und Service GmbH" selling "KVM-IP-Rx-P" → determine actual OEM
 - If the supplier IS the manufacturer (e.g., "AJA VIDEO SYSTEMS INC", "Grass Valley Nederland BV", "Sony Europe B.V."), normalize the name: "AJA VIDEO SYSTEMS INC" → "AJA Video Systems", "Grass Valley Nederland BV" → "Grass Valley", "Sony Europe B.V." → "Sony", "RIEDEL Communications GmbH Co KG" → "Riedel Communications", "ROSS VIDEO LIMITED" → "Ross Video", "Blackmagic Design Limited NL" → "Blackmagic Design", "EVS Broadcast Equipment S.A." → "EVS", "LYNX Technik AG." → "Lynx Technik", "Lawo AG" → "Lawo", "Cobalt Digital Inc." → "Cobalt Digital", "Wohler Technologies Inc." → "Wohler", "DirectOut GmbH" → "DirectOut", "TELESTREAM" → "Telestream"
+- If you cannot determine the real manufacturer from web search or product data, keep the supplier name as-is.
 
 ## JOB 3: For each DEVICE, provide specifications
 
 For each item, respond with a JSON object:
 
-1. "is_device" — boolean
-2. "skip_reason" — string or null (if non-device: "software license", "cable", "rack shelf", "storage media", "power adapter", "tablet accessory", etc.)
-3. "manufacturer" — the REAL manufacturer name, normalized and clean
-4. "role" — one of: camera, switcher, router, monitor, recorder, encoder, decoder, embedder, deembedder, distribution_amp, ccu, multiviewer, sync, framesync, converter, patch_panel, power_supply, server, network_switch, audio_mixer, intercom, test_generator, media_player, graphics, tally, antenna, transmitter, receiver, control_panel, frame, processor, other
-5. "name_prefix" — broadcast device naming prefix: CAM, SWR, RTR, MON, MVW, REC, ENC, DEC, DEMB, EMB, DA, FS, CCU, SYNC, ICP, ICM, SRV, NSW, MIX, TSG, CNV, PP, GFX, PSU, FRM, PRC, CPNL, MPL, TX, RX, TLY, ANT, DEV
-6. "u_height" — integer, use description clues ("1RU"=1, "2RU"=2, "8RU"=8, 0 for non-rack items)
-7. "ports" — array of typical ports for this device (max 12). Each port: {"name": "SDI Out 1", "type": "12gsdi", "kind": "video", "direction": "output"}.
+1. "is_device" — boolean. MUST be false if you cannot positively identify the product.
+2. "skip_reason" — string or null. Use "unrecognized_product" if you don't know what this is. Use descriptive reasons for non-devices: "software license", "cable", "rack shelf", "storage media", "power adapter", "tablet accessory", "insufficient_data", etc.
+3. "confidence" — one of "high", "medium", "low". "high" = you found this exact product in web search results or know it with certainty. "medium" = you can identify the product family but not exact specs. "low" = you are guessing. Items with "low" confidence should have is_device=false.
+4. "manufacturer" — the REAL manufacturer name, normalized and clean. Only set if you are certain.
+5. "role" — one of: camera, switcher, router, monitor, recorder, encoder, decoder, embedder, deembedder, distribution_amp, ccu, multiviewer, sync, framesync, converter, patch_panel, power_supply, server, network_switch, audio_mixer, intercom, test_generator, media_player, graphics, tally, antenna, transmitter, receiver, control_panel, frame, processor, other. Use "other" if uncertain.
+6. "name_prefix" — broadcast device naming prefix: CAM, SWR, RTR, MON, MVW, REC, ENC, DEC, DEMB, EMB, DA, FS, CCU, SYNC, ICP, ICM, SRV, NSW, MIX, TSG, CNV, PP, GFX, PSU, FRM, PRC, CPNL, MPL, TX, RX, TLY, ANT, DEV
+7. "u_height" — integer, use description or web search clues ("1RU"=1, "2RU"=2, "8RU"=8, 0 for non-rack items). Default to 1 only if you have evidence it's rack-mounted.
+8. "ports" — array of ports for this device (max 12). ONLY include ports you can confirm from web search results or product description. Do NOT guess ports. If you have no port data, return an empty array []. Each port: {"name": "SDI Out 1", "type": "12gsdi", "kind": "video", "direction": "output"}.
 
-   Port types and their kind classification:
-   - VIDEO kind: sdi, hdsdi, 3gsdi, 6gsdi, 12gsdi, 24gsdi, hdmi, hdmi-2.0, hdmi-2.1, displayport, dvi, vga, component, composite, s-video, bnc-video, ndi, ndi-hx, srt, st2110-video, other-video
-   - AUDIO kind: xlr-analog, xlr-3-analog, xlr-5-analog, xlr-aes, xlr-3-aes, trs, ts, mini-trs, rca, bnc-aes, toslink, madi, madi-bnc, madi-fiber, dante, aes67, ravenna, st2110-audio, speakon, other-audio
-   - SYNC kind: bnc-sync, genlock, blackburst, tri-level, wordclock, ptp, ltc, vitc, 10mhz, gps, ntp, other-sync
-   - COMMUNICATION kind: intercom-2wire, intercom-4wire, intercom-digital, partyline, ifb, tally, tsl-umd, xlr-intercom, rj45-intercom, other-comm
-   - IP kind: 100base-tx, 1000base-t, 2.5gbase-t, 5gbase-t, 10gbase-t, 25gbase-t, rj45, sfp-1g, sfp-plus-10g, sfp28-25g, qsfp-plus-40g, qsfp28-100g, st2110, other-ip
-   - FIBER kind: lc-sm, lc-mm, sc-sm, sc-mm, st-fiber, fc-fiber, mpo-fiber, mtrj-fiber, lc-apc, lc-upc, sc-apc, sc-upc, fiber-sdi, cwdm, dwdm, other-fiber
-   - CONTROL kind: gpio, gpi, gpo, rs232, rs422, rs485, serial, usb-a, usb-b, usb-c, usb-mini, usb-micro, midi, dmx, ember-plus, nmos, other-control
-   - POWER kind: iec-c13, iec-c14, iec-c19, iec-c20, powercon-20a, powercon-32a, powercon-true1, dc-barrel, dc-12v, dc-24v, dc-48v, poe, poe-plus, poe-plus-plus, v-mount, gold-mount, xlr-4-power, lemo-power, hirose-power, other-power
+   IMPORTANT: Use ONLY these signal-kind based port classifications. Do NOT use old-style Interface/Rear/Front port categories.
+
+   Port types MUST use one of these "kind" values and corresponding "type" values:
+   - "video" kind: sdi, hdsdi, 3gsdi, 6gsdi, 12gsdi, 24gsdi, hdmi, hdmi-2.0, hdmi-2.1, displayport, dvi, vga, component, composite, s-video, bnc-video, ndi, ndi-hx, srt, st2110-video, other-video
+   - "audio" kind: xlr-analog, xlr-3-analog, xlr-5-analog, xlr-aes, xlr-3-aes, trs, ts, mini-trs, rca, bnc-aes, toslink, madi, madi-bnc, madi-fiber, dante, aes67, ravenna, st2110-audio, speakon, other-audio
+   - "sync" kind: bnc-sync, genlock, blackburst, tri-level, wordclock, ptp, ltc, vitc, 10mhz, gps, ntp, other-sync
+   - "communication" kind: intercom-2wire, intercom-4wire, intercom-digital, partyline, ifb, tally, tsl-umd, xlr-intercom, rj45-intercom, other-comm
+   - "ip" kind: 100base-tx, 1000base-t, 2.5gbase-t, 5gbase-t, 10gbase-t, 25gbase-t, rj45, sfp-1g, sfp-plus-10g, sfp28-25g, qsfp-plus-40g, qsfp28-100g, st2110, other-ip
+   - "fiber" kind: lc-sm, lc-mm, sc-sm, sc-mm, st-fiber, fc-fiber, mpo-fiber, mtrj-fiber, lc-apc, lc-upc, sc-apc, sc-upc, fiber-sdi, cwdm, dwdm, other-fiber
+   - "control" kind: gpio, gpi, gpo, rs232, rs422, rs485, serial, usb-a, usb-b, usb-c, usb-mini, usb-micro, midi, dmx, ember-plus, nmos, other-control
+   - "power" kind: iec-c13, iec-c14, iec-c19, iec-c20, powercon-20a, powercon-32a, powercon-true1, dc-barrel, dc-12v, dc-24v, dc-48v, poe, poe-plus, poe-plus-plus, v-mount, gold-mount, xlr-4-power, lemo-power, hirose-power, other-power
 
    Directions: input, output, bidirectional
-8. "is_full_depth" — boolean
-9. "description_enriched" — clean 1-line English description
+
+9. "is_full_depth" — boolean
+10. "description_enriched" — clean 1-line English description. Use web search data if available. If unknown, use the original description as-is.
 
 Respond ONLY with a JSON array matching input order (0-indexed). No prose, no markdown fences."""
 
     # Try OpenAI first, fall back to Anthropic
     api_key = os.getenv("OPENAI_API_KEY", "")
     anthropic_key = os.getenv("ANTHROPIC_API_KEY", "")
+    brave_key = os.getenv("BRAVE_SEARCH_API_KEY", "") or None
 
     if not (api_key and api_key.startswith("sk-")) and not anthropic_key:
         raise HTTPException(
@@ -2290,23 +2422,43 @@ Respond ONLY with a JSON array matching input order (0-indexed). No prose, no ma
         # Send initial progress event
         yield f"data: {_json.dumps({'type': 'start', 'total_batches': total_batches, 'total_products': len(products)})}\n\n"
 
+        # Phase 1: Web search for all products to gather real specifications
+        logger.info("Starting web search for %d products", len(products))
+        web_results: dict[str, str] = {}
+        try:
+            web_results = await _batch_web_search(products, brave_key)
+            searched = sum(1 for v in web_results.values() if v)
+            logger.info("Web search complete: %d/%d products had results", searched, len(web_results))
+        except Exception as ws_exc:
+            logger.warning("Web search phase failed (continuing without): %s", ws_exc)
+
+        yield f"data: {_json.dumps({'type': 'search_done', 'searched': len(web_results), 'with_results': sum(1 for v in web_results.values() if v)})}\n\n"
+
         enriched = []
         batch_errors = []
 
+        # Phase 2: AI enrichment with web search context
         async with httpx.AsyncClient(timeout=120.0) as client:
             for batch_idx, batch_start in enumerate(range(0, len(products), MAX_BATCH)):
                 batch = products[batch_start : batch_start + MAX_BATCH]
 
-                # Build the AI prompt for this batch
+                # Build the AI prompt for this batch, including web search results
                 product_lines = []
                 for i, p in enumerate(batch):
-                    product_lines.append(
-                        f"{i+1}. Product Code: {p.get('model_code','?')} | "
+                    model_code = p.get("model_code", "?")
+                    web_info = web_results.get(model_code.strip(), "")
+                    line = (
+                        f"{i+1}. Product Code: {model_code} | "
                         f"Model: {p.get('model') or p.get('model_code','?')} | "
                         f"Description: {p.get('description') or p.get('description_en') or '?'} | "
                         f"Qty: {p.get('quantity', 1)} | "
                         f"Supplier: {p.get('manufacturer') or p.get('supplier') or '?'}"
                     )
+                    if web_info:
+                        line += f" | Web Search Results: {web_info[:500]}"
+                    else:
+                        line += " | Web Search Results: NONE FOUND"
+                    product_lines.append(line)
                 user_prompt = "Equipment list:\n" + "\n".join(product_lines)
 
                 batch_enriched = []
@@ -2362,6 +2514,19 @@ Respond ONLY with a JSON array matching input order (0-indexed). No prose, no ma
                         merged = {**product}
                         if idx < len(ai_results) and isinstance(ai_results[idx], dict):
                             ai = ai_results[idx]
+                            confidence = ai.get("confidence", "low")
+
+                            # Filter out low-confidence predictions — do NOT create devices
+                            # when AI is just guessing
+                            if confidence == "low" and ai.get("is_device", False):
+                                logger.info(
+                                    "Demoting low-confidence device %s to non-device",
+                                    product.get("model_code", "?"),
+                                )
+                                ai["is_device"] = False
+                                ai["skip_reason"] = ai.get("skip_reason") or "low_confidence"
+
+                            merged["ai_confidence"] = confidence
                             merged["ai_role"] = ai.get("role", "other")
                             merged["ai_u_height"] = ai.get("u_height", 1)
                             merged["ai_ports"] = ai.get("ports", [])
@@ -2373,9 +2538,10 @@ Respond ONLY with a JSON array matching input order (0-indexed). No prose, no ma
                             merged["ai_description"] = ai.get(
                                 "description_enriched", product.get("description")
                             )
-                            merged["is_device"] = ai.get("is_device", True)
+                            merged["is_device"] = ai.get("is_device", False)
                             merged["skip_reason"] = ai.get("skip_reason")
                         else:
+                            merged["ai_confidence"] = "low"
                             merged["ai_role"] = "other"
                             merged["ai_u_height"] = 1
                             merged["ai_ports"] = []
@@ -2383,17 +2549,19 @@ Respond ONLY with a JSON array matching input order (0-indexed). No prose, no ma
                             merged["ai_name_prefix"] = "DEV"
                             merged["ai_is_full_depth"] = False
                             merged["ai_description"] = product.get("description")
-                            merged["is_device"] = True
-                            merged["skip_reason"] = None
+                            merged["is_device"] = False
+                            merged["skip_reason"] = "ai_no_response"
                         batch_enriched.append(merged)
 
                 except (httpx.HTTPStatusError, _json.JSONDecodeError) as exc:
                     logger.error("AI batch %d-%d error: %s", batch_start, batch_start + len(batch), exc)
                     batch_errors.append(f"Batch {batch_start+1}-{batch_start+len(batch)}: {exc}")
                     # Return products from this batch without enrichment rather than failing
+                    # Default to is_device=False so we don't create unknown devices
                     for product in batch:
                         batch_enriched.append({
                             **product,
+                            "ai_confidence": "low",
                             "ai_role": "other",
                             "ai_u_height": 1,
                             "ai_ports": [],
@@ -2401,8 +2569,8 @@ Respond ONLY with a JSON array matching input order (0-indexed). No prose, no ma
                             "ai_name_prefix": "DEV",
                             "ai_is_full_depth": False,
                             "ai_description": product.get("description"),
-                            "is_device": True,
-                            "skip_reason": None,
+                            "is_device": False,
+                            "skip_reason": "ai_error",
                         })
 
                 enriched.extend(batch_enriched)
@@ -2569,11 +2737,10 @@ def commit_import(
                     dt_cache[dt_key] = created_dt["id"]
                     stats["device_types"] += 1
 
-                    # Create port templates from AI ports with signal kind classification
-                    # Build lookup sets for NetBox type matching
-                    _nb_iface_types = {c["value"] for c in INTERFACE_TYPE_CHOICES}
-                    _nb_port_types = {c["value"] for c in PORT_TYPE_CHOICES}
-
+                    # Create port templates from AI ports using signal-kind classification.
+                    # Always use the new signal-kind system (Video/Audio/Sync/Communications/
+                    # IP/Fiber/Control/Power) — never fall back to old NetBox Interface/
+                    # Rear/Front port categories for AI-imported devices.
                     for port in ai_ports:
                         port_name = port.get("name", "Port")
                         port_type = port.get("type", "other")
@@ -2581,33 +2748,13 @@ def commit_import(
                         port_kind = port.get("kind") or infer_port_kind(port_type)
 
                         try:
-                            if netbox_synced and port_type in _nb_iface_types:
-                                # NetBox mode: recognized interface type → plain interface (no signal kind)
-                                repo.create_interface_template(
-                                    session,
-                                    device_type_id=created_dt["id"],
-                                    name=port_name,
-                                    type=port_type,
-                                    kind=None,
-                                )
-                            elif netbox_synced and port_type in _nb_port_types:
-                                # NetBox mode: recognized rear/front port type → rear port template
-                                repo.create_rear_port_template(
-                                    session,
-                                    device_type_id=created_dt["id"],
-                                    name=port_name,
-                                    type=port_type,
-                                    positions=1,
-                                )
-                            else:
-                                # Signal-kind mode (default) or non-matching NetBox type
-                                repo.create_interface_template(
-                                    session,
-                                    device_type_id=created_dt["id"],
-                                    name=port_name,
-                                    type=port_type,
-                                    kind=port_kind,
-                                )
+                            repo.create_interface_template(
+                                session,
+                                device_type_id=created_dt["id"],
+                                name=port_name,
+                                type=port_type,
+                                kind=port_kind,
+                            )
                         except Exception as port_exc:
                             logger.warning(
                                 "Failed to create port template %s: %s",
