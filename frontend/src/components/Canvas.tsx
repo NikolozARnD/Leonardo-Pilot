@@ -5119,29 +5119,45 @@ export function Canvas({
               >
                 <div className="relative w-full h-full">
                   <div
-                    className="absolute inset-x-0 top-0 px-2 pt-1.5 pb-2 text-slate-100 pointer-events-none z-10 rounded-t-xl"
+                    className="absolute inset-x-0 top-0 px-2 pt-1.5 pb-2 pointer-events-none z-10 rounded-t-xl"
                     style={{
-                      background: bodyColor,
+                      background: selected
+                        ? `linear-gradient(180deg, color-mix(in srgb, ${bodyColor} 55%, #ffffff) 0%, ${bodyColor} 60%, color-mix(in srgb, ${bodyColor} 70%, ${ZIMA}) 100%)`
+                        : `linear-gradient(180deg, color-mix(in srgb, ${bodyColor} 80%, #ffffff) 0%, ${bodyColor} 100%)`,
                       border: selected ? `1px solid ${ZIMA}90` : `1px solid ${bodyColor}aa`,
                       borderBottom: selected ? `2px solid ${ZIMA}` : `1px solid ${bodyColor}60`,
                       borderRadius: "0.75rem 0.75rem 0 0",
                       boxShadow: selected
-                        ? `inset 0 1px 0 rgba(255,255,255,0.15), 0 2px 14px ${ZIMA}30`
+                        ? `inset 0 2px 4px rgba(255,255,255,0.25), inset 0 -2px 6px rgba(0,0,0,0.2), 0 2px 14px ${ZIMA}40`
                         : `inset 0 1px 0 rgba(255,255,255,0.15), 0 2px 12px ${bodyColor}40`,
                       minHeight: headerMinHeight,
                       fontFamily: "'Inter', system-ui, -apple-system, 'Segoe UI', sans-serif",
+                      color: selected ? "#ffffff" : "rgb(241 245 249)",
+                      transition: "background 200ms ease, box-shadow 200ms ease, border-color 200ms ease, color 200ms ease",
                     }}
                   >
                     <div className="flex items-start justify-between leading-tight gap-2" style={{ fontSize: 17 }}>
                       <div className="min-w-0 flex-1 space-y-0.5">
                         {showDetails ? (
-                          <div className="font-semibold truncate" style={{ textShadow: "0 1px 3px rgba(0,0,0,0.5)" }}>{displayName}</div>
+                          <div className="font-semibold truncate" style={{
+                            textShadow: selected
+                              ? `0 0 10px ${ZIMA}, 0 0 20px ${ZIMA}60, 0 1px 3px rgba(0,0,0,0.5)`
+                              : "0 1px 3px rgba(0,0,0,0.5)",
+                          }}>{displayName}</div>
                         ) : null}
                         {showDetails && displayDeviceTypeLabel ? (
-                          <div className="text-slate-200/80 leading-tight truncate" style={{ fontSize: 14 }}>{displayDeviceTypeLabel}</div>
+                          <div className="leading-tight truncate" style={{
+                            fontSize: 14,
+                            color: selected ? "rgba(255,255,255,0.95)" : "rgba(203,213,225,0.8)",
+                            textShadow: selected ? `0 0 6px ${ZIMA}80` : undefined,
+                          }}>{displayDeviceTypeLabel}</div>
                         ) : null}
                         {showDetails && manufacturerModelLabel ? (
-                          <div className="text-slate-200/80 leading-tight truncate" style={{ fontSize: 14 }}>
+                          <div className="leading-tight truncate" style={{
+                            fontSize: 14,
+                            color: selected ? "rgba(255,255,255,0.95)" : "rgba(203,213,225,0.8)",
+                            textShadow: selected ? `0 0 6px ${ZIMA}80` : undefined,
+                          }}>
                             {manufacturerModelLabel}
                           </div>
                         ) : null}
