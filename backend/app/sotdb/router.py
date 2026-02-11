@@ -803,6 +803,20 @@ def delete_device_type(
     return {"ok": True}
 
 
+@router.delete("/device-types/{device_type_id}/templates")
+def delete_device_type_templates(
+    device_type_id: int,
+    session: Session = Depends(get_session),
+    repo: SotDbRepository = Depends(get_repo),
+    user: User = Depends(get_current_user),
+):
+    """Delete all port/interface templates from a device type."""
+    result = repo.delete_all_templates_for_device_type(session, device_type_id)
+    if not result.get("deleted"):
+        raise HTTPException(status_code=404, detail="Device type not found")
+    return result
+
+
 # ==================
 # Devices
 # ==================

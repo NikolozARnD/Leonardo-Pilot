@@ -62,6 +62,7 @@ import {
   deleteSotRearPortTemplate,
   createSotFrontPortTemplate,
   deleteSotFrontPortTemplate,
+  clearSotDeviceTypeTemplates,
   cleanupGhostPorts,
   type SotSite,
   type SotLocation,
@@ -844,6 +845,35 @@ export default function SotDbPanel({ open, onClose, navigateToDeviceId, onNaviga
       await loadInterfaces();
       await loadRearPorts();
       await loadFrontPorts();
+      setError(null);
+    } catch (e: any) {
+      setError(e.message);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  /** Bulk-clear all port/interface templates from selected device types */
+  const handleClearTemplates = async () => {
+    if (selectedIds.size === 0) return;
+    const selectedDts = deviceTypes.filter((dt) => selectedIds.has(dt.id));
+    const withTemplates = selectedDts.filter((dt) => {
+      const count = (dt.interface_templates?.length || 0) + (dt.rear_port_templates?.length || 0) + (dt.front_port_templates?.length || 0);
+      return count > 0;
+    });
+    if (withTemplates.length === 0) {
+      showAlert("No Templates", "Selected device type(s) have no port/interface templates to remove.");
+      return;
+    }
+    const ok = await showConfirm("Clear Templates", `Remove all port/interface templates from ${withTemplates.length} device type(s)? This action cannot be undone.`);
+    if (!ok) return;
+    setLoading(true);
+    try {
+      for (const dt of withTemplates) {
+        await clearSotDeviceTypeTemplates(dt.id);
+      }
+      clearSelection();
+      await loadDeviceTypes();
       setError(null);
     } catch (e: any) {
       setError(e.message);
@@ -2706,6 +2736,12 @@ export default function SotDbPanel({ open, onClose, navigateToDeviceId, onNaviga
                         style={{ padding: "6px 12px", borderRadius: 6, border: "none", background: "#991b1b", color: "#fff", cursor: "pointer", fontSize: 13 }}
                       >
                         Delete {selectedIds.size} Selected
+                      </button>
+                      <button
+                        onClick={handleClearTemplates}
+                        style={{ padding: "6px 12px", borderRadius: 6, border: "none", background: "#92400e", color: "#fbbf24", cursor: "pointer", fontSize: 13 }}
+                      >
+                        Clear Templates
                       </button>
                       <button onClick={clearSelection} style={{ padding: "6px 12px", borderRadius: 6, border: "1px solid #475569", background: "transparent", color: "#94a3b8", cursor: "pointer", fontSize: 13 }}>
                         Clear

@@ -10,7 +10,7 @@ import re
 from datetime import datetime
 from typing import List, Optional
 
-from sqlalchemy import or_, and_, func, select
+from sqlalchemy import delete, or_, and_, func, select
 from sqlalchemy.orm import Session, joinedload
 
 from .models import (
@@ -696,6 +696,33 @@ class SotDbRepository:
             return False
         session.delete(fpt)
         return True
+
+    def delete_all_templates_for_device_type(self, session: Session, device_type_id: int) -> dict:
+        """Delete all interface, rear-port, and front-port templates for a device type."""
+        dt = session.get(SotDeviceType, device_type_id)
+        if not dt:
+            return {"deleted": False}
+        iface_count = session.execute(
+            select(func.count()).select_from(SotInterfaceTemplate).where(SotInterfaceTemplate.device_type_id == device_type_id)
+        ).scalar() or 0
+        rp_count = session.execute(
+            select(func.count()).select_from(SotRearPortTemplate).where(SotRearPortTemplate.device_type_id == device_type_id)
+        ).scalar() or 0
+        fp_count = session.execute(
+            select(func.count()).select_from(SotFrontPortTemplate).where(SotFrontPortTemplate.device_type_id == device_type_id)
+        ).scalar() or 0
+        # Delete front port templates first (they may reference rear port templates)
+        session.execute(
+            delete(SotFrontPortTemplate).where(SotFrontPortTemplate.device_type_id == device_type_id)
+        )
+        session.execute(
+            delete(SotRearPortTemplate).where(SotRearPortTemplate.device_type_id == device_type_id)
+        )
+        session.execute(
+            delete(SotInterfaceTemplate).where(SotInterfaceTemplate.device_type_id == device_type_id)
+        )
+        session.flush()
+        return {"deleted": True, "interface_templates": iface_count, "rear_port_templates": rp_count, "front_port_templates": fp_count}
 
     # =====================
     # Interface Templates
