@@ -599,6 +599,10 @@ export default function SotDbPanel({ open, onClose, navigateToDeviceId, onNaviga
 
   // Multi-select helpers (supports Ctrl-click and Shift-click range)
   const toggleSelect = (id: number, ctrlKey: boolean, shiftKey: boolean = false, visibleIds: number[] = []) => {
+    // Prevent browser text selection on shift-click
+    if (shiftKey) {
+      window.getSelection()?.removeAllRanges();
+    }
     if (shiftKey && lastSelectedRef.current && visibleIds.length > 0) {
       // Shift-click: select range between last selected and current
       const list = visibleIds;
@@ -4610,7 +4614,7 @@ export default function SotDbPanel({ open, onClose, navigateToDeviceId, onNaviga
           {/* Network Switches Tab */}
           {/* Interfaces & Ports Tab */}
           {activeTab === "interfaces-ports" && (
-            <div>
+            <div onMouseDown={(e) => { if (e.shiftKey) e.preventDefault(); }}>
               <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 16, flexWrap: "wrap", gap: 8 }}>
                 <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
                   <h3 style={{ color: "#e2e8f0", margin: 0 }}>
