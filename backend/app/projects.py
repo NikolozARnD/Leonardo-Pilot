@@ -343,6 +343,19 @@ def _merge_partial_state(
         partial.connections,
         partial.deletedConnectionIds,
     )
+
+    # Safety net: when devices are deleted, cascade-remove any connections
+    # that reference them.  The frontend should already send the connection
+    # deletions via deletedConnectionIds, but older clients or edge-cases
+    # (e.g. MasterCanvas setGraphs path) may omit them.
+    if partial.deletedDeviceIds:
+        deleted_device_set = set(partial.deletedDeviceIds)
+        state["connections"] = [
+            c for c in state["connections"]
+            if c.get("from", {}).get("deviceId") not in deleted_device_set
+            and c.get("to", {}).get("deviceId") not in deleted_device_set
+        ]
+
     state["deviceVertices"] = _merge_entities_by_id(
         state.get("deviceVertices", []),
         partial.deviceVertices,
@@ -404,6 +417,36 @@ def _merge_partial_state(
             len(updated_master.get("devices", [])),
             len(updated_master.get("connections", [])),
         )
+
+    # Safety net: cascade device deletions into graphsByCanvas.layers.
+    # When devices are deleted, any connections referencing them in layer
+    # canvases must also be removed to prevent ghost cables.
+    if partial.deletedDeviceIds:
+        deleted_device_set = set(partial.deletedDeviceIds)
+        gbc = state.get("graphsByCanvas")
+        if isinstance(gbc, dict):
+            layers = gbc.get("layers")
+            if isinstance(layers, dict):
+                updated_layers = {}
+                for layer_key, layer_graph in layers.items():
+                    if not isinstance(layer_graph, dict):
+                        updated_layers[layer_key] = layer_graph
+                        continue
+                    conns = layer_graph.get("connections", [])
+                    cleaned = [
+                        c for c in conns
+                        if c.get("from", {}).get("deviceId") not in deleted_device_set
+                        and c.get("to", {}).get("deviceId") not in deleted_device_set
+                    ]
+                    if len(cleaned) != len(conns):
+                        updated_layers[layer_key] = {**layer_graph, "connections": cleaned}
+                        logger.debug(
+                            "Cascade-removed %d orphaned connections from layer %s",
+                            len(conns) - len(cleaned), layer_key,
+                        )
+                    else:
+                        updated_layers[layer_key] = layer_graph
+                state["graphsByCanvas"] = {**state["graphsByCanvas"], "layers": updated_layers}
 
     return state
 

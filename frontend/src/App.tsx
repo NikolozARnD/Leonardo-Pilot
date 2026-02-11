@@ -3196,13 +3196,52 @@ function LeonardoApp({
       (prevGraphs) => {
         const prevIds = new Set(currentForCanvas.devices.map((d) => d.id));
         const addedDevices = nextGraph.devices.filter((d) => !prevIds.has(d.id));
+        const deletedDeviceIds = new Set(
+          currentForCanvas.devices
+            .filter((d) => !nextGraph.devices.some((nd) => nd.id === d.id))
+            .map((d) => d.id)
+        );
 
-        const nextGraphs = updateGraphForCanvas(prevGraphs, canvasKind, normalizedActiveLayer, nextGraph);
+        let nextGraphs = updateGraphForCanvas(prevGraphs, canvasKind, normalizedActiveLayer, nextGraph);
 
-        return addedDevices.reduce(
+        nextGraphs = addedDevices.reduce(
           (acc, device) => ensureDeviceInMaster(acc, device),
           nextGraphs,
         );
+
+        // When devices are deleted, also prune orphaned connections from
+        // OTHER canvases that reference those devices (prevents ghost cables).
+        if (deletedDeviceIds.size > 0) {
+          const pruneOrphaned = (g: GraphState): GraphState => {
+            const cleaned = g.connections.filter(
+              (c) => !deletedDeviceIds.has(c.from.deviceId) && !deletedDeviceIds.has(c.to.deviceId)
+            );
+            return cleaned.length === g.connections.length ? g : { ...g, connections: cleaned };
+          };
+
+          const currentKey = canvasKind === "master" ? "master" : normalizedActiveLayer;
+          let layersChanged = false;
+
+          // Prune master if we're NOT on master
+          const prunedMaster = currentKey !== "master" ? pruneOrphaned(nextGraphs.master) : nextGraphs.master;
+
+          // Prune all layer canvases except the current one
+          const prunedLayers = Object.fromEntries(
+            Object.entries(nextGraphs.layers).map(([k, g]) => {
+              if (k === currentKey) return [k, g];
+              const pruned = pruneOrphaned(g as GraphState);
+              if (pruned !== g) layersChanged = true;
+              return [k, pruned];
+            })
+          ) as MultiCanvasState["layers"];
+
+          if (prunedMaster !== nextGraphs.master || layersChanged) {
+            nextGraphs = { master: prunedMaster, layers: prunedLayers };
+            markGraphsByCanvasDirty(dirtyStateRef.current);
+          }
+        }
+
+        return nextGraphs;
       },
       opts,
     );
@@ -6405,13 +6444,11 @@ function LeonardoApp({
                 graphs={graphs}
                 setGraphs={(updater) => updateGraphsWithHistory((prev) => {
                   const next = updater(prev);
-                  // Track device changes for partial sync dirty state.
+                  // Track device AND connection changes for partial sync dirty state.
                   // MasterCanvas may add/remove devices via setGraphs() directly
-                  // (e.g. handleDropDeviceOnRack for SoT-DB devices), bypassing
-                  // updateGraph() which normally calls trackGraphChanges(). Without
-                  // this, new devices are not marked dirty and partial sync omits
-                  // them while the rack layout (which IS marked dirty) references
-                  // their IDs — causing "Device" fallback names after reload.
+                  // (e.g. handleDropDeviceOnRack for SoT-DB devices, or
+                  // handleDeleteDeviceEverywhere which cascades to connections),
+                  // bypassing updateGraph() which normally calls trackGraphChanges().
                   const dirty = dirtyStateRef.current;
                   const prevIds = new Set(prev.master.devices.map(d => d.id));
                   const nextIds = new Set(next.master.devices.map(d => d.id));
@@ -6424,6 +6461,28 @@ function LeonardoApp({
                   for (const device of prev.master.devices) {
                     if (!nextIds.has(device.id)) {
                       markDeviceDeleted(dirty, device.id);
+                    }
+                  }
+                  // Track connection deletions from master (e.g. cascaded by removeDeviceEverywhere)
+                  const prevConnIds = new Set(prev.master.connections.map(c => c.id));
+                  const nextConnIds = new Set(next.master.connections.map(c => c.id));
+                  for (const conn of prev.master.connections) {
+                    if (!nextConnIds.has(conn.id)) {
+                      markConnectionDeleted(dirty, conn.id);
+                    }
+                  }
+                  for (const conn of next.master.connections) {
+                    if (!prevConnIds.has(conn.id)) {
+                      markConnectionDirty(dirty, conn.id);
+                    }
+                  }
+                  // If any layer canvas changed, mark graphsByCanvas dirty so the
+                  // full multi-canvas state is saved (layers are not covered by
+                  // flat-level partial sync fields).
+                  for (const key of Object.keys(prev.layers)) {
+                    if ((prev.layers as any)[key] !== (next.layers as any)[key]) {
+                      markGraphsByCanvasDirty(dirty);
+                      break;
                     }
                   }
                   return next;
