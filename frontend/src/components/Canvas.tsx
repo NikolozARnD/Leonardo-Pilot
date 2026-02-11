@@ -2101,18 +2101,38 @@ export function Canvas({
       const dy = (e.clientY - resizing.sy) / zoom;
       cancelAnimationFrame(resizing.raf ?? 0);
       const raf = requestAnimationFrame(() => {
+        // Compute updated devices first
+        const updatedDevices = graph.devices.map((d) => {
+          if (d.id !== resizing.id) return d;
+          const visiblePorts = visiblePortsByDevice.get(d.id) ?? d.ports ?? [];
+          const { minW, minH } = minBodySizeForDevice(d, visiblePorts);
+          return {
+            ...d,
+            w: Math.max(minW, Math.round(resizing.w + dx)),
+            h: Math.max(minH, Math.round(resizing.h + dy)), // BODY height
+          };
+        });
+
+        // Push vertex lines down if the device body now extends past them
+        const resizedDevice = updatedDevices.find((d) => d.id === resizing.id);
+        const updatedVertices =
+          resizedDevice && (graph.deviceVertices ?? []).length > 0
+            ? (graph.deviceVertices ?? []).map((v) => {
+                if (v.deviceId !== resizing.id) return v;
+                const bodyBottom =
+                  (resizedDevice.y ?? 0) + (resizedDevice.h ?? BOX_H);
+                const pad = 8;
+                if (v.yBottom < bodyBottom + pad) {
+                  return { ...v, yBottom: bodyBottom + pad };
+                }
+                return v;
+              })
+            : graph.deviceVertices;
+
         const next: GraphState = {
           ...graph,
-          devices: graph.devices.map((d) => {
-            if (d.id !== resizing.id) return d;
-            const visiblePorts = visiblePortsByDevice.get(d.id) ?? d.ports ?? [];
-            const { minW, minH } = minBodySizeForDevice(d, visiblePorts);
-            return {
-              ...d,
-              w: Math.max(minW, Math.round(resizing.w + dx)),
-              h: Math.max(minH, Math.round(resizing.h + dy)), // BODY height
-            };
-          }),
+          devices: updatedDevices,
+          deviceVertices: updatedVertices,
         };
         onChange(next, { skipHistory: true, markDirty: true });
       });
