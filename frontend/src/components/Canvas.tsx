@@ -862,9 +862,11 @@ export function Canvas({
 
         const isSourceSide = conn.sourceVertexId === vertex.id;
 
+        const fromPorts = visiblePortsByDevice.get(fromDev.id) ?? fromDev.ports ?? [];
+        const toPorts = visiblePortsByDevice.get(toDev.id) ?? toDev.ports ?? [];
         const portPos = isSourceSide
-          ? getPortWorldPosition(fromDev, fromPort)
-          : getPortWorldPosition(toDev, toPort);
+          ? getPortWorldPosition(fromDev, fromPort, fromPorts)
+          : getPortWorldPosition(toDev, toPort, toPorts);
 
         const attach = { x: vertex.x, y: portPos.y };
         const screen = worldToScreen(attach, viewport);
@@ -908,7 +910,9 @@ export function Canvas({
         const scale = viewport.zoom;
         const compensated = scale * portCompensationFactor(scale);
         const offsetX = (vertex.side === "right" ? 6 : -6) * compensated;
-        const alignStyle = vertex.side === "right" ? {} : { transform: "translateX(-100%)" };
+        const alignStyle = vertex.side === "right"
+          ? { transform: "translateY(-50%)" }
+          : { transform: "translateX(-100%) translateY(-50%)" };
         const fontSize = PORT_FONT * compensated;
         const gap = 4 * compensated;
         const buttonSize = 12 * compensated;
@@ -921,7 +925,7 @@ export function Canvas({
             }`}
             style={{
               left: screen.x + offsetX,
-              top: screen.y - 6 * compensated,
+              top: screen.y,
               pointerEvents: "auto",
               fontSize,
               gap,
@@ -997,6 +1001,7 @@ export function Canvas({
       updateConnectionSelection,
       viewport,
       visibleConnections,
+      visiblePortsByDevice,
     ]);
 
   type LabelAnchor = { point: { x: number; y: number }; side: DeviceVertex["side"] };
@@ -4206,15 +4211,15 @@ export function Canvas({
               const leftBoxCenter = leftInlineText
                 ? {
                     x: inlineCenter.x - inlineDir.x * (inlineTotalWidth / 2 - leftBoxWidth / 2),
-                    y: A.y,
+                    y: inlineCenter.y - inlineDir.y * (inlineTotalWidth / 2 - leftBoxWidth / 2),
                   }
-                : { x: inlineCenter.x, y: A.y };
+                : inlineCenter;
               const rightBoxCenter = rightInlineText
                 ? {
                     x: inlineCenter.x + inlineDir.x * (inlineTotalWidth / 2 - rightBoxWidth / 2),
-                    y: A.y,
+                    y: inlineCenter.y + inlineDir.y * (inlineTotalWidth / 2 - rightBoxWidth / 2),
                   }
-                : { x: inlineCenter.x, y: A.y };
+                : inlineCenter;
               const leftBoxX = leftBoxCenter.x - leftBoxWidth / 2;
               const leftBoxY = leftBoxCenter.y - inlineBoxHeight / 2;
               const rightBoxX = rightBoxCenter.x - rightBoxWidth / 2;
