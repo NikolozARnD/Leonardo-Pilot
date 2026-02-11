@@ -10,7 +10,7 @@ import re
 from datetime import datetime
 from typing import List, Optional
 
-from sqlalchemy import func, select
+from sqlalchemy import or_, and_, func, select
 from sqlalchemy.orm import Session, joinedload
 
 from .models import (
@@ -835,10 +835,26 @@ class SotDbRepository:
         session.flush()
         return self._interface_to_dict(iface)
 
+    def _delete_cables_for_port(self, session: Session, port_type: str, port_id: int) -> int:
+        """Delete all cables that reference a given port (by type and id) on either termination."""
+        stmt = select(SotCable).where(
+            or_(
+                and_(SotCable.termination_a_type == port_type, SotCable.termination_a_id == port_id),
+                and_(SotCable.termination_b_type == port_type, SotCable.termination_b_id == port_id),
+            )
+        )
+        cables = session.scalars(stmt).all()
+        for cable in cables:
+            session.delete(cable)
+        if cables:
+            session.flush()
+        return len(cables)
+
     def delete_interface(self, session: Session, interface_id: int) -> bool:
         iface = session.scalar(select(SotInterface).where(SotInterface.id == interface_id))
         if not iface:
             return False
+        self._delete_cables_for_port(session, "interface", interface_id)
         session.delete(iface)
         session.flush()
         return True
@@ -897,6 +913,7 @@ class SotDbRepository:
         rp = session.scalar(select(SotRearPort).where(SotRearPort.id == rear_port_id))
         if not rp:
             return False
+        self._delete_cables_for_port(session, "rear_port", rear_port_id)
         session.delete(rp)
         session.flush()
         return True
@@ -955,6 +972,7 @@ class SotDbRepository:
         fp = session.scalar(select(SotFrontPort).where(SotFrontPort.id == front_port_id))
         if not fp:
             return False
+        self._delete_cables_for_port(session, "front_port", front_port_id)
         session.delete(fp)
         session.flush()
         return True

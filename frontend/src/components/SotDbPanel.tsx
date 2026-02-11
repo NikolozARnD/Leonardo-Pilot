@@ -404,6 +404,14 @@ export default function SotDbPanel({ open, onClose, navigateToDeviceId, onNaviga
   const [cables, setCables] = useState<SotCable[]>([]);
   const [selectedDeviceFilter, setSelectedDeviceFilter] = useState<number | null>(null);
 
+  // Rack deletion warning modal state
+  const [rackDeleteWarning, setRackDeleteWarning] = useState<{
+    rackIds: Set<number>;
+    deviceNames: string[];
+    deviceCount: number;
+    reloadFn: () => Promise<void>;
+  } | null>(null);
+
   // SoT-DB choices (port/cable types) - independent from NetBox
   const [sotChoices, setSotChoices] = useState<SotChoices | null>(null);
 
@@ -629,9 +637,115 @@ export default function SotDbPanel({ open, onClose, navigateToDeviceId, onNaviga
 
   const handleBulkDelete = async (type: string, ids: Set<number>, reloadFn: () => Promise<void>) => {
     if (ids.size === 0) return;
+
+    // ---- Dependency guard checks ----
+    try {
+      if (type === "site") {
+        // Block if any location, rack, or device references these sites
+        const allLocations = await fetchSotLocations();
+        const allRacks = await fetchSotRacks();
+        const allDevices = await fetchSotDevices();
+        const depLocations = allLocations.filter((l) => ids.has(l.site_id));
+        const depRacks = allRacks.filter((r) => ids.has(r.site_id));
+        const depDevices = allDevices.filter((d) => ids.has(d.site_id));
+        if (depLocations.length > 0 || depRacks.length > 0 || depDevices.length > 0) {
+          const parts: string[] = [];
+          if (depLocations.length) parts.push(`${depLocations.length} location(s)`);
+          if (depRacks.length) parts.push(`${depRacks.length} rack(s)`);
+          if (depDevices.length) parts.push(`${depDevices.length} device(s)`);
+          alert(`Cannot delete site(s): there are still ${parts.join(", ")} assigned. Delete them first.`);
+          return;
+        }
+      }
+
+      if (type === "location") {
+        // Block if any rack or device references these locations
+        const allRacks = await fetchSotRacks();
+        const allDevices = await fetchSotDevices();
+        const depRacks = allRacks.filter((r) => r.location_id != null && ids.has(r.location_id));
+        const depDevices = allDevices.filter((d) => d.location_id != null && ids.has(d.location_id));
+        if (depRacks.length > 0 || depDevices.length > 0) {
+          const parts: string[] = [];
+          if (depRacks.length) parts.push(`${depRacks.length} rack(s)`);
+          if (depDevices.length) parts.push(`${depDevices.length} device(s)`);
+          alert(`Cannot delete location(s): there are still ${parts.join(", ")} assigned. Delete them first.`);
+          return;
+        }
+      }
+
+      if (type === "rack") {
+        // Warning modal if devices are in the selected racks
+        const allDevices = await fetchSotDevices();
+        const depDevices = allDevices.filter((d) => d.rack_id != null && ids.has(d.rack_id));
+        if (depDevices.length > 0) {
+          setRackDeleteWarning({
+            rackIds: ids,
+            deviceNames: depDevices.map((d) => d.name),
+            deviceCount: depDevices.length,
+            reloadFn,
+          });
+          return; // The modal will handle the actual deletion
+        }
+      }
+
+      if (type === "manufacturer") {
+        // Block if any device type belongs to these manufacturers
+        const allDeviceTypes = await fetchSotDeviceTypes();
+        const depTypes = allDeviceTypes.filter((dt) => ids.has(dt.manufacturer_id));
+        if (depTypes.length > 0) {
+          alert(`Cannot delete manufacturer(s): there are still ${depTypes.length} device type(s) assigned. Delete them first.`);
+          return;
+        }
+      }
+
+      if (type === "role") {
+        // Block if any device uses these roles
+        const allDevices = await fetchSotDevices();
+        const depDevices = allDevices.filter((d) => ids.has(d.role_id));
+        if (depDevices.length > 0) {
+          alert(`Cannot delete role(s): there are still ${depDevices.length} device(s) using this role. Delete them first.`);
+          return;
+        }
+      }
+
+      if (type === "device-type") {
+        // Block if any device uses these device types
+        const allDevices = await fetchSotDevices();
+        const depDevices = allDevices.filter((d) => ids.has(d.device_type_id));
+        if (depDevices.length > 0) {
+          alert(`Cannot delete device type(s): there are still ${depDevices.length} device(s) using this type. Delete them first.`);
+          return;
+        }
+      }
+
+      if (type === "device") {
+        // Block if any selected device has ports — user must delete ports first
+        const allDevices = await fetchSotDevices();
+        const selected = allDevices.filter((d) => ids.has(d.id));
+        const withPorts = selected.filter((d) => {
+          const iCount = d.interfaces?.length ?? 0;
+          const rpCount = d.rear_ports?.length ?? 0;
+          const fpCount = d.front_ports?.length ?? 0;
+          return iCount + rpCount + fpCount > 0;
+        });
+        if (withPorts.length > 0) {
+          const names = withPorts.map((d) => d.name).join(", ");
+          alert(`Cannot delete device(s): ${names} still have ports. Delete the ports first (cables will be removed automatically).`);
+          return;
+        }
+      }
+    } catch (e: any) {
+      setError(`Dependency check failed: ${e.message}`);
+      return;
+    }
+
+    // ---- Confirmed delete (non-rack entities pass guards above) ----
     if (!confirm(`Delete ${ids.size} selected ${type}(s)? This action cannot be undone.`)) return;
     setLoading(true);
     try {
+      // For device deletions, collect the SoT DB IDs so canvas can find and remove matching devices
+      const deletedSotDbIds: number[] = type === "device" ? [...ids] : [];
+
       for (const id of ids) {
         switch (type) {
           case "site": await deleteSotSite(id); break;
@@ -646,6 +760,45 @@ export default function SotDbPanel({ open, onClose, navigateToDeviceId, onNaviga
           case "front-port": await deleteSotFrontPort(id); break;
           case "cable": await deleteSotCable(id); break;
         }
+      }
+
+      // Notify canvas to remove deleted devices visually
+      if (type === "device" && deletedSotDbIds.length > 0) {
+        window.dispatchEvent(
+          new CustomEvent("sotdb-devices-deleted", {
+            detail: { sotDbDeviceIds: deletedSotDbIds },
+          })
+        );
+      }
+
+      clearSelection();
+      await reloadFn();
+      setError(null);
+    } catch (e: any) {
+      setError(e.message);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  /** Handle confirmed rack deletion after user acknowledged the device warning */
+  const handleConfirmRackDelete = async () => {
+    if (!rackDeleteWarning) return;
+    const { rackIds, reloadFn } = rackDeleteWarning;
+    setRackDeleteWarning(null);
+    setLoading(true);
+    try {
+      // Unassign all devices from these racks first (set rack to none)
+      const allDevices = await fetchSotDevices();
+      const devicesInRacks = allDevices.filter(
+        (d) => d.rack_id != null && rackIds.has(d.rack_id)
+      );
+      for (const dev of devicesInRacks) {
+        await updateSotDevice(dev.id, { rack_id: null, position: null, face: null });
+      }
+      // Now delete the racks
+      for (const id of rackIds) {
+        await deleteSotRack(id);
       }
       clearSelection();
       await reloadFn();
@@ -5412,6 +5565,100 @@ export default function SotDbPanel({ open, onClose, navigateToDeviceId, onNaviga
         onSubmit={editModalSubmit || (async () => {})}
         extraContent={editModalExtraContent}
       />
+
+      {/* Rack deletion warning modal */}
+      {rackDeleteWarning && (
+        <div
+          style={{
+            position: "fixed",
+            inset: 0,
+            zIndex: 10000,
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
+            background: "rgba(0,0,0,0.6)",
+          }}
+          onClick={() => setRackDeleteWarning(null)}
+        >
+          <div
+            style={{
+              background: "#1e293b",
+              borderRadius: 12,
+              padding: "24px 28px",
+              maxWidth: 480,
+              width: "90%",
+              boxShadow: "0 8px 32px rgba(0,0,0,0.5)",
+              border: "1px solid #334155",
+            }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 16 }}>
+              <span style={{ fontSize: 22 }}>&#9888;</span>
+              <h3 style={{ margin: 0, color: "#fbbf24", fontSize: 16 }}>Rack Has Devices</h3>
+            </div>
+            <p style={{ color: "#cbd5e1", fontSize: 14, margin: "0 0 12px", lineHeight: 1.5 }}>
+              {rackDeleteWarning.rackIds.size === 1
+                ? "This rack"
+                : `These ${rackDeleteWarning.rackIds.size} racks`}{" "}
+              still {rackDeleteWarning.rackIds.size === 1 ? "has" : "have"}{" "}
+              <strong style={{ color: "#f1f5f9" }}>{rackDeleteWarning.deviceCount} device(s)</strong> assigned:
+            </p>
+            <div
+              style={{
+                maxHeight: 120,
+                overflowY: "auto",
+                background: "#0f172a",
+                borderRadius: 6,
+                padding: "8px 12px",
+                marginBottom: 16,
+                fontSize: 13,
+                color: "#94a3b8",
+              }}
+            >
+              {rackDeleteWarning.deviceNames.map((name, i) => (
+                <div key={i}>{name}</div>
+              ))}
+            </div>
+            <p style={{ color: "#94a3b8", fontSize: 13, margin: "0 0 20px", lineHeight: 1.5 }}>
+              If you proceed, all devices will be unassigned from {rackDeleteWarning.rackIds.size === 1 ? "this rack" : "these racks"} (rack set to &ldquo;&#8212;&rdquo;) and{" "}
+              {rackDeleteWarning.rackIds.size === 1 ? "the rack" : "the racks"} will be permanently deleted.
+            </p>
+            <div style={{ display: "flex", justifyContent: "flex-end", gap: 10 }}>
+              <button
+                onClick={() => setRackDeleteWarning(null)}
+                style={{
+                  padding: "8px 18px",
+                  borderRadius: 6,
+                  border: "1px solid #475569",
+                  background: "transparent",
+                  color: "#cbd5e1",
+                  cursor: "pointer",
+                  fontSize: 13,
+                }}
+              >
+                Cancel
+              </button>
+              <button
+                onClick={handleConfirmRackDelete}
+                disabled={loading}
+                style={{
+                  padding: "8px 18px",
+                  borderRadius: 6,
+                  border: "none",
+                  background: "#dc2626",
+                  color: "#fff",
+                  cursor: loading ? "not-allowed" : "pointer",
+                  fontSize: 13,
+                  fontWeight: 600,
+                  opacity: loading ? 0.6 : 1,
+                }}
+              >
+                {loading ? "Deleting..." : "Delete Rack(s)"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
