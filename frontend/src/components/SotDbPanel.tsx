@@ -62,6 +62,7 @@ import {
   deleteSotRearPortTemplate,
   createSotFrontPortTemplate,
   deleteSotFrontPortTemplate,
+  cleanupGhostPorts,
   type SotSite,
   type SotLocation,
   type SotRack,
@@ -4705,6 +4706,37 @@ export default function SotDbPanel({ open, onClose, navigateToDeviceId, onNaviga
                       </button>
                     </>
                   )}
+                  {selectedIds.size === 0 && (interfaces.length + rearPorts.length + frontPorts.length) > 0 && (
+                    <button onClick={() => selectAll([...interfaces.map((i) => i.id), ...rearPorts.map((r) => r.id), ...frontPorts.map((f) => f.id)])} style={{ padding: "6px 12px", borderRadius: 6, border: "1px solid #475569", background: "transparent", color: "#94a3b8", cursor: "pointer", fontSize: 13 }}>
+                      Select All
+                    </button>
+                  )}
+                  <button
+                    onClick={async () => {
+                      const ok = await showConfirm("Purge Ghost Ports", "Remove all interfaces and ports whose parent device no longer exists in the database?");
+                      if (!ok) return;
+                      setLoading(true);
+                      try {
+                        const result = await cleanupGhostPorts();
+                        if (result.total_deleted > 0) {
+                          await loadInterfaces();
+                          await loadRearPorts();
+                          await loadFrontPorts();
+                          showAlert("Ghost Ports Purged", `Removed ${result.deleted_interfaces} interface(s), ${result.deleted_rear_ports} rear port(s), ${result.deleted_front_ports} front port(s).`);
+                        } else {
+                          showAlert("No Ghost Ports", "No orphaned ports found.");
+                        }
+                        setError(null);
+                      } catch (e: any) {
+                        setError(e.message);
+                      } finally {
+                        setLoading(false);
+                      }
+                    }}
+                    style={{ padding: "6px 12px", borderRadius: 6, border: "1px solid #dc2626", background: "transparent", color: "#f87171", cursor: "pointer", fontSize: 13 }}
+                  >
+                    Purge Ghosts
+                  </button>
                   <button
                     onClick={() => {
                       setShowCreateForm(!showCreateForm);
@@ -4919,7 +4951,7 @@ export default function SotDbPanel({ open, onClose, navigateToDeviceId, onNaviga
                             }}
                           >
                             <td style={{ padding: 8, color: "#e2e8f0", fontWeight: 500 }}>{iface.name}</td>
-                            <td style={{ padding: 8, color: "#64748b" }}>{iface.device?.name || `#${iface.device_id}`}</td>
+                            <td style={{ padding: 8, color: iface.device ? "#64748b" : "#f87171" }}>{iface.device?.name || `#${iface.device_id} (orphaned)`}</td>
                             <td style={{ padding: 8, color: "#64748b" }}>{iface.type}</td>
                             <td style={{ padding: 8, color: iface.enabled ? "#22c55e" : "#ef4444" }}>{iface.enabled ? "Yes" : "No"}</td>
                             <td style={{ padding: 8, color: "#64748b" }}>{iface.label || "—"}</td>
@@ -4974,7 +5006,7 @@ export default function SotDbPanel({ open, onClose, navigateToDeviceId, onNaviga
                           }}
                         >
                           <td style={{ padding: 8, color: "#e2e8f0", fontWeight: 500 }}>{rp.name}</td>
-                          <td style={{ padding: 8, color: "#64748b" }}>{rp.device?.name || `#${rp.device_id}`}</td>
+                          <td style={{ padding: 8, color: rp.device ? "#64748b" : "#f87171" }}>{rp.device?.name || `#${rp.device_id} (orphaned)`}</td>
                           <td style={{ padding: 8, color: "#64748b" }}>{rp.type}</td>
                           <td style={{ padding: 8, color: "#64748b" }}>{rp.positions}</td>
                           <td style={{ padding: 8, color: "#64748b" }}>{rp.label || "—"}</td>
@@ -5028,7 +5060,7 @@ export default function SotDbPanel({ open, onClose, navigateToDeviceId, onNaviga
                           }}
                         >
                           <td style={{ padding: 8, color: "#e2e8f0", fontWeight: 500 }}>{fp.name}</td>
-                          <td style={{ padding: 8, color: "#64748b" }}>{fp.device?.name || `#${fp.device_id}`}</td>
+                          <td style={{ padding: 8, color: fp.device ? "#64748b" : "#f87171" }}>{fp.device?.name || `#${fp.device_id} (orphaned)`}</td>
                           <td style={{ padding: 8, color: "#64748b" }}>{fp.type}</td>
                           <td style={{ padding: 8, color: "#64748b" }}>{fp.rear_port_id ? `#${fp.rear_port_id}` : "—"}</td>
                           <td style={{ padding: 8, color: "#64748b" }}>{fp.label || "—"}</td>
@@ -5088,7 +5120,7 @@ export default function SotDbPanel({ open, onClose, navigateToDeviceId, onNaviga
                             }}
                           >
                             <td style={{ padding: 8, color: "#e2e8f0", fontWeight: 500 }}>{iface.name}</td>
-                            <td style={{ padding: 8, color: "#64748b" }}>{iface.device?.name || `#${iface.device_id}`}</td>
+                            <td style={{ padding: 8, color: iface.device ? "#64748b" : "#f87171" }}>{iface.device?.name || `#${iface.device_id} (orphaned)`}</td>
                             <td style={{ padding: 8, color: "#64748b" }}>{iface.type}</td>
                             <td style={{ padding: 8, color: iface.enabled ? "#22c55e" : "#ef4444" }}>{iface.enabled ? "Yes" : "No"}</td>
                             <td style={{ padding: 8, color: "#64748b" }}>{iface.label || "—"}</td>
@@ -5114,6 +5146,57 @@ export default function SotDbPanel({ open, onClose, navigateToDeviceId, onNaviga
                   </div>
                 );
               })}
+
+              {/* Catch-all section for interfaces with unrecognized kind values */}
+              {(() => {
+                const knownKinds = new Set<string | null | undefined>(["interface", null, undefined, "", ...SIGNAL_PORT_KINDS]);
+                const unknownKindPorts = interfaces.filter((i) => i.kind != null && i.kind !== "" && !knownKinds.has(i.kind));
+                const filtered = fl ? unknownKindPorts.filter((i) => (i.name + " " + i.type + " " + (i.label || "") + " " + (i.device?.name || "")).toLowerCase().includes(fl)) : unknownKindPorts;
+                return filtered.length > 0 ? (
+                  <div style={{ marginBottom: 24 }}>
+                    <h4 style={{ color: "#f87171", margin: "0 0 8px", fontSize: 14 }}>Unrecognized Ports ({unknownKindPorts.length})</h4>
+                    <table style={{ width: "100%", borderCollapse: "collapse" }}>
+                      <thead>
+                        <tr style={{ borderBottom: "1px solid #334155" }}>
+                          <th style={{ textAlign: "left", padding: 8, color: "#94a3b8", fontSize: 12 }}>Name</th>
+                          <th style={{ textAlign: "left", padding: 8, color: "#94a3b8", fontSize: 12 }}>Device</th>
+                          <th style={{ textAlign: "left", padding: 8, color: "#94a3b8", fontSize: 12 }}>Type</th>
+                          <th style={{ textAlign: "left", padding: 8, color: "#94a3b8", fontSize: 12 }}>Kind</th>
+                          <th style={{ textAlign: "left", padding: 8, color: "#94a3b8", fontSize: 12 }}>Label</th>
+                          <th style={{ textAlign: "right", padding: 8, color: "#94a3b8", fontSize: 12 }}>Actions</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {filtered.map((iface) => (
+                          <tr
+                            key={iface.id}
+                            onClick={(e) => toggleSelect(iface.id, e.ctrlKey || e.metaKey, e.shiftKey, unknownKindPorts.map((i) => i.id))}
+                            style={{
+                              borderBottom: "1px solid #1e293b",
+                              cursor: "pointer",
+                              background: selectedIds.has(iface.id) ? "#1e3a5f" : "transparent",
+                            }}
+                          >
+                            <td style={{ padding: 8, color: "#e2e8f0", fontWeight: 500 }}>{iface.name}</td>
+                            <td style={{ padding: 8, color: iface.device ? "#64748b" : "#f87171" }}>{iface.device?.name || `#${iface.device_id} (orphaned)`}</td>
+                            <td style={{ padding: 8, color: "#64748b" }}>{iface.type}</td>
+                            <td style={{ padding: 8, color: "#f87171" }}>{iface.kind}</td>
+                            <td style={{ padding: 8, color: "#64748b" }}>{iface.label || "—"}</td>
+                            <td style={{ padding: 8, textAlign: "right" }}>
+                              <button
+                                onClick={(e) => { e.stopPropagation(); handleDelete("interface", iface.id); }}
+                                style={{ padding: "3px 8px", borderRadius: 4, border: "none", background: "#991b1b", color: "#fff", cursor: "pointer", fontSize: 11 }}
+                              >
+                                Delete
+                              </button>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                ) : null;
+              })()}
 
               {interfaces.length === 0 && rearPorts.length === 0 && frontPorts.length === 0 && !loading && (
                 <div style={{ textAlign: "center", padding: 24, color: "#64748b" }}>

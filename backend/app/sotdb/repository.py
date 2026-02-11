@@ -1086,6 +1086,55 @@ class SotDbRepository:
         }
 
     # =====================
+    # Ghost Port Cleanup
+    # =====================
+
+    def cleanup_ghost_ports(self, session: Session) -> dict:
+        """Remove orphaned interfaces, rear ports, and front ports whose device no longer exists."""
+        device_ids_subq = select(SotDevice.id)
+
+        # Orphaned interfaces
+        orphan_ifaces = session.scalars(
+            select(SotInterface).where(~SotInterface.device_id.in_(device_ids_subq))
+        ).all()
+        iface_count = len(orphan_ifaces)
+        for row in orphan_ifaces:
+            self._delete_cables_for_port(session, "interface", row.id)
+            session.delete(row)
+
+        # Orphaned rear ports
+        orphan_rps = session.scalars(
+            select(SotRearPort).where(~SotRearPort.device_id.in_(device_ids_subq))
+        ).all()
+        rp_count = len(orphan_rps)
+        for row in orphan_rps:
+            self._delete_cables_for_port(session, "rear_port", row.id)
+            session.delete(row)
+
+        # Orphaned front ports
+        orphan_fps = session.scalars(
+            select(SotFrontPort).where(~SotFrontPort.device_id.in_(device_ids_subq))
+        ).all()
+        fp_count = len(orphan_fps)
+        for row in orphan_fps:
+            self._delete_cables_for_port(session, "front_port", row.id)
+            session.delete(row)
+
+        if iface_count or rp_count or fp_count:
+            session.flush()
+            logger.info(
+                "Cleaned up ghost ports: %d interfaces, %d rear ports, %d front ports",
+                iface_count, rp_count, fp_count,
+            )
+
+        return {
+            "deleted_interfaces": iface_count,
+            "deleted_rear_ports": rp_count,
+            "deleted_front_ports": fp_count,
+            "total_deleted": iface_count + rp_count + fp_count,
+        }
+
+    # =====================
     # Statistics
     # =====================
 
