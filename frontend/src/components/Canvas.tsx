@@ -4172,6 +4172,7 @@ export function Canvas({
                 leftBoxWidth + rightBoxWidth + (leftInlineText && rightInlineText ? inlineGap : 0);
               const inlineCenter = split?.point ?? { x: 0, y: 0 };
               const inlineDir = split?.tangent ?? { x: 1, y: 0 };
+              const inlineAngle = Math.atan2(inlineDir.y, inlineDir.x) * (180 / Math.PI);
               const leftBoxCenter = leftInlineText
                 ? {
                     x: inlineCenter.x - inlineDir.x * (inlineTotalWidth / 2 - leftBoxWidth / 2),
@@ -4326,7 +4327,7 @@ export function Canvas({
                       {hideVertexLines ? (
                         <>
                           {leftInlineText ? (
-                            <>
+                            <g transform={`rotate(${inlineAngle}, ${leftBoxCenter.x}, ${leftBoxCenter.y})`}>
                               <rect
                                 x={leftBoxX}
                                 y={leftBoxY}
@@ -4349,10 +4350,10 @@ export function Canvas({
                               >
                                 {leftInlineText}
                               </text>
-                            </>
+                            </g>
                           ) : null}
                           {rightInlineText ? (
-                            <>
+                            <g transform={`rotate(${inlineAngle}, ${rightBoxCenter.x}, ${rightBoxCenter.y})`}>
                               <rect
                                 x={rightBoxX}
                                 y={rightBoxY}
@@ -4375,7 +4376,7 @@ export function Canvas({
                               >
                                 {rightInlineText}
                               </text>
-                            </>
+                            </g>
                           ) : null}
                           <rect
                             x={inlineBoundsX}
@@ -4386,6 +4387,7 @@ export function Canvas({
                             data-connection-id={c.id}
                             pointerEvents="all"
                             onMouseDown={(e) => handleConnectionMouseDown(c, e)}
+                            transform={`rotate(${inlineAngle}, ${inlineCenter.x}, ${inlineCenter.y})`}
                           />
                         </>
                       ) : (
