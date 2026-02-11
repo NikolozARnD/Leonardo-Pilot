@@ -166,9 +166,23 @@ const ID_BADGE_ZOOM_THRESHOLD = 0.65;
 
 // Pin geometry (within body only)
 const PIN_INSET = 7;
-const PORT_FONT = 13;
+const PORT_FONT = 14;
 const BODY_PAD_TOP = 72;
 const BODY_PAD_BOTTOM = 18;
+
+/**
+ * Compensated scale factor for ports & labels when zoomed out.
+ * At zoom < 1 the ports/text shrink less aggressively (30 % offset).
+ * Formula: effectiveScale = zoom + (1 - zoom) * 0.3  (clamped to zoom >= effectiveScale)
+ * Returns a multiplier to apply *inside* the already-scaled world so that
+ * world-space sizes visually appear at `effectiveScale` instead of `zoom`.
+ *   factor = effectiveScale / zoom   (1.0 at zoom=1, 1.3 at zoom=0.5, etc.)
+ */
+function portCompensationFactor(zoom: number): number {
+  if (zoom >= 1) return 1;
+  const effective = zoom + (1 - zoom) * 0.3;
+  return effective / zoom;
+}
 
 // Zima Blue — universal selection accent
 const ZIMA = "#00b4d8";
@@ -891,11 +905,12 @@ export function Canvas({
           }
         }
         const scale = viewport.zoom;
-        const offsetX = (vertex.side === "right" ? 6 : -6) * scale;
+        const compensated = scale * portCompensationFactor(scale);
+        const offsetX = (vertex.side === "right" ? 6 : -6) * compensated;
         const alignStyle = vertex.side === "right" ? {} : { transform: "translateX(-100%)" };
-        const fontSize = PORT_FONT * scale;
-        const gap = 4 * scale;
-        const buttonSize = 12 * scale;
+        const fontSize = PORT_FONT * compensated;
+        const gap = 4 * compensated;
+        const buttonSize = 12 * compensated;
 
         elements.push(
           <div
@@ -905,7 +920,7 @@ export function Canvas({
             }`}
             style={{
               left: screen.x + offsetX,
-              top: screen.y - 6 * scale,
+              top: screen.y - 6 * compensated,
               pointerEvents: "auto",
               fontSize,
               gap,
@@ -3415,6 +3430,10 @@ export function Canvas({
     const ports = visiblePortsByDevice.get(d.id) ?? [];
     const w = d.w ?? BOX_W; // BODY width
     const h = d.h ?? BOX_H; // BODY height
+    // Compensated scale factor so ports/text stay readable when zoomed out
+    const pf = portCompensationFactor(zoom);
+    const scaledPortFont = PORT_FONT * pf;
+    const scaledXyFont = 12 * pf;
     // Preserve manual port array order (user can reorder in Control tab).
     // Use getPortDirection to properly infer direction from port data (handles fallback to description/name)
     const INs = ports.filter((p) => getPortDirection(p) === "IN");
@@ -3424,10 +3443,10 @@ export function Canvas({
     // Calculate position info for IN ports with X-Y names
     const inPortPositions = INs.map((p, idx) => {
       const xyName = (p.commentIn ?? "").trim();
-      const portNameWidth = Math.max(0, (p.name?.length ?? 0) * PORT_FONT * 0.6);
-      const xyNameWidth = xyName ? xyName.length * 11 * 0.6 : 0;
+      const portNameWidth = Math.max(0, (p.name?.length ?? 0) * scaledPortFont * 0.6);
+      const xyNameWidth = xyName ? xyName.length * scaledXyFont * 0.6 : 0;
       // Total text width: port circle + gap + port name + gap + xy name
-      const totalTextEndX = PIN_INSET + 9 + portNameWidth + (xyName ? 8 + xyNameWidth : 0);
+      const totalTextEndX = PIN_INSET + 9 * pf + portNameWidth + (xyName ? 8 * pf + xyNameWidth : 0);
       return {
         port: p,
         cx: PIN_INSET,
@@ -3442,10 +3461,10 @@ export function Canvas({
     // Calculate position info for OUT ports with X-Y names
     const outPortPositions = OUTs.map((p, idx) => {
       const xyName = (p.commentOut ?? "").trim();
-      const portNameWidth = Math.max(0, (p.name?.length ?? 0) * PORT_FONT * 0.6);
-      const xyNameWidth = xyName ? xyName.length * 11 * 0.6 : 0;
+      const portNameWidth = Math.max(0, (p.name?.length ?? 0) * scaledPortFont * 0.6);
+      const xyNameWidth = xyName ? xyName.length * scaledXyFont * 0.6 : 0;
       // Total text start position from the right
-      const totalTextStartX = (w - PIN_INSET) - 9 - portNameWidth - (xyName ? 8 + xyNameWidth : 0);
+      const totalTextStartX = (w - PIN_INSET) - 9 * pf - portNameWidth - (xyName ? 8 * pf + xyNameWidth : 0);
       return {
         port: p,
         cx: w - PIN_INSET,
@@ -3519,11 +3538,12 @@ export function Canvas({
           const isSelectedPort = portKey ? focusedPortSet.has(portKey) : false;
           const videoFlowPortKey = `${d.id}:${port.id}`;
           const isInVideoFlow = videoFlowPath.portKeys.has(videoFlowPortKey);
-          const radius = selected || isSelectedPort || isInVideoFlow ? 6 : 5;
+          const baseRadius = selected || isSelectedPort || isInVideoFlow ? 7 : 6;
+          const radius = baseRadius * pf;
           const signalColor = getPortTypeColor(port) ?? "#94a3b8";
           const fillColor = isInVideoFlow ? "#06b6d4" : signalColor;
           const strokeColor = isInVideoFlow ? "#22d3ee" : isSelectedPort ? "#bef264" : selected ? "#34d399" : "rgba(255,255,255,0.7)";
-          const sw = selected || isSelectedPort || isInVideoFlow ? 3 : 1.5;
+          const sw = (selected || isSelectedPort || isInVideoFlow ? 3 : 1.5) * pf;
           const shapeInfo = getPortShape(port);
           return (
             <g
@@ -3557,15 +3577,15 @@ export function Canvas({
                 <rect x={cx - radius} y={cy - radius} width={radius * 2} height={radius * 2} rx={1} fill="#1e293b" stroke={strokeColor} strokeWidth={sw} />
                 <text x={cx} y={cy + 0.5} fontSize={radius * 1.3} fill="#fff" dominantBaseline="middle" textAnchor="middle" fontWeight="bold" pointerEvents="none">{shapeInfo.letter}</text>
               </>)}
-              <text x={cx + 9} y={cy + 0.5} fontSize={PORT_FONT} fill="#e2e8f0" dominantBaseline="middle">
+              <text x={cx + 9 * pf} y={cy + 0.5} fontSize={scaledPortFont} fill="#e2e8f0" dominantBaseline="middle">
                 {port.name}
               </text>
               {/* X-Y name for input port */}
               {xyName && (
                 <text
-                  x={cx + 9 + portNameWidth + 6}
+                  x={cx + 9 * pf + portNameWidth + 6 * pf}
                   y={cy + 0.5}
-                  fontSize={11}
+                  fontSize={scaledXyFont}
                   fill="#a3e635"
                   dominantBaseline="middle"
                   pointerEvents="none"
@@ -3584,16 +3604,17 @@ export function Canvas({
           const isSelectedPort = portKey ? focusedPortSet.has(portKey) : false;
           const videoFlowPortKey = `${d.id}:${port.id}`;
           const isInVideoFlow = videoFlowPath.portKeys.has(videoFlowPortKey);
-          const radius = selected || isSelectedPort || isInVideoFlow ? 6 : 5;
+          const baseRadius = selected || isSelectedPort || isInVideoFlow ? 7 : 6;
+          const radius = baseRadius * pf;
           const signalColor = getPortTypeColor(port) ?? "#94a3b8";
           const fillColor = isInVideoFlow ? "#06b6d4" : signalColor;
           const strokeColor = isInVideoFlow ? "#22d3ee" : isSelectedPort ? "#bef264" : selected ? "#60a5fa" : "rgba(255,255,255,0.7)";
-          const sw = selected || isSelectedPort || isInVideoFlow ? 3 : 1.5;
+          const sw = (selected || isSelectedPort || isInVideoFlow ? 3 : 1.5) * pf;
           const shapeInfo = getPortShape(port);
 
           // Position text to the left of the port
-          const labelX = cx - 9;
-          const xyNameX = labelX - portNameWidth - 6;
+          const labelX = cx - 9 * pf;
+          const xyNameX = labelX - portNameWidth - 6 * pf;
 
           return (
             <g
@@ -3630,7 +3651,7 @@ export function Canvas({
               <text
                 x={labelX}
                 y={cy + 0.5}
-                fontSize={PORT_FONT}
+                fontSize={scaledPortFont}
                 fill="#e2e8f0"
                 dominantBaseline="middle"
                 textAnchor="end"
@@ -3642,7 +3663,7 @@ export function Canvas({
                 <text
                   x={xyNameX}
                   y={cy + 0.5}
-                  fontSize={11}
+                  fontSize={scaledXyFont}
                   fill="#38bdf8"
                   dominantBaseline="middle"
                   textAnchor="end"
@@ -3707,6 +3728,120 @@ export function Canvas({
               </button>
             );
           })}
+        </div>
+      </div>
+
+      {/* Zoom navigation controls – top-right */}
+      <div className="pointer-events-none absolute right-3 top-2 z-20">
+        <div
+          className="pointer-events-auto inline-flex items-center gap-0.5 rounded-lg border border-white/[0.06] px-1 py-0.5 shadow-lg"
+          style={{ background: "rgba(15,23,42,0.80)", backdropFilter: "blur(16px)", WebkitBackdropFilter: "blur(16px)" }}
+        >
+          <button
+            type="button"
+            className="grid h-6 w-6 place-items-center rounded text-slate-300 transition hover:bg-white/10 hover:text-white"
+            title="Zoom out"
+            onClick={() => {
+              const next = clampZoom(zoom / 1.2);
+              if (next === zoom) return;
+              const rect = canvasRef.current?.getBoundingClientRect();
+              if (rect) {
+                const cx = rect.width / 2;
+                const cy = rect.height / 2;
+                const wx = (cx - pan.x) / zoom;
+                const wy = (cy - pan.y) / zoom;
+                onViewChange({ zoom: next, pan: { x: cx - wx * next, y: cy - wy * next } });
+              } else {
+                onViewChange({ zoom: next });
+              }
+            }}
+          >
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><line x1="5" y1="12" x2="19" y2="12" /></svg>
+          </button>
+
+          <button
+            type="button"
+            className="min-w-[44px] px-1.5 py-0.5 text-center text-[11px] font-semibold tabular-nums text-slate-200 rounded transition hover:bg-white/10 hover:text-white"
+            title="Reset to 100%"
+            onClick={() => {
+              const rect = canvasRef.current?.getBoundingClientRect();
+              if (rect) {
+                const cx = rect.width / 2;
+                const cy = rect.height / 2;
+                const wx = (cx - pan.x) / zoom;
+                const wy = (cy - pan.y) / zoom;
+                onViewChange({ zoom: 1, pan: { x: cx - wx, y: cy - wy } });
+              } else {
+                onViewChange({ zoom: 1 });
+              }
+            }}
+          >
+            {Math.round(zoom * 100)}%
+          </button>
+
+          <button
+            type="button"
+            className="grid h-6 w-6 place-items-center rounded text-slate-300 transition hover:bg-white/10 hover:text-white"
+            title="Zoom in"
+            onClick={() => {
+              const next = clampZoom(zoom * 1.2);
+              if (next === zoom) return;
+              const rect = canvasRef.current?.getBoundingClientRect();
+              if (rect) {
+                const cx = rect.width / 2;
+                const cy = rect.height / 2;
+                const wx = (cx - pan.x) / zoom;
+                const wy = (cy - pan.y) / zoom;
+                onViewChange({ zoom: next, pan: { x: cx - wx * next, y: cy - wy * next } });
+              } else {
+                onViewChange({ zoom: next });
+              }
+            }}
+          >
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><line x1="12" y1="5" x2="12" y2="19" /><line x1="5" y1="12" x2="19" y2="12" /></svg>
+          </button>
+
+          <div className="mx-0.5 h-4 w-px bg-white/10" />
+
+          <button
+            type="button"
+            className="grid h-6 w-6 place-items-center rounded text-slate-300 transition hover:bg-white/10 hover:text-white"
+            title="Fit to view"
+            onClick={() => {
+              if (devices.length === 0) return;
+              const rect = canvasRef.current?.getBoundingClientRect();
+              if (!rect) return;
+              let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+              for (const d of devices) {
+                const dw = d.w ?? BOX_W;
+                const dh = (d.h ?? BOX_H) + BODY_PAD_TOP;
+                minX = Math.min(minX, d.x);
+                minY = Math.min(minY, d.y);
+                maxX = Math.max(maxX, d.x + dw);
+                maxY = Math.max(maxY, d.y + dh);
+              }
+              const contentW = maxX - minX || 1;
+              const contentH = maxY - minY || 1;
+              const pad = 60;
+              const fitZoom = clampZoom(Math.min(
+                (rect.width - pad * 2) / contentW,
+                (rect.height - pad * 2) / contentH,
+              ));
+              const cx = (minX + maxX) / 2;
+              const cy = (minY + maxY) / 2;
+              onViewChange({
+                zoom: fitZoom,
+                pan: {
+                  x: rect.width / 2 - cx * fitZoom,
+                  y: rect.height / 2 - cy * fitZoom,
+                },
+              });
+            }}
+          >
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+              <path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7" />
+            </svg>
+          </button>
         </div>
       </div>
 
