@@ -545,6 +545,8 @@ export default function SotDbPanel({ open, onClose, navigateToDeviceId, onNaviga
   const filteredSites = fl ? scopedSites.filter((s) => (s.name + " " + s.slug + " " + (s.status || "")).toLowerCase().includes(fl)) : scopedSites;
   const filteredManufacturers = fl ? manufacturers.filter((m) => (m.name + " " + m.slug).toLowerCase().includes(fl)) : manufacturers;
   const filteredRoles = fl ? roles.filter((r) => (r.name + " " + r.slug).toLowerCase().includes(fl)) : roles;
+  const defaultRoles = filteredRoles.filter((r) => r.is_default);
+  const customRoles = filteredRoles.filter((r) => !r.is_default);
   const filteredDeviceTypes = fl ? scopedDeviceTypes.filter((dt) => (dt.model + " " + (dt.manufacturer?.name || "") + " " + dt.slug).toLowerCase().includes(fl)) : scopedDeviceTypes;
   const filteredDevices = fl ? scopedDevices.filter((d) => (d.name + " " + (d.device_type?.model || "") + " " + (d.device_type?.manufacturer?.name || "") + " " + (d.role?.name || "") + " " + (d.site?.name || "") + " " + (d.location?.name || "") + " " + (d.rack?.name || "")).toLowerCase().includes(fl)) : scopedDevices;
   const filteredCables = fl ? cables.filter((c) => ((c.label || "") + " " + (c.type || "") + " " + c.status + " " + c.termination_a_type + " " + c.termination_b_type).toLowerCase().includes(fl)) : cables;
@@ -1033,7 +1035,10 @@ export default function SotDbPanel({ open, onClose, navigateToDeviceId, onNaviga
 
   const handleEditDevice = (dev: SotDevice) => {
     const siteOpts = scopedSites.map((s) => ({ label: s.name, value: s.id }));
-    const roleOpts = roles.map((r) => ({ label: r.name, value: r.id }));
+    // Show default roles first, then custom roles - user can switch from custom to default
+    const defaultRoleOpts = roles.filter((r) => r.is_default).map((r) => ({ label: `${r.name}`, value: r.id }));
+    const customRoleOpts = roles.filter((r) => !r.is_default).map((r) => ({ label: `${r.name} (custom)`, value: r.id }));
+    const roleOpts = [...defaultRoleOpts, ...customRoleOpts];
     const rackOpts = scopedRacks.map((r) => ({ label: r.name, value: r.id }));
     const dtOpts = deviceTypes.map((dt) => ({
       label: `${dt.manufacturer?.name || ""} ${dt.model}`.trim(),
@@ -2613,7 +2618,15 @@ export default function SotDbPanel({ open, onClose, navigateToDeviceId, onNaviga
                   </tr>
                 </thead>
                 <tbody>
-                  {filteredRoles.map((role) => (
+                  {/* Default Roles Section */}
+                  {defaultRoles.length > 0 && (
+                    <tr>
+                      <td colSpan={4} style={{ padding: "10px 8px 4px", color: "#94a3b8", fontSize: 11, fontWeight: 600, textTransform: "uppercase", letterSpacing: "0.05em", borderBottom: "1px solid #1e293b" }}>
+                        Default Roles ({defaultRoles.length})
+                      </td>
+                    </tr>
+                  )}
+                  {defaultRoles.map((role) => (
                     <tr
                       key={role.id}
                       onClick={(e) => toggleSelect(role.id, e.ctrlKey || e.metaKey, e.shiftKey, filteredRoles.map((r) => r.id))}
@@ -2682,7 +2695,102 @@ export default function SotDbPanel({ open, onClose, navigateToDeviceId, onNaviga
                           )}
                         </div>
                       </td>
-                      <td style={{ padding: 8, color: "#e2e8f0", fontWeight: 500 }}>{role.name}</td>
+                      <td style={{ padding: 8, color: "#e2e8f0", fontWeight: 500 }}>
+                        {role.name}
+                        <span style={{ marginLeft: 6, fontSize: 9, color: "#4ade80", background: "#064e3b", padding: "1px 5px", borderRadius: 3, verticalAlign: "middle" }}>Default</span>
+                      </td>
+                      <td style={{ padding: 8, color: "#64748b" }}>{role.slug}</td>
+                      <td style={{ padding: 8, textAlign: "right" }}>
+                        <button
+                          onClick={(e) => { e.stopPropagation(); handleEditRole(role); }}
+                          style={{ padding: "4px 8px", borderRadius: 4, border: "none", background: "#1e40af", color: "#fff", cursor: "pointer", fontSize: 11, marginRight: 4 }}
+                        >
+                          Edit
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                  {/* Custom Roles Section */}
+                  {customRoles.length > 0 && (
+                    <tr>
+                      <td colSpan={4} style={{ padding: "10px 8px 4px", color: "#94a3b8", fontSize: 11, fontWeight: 600, textTransform: "uppercase", letterSpacing: "0.05em", borderBottom: "1px solid #1e293b" }}>
+                        Custom Roles ({customRoles.length})
+                      </td>
+                    </tr>
+                  )}
+                  {customRoles.map((role) => (
+                    <tr
+                      key={role.id}
+                      onClick={(e) => toggleSelect(role.id, e.ctrlKey || e.metaKey, e.shiftKey, filteredRoles.map((r) => r.id))}
+                      style={{
+                        borderBottom: "1px solid #1e293b",
+                        cursor: "pointer",
+                        background: selectedIds.has(role.id) ? "#1e3a5f" : "transparent",
+                      }}
+                    >
+                      <td style={{ padding: 8, position: "relative" }}>
+                        <div
+                          ref={editingRoleColor === role.id ? editRoleColorRef : undefined}
+                          style={{ position: "relative", display: "inline-block" }}
+                        >
+                          <div
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setEditingRoleColor(editingRoleColor === role.id ? null : role.id);
+                            }}
+                            title="Click to change color"
+                            style={{
+                              width: 24,
+                              height: 24,
+                              borderRadius: 4,
+                              background: `#${role.color}`,
+                              cursor: "pointer",
+                              border: editingRoleColor === role.id ? "2px solid #60a5fa" : "2px solid transparent",
+                              transition: "border-color 0.15s",
+                            }}
+                          />
+                          {editingRoleColor === role.id && (
+                            <div
+                              style={{
+                                position: "absolute",
+                                top: 30,
+                                left: 0,
+                                zIndex: 60,
+                                padding: 8,
+                                background: "#0f172a",
+                                border: "1px solid #334155",
+                                borderRadius: 8,
+                                boxShadow: "0 8px 24px rgba(0,0,0,0.4)",
+                                display: "flex",
+                                flexWrap: "wrap",
+                                gap: 4,
+                                width: 200,
+                              }}
+                              onClick={(e) => e.stopPropagation()}
+                            >
+                              {roleColorChoices.map((c) => (
+                                <div
+                                  key={c}
+                                  onClick={() => handleRoleColorChange(role.id, c)}
+                                  style={{
+                                    width: 24,
+                                    height: 24,
+                                    borderRadius: 4,
+                                    background: `#${c.replace(/^#/, "")}`,
+                                    cursor: "pointer",
+                                    border: role.color === c ? "2px solid #fff" : "2px solid transparent",
+                                  }}
+                                  title={`#${c}`}
+                                />
+                              ))}
+                            </div>
+                          )}
+                        </div>
+                      </td>
+                      <td style={{ padding: 8, color: "#e2e8f0", fontWeight: 500 }}>
+                        {role.name}
+                        <span style={{ marginLeft: 6, fontSize: 9, color: "#fbbf24", background: "#78350f", padding: "1px 5px", borderRadius: 3, verticalAlign: "middle" }}>Custom</span>
+                      </td>
                       <td style={{ padding: 8, color: "#64748b" }}>{role.slug}</td>
                       <td style={{ padding: 8, textAlign: "right" }}>
                         <button
@@ -3815,11 +3923,20 @@ export default function SotDbPanel({ open, onClose, navigateToDeviceId, onNaviga
                       }}
                     >
                       <option value="">Select Role</option>
-                      {roles.map((role) => (
-                        <option key={role.id} value={role.id}>
-                          {role.name}
-                        </option>
-                      ))}
+                      {roles.filter((r) => r.is_default).length > 0 && (
+                        <optgroup label="Default Roles">
+                          {roles.filter((r) => r.is_default).map((role) => (
+                            <option key={role.id} value={role.id}>{role.name}</option>
+                          ))}
+                        </optgroup>
+                      )}
+                      {roles.filter((r) => !r.is_default).length > 0 && (
+                        <optgroup label="Custom Roles">
+                          {roles.filter((r) => !r.is_default).map((role) => (
+                            <option key={role.id} value={role.id}>{role.name}</option>
+                          ))}
+                        </optgroup>
+                      )}
                     </select>
                     <select
                       value={createFormData.site_id || ""}

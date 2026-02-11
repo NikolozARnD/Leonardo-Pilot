@@ -33,6 +33,7 @@ import {
   LuSave,
   LuCloud,
   LuCloudOff,
+  LuSearch,
 } from "react-icons/lu";
 import type { GraphState } from "../../lib/editor";
 import type {
@@ -308,6 +309,7 @@ export default function NetworkConfigModal({
   const [deviceNetworkConfigs, setDeviceNetworkConfigs] = useState<
     Record<string, { managementIP?: string; subnet?: string; gateway?: string; hostname?: string }>
   >({});
+  const [deviceSearch, setDeviceSearch] = useState("");
 
   // NEW: IP Address management state
   interface IPAddress {
@@ -1318,14 +1320,32 @@ export default function NetworkConfigModal({
             <div className="space-y-6">
               <div className="rounded-lg border border-indigo-800/50 bg-indigo-900/20 p-4">
                 <p className="text-sm text-indigo-300">
-                  <span className="font-medium">💡 Workflow:</span> Select a device below to configure its network settings.
+                  <span className="font-medium">Workflow:</span> Select a device below to configure its network settings.
                   Devices designated as network switches in SoT-DB will have full configuration options enabled.
                 </p>
               </div>
 
+              {/* Device Search */}
+              <div className="relative">
+                <LuSearch className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-500" />
+                <input
+                  className="w-full rounded border border-slate-700 bg-slate-800 pl-9 pr-3 py-2 text-sm text-slate-100 placeholder-slate-500"
+                  placeholder="Search devices by name, role, type..."
+                  value={deviceSearch}
+                  onChange={(e) => setDeviceSearch(e.target.value)}
+                />
+              </div>
+
               {/* Device List */}
               <div className="grid gap-3">
-                {(devices || []).map((device) => {
+                {(devices || []).filter((device) => {
+                  const q = deviceSearch.toLowerCase().trim();
+                  if (!q) return true;
+                  const name = (device.name || device.id || "").toLowerCase();
+                  const role = ((device as any).role || "").toLowerCase();
+                  const dtype = ((device as any).deviceType || "").toLowerCase();
+                  return name.includes(q) || role.includes(q) || dtype.includes(q);
+                }).map((device) => {
                   const isNetworkSwitch = networkSwitchIds.has(device.id);
                   const hasNetworkConfig = deviceNetworkConfigs[device.id];
 

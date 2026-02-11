@@ -62,6 +62,7 @@ export type SotDeviceRole = {
   slug: string;
   color: string;
   description?: string | null;
+  is_default?: boolean;
 };
 
 export type SotDeviceType = {
@@ -97,8 +98,8 @@ export type SotDevice = {
     module_bays?: Array<{ id: number; name: string; position?: number | null }>;
   } | null;
   role_id: number;
-  device_role?: { id: number; name: string; slug: string; color: string } | null;
-  role?: { id: number; name: string; slug: string; color: string } | null;
+  device_role?: { id: number; name: string; slug: string; color: string; is_default?: boolean } | null;
+  role?: { id: number; name: string; slug: string; color: string; is_default?: boolean } | null;
   site_id: number;
   site?: { id: number; name: string; slug: string } | null;
   location_id?: number | null;
@@ -694,6 +695,14 @@ export async function fetchSotDevices(params?: {
 
 export async function fetchSotDevice(deviceId: number): Promise<SotDevice> {
   return http(`/sotdb/devices/${deviceId}`);
+}
+
+/** Fetch devices filtered by role slug (e.g. "patch-panel"). */
+export async function fetchSotDevicesByRoleSlug(roleSlug: string): Promise<SotDevice[]> {
+  const roles = await fetchSotRoles();
+  const role = roles.find((r) => r.slug === roleSlug);
+  if (!role) return [];
+  return fetchSotDevices({ role_id: role.id });
 }
 
 export async function createSotDevice(data: {
