@@ -5025,6 +5025,8 @@ function LeonardoApp({
           ) as MultiCanvasState["layers"],
         };
       });
+      // Mark the device dirty so the name change is persisted by auto-save
+      markDeviceDirty(dirtyStateRef.current, deviceId);
       setDeviceNameEdited(false);
     },
     [deviceNameEdited, draftDeviceName, updateGraphsWithHistory]
@@ -5176,6 +5178,8 @@ function LeonardoApp({
             Object.entries(mc.layers).map(([k, g]) => [k, patchGraph(g as GraphState)]),
           ) as MultiCanvasState["layers"],
         }));
+        // Mark the device dirty so synced name/metadata is persisted by auto-save
+        markDeviceDirty(dirtyStateRef.current, deviceId);
 
         setSyncResult({ ok: true, message: "Synced successfully." });
       } catch (err: any) {
@@ -5239,6 +5243,15 @@ function LeonardoApp({
             Object.entries(mc.layers).map(([k, g]) => [k, patchGraph(g as GraphState)]),
           ) as MultiCanvasState["layers"],
         }));
+
+        // Mark all affected canvas devices dirty so auto-save persists
+        // the refreshed name/metadata from the SoT-DB update
+        const currentGraphs = graphsRef.current;
+        for (const d of currentGraphs.master.devices) {
+          if ((d as any).sotDbDeviceId === sotDbDeviceId) {
+            markDeviceDirty(dirtyStateRef.current, d.id);
+          }
+        }
       } catch (err) {
         console.warn("[SoT-DB] Failed to propagate device update to canvases", err);
       }
@@ -5406,6 +5419,8 @@ function LeonardoApp({
               Object.entries(mc.layers).map(([k, g]) => [k, patchGraph(g as GraphState)]),
             ) as MultiCanvasState["layers"],
           }));
+          // Mark the device dirty so the SoT-DB link is persisted by auto-save
+          markDeviceDirty(dirtyStateRef.current, deviceId);
           registered++;
         }
 
