@@ -193,12 +193,14 @@ function DeviceTypeTemplateSection({
   rearPortTemplates: initRear,
   frontPortTemplates: initFront,
   onTemplatesChanged,
+  onAlert,
 }: {
   deviceTypeId: number;
   interfaceTemplates: TemplateItem[];
   rearPortTemplates: TemplateItem[];
   frontPortTemplates: TemplateItem[];
   onTemplatesChanged: () => void;
+  onAlert?: (title: string, message: string) => void;
 }) {
   const [ifaces, setIfaces] = React.useState(initIfaces);
   const [rears, setRears] = React.useState(initRear);
@@ -233,7 +235,7 @@ function DeviceTypeTemplateSection({
       setNewName("");
       onTemplatesChanged();
     } catch (e: any) {
-      alert(e.message || "Failed to add template");
+      onAlert ? onAlert("Error", e.message || "Failed to add template") : void 0;
     }
   };
 
@@ -252,7 +254,7 @@ function DeviceTypeTemplateSection({
       }
       onTemplatesChanged();
     } catch (e: any) {
-      alert(e.message || "Failed to delete template");
+      onAlert ? onAlert("Error", e.message || "Failed to delete template") : void 0;
     }
   };
 
@@ -411,6 +413,43 @@ export default function SotDbPanel({ open, onClose, navigateToDeviceId, onNaviga
     deviceCount: number;
     reloadFn: () => Promise<void>;
   } | null>(null);
+
+  // Generic in-app modal state (replaces browser alert/confirm)
+  const [appModal, setAppModal] = useState<{
+    title: string;
+    message: string;
+    type: "alert" | "confirm";
+    onConfirm?: () => void;
+  } | null>(null);
+
+  const showAlert = (title: string, message: string) => {
+    setAppModal({ title, message, type: "alert" });
+  };
+
+  const showConfirm = (title: string, message: string): Promise<boolean> => {
+    return new Promise((resolve) => {
+      setAppModal({
+        title,
+        message,
+        type: "confirm",
+        onConfirm: () => resolve(true),
+      });
+      // Store reject for cancel — we do this via a ref so the cancel handler can call it
+      appModalRejectRef.current = () => resolve(false);
+    });
+  };
+
+  const appModalRejectRef = useRef<(() => void) | null>(null);
+
+  const closeAppModal = (confirmed: boolean) => {
+    if (confirmed && appModal?.onConfirm) {
+      appModal.onConfirm();
+    } else if (!confirmed && appModalRejectRef.current) {
+      appModalRejectRef.current();
+    }
+    appModalRejectRef.current = null;
+    setAppModal(null);
+  };
 
   // SoT-DB choices (port/cable types) - independent from NetBox
   const [sotChoices, setSotChoices] = useState<SotChoices | null>(null);
@@ -657,7 +696,7 @@ export default function SotDbPanel({ open, onClose, navigateToDeviceId, onNaviga
           if (depLocations.length) parts.push(`${depLocations.length} location(s)`);
           if (depRacks.length) parts.push(`${depRacks.length} rack(s)`);
           if (depDevices.length) parts.push(`${depDevices.length} device(s)`);
-          alert(`Cannot delete site(s): there are still ${parts.join(", ")} assigned. Delete them first.`);
+          showAlert("Cannot Delete", `Cannot delete site(s): there are still ${parts.join(", ")} assigned. Delete them first.`);
           return;
         }
       }
@@ -672,7 +711,7 @@ export default function SotDbPanel({ open, onClose, navigateToDeviceId, onNaviga
           const parts: string[] = [];
           if (depRacks.length) parts.push(`${depRacks.length} rack(s)`);
           if (depDevices.length) parts.push(`${depDevices.length} device(s)`);
-          alert(`Cannot delete location(s): there are still ${parts.join(", ")} assigned. Delete them first.`);
+          showAlert("Cannot Delete", `Cannot delete location(s): there are still ${parts.join(", ")} assigned. Delete them first.`);
           return;
         }
       }
@@ -697,7 +736,7 @@ export default function SotDbPanel({ open, onClose, navigateToDeviceId, onNaviga
         const allDeviceTypes = await fetchSotDeviceTypes();
         const depTypes = allDeviceTypes.filter((dt) => ids.has(dt.manufacturer_id));
         if (depTypes.length > 0) {
-          alert(`Cannot delete manufacturer(s): there are still ${depTypes.length} device type(s) assigned. Delete them first.`);
+          showAlert("Cannot Delete", `Cannot delete manufacturer(s): there are still ${depTypes.length} device type(s) assigned. Delete them first.`);
           return;
         }
       }
@@ -707,7 +746,7 @@ export default function SotDbPanel({ open, onClose, navigateToDeviceId, onNaviga
         const allDevices = await fetchSotDevices();
         const depDevices = allDevices.filter((d) => ids.has(d.role_id));
         if (depDevices.length > 0) {
-          alert(`Cannot delete role(s): there are still ${depDevices.length} device(s) using this role. Delete them first.`);
+          showAlert("Cannot Delete", `Cannot delete role(s): there are still ${depDevices.length} device(s) using this role. Delete them first.`);
           return;
         }
       }
@@ -717,7 +756,7 @@ export default function SotDbPanel({ open, onClose, navigateToDeviceId, onNaviga
         const allDevices = await fetchSotDevices();
         const depDevices = allDevices.filter((d) => ids.has(d.device_type_id));
         if (depDevices.length > 0) {
-          alert(`Cannot delete device type(s): there are still ${depDevices.length} device(s) using this type. Delete them first.`);
+          showAlert("Cannot Delete", `Cannot delete device type(s): there are still ${depDevices.length} device(s) using this type. Delete them first.`);
           return;
         }
       }
@@ -734,7 +773,7 @@ export default function SotDbPanel({ open, onClose, navigateToDeviceId, onNaviga
         });
         if (withPorts.length > 0) {
           const names = withPorts.map((d) => d.name).join(", ");
-          alert(`Cannot delete device(s): ${names} still have ports. Delete the ports first (cables will be removed automatically).`);
+          showAlert("Cannot Delete", `Cannot delete device(s): ${names} still have ports. Delete the ports first (cables will be removed automatically).`);
           return;
         }
       }
@@ -744,7 +783,7 @@ export default function SotDbPanel({ open, onClose, navigateToDeviceId, onNaviga
     }
 
     // ---- Confirmed delete (non-rack entities pass guards above) ----
-    if (!confirm(`Delete ${ids.size} selected ${type}(s)? This action cannot be undone.`)) return;
+    if (!(await showConfirm("Delete Selected", `Delete ${ids.size} selected ${type}(s)? This action cannot be undone.`))) return;
     setLoading(true);
     try {
       // For device deletions, collect the SoT DB IDs so canvas can find and remove matching devices
@@ -777,6 +816,33 @@ export default function SotDbPanel({ open, onClose, navigateToDeviceId, onNaviga
 
       clearSelection();
       await reloadFn();
+      setError(null);
+    } catch (e: any) {
+      setError(e.message);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  /** Bulk-delete selected interfaces & ports (mixed types share one selectedIds set) */
+  const handleBulkDeleteInterfacesAndPorts = async () => {
+    if (selectedIds.size === 0) return;
+    const ifaceIds = new Set(interfaces.filter((i) => selectedIds.has(i.id)).map((i) => i.id));
+    const rpIds = new Set(rearPorts.filter((r) => selectedIds.has(r.id)).map((r) => r.id));
+    const fpIds = new Set(frontPorts.filter((f) => selectedIds.has(f.id)).map((f) => f.id));
+    const total = ifaceIds.size + rpIds.size + fpIds.size;
+    if (total === 0) return;
+    const ok = await showConfirm("Delete Selected", `Delete ${total} selected interface(s) / port(s)? This action cannot be undone.`);
+    if (!ok) return;
+    setLoading(true);
+    try {
+      for (const id of ifaceIds) await deleteSotInterface(id);
+      for (const id of rpIds) await deleteSotRearPort(id);
+      for (const id of fpIds) await deleteSotFrontPort(id);
+      clearSelection();
+      await loadInterfaces();
+      await loadRearPorts();
+      await loadFrontPorts();
       setError(null);
     } catch (e: any) {
       setError(e.message);
@@ -931,6 +997,7 @@ export default function SotDbPanel({ open, onClose, navigateToDeviceId, onNaviga
       rearPortTemplates={(dt.rear_port_templates || []) as TemplateItem[]}
       frontPortTemplates={(dt.front_port_templates || []) as TemplateItem[]}
       onTemplatesChanged={() => loadDeviceTypes()}
+      onAlert={showAlert}
     />);
   };
 
@@ -1255,7 +1322,7 @@ export default function SotDbPanel({ open, onClose, navigateToDeviceId, onNaviga
   }, [selectedNetworkDeviceId, loadNetworkSwitches]);
 
   const removeNetworkSwitch = useCallback(async (deviceId: string) => {
-    if (!confirm("Remove network switch designation?")) return;
+    if (!(await showConfirm("Remove Switch", "Remove network switch designation?"))) return;
 
     try {
       const response = await fetch(`/api/sotdb/network-switches/${deviceId}`, {
@@ -1682,7 +1749,7 @@ export default function SotDbPanel({ open, onClose, navigateToDeviceId, onNaviga
   };
 
   const handleDelete = async (type: string, id: number) => {
-    if (!confirm(`Delete this ${type}? This action cannot be undone.`)) return;
+    if (!(await showConfirm("Confirm Delete", `Delete this ${type}? This action cannot be undone.`))) return;
     setLoading(true);
     try {
       switch (type) {
@@ -4223,7 +4290,7 @@ export default function SotDbPanel({ open, onClose, navigateToDeviceId, onNaviga
                                   try {
                                     await updateSotDevice(device.id, { bay_role: "frame" });
                                     await loadDevices();
-                                  } catch (err: any) { alert(err?.message || "Failed"); }
+                                  } catch (err: any) { showAlert("Error", err?.message || "Failed"); }
                                 }}
                                 style={{ display: "block", width: "100%", textAlign: "left", padding: "6px 10px", background: isFrame ? "#14532d" : "transparent", border: "none", color: "#86efac", cursor: "pointer", fontSize: 12, borderRadius: 4 }}
                                 onMouseEnter={(e) => (e.currentTarget.style.background = "#334155")}
@@ -4237,7 +4304,7 @@ export default function SotDbPanel({ open, onClose, navigateToDeviceId, onNaviga
                                   try {
                                     await updateSotDevice(device.id, { bay_role: "holder" });
                                     await loadDevices();
-                                  } catch (err: any) { alert(err?.message || "Failed"); }
+                                  } catch (err: any) { showAlert("Error", err?.message || "Failed"); }
                                 }}
                                 style={{ display: "block", width: "100%", textAlign: "left", padding: "6px 10px", background: isHolder ? "#14532d" : "transparent", border: "none", color: "#86efac", cursor: "pointer", fontSize: 12, borderRadius: 4 }}
                                 onMouseEnter={(e) => (e.currentTarget.style.background = "#334155")}
@@ -4258,7 +4325,7 @@ export default function SotDbPanel({ open, onClose, navigateToDeviceId, onNaviga
                                           try {
                                             await updateSotDevice(device.id, { bay_capacity: n });
                                             await loadDevices();
-                                          } catch (err: any) { alert(err?.message || "Failed"); }
+                                          } catch (err: any) { showAlert("Error", err?.message || "Failed"); }
                                         }}
                                         style={{
                                           width: 24, height: 24, padding: 0, borderRadius: 3, border: "none",
@@ -4286,7 +4353,7 @@ export default function SotDbPanel({ open, onClose, navigateToDeviceId, onNaviga
                                           try {
                                             await updateSotDevice(child.id, { parent_device_id: null });
                                             await loadDevices();
-                                          } catch (err: any) { alert(err?.message || "Failed"); }
+                                          } catch (err: any) { showAlert("Error", err?.message || "Failed"); }
                                         }}
                                         style={{ background: "transparent", border: "none", color: "#ef4444", cursor: "pointer", fontSize: 10, padding: "2px 4px" }}
                                       >✕</button>
@@ -4308,7 +4375,7 @@ export default function SotDbPanel({ open, onClose, navigateToDeviceId, onNaviga
                                         }
                                         await updateSotDevice(device.id, { bay_role: null });
                                         await loadDevices();
-                                      } catch (err: any) { alert(err?.message || "Failed"); }
+                                      } catch (err: any) { showAlert("Error", err?.message || "Failed"); }
                                     }}
                                     style={{ display: "block", width: "100%", textAlign: "left", padding: "6px 10px", background: "transparent", border: "none", color: "#ef4444", cursor: "pointer", fontSize: 12, borderRadius: 4 }}
                                     onMouseEnter={(e) => (e.currentTarget.style.background = "#334155")}
@@ -4366,7 +4433,7 @@ export default function SotDbPanel({ open, onClose, navigateToDeviceId, onNaviga
                                   try {
                                     await updateSotDevice(device.id, { bay_role: "card" });
                                     await loadDevices();
-                                  } catch (err: any) { alert(err?.message || "Failed"); }
+                                  } catch (err: any) { showAlert("Error", err?.message || "Failed"); }
                                 }}
                                 style={{ display: "block", width: "100%", textAlign: "left", padding: "6px 10px", background: isCard ? "#713f12" : "transparent", border: "none", color: "#fbbf24", cursor: "pointer", fontSize: 12, borderRadius: 4 }}
                                 onMouseEnter={(e) => (e.currentTarget.style.background = "#334155")}
@@ -4380,7 +4447,7 @@ export default function SotDbPanel({ open, onClose, navigateToDeviceId, onNaviga
                                   try {
                                     await updateSotDevice(device.id, { bay_role: "module" });
                                     await loadDevices();
-                                  } catch (err: any) { alert(err?.message || "Failed"); }
+                                  } catch (err: any) { showAlert("Error", err?.message || "Failed"); }
                                 }}
                                 style={{ display: "block", width: "100%", textAlign: "left", padding: "6px 10px", background: isModule ? "#713f12" : "transparent", border: "none", color: "#fbbf24", cursor: "pointer", fontSize: 12, borderRadius: 4 }}
                                 onMouseEnter={(e) => (e.currentTarget.style.background = "#334155")}
@@ -4401,7 +4468,7 @@ export default function SotDbPanel({ open, onClose, navigateToDeviceId, onNaviga
                                       try {
                                         await updateSotDevice(device.id, { parent_device_id: null });
                                         await loadDevices();
-                                      } catch (err: any) { alert(err?.message || "Failed"); }
+                                      } catch (err: any) { showAlert("Error", err?.message || "Failed"); }
                                     }}
                                     style={{ display: "block", width: "100%", textAlign: "left", padding: "6px 10px", background: "transparent", border: "none", color: "#ef4444", cursor: "pointer", fontSize: 12, borderRadius: 4 }}
                                     onMouseEnter={(e) => (e.currentTarget.style.background = "#334155")}
@@ -4424,7 +4491,7 @@ export default function SotDbPanel({ open, onClose, navigateToDeviceId, onNaviga
                                         }
                                         await updateSotDevice(device.id, { bay_role: null });
                                         await loadDevices();
-                                      } catch (err: any) { alert(err?.message || "Failed"); }
+                                      } catch (err: any) { showAlert("Error", err?.message || "Failed"); }
                                     }}
                                     style={{ display: "block", width: "100%", textAlign: "left", padding: "6px 10px", background: "transparent", border: "none", color: "#ef4444", cursor: "pointer", fontSize: 12, borderRadius: 4 }}
                                     onMouseEnter={(e) => (e.currentTarget.style.background = "#334155")}
@@ -4539,7 +4606,7 @@ export default function SotDbPanel({ open, onClose, navigateToDeviceId, onNaviga
                                   try {
                                     await updateSotDevice(child.id, { parent_device_id: null });
                                     await loadDevices();
-                                  } catch (err: any) { alert(err?.message || "Failed"); }
+                                  } catch (err: any) { showAlert("Error", err?.message || "Failed"); }
                                 }}
                                 style={{
                                   padding: "4px 8px", borderRadius: 4, border: "none",
@@ -4584,7 +4651,7 @@ export default function SotDbPanel({ open, onClose, navigateToDeviceId, onNaviga
                                   try {
                                     await updateSotDevice(avail.id, { parent_device_id: parentDev!.id });
                                     await loadDevices();
-                                  } catch (err: any) { alert(err?.message || "Failed to install"); }
+                                  } catch (err: any) { showAlert("Error", err?.message || "Failed to install"); }
                                 }}
                                 style={{
                                   padding: "4px 8px", borderRadius: 4, border: "none",
@@ -4627,8 +4694,14 @@ export default function SotDbPanel({ open, onClose, navigateToDeviceId, onNaviga
                 <div style={{ display: "flex", gap: 8 }}>
                   {selectedIds.size > 0 && (
                     <>
+                      <button
+                        onClick={handleBulkDeleteInterfacesAndPorts}
+                        style={{ padding: "6px 12px", borderRadius: 6, border: "none", background: "#991b1b", color: "#fff", cursor: "pointer", fontSize: 13 }}
+                      >
+                        Delete {selectedIds.size} Selected
+                      </button>
                       <button onClick={clearSelection} style={{ padding: "6px 12px", borderRadius: 6, border: "1px solid #475569", background: "transparent", color: "#94a3b8", cursor: "pointer", fontSize: 13 }}>
-                        Clear Selection
+                        Clear
                       </button>
                     </>
                   )}
@@ -5569,6 +5642,96 @@ export default function SotDbPanel({ open, onClose, navigateToDeviceId, onNaviga
         onSubmit={editModalSubmit || (async () => {})}
         extraContent={editModalExtraContent}
       />
+
+      {/* Generic in-app alert/confirm modal */}
+      {appModal && (
+        <div
+          style={{
+            position: "fixed",
+            inset: 0,
+            zIndex: 10001,
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
+            background: "rgba(0,0,0,0.6)",
+          }}
+          onClick={() => closeAppModal(false)}
+        >
+          <div
+            style={{
+              background: "#1e293b",
+              borderRadius: 12,
+              padding: "24px 28px",
+              maxWidth: 440,
+              width: "90%",
+              boxShadow: "0 8px 32px rgba(0,0,0,0.5)",
+              border: "1px solid #334155",
+            }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 16 }}>
+              <span style={{ fontSize: 22 }}>{appModal.type === "confirm" ? "\u26A0" : "\u2139"}</span>
+              <h3 style={{ margin: 0, color: appModal.type === "confirm" ? "#fbbf24" : "#60a5fa", fontSize: 16 }}>
+                {appModal.title}
+              </h3>
+            </div>
+            <p style={{ color: "#cbd5e1", fontSize: 14, margin: "0 0 20px", lineHeight: 1.5 }}>
+              {appModal.message}
+            </p>
+            <div style={{ display: "flex", justifyContent: "flex-end", gap: 10 }}>
+              {appModal.type === "confirm" ? (
+                <>
+                  <button
+                    onClick={() => closeAppModal(false)}
+                    style={{
+                      padding: "8px 18px",
+                      borderRadius: 6,
+                      border: "1px solid #475569",
+                      background: "transparent",
+                      color: "#cbd5e1",
+                      cursor: "pointer",
+                      fontSize: 13,
+                    }}
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    onClick={() => closeAppModal(true)}
+                    style={{
+                      padding: "8px 18px",
+                      borderRadius: 6,
+                      border: "none",
+                      background: "#dc2626",
+                      color: "#fff",
+                      cursor: "pointer",
+                      fontSize: 13,
+                      fontWeight: 600,
+                    }}
+                  >
+                    Confirm
+                  </button>
+                </>
+              ) : (
+                <button
+                  onClick={() => closeAppModal(false)}
+                  style={{
+                    padding: "8px 18px",
+                    borderRadius: 6,
+                    border: "none",
+                    background: "#3b82f6",
+                    color: "#fff",
+                    cursor: "pointer",
+                    fontSize: 13,
+                    fontWeight: 600,
+                  }}
+                >
+                  OK
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Rack deletion warning modal */}
       {rackDeleteWarning && (
