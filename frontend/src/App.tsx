@@ -2062,20 +2062,13 @@ function LeonardoApp({
 
         case "device.delete": {
           targetGraph.devices = targetGraph.devices.filter((d) => d.id !== targetId);
-          // Collect labels from connections being removed with this device
-          const deviceDelLabels = targetGraph.connections
-            .filter((c) => (c.from?.deviceId === targetId || c.to?.deviceId === targetId) && c.label)
-            .map((c) => c.label!);
           // Also remove connections to/from this device
           targetGraph.connections = targetGraph.connections.filter(
             (c) => c.from?.deviceId !== targetId && c.to?.deviceId !== targetId
           );
-          // Clean up SoT DB cables
-          if (deviceDelLabels.length > 0 && currentProjectId) {
-            bulkDeleteCables(currentProjectId, deviceDelLabels).catch((err) =>
-              console.warn("[cable-delete] SoT DB cleanup on device delete:", err)
-            );
-          }
+          // NOTE: Canvas deletion must NOT affect SoT DB.
+          // SoT DB cables are only deleted when devices are removed from SoT DB,
+          // not when they are removed from the canvas.
           break;
         }
 
