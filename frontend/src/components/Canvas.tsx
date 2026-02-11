@@ -5122,14 +5122,14 @@ export function Canvas({
                     className="absolute inset-x-0 top-0 px-2 pt-1.5 pb-2 pointer-events-none z-10 rounded-t-xl"
                     style={{
                       background: selected
-                        ? `linear-gradient(180deg, color-mix(in srgb, ${bodyColor} 55%, #ffffff) 0%, ${bodyColor} 60%, color-mix(in srgb, ${bodyColor} 70%, ${ZIMA}) 100%)`
-                        : `linear-gradient(180deg, color-mix(in srgb, ${bodyColor} 80%, #ffffff) 0%, ${bodyColor} 100%)`,
+                        ? `linear-gradient(180deg, color-mix(in srgb, ${bodyColor} 55%, #000000) 0%, ${bodyColor} 60%, color-mix(in srgb, ${bodyColor} 70%, ${ZIMA}) 100%)`
+                        : `linear-gradient(180deg, color-mix(in srgb, ${bodyColor} 80%, #000000) 0%, ${bodyColor} 100%)`,
                       border: selected ? `1px solid ${ZIMA}90` : `1px solid ${bodyColor}aa`,
                       borderBottom: selected ? `2px solid ${ZIMA}` : `1px solid ${bodyColor}60`,
                       borderRadius: "0.75rem 0.75rem 0 0",
                       boxShadow: selected
-                        ? `inset 0 2px 4px rgba(255,255,255,0.25), inset 0 -2px 6px rgba(0,0,0,0.2), 0 2px 14px ${ZIMA}40`
-                        : `inset 0 1px 0 rgba(255,255,255,0.15), 0 2px 12px ${bodyColor}40`,
+                        ? `inset 0 2px 4px rgba(0,0,0,0.4), inset 0 -2px 6px rgba(0,0,0,0.3), 0 2px 14px ${ZIMA}40`
+                        : `inset 0 1px 0 rgba(0,0,0,0.3), 0 2px 12px ${bodyColor}40`,
                       minHeight: headerMinHeight,
                       fontFamily: "'Inter', system-ui, -apple-system, 'Segoe UI', sans-serif",
                       color: selected ? "#ffffff" : "rgb(241 245 249)",
