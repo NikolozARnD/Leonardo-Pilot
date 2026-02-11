@@ -55,6 +55,7 @@ import RiverConnectionsModal from "./components/modals/RiverConnectionsModal";
 import CrossPointsModal from "./components/modals/CrossPointsModal";
 import NetworkConfigModal from "./components/modals/NetworkConfigModal";
 import HelpModal from "./components/modals/HelpModal";
+import PortCableBibleModal from "./components/modals/PortCableBibleModal";
 import ExportCanvasPdfModal from "./components/modals/ExportCanvasPdfModal";
 import DrawingToolbar, { type DrawingTool } from "./components/DrawingToolbar";
 import {
@@ -1033,6 +1034,7 @@ function LeonardoApp({
 
   // Help modal
   const [helpModalOpen, setHelpModalOpen] = useState(false);
+  const [bibleModalOpen, setBibleModalOpen] = useState(false);
   const [exportPdfOpen, setExportPdfOpen] = useState(false);
 
   // Drawing mode state
@@ -6322,6 +6324,18 @@ function LeonardoApp({
             )}
           </div>
           )}
+
+          {/* Port / Cable Bible button */}
+          <div className="mt-4 mb-2">
+            <button
+              type="button"
+              onClick={() => setBibleModalOpen(true)}
+              className="w-full px-4 py-2 rounded-lg font-medium text-sm bg-amber-600/20 hover:bg-amber-600/30 text-amber-400 border border-amber-500/30 transition-colors"
+              title="Port shapes, signal colours and cable colour reference"
+            >
+              Port / Cable Bible
+            </button>
+          </div>
             </>
           )}
             </aside>
@@ -9225,6 +9239,11 @@ function LeonardoApp({
       <HelpModal
         open={helpModalOpen}
         onClose={() => setHelpModalOpen(false)}
+      />
+
+      <PortCableBibleModal
+        open={bibleModalOpen}
+        onClose={() => setBibleModalOpen(false)}
       />
 
       <ExportCanvasPdfModal
