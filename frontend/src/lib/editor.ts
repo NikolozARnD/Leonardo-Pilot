@@ -295,6 +295,16 @@ export function removeDeviceEverywhere(
     connections: g.connections.filter(
       (c) => c.from.deviceId !== deviceId && c.to.deviceId !== deviceId,
     ),
+    deviceVertices: (g.deviceVertices ?? []).filter(
+      (v) => v.deviceId !== deviceId,
+    ),
+    routes: (g.routes ?? []).map((route) => ({
+      ...route,
+      anchors: route.anchors?.map((a) => ({
+        ...a,
+        links: a.links?.filter((l) => l.deviceId !== deviceId),
+      })),
+    })),
   });
   return {
     master: prune(mc.master),
