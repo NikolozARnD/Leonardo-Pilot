@@ -4341,12 +4341,17 @@ function LeonardoApp({
     setSelectedCableIds(new Set());
   }, [rightTab]);
 
-  // Fetch SoT-DB children for the selected device (for Cards/Modules in Control tab)
-  useEffect(() => {
+  // Stable sotDbId for the selected device — only changes when the selection
+  // or the device's sotDbDeviceId actually changes, NOT on every position update.
+  const controlSotDbId = useMemo(() => {
     const devId = Array.from(selectedIds)[0];
     const dev = graph.devices.find((d) => d.id === devId);
-    const sotDbId = (dev as any)?.sotDbDeviceId;
-    if (!sotDbId) {
+    return (dev as any)?.sotDbDeviceId ?? null;
+  }, [selectedIds, graph.devices]);
+
+  // Fetch SoT-DB children for the selected device (for Cards/Modules in Control tab)
+  useEffect(() => {
+    if (!controlSotDbId) {
       setControlSotChildren([]);
       return;
     }
@@ -4354,7 +4359,7 @@ function LeonardoApp({
     setControlSotChildrenLoading(true);
     (async () => {
       try {
-        const sotDev = await fetchSotDevice(sotDbId);
+        const sotDev = await fetchSotDevice(controlSotDbId);
         if (cancelled) return;
         const role = sotDev.bay_role;
         if (role === "frame" || role === "holder") {
@@ -4373,7 +4378,7 @@ function LeonardoApp({
       }
     })();
     return () => { cancelled = true; };
-  }, [selectedIds, graph.devices]);
+  }, [controlSotDbId]);
 
   // Get all connections touching a device, decorated with "other end"
   function getDeviceCables(devId: string) {
