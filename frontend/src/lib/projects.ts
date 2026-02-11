@@ -4,6 +4,12 @@ import { safeJsonStringify } from "./assertSerializable";
 import type { MultiCanvasState } from "./editor";
 import type { RackLayoutState } from "./racks";
 
+async function extractErr(res: Response, fallback: string): Promise<string> {
+  const text = await res.text().catch(() => "");
+  try { const j = JSON.parse(text); if (j && typeof j.detail === "string") return j.detail; } catch {}
+  return text || `${fallback} (${res.status})`;
+}
+
 // ---- Types ----
 // Project state now supports both legacy single-graph data and
 // newer multi-canvas graph plus rack layout metadata.
@@ -196,21 +202,20 @@ export async function createProject(
     body: safeJsonStringify(payload, "projects.createProject"),
   });
   if (!res.ok) {
-    const details = await res.text().catch(() => "");
-    throw new Error(`createProject failed: ${res.status} ${details}`.trim());
+    throw new Error(await extractErr(res, "Creating project failed"));
   }
   return res.json();
 }
 
 export async function getProject(id: string): Promise<ProjectDTO> {
   const res = await fetch(`${BASE}/${id}`, { headers: authHeaders() });
-  if (!res.ok) throw new Error(`getProject failed: ${res.status}`);
+  if (!res.ok) throw new Error(await extractErr(res, "Loading project failed"));
   return res.json();
 }
 
 export async function exportProject(id: string): Promise<ProjectDTO> {
   const res = await fetch(`${BASE}/${id}/export`, { headers: authHeaders() });
-  if (!res.ok) throw new Error(`exportProject failed: ${res.status}`);
+  if (!res.ok) throw new Error(await extractErr(res, "Exporting project failed"));
   return res.json();
 }
 
@@ -218,7 +223,7 @@ export async function listProjects(includeDetails = false): Promise<ProjectSumma
   const res = await fetch(`${BASE}?include_details=${includeDetails ? "true" : "false"}`, {
     headers: authHeaders(),
   });
-  if (!res.ok) throw new Error(`listProjects failed: ${res.status}`);
+  if (!res.ok) throw new Error(await extractErr(res, "Listing projects failed"));
   return res.json();
 }
 
@@ -229,7 +234,7 @@ export async function importProjectFromJSON(file: File): Promise<ProjectDTO> {
     headers: authHeaders({ "Content-Type": "application/json" }),
     body: text, // send the file contents directly
   });
-  if (!res.ok) throw new Error(`importProject failed: ${res.status}`);
+  if (!res.ok) throw new Error(await extractErr(res, "Importing project failed"));
   return res.json();
 }
 
@@ -238,7 +243,7 @@ export async function deleteProject(id: string): Promise<void> {
     method: "DELETE",
     headers: authHeaders(),
   });
-  if (!res.ok) throw new Error(`deleteProject failed: ${res.status}`);
+  if (!res.ok) throw new Error(await extractErr(res, "Deleting project failed"));
 }
 
 export async function updateProject(
@@ -251,7 +256,7 @@ export async function updateProject(
     headers: authHeaders({ "Content-Type": "application/json" }),
     body: safeJsonStringify(sanitized, "projects.updateProject"),
   });
-  if (!res.ok) throw new Error(`updateProject failed: ${res.status}`);
+  if (!res.ok) throw new Error(await extractErr(res, "Updating project failed"));
   return res.json();
 }
 
@@ -302,7 +307,7 @@ export async function heartbeatPresence(projectId: string): Promise<PresenceEntr
     method: "POST",
     headers: authHeaders(),
   });
-  if (!res.ok) throw new Error(`presence heartbeat failed: ${res.status}`);
+  if (!res.ok) throw new Error(await extractErr(res, "Presence heartbeat failed"));
   return res.json();
 }
 
@@ -310,7 +315,7 @@ export async function fetchPresence(projectId: string): Promise<PresenceEntry[]>
   const res = await fetch(`${BASE}/${projectId}/presence`, {
     headers: authHeaders(),
   });
-  if (!res.ok) throw new Error(`presence fetch failed: ${res.status}`);
+  if (!res.ok) throw new Error(await extractErr(res, "Fetching presence failed"));
   return res.json();
 }
 
@@ -372,7 +377,7 @@ export async function getProjectDelta(
   }
 
   if (!res.ok) {
-    throw new Error(`getProjectDelta failed: ${res.status}`);
+    throw new Error(await extractErr(res, "Fetching project delta failed"));
   }
 
   return res.json();
@@ -423,7 +428,7 @@ export async function getProjectOperations(
   );
 
   if (!res.ok) {
-    throw new Error(`getProjectOperations failed: ${res.status}`);
+    throw new Error(await extractErr(res, "Fetching operations failed"));
   }
 
   return res.json();

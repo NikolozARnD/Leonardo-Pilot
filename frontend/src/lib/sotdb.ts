@@ -240,7 +240,12 @@ async function http<T = Json>(path: string, init?: RequestInit): Promise<T> {
 
     if (!res.ok) {
       const text = await res.text().catch(() => "");
-      throw new Error(`HTTP ${res.status} ${res.statusText}: ${text}`);
+      let detail = text;
+      try {
+        const json = JSON.parse(text);
+        if (json && typeof json.detail === "string") detail = json.detail;
+      } catch { /* not JSON */ }
+      throw new Error(detail || `Request failed (${res.status})`);
     }
 
     if (res.status === 204) return {} as T;
@@ -1227,7 +1232,12 @@ export async function parseEquipmentExcel(
     headers: authHeaders(),
     body: form,
   });
-  if (!res.ok) throw new Error(`Parse failed: ${res.status}`);
+  if (!res.ok) {
+    const text = await res.text().catch(() => "");
+    let detail = text;
+    try { const j = JSON.parse(text); if (j?.detail) detail = j.detail; } catch {}
+    throw new Error(detail || `Parsing failed (${res.status})`);
+  }
   return res.json();
 }
 
@@ -1240,7 +1250,12 @@ export async function aiEnrichProducts(
     headers: { ...authHeaders(), "Content-Type": "application/json" },
     body: JSON.stringify({ products }),
   });
-  if (!res.ok) throw new Error(`AI enrich failed: ${res.status}`);
+  if (!res.ok) {
+    const text = await res.text().catch(() => "");
+    let detail = text;
+    try { const j = JSON.parse(text); if (j?.detail) detail = j.detail; } catch {}
+    throw new Error(detail || `AI enrichment failed (${res.status})`);
+  }
 
   // Parse SSE stream — results arrive batch-by-batch
   const reader = res.body!.getReader();
@@ -1298,7 +1313,12 @@ export async function commitImport(
       netbox_synced: netboxSynced ?? false,
     }),
   });
-  if (!res.ok) throw new Error(`Commit failed: ${res.status}`);
+  if (!res.ok) {
+    const text = await res.text().catch(() => "");
+    let detail = text;
+    try { const j = JSON.parse(text); if (j?.detail) detail = j.detail; } catch {}
+    throw new Error(detail || `Import commit failed (${res.status})`);
+  }
   return res.json();
 }
 

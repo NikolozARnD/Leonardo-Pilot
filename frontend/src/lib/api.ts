@@ -35,6 +35,21 @@ export type GenerateResponse = {
    Low-level fetch helper
 ========================= */
 
+/** Extract the detail string from a JSON error body, falling back to the raw text. */
+function parseErrorDetail(text: string, fallback?: string): string {
+  try {
+    const json = JSON.parse(text);
+    if (json && typeof json.detail === "string") return json.detail;
+  } catch { /* not JSON */ }
+  return text || fallback || "Unknown error";
+}
+
+/** Extract a human-readable error message from an HTTP response. */
+async function extractErrorMessage(res: Response, fallbackContext?: string): Promise<string> {
+  const text = await res.text().catch(() => "");
+  return parseErrorDetail(text, `${fallbackContext || "Request"} failed (${res.status})`);
+}
+
 const inflightRequests = new Map<string, Promise<any>>();
 
 function getInflightKey(path: string, init?: RequestInit): string | null {
@@ -70,7 +85,14 @@ async function http<T = Json>(path: string, init?: RequestInit): Promise<T> {
     });
     if (!res.ok) {
       const text = await res.text().catch(() => "");
-      throw new Error(`HTTP ${res.status} ${res.statusText}: ${text}`);
+      let detail = text;
+      try {
+        const json = JSON.parse(text);
+        if (json && typeof json.detail === "string") {
+          detail = json.detail;
+        }
+      } catch { /* not JSON, keep raw text */ }
+      throw new Error(detail || `HTTP ${res.status} ${res.statusText}`);
     }
     // Some endpoints (e.g., plain "OK") might be empty
     if (res.status === 204) return {} as T;
@@ -507,7 +529,7 @@ export async function fetchNetboxDeviceTypes(params?: {
 
   const data = await perfMonitor.trackFetch("netbox/device-types", async () => {
     const res = await fetch(url, { headers: authHeaders() });
-    if (!res.ok) throw new Error(`device-types failed: ${res.status}`);
+    if (!res.ok) throw new Error(await extractErrorMessage(res, "Fetching device types"));
     return res.json();
   });
 
@@ -531,7 +553,7 @@ export async function fetchNetboxModuleTypes(params?: {
 }): Promise<NetboxModuleType[]> {
   const url = `${API_ROOT}/netbox/module-types${qs({ limit: params?.limit ?? 200, ...(params || {}) })}`;
   const res = await fetch(url, { headers: authHeaders() });
-  if (!res.ok) throw new Error(`module-types failed: ${res.status}`);
+  if (!res.ok) throw new Error(await extractErrorMessage(res, "Fetching module types"));
   const data = await res.json();
   return Array.isArray(data) ? data : (data.results ?? []);
 }
@@ -646,7 +668,7 @@ export async function createNetboxRole(input: { name: string; slug?: string; col
     headers: authHeaders({ "Content-Type": "application/json" }),
     body: JSON.stringify(input),
   });
-  if (!res.ok) throw new Error(`createNetboxRole failed: ${res.status}`);
+  if (!res.ok) throw new Error(await extractErrorMessage(res, "Creating role"));
   return res.json();
 }
 
@@ -656,7 +678,7 @@ export async function patchNetboxRole(roleId: number, payload: Partial<{ name: s
     headers: authHeaders({ "Content-Type": "application/json" }),
     body: JSON.stringify(payload),
   });
-  if (!res.ok) throw new Error(`patchNetboxRole failed: ${res.status}`);
+  if (!res.ok) throw new Error(await extractErrorMessage(res, "Updating role"));
   return res.json();
 }
 
@@ -873,7 +895,7 @@ export async function createNetboxSite(input: { name: string; slug?: string }) {
     headers: authHeaders({ "Content-Type": "application/json" }),
     body: JSON.stringify(input),
   });
-  if (!res.ok) throw new Error(`createNetboxSite failed: ${res.status}`);
+  if (!res.ok) throw new Error(await extractErrorMessage(res, "Creating site"));
   return res.json();
 }
 
@@ -921,7 +943,7 @@ export async function fetchNetboxLocations(
     `${API_ROOT}/netbox/locations?${params.toString()}`,
     { headers: authHeaders(), signal }
   );
-  if (!res.ok) throw new Error(`fetchNetboxLocations failed: ${res.status}`);
+  if (!res.ok) throw new Error(await extractErrorMessage(res, "Fetching locations"));
   const data = await res.json();
   const result = (data?.results ?? data ?? []) as NetboxLocation[];
   if (cacheKey) {
@@ -941,7 +963,7 @@ export async function createNetboxLocation(input: {
     headers: authHeaders({ "Content-Type": "application/json" }),
     body: JSON.stringify(input),
   });
-  if (!res.ok) throw new Error(`createNetboxLocation failed: ${res.status}`);
+  if (!res.ok) throw new Error(await extractErrorMessage(res, "Creating location"));
   return res.json();
 }
 
@@ -977,7 +999,7 @@ export async function createNetboxRack(input: {
     headers: authHeaders({ "Content-Type": "application/json" }),
     body: JSON.stringify(input),
   });
-  if (!res.ok) throw new Error(`createNetboxRack failed: ${res.status}`);
+  if (!res.ok) throw new Error(await extractErrorMessage(res, "Creating rack"));
   return res.json();
 }
 
@@ -1052,7 +1074,7 @@ export async function fetchNetboxRackDevices(rackId: number): Promise<NetboxRack
   });
   if (!res.ok) {
     const text = await res.text().catch(() => "");
-    const err: any = new Error(`fetchNetboxRackDevices failed: ${res.status} ${text}`);
+    const err: any = new Error(parseErrorDetail(text, `Fetching rack devices failed (${res.status})`));
     err.status = res.status;
     throw err;
   }
@@ -1065,7 +1087,7 @@ export async function fetchNetboxDeviceType(deviceTypeId: number): Promise<any> 
   });
   if (!res.ok) {
     const text = await res.text().catch(() => "");
-    const err: any = new Error(`fetchNetboxDeviceType failed: ${res.status} ${text}`);
+    const err: any = new Error(parseErrorDetail(text, `Fetching device type failed (${res.status})`));
     err.status = res.status;
     throw err;
   }
@@ -1112,7 +1134,7 @@ export async function syncNetboxRack(input: {
   });
   if (!res.ok) {
     const text = await res.text();
-    throw new Error(`syncNetboxRack failed: ${res.status} ${text}`);
+    throw new Error(parseErrorDetail(text, `Syncing rack failed (${res.status})`));
   }
   return res.json();
 }
@@ -1128,7 +1150,7 @@ export async function patchNetboxRack(
   });
   if (!res.ok) {
     const text = await res.text();
-    throw new Error(`patchNetboxRack failed: ${res.status} ${text}`);
+    throw new Error(parseErrorDetail(text, `Updating rack failed (${res.status})`));
   }
   return res.json();
 }
@@ -1150,7 +1172,7 @@ export async function syncRackDevices(rackId: number, assignments: RackDeviceAss
   });
   if (!res.ok) {
     const text = await res.text();
-    throw new Error(`syncRackDevices failed: ${res.status} ${text}`);
+    throw new Error(parseErrorDetail(text, `Syncing rack devices failed (${res.status})`));
   }
   return res.json();
 }
@@ -1163,7 +1185,7 @@ export async function patchNetboxDevice(deviceId: number, payload: Partial<{ rac
   });
   if (!res.ok) {
     const text = await res.text();
-    throw new Error(`patchNetboxDevice failed: ${res.status} ${text}`);
+    throw new Error(parseErrorDetail(text, `Updating device failed (${res.status})`));
   }
   return res.json();
 }
@@ -1214,7 +1236,7 @@ export async function applyNetboxRack(
   });
   if (!res.ok) {
     const text = await res.text().catch(() => "");
-    const err: any = new Error(`applyNetboxRack failed: ${res.status} ${text}`);
+    const err: any = new Error(parseErrorDetail(text, `Applying rack changes failed (${res.status})`));
     err.status = res.status;
     try {
       err.body = JSON.parse(text);
@@ -1249,7 +1271,7 @@ export async function unrackNetboxDevice(deviceId: number) {
   });
   if (!res.ok) {
     const text = await res.text().catch(() => "");
-    const err: any = new Error(`unrackNetboxDevice failed: ${res.status} ${text}`);
+    const err: any = new Error(parseErrorDetail(text, `Unracking device failed (${res.status})`));
     err.status = res.status;
     throw err;
   }
@@ -1348,7 +1370,7 @@ export async function createNetboxManufacturer(input: { name: string; slug?: str
     headers: authHeaders({ "Content-Type": "application/json" }),
     body: JSON.stringify(input),
   });
-  if (!res.ok) throw new Error(`createNetboxManufacturer failed: ${res.status}`);
+  if (!res.ok) throw new Error(await extractErrorMessage(res, "Creating manufacturer"));
   return res.json();
 }
 
@@ -1361,7 +1383,7 @@ export async function patchNetboxManufacturer(
     headers: authHeaders({ "Content-Type": "application/json" }),
     body: JSON.stringify(payload),
   });
-  if (!res.ok) throw new Error(`patchNetboxManufacturer failed: ${res.status}`);
+  if (!res.ok) throw new Error(await extractErrorMessage(res, "Updating manufacturer"));
   return res.json();
 }
 
@@ -1403,7 +1425,7 @@ export async function createNetboxDeviceType(input: {
     headers: authHeaders({ "Content-Type": "application/json" }),
     body: JSON.stringify(input),
   });
-  if (!res.ok) throw new Error(`createNetboxDeviceType failed: ${res.status}`);
+  if (!res.ok) throw new Error(await extractErrorMessage(res, "Creating device type"));
   return res.json();
 }
 
@@ -1423,7 +1445,7 @@ export async function patchNetboxDeviceType(
     headers: authHeaders({ "Content-Type": "application/json" }),
     body: JSON.stringify(payload),
   });
-  if (!res.ok) throw new Error(`patchNetboxDeviceType failed: ${res.status}`);
+  if (!res.ok) throw new Error(await extractErrorMessage(res, "Updating device type"));
   return res.json();
 }
 
@@ -1737,7 +1759,7 @@ export async function createNetboxCable(input: CreateCableInput) {
 
   if (!res.ok) {
     const txt = await res.text();
-    throw new Error(`createNetboxCable failed: ${res.status} ${txt}`);
+    throw new Error(parseErrorDetail(txt, `Creating cable failed (${res.status})`));
   }
   return res.json();
 }
@@ -1749,7 +1771,7 @@ export async function deleteNetboxCable(cableId: number | string) {
   });
   if (!res.ok) {
     const txt = await res.text().catch(() => "");
-    throw new Error(`deleteNetboxCable failed: ${res.status} ${txt}`);
+    throw new Error(parseErrorDetail(txt, `Deleting cable failed (${res.status})`));
   }
   return res.json();
 }
@@ -1762,7 +1784,7 @@ export async function patchNetboxCable(cableId: number, payload: Partial<{ label
   });
   if (!res.ok) {
     const txt = await res.text().catch(() => "");
-    throw new Error(`patchNetboxCable failed: ${res.status} ${txt}`);
+    throw new Error(parseErrorDetail(txt, `Updating cable failed (${res.status})`));
   }
   return res.json();
 }

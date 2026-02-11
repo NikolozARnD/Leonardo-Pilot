@@ -451,8 +451,11 @@ def delete_site(
     user: User = Depends(get_current_user),
 ):
     """Delete a site."""
-    if not repo.delete_site(session, site_id):
+    result = repo.delete_site(session, site_id)
+    if result is False:
         raise HTTPException(status_code=404, detail="Site not found")
+    if isinstance(result, str):
+        raise HTTPException(status_code=409, detail=result)
     return {"ok": True}
 
 
@@ -660,8 +663,11 @@ def delete_manufacturer(
     user: User = Depends(get_current_user),
 ):
     """Delete a manufacturer."""
-    if not repo.delete_manufacturer(session, manufacturer_id):
+    result = repo.delete_manufacturer(session, manufacturer_id)
+    if result is False:
         raise HTTPException(status_code=404, detail="Manufacturer not found")
+    if isinstance(result, str):
+        raise HTTPException(status_code=409, detail=result)
     return {"ok": True}
 
 
@@ -728,8 +734,11 @@ def delete_device_role(
     user: User = Depends(get_current_user),
 ):
     """Delete a device role."""
-    if not repo.delete_device_role(session, role_id):
+    result = repo.delete_device_role(session, role_id)
+    if result is False:
         raise HTTPException(status_code=404, detail="Device role not found")
+    if isinstance(result, str):
+        raise HTTPException(status_code=409, detail=result)
     return {"ok": True}
 
 
@@ -798,8 +807,11 @@ def delete_device_type(
     user: User = Depends(get_current_user),
 ):
     """Delete a device type."""
-    if not repo.delete_device_type(session, device_type_id):
+    result = repo.delete_device_type(session, device_type_id)
+    if result is False:
         raise HTTPException(status_code=404, detail="Device type not found")
+    if isinstance(result, str):
+        raise HTTPException(status_code=409, detail=result)
     return {"ok": True}
 
 
@@ -858,6 +870,8 @@ def create_device(
 ):
     """Create a new device and instantiate ports from device type templates."""
     device = repo.create_device(session, **body.model_dump())
+    if isinstance(device, str):
+        raise HTTPException(status_code=409, detail=device)
     dev_id = device["id"]
     dt_id = body.device_type_id
 
@@ -919,8 +933,10 @@ def update_device(
     # Include all explicitly provided fields; for nullable FKs include even None
     update_data = {k: v for k, v in raw.items() if v is not None or k in _nullable_fields}
     device = repo.update_device(session, device_id, **update_data)
-    if not device:
+    if device is None:
         raise HTTPException(status_code=404, detail="Device not found")
+    if isinstance(device, str):
+        raise HTTPException(status_code=409, detail=device)
     return device
 
 

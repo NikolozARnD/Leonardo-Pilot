@@ -662,7 +662,9 @@ export async function downloadPdf(
 
   if (!res.ok) {
     const text = await res.text().catch(() => "");
-    throw new Error(`PDF export failed: ${res.status} ${text}`);
+    let detail = text;
+    try { const j = JSON.parse(text); if (j && typeof j.detail === "string") detail = j.detail; } catch {}
+    throw new Error(detail || `PDF export failed (${res.status})`);
   }
 
   const blob = await res.blob();
