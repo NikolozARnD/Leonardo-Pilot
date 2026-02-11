@@ -2146,6 +2146,35 @@ export function Canvas({
     }
     function onUp() {
       if (resizing?.raf) cancelAnimationFrame(resizing.raf);
+
+      // Persist vertex yBottom extension after resize completes
+      if (resizing) {
+        const dev = graph.devices.find((d) => d.id === resizing.id);
+        if (dev) {
+          const bodyBottom = (dev.y ?? 0) + (dev.h ?? BOX_H);
+          const pad = 8;
+          const verts = graph.deviceVertices ?? [];
+          const needsPush = verts.some(
+            (v) => v.deviceId === resizing.id && v.yBottom < bodyBottom + pad
+          );
+          if (needsPush) {
+            onChange(
+              {
+                ...graph,
+                deviceVertices: verts.map((v) => {
+                  if (v.deviceId !== resizing.id) return v;
+                  if (v.yBottom < bodyBottom + pad) {
+                    return { ...v, yBottom: bodyBottom + pad };
+                  }
+                  return v;
+                }),
+              },
+              { markDirty: true }
+            );
+          }
+        }
+      }
+
       if (resizeHistoryPushed.current) {
         markHistoryComplete();
         resizeHistoryPushed.current = false;
@@ -3900,7 +3929,13 @@ export function Canvas({
 
         {/* Device vertices (layout helpers) — hidden when hideVertexStems is on */}
         {!hideVertexStems && deviceVertices.map((v) => {
-          const lineH = Math.max(4, v.yBottom - v.yTop);
+          // Ensure vertex line always extends past its owning device body
+          const ownerDev = deviceMap.get(v.deviceId);
+          const devBottom = ownerDev
+            ? (ownerDev.y ?? 0) + (ownerDev.h ?? BOX_H) + 8
+            : 0;
+          const effectiveYBottom = Math.max(v.yBottom, devBottom);
+          const lineH = Math.max(4, effectiveYBottom - v.yTop);
           const handleSize = 10;
           const isSelected = vertexIdsSafe.has(v.id);
 

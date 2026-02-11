@@ -8560,7 +8560,7 @@ function LeonardoApp({
                   })()}
 
                   {/* Route chooser if multiple routes */}
-                  <label className="block mb-2 text-[10px] uppercase tracking-wider text-teal-400/70 font-semibold">Select Route</label>
+                  <label className="block mt-4 mb-2 text-[10px] uppercase tracking-wider text-teal-400/70 font-semibold">Select Route</label>
                   <select
                     className="w-full bg-slate-900/60 border border-slate-700/60 rounded-lg px-2.5 py-1.5 text-xs text-slate-100 focus:border-teal-500/40 outline-none transition-colors"
                     value={selectedRouteId || (routes[0]?.id ?? "")}
