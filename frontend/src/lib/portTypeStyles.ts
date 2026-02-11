@@ -1,5 +1,5 @@
 import type { Port } from "./editor";
-import { resolveSignalColor } from "./cableColorConfig";
+import { resolveSignalColor, resolvePortCategoryColor, resolveSignalLineStyle } from "./cableColorConfig";
 
 /* ── Port-type presets (for autocomplete / dropdown lists) ───── */
 
@@ -59,6 +59,32 @@ export function getPortTypeColor(port?: Port | null): string | null {
 export function getPortTypeColorFromType(type?: string | null): string | null {
   if (!type) return null;
   return resolveSignalColor(String(type));
+}
+
+/**
+ * Resolve the Bible category colour for a port's fill on the canvas.
+ * Category colours (Video=purple, Audio=green, etc.) match the Port Types tab
+ * in the Bible modal and provide quick visual scanning of port types.
+ */
+export function getPortCategoryColor(port?: Port | null): string | null {
+  if (!port?.type) return null;
+  return resolvePortCategoryColor(String(port.type));
+}
+
+/**
+ * Resolve the Bible category colour from a raw type string.
+ */
+export function getPortCategoryColorFromType(type?: string | null): string | null {
+  if (!type) return null;
+  return resolvePortCategoryColor(String(type));
+}
+
+/**
+ * Resolve the cable line style for a port (e.g. "double" for power cables).
+ */
+export function getPortLineStyle(port?: Port | null): "double" | undefined {
+  if (!port?.type) return undefined;
+  return resolveSignalLineStyle(String(port.type));
 }
 
 function inferInterfaceConnector(typeKey: string): string | null {
