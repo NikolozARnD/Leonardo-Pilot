@@ -7,6 +7,8 @@ import {
   LuTag,
   LuSettings,
   LuServer,
+  LuPlus,
+  LuSearch,
 } from "react-icons/lu";
 import type {
   GraphState,
@@ -18,6 +20,14 @@ import type {
 import { getDeviceUiName } from "../../lib/deviceDisplay";
 import { getPortTypeColorFromType, PORT_TYPE_PRESETS } from "../../lib/portTypeStyles";
 import { fetchDevicePorts } from "../../lib/api";
+import {
+  fetchSotDevices,
+  fetchSotDevicesByRoleSlug,
+  fetchSotRoles,
+  updateSotDevice,
+  type SotDevice,
+  type SotDeviceRole,
+} from "../../lib/sotdb";
 
 type PatchPanelModalProps = {
   open: boolean;
@@ -107,6 +117,104 @@ export default function PatchPanelModal({
   const [labelPrefix, setLabelPrefix] = useState("DV");
   const [startNumber, setStartNumber] = useState(1);
 
+  // SoT DB Patch Panel device selection
+  const [ppDevices, setPpDevices] = useState<SotDevice[]>([]);
+  const [ppDevicesLoading, setPpDevicesLoading] = useState(false);
+  const [ppDeviceSearch, setPpDeviceSearch] = useState("");
+  // Add Device as Patch Panel sub-modal
+  const [showAddDeviceModal, setShowAddDeviceModal] = useState(false);
+  const [allDevices, setAllDevices] = useState<SotDevice[]>([]);
+  const [allDevicesLoading, setAllDevicesLoading] = useState(false);
+  const [addDeviceSearch, setAddDeviceSearch] = useState("");
+  const [patchPanelRoleId, setPatchPanelRoleId] = useState<number | null>(null);
+
+  // Load Patch Panel role devices from SoT DB
+  const loadPpDevices = useCallback(async () => {
+    setPpDevicesLoading(true);
+    try {
+      const roles = await fetchSotRoles();
+      const ppRole = roles.find((r) => r.slug === "patch-panel");
+      if (ppRole) {
+        setPatchPanelRoleId(ppRole.id);
+        const devices = await fetchSotDevices({ role_id: ppRole.id });
+        setPpDevices(devices);
+      } else {
+        setPpDevices([]);
+      }
+    } catch (err) {
+      console.error("Failed to load patch panel devices:", err);
+      setPpDevices([]);
+    } finally {
+      setPpDevicesLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (open) {
+      loadPpDevices();
+    }
+  }, [open, loadPpDevices]);
+
+  // Load all devices for the "Add Device" sub-modal
+  const loadAllDevices = useCallback(async () => {
+    setAllDevicesLoading(true);
+    try {
+      const devices = await fetchSotDevices();
+      setAllDevices(devices);
+    } catch (err) {
+      console.error("Failed to load all devices:", err);
+      setAllDevices([]);
+    } finally {
+      setAllDevicesLoading(false);
+    }
+  }, []);
+
+  const handleSetAsPatchPanel = useCallback(async (device: SotDevice) => {
+    if (!patchPanelRoleId) return;
+    try {
+      await updateSotDevice(device.id, { role_id: patchPanelRoleId });
+      await loadPpDevices();
+      setShowAddDeviceModal(false);
+    } catch (err) {
+      console.error("Failed to set device as patch panel:", err);
+    }
+  }, [patchPanelRoleId, loadPpDevices]);
+
+  const handleSelectPpDevice = useCallback((device: SotDevice) => {
+    setPatchPanelDeviceId(device.id);
+  }, []);
+
+  // Filtered PP devices for search
+  const filteredPpDevices = useMemo(() => {
+    const q = ppDeviceSearch.toLowerCase().trim();
+    if (!q) return ppDevices;
+    return ppDevices.filter(
+      (d) =>
+        d.name.toLowerCase().includes(q) ||
+        (d.device_type?.model ?? "").toLowerCase().includes(q) ||
+        (d.site?.name ?? "").toLowerCase().includes(q)
+    );
+  }, [ppDevices, ppDeviceSearch]);
+
+  // Filtered all devices for search (excluding already patch panel role devices)
+  const filteredAllDevices = useMemo(() => {
+    const q = addDeviceSearch.toLowerCase().trim();
+    let filtered = allDevices.filter((d) => {
+      const roleSlug = d.role?.slug ?? d.device_role?.slug ?? "";
+      return roleSlug !== "patch-panel";
+    });
+    if (q) {
+      filtered = filtered.filter(
+        (d) =>
+          d.name.toLowerCase().includes(q) ||
+          (d.device_type?.model ?? "").toLowerCase().includes(q) ||
+          (d.role?.name ?? d.device_role?.name ?? "").toLowerCase().includes(q) ||
+          (d.site?.name ?? "").toLowerCase().includes(q)
+      );
+    }
+    return filtered;
+  }, [allDevices, addDeviceSearch]);
+
   // Find the designated patch panel device info from the graph
   const designatedDevice = useMemo(() => {
     if (!patchPanelDeviceId) return null;
@@ -179,9 +287,9 @@ export default function PatchPanelModal({
           setFetchedPorts([]);
           const errMsg = String(err?.message || err || "");
           if (errMsg.includes("404") || errMsg.includes("not found")) {
-            setFetchError("Device not found in NetBox. It may have been deleted.");
+            setFetchError("Device not found. It may have been deleted.");
           } else {
-            setFetchError("Failed to fetch ports from NetBox.");
+            setFetchError("Failed to fetch device ports.");
           }
         }
       })
@@ -576,17 +684,74 @@ export default function PatchPanelModal({
                 </div>
               </div>
 
-              <div className="space-y-1">
-                <label className="block text-xs font-medium text-slate-400">Patch Panel Device</label>
-                {designatedPatchPanelDeviceId && designatedDevice ? (
-                  <div className="flex items-center gap-2 rounded border border-emerald-700/50 bg-emerald-900/20 px-3 py-2 text-sm text-emerald-300">
-                    <LuServer className="h-4 w-4 flex-shrink-0" />
-                    <span className="font-medium">{designatedDevice.name}</span>
+              <div className="space-y-2">
+                <div className="flex items-center justify-between">
+                  <label className="block text-xs font-medium text-slate-400">Patch Panel Device</label>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowAddDeviceModal(true);
+                      setAddDeviceSearch("");
+                      loadAllDevices();
+                    }}
+                    className="flex items-center gap-1 rounded bg-indigo-600 px-2 py-1 text-[10px] font-medium text-white hover:bg-indigo-500 transition-colors"
+                    title="Add a device as Patch Panel"
+                  >
+                    <LuPlus className="h-3 w-3" />
+                    Add
+                  </button>
+                </div>
+                {/* Search for patch panel devices */}
+                {ppDevices.length > 3 && (
+                  <div className="relative">
+                    <LuSearch className="absolute left-2 top-1/2 h-3 w-3 -translate-y-1/2 text-slate-500" />
+                    <input
+                      className="w-full rounded border border-slate-700 bg-slate-800 pl-7 pr-2 py-1.5 text-xs text-slate-100 placeholder-slate-500"
+                      placeholder="Search devices..."
+                      value={ppDeviceSearch}
+                      onChange={(e) => setPpDeviceSearch(e.target.value)}
+                    />
+                  </div>
+                )}
+                {ppDevicesLoading ? (
+                  <div className="text-xs text-slate-500 py-2 text-center">Loading...</div>
+                ) : ppDevices.length === 0 ? (
+                  <div className="rounded border border-amber-700/50 bg-amber-900/20 px-3 py-2 text-xs text-amber-300">
+                    No Patch Panel devices found. Click <span className="font-semibold">Add</span> to designate a device as Patch Panel.
                   </div>
                 ) : (
-                  <div className="rounded border border-amber-700/50 bg-amber-900/20 px-3 py-2 text-xs text-amber-300">
-                    No patch panel designated. Select a device in the <span className="font-semibold">Cross Points</span> tab
-                    and click <span className="font-semibold">"Set as Patch Panel"</span> to designate it.
+                  <div className="max-h-32 overflow-y-auto space-y-1">
+                    {filteredPpDevices.map((dev) => {
+                      const isSelected = patchPanelDeviceId === dev.id;
+                      return (
+                        <button
+                          key={dev.id}
+                          type="button"
+                          onClick={() => handleSelectPpDevice(dev)}
+                          className={`w-full rounded border px-2 py-1.5 text-left text-xs transition-colors ${
+                            isSelected
+                              ? "border-emerald-500 bg-emerald-900/30 text-emerald-300"
+                              : "border-slate-700 bg-slate-800/50 text-slate-300 hover:border-slate-600"
+                          }`}
+                        >
+                          <div className="flex items-center gap-2">
+                            <LuServer className="h-3 w-3 flex-shrink-0" />
+                            <span className="truncate font-medium">{dev.name}</span>
+                            {isSelected && <LuCheck className="h-3 w-3 text-emerald-400 flex-shrink-0 ml-auto" />}
+                          </div>
+                          {dev.site?.name && (
+                            <div className="text-[10px] text-slate-500 ml-5 truncate">{dev.site.name}</div>
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+                {/* Show the designated device from Cross Points tab if present */}
+                {designatedPatchPanelDeviceId && designatedDevice && !ppDevices.some(d => d.id === designatedPatchPanelDeviceId) && (
+                  <div className="flex items-center gap-2 rounded border border-emerald-700/50 bg-emerald-900/20 px-3 py-2 text-sm text-emerald-300">
+                    <LuServer className="h-4 w-4 flex-shrink-0" />
+                    <span className="font-medium text-xs">{designatedDevice.name}</span>
                   </div>
                 )}
               </div>
@@ -721,7 +886,7 @@ export default function PatchPanelModal({
               <div className="flex items-center justify-center h-48 rounded-lg border border-slate-700 bg-slate-800/30">
                 <div className="text-center">
                   <div className="animate-spin h-8 w-8 border-2 border-indigo-500 border-t-transparent rounded-full mx-auto mb-2" />
-                  <p className="text-sm text-slate-400">Loading ports from NetBox...</p>
+                  <p className="text-sm text-slate-400">Loading ports...</p>
                 </div>
               </div>
             ) : fetchError ? (
@@ -846,17 +1011,14 @@ export default function PatchPanelModal({
                   No ports found for this device.
                 </p>
                 <p className="text-xs text-slate-500 mt-1">
-                  Make sure the device has rear ports or front ports configured in NetBox.
+                  Make sure the device has rear ports or front ports configured.
                 </p>
               </div>
             ) : (
               <div className="rounded-lg border border-indigo-800/50 bg-indigo-900/20 p-6 text-center">
                 <LuServer className="h-12 w-12 text-indigo-400/50 mx-auto mb-3" />
                 <p className="text-sm text-indigo-300">
-                  Select a NetBox device to load the patch panel port layout.
-                </p>
-                <p className="text-xs text-indigo-400/70 mt-1">
-                  The device should have ports configured with direction markers.
+                  Select a device to load the patch panel port layout.
                 </p>
               </div>
             )}
@@ -917,6 +1079,78 @@ export default function PatchPanelModal({
           </div>
         </div>
       </div>
+
+      {/* Add Device as Patch Panel Sub-Modal */}
+      {showAddDeviceModal && (
+        <div
+          className="fixed inset-0 z-[60] flex items-center justify-center bg-black/50 backdrop-blur-sm"
+          onClick={() => setShowAddDeviceModal(false)}
+        >
+          <div
+            className="flex max-h-[70vh] w-[500px] flex-col overflow-hidden rounded-lg border border-slate-700 bg-slate-900 text-slate-100 shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between border-b border-slate-700 px-5 py-3">
+              <h3 className="text-sm font-semibold">Set Device as Patch Panel</h3>
+              <button
+                onClick={() => setShowAddDeviceModal(false)}
+                className="rounded p-1 text-slate-400 hover:bg-slate-800 hover:text-slate-200"
+              >
+                <LuX size={16} />
+              </button>
+            </div>
+            <div className="px-5 py-3">
+              <div className="relative">
+                <LuSearch className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-500" />
+                <input
+                  className="w-full rounded border border-slate-700 bg-slate-800 pl-9 pr-3 py-2 text-sm text-slate-100 placeholder-slate-500"
+                  placeholder="Search devices by name, type, role..."
+                  value={addDeviceSearch}
+                  onChange={(e) => setAddDeviceSearch(e.target.value)}
+                  autoFocus
+                />
+              </div>
+            </div>
+            <div className="flex-1 overflow-y-auto px-5 pb-4 space-y-1">
+              {allDevicesLoading ? (
+                <div className="text-sm text-slate-500 py-8 text-center">Loading devices...</div>
+              ) : filteredAllDevices.length === 0 ? (
+                <div className="text-sm text-slate-500 py-8 text-center">No devices found.</div>
+              ) : (
+                filteredAllDevices.map((dev) => (
+                  <div
+                    key={dev.id}
+                    className="flex items-center justify-between rounded border border-slate-700 bg-slate-800/50 px-3 py-2 hover:border-slate-600 transition-colors"
+                  >
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-2">
+                        <span className="text-sm font-medium text-slate-200 truncate">{dev.name}</span>
+                        {(dev.role?.color || dev.device_role?.color) && (
+                          <span
+                            className="inline-block h-2.5 w-2.5 rounded-sm flex-shrink-0"
+                            style={{ backgroundColor: `#${dev.role?.color || dev.device_role?.color}` }}
+                          />
+                        )}
+                      </div>
+                      <div className="text-xs text-slate-500 truncate">
+                        {dev.role?.name || dev.device_role?.name || "No role"} &middot; {dev.device_type?.model || "Unknown type"}
+                        {dev.site?.name ? ` \u00b7 ${dev.site.name}` : ""}
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => handleSetAsPatchPanel(dev)}
+                      className="ml-2 flex-shrink-0 rounded bg-indigo-600 px-2.5 py-1 text-xs font-medium text-white hover:bg-indigo-500 transition-colors"
+                    >
+                      Set as Patch Panel
+                    </button>
+                  </div>
+                ))
+              )}
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

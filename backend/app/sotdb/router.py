@@ -26,8 +26,51 @@ logger = logging.getLogger("leonardo.sotdb.router")
 
 router = APIRouter(prefix="/api/sotdb", tags=["sotdb"])
 
+# ---------------------------------------------------------------------------
+# Default roles for Leonardo broadcast infrastructure
+# ---------------------------------------------------------------------------
+# Each entry: (name, slug, color_hex)
+# Colors follow NetBox-style role color coding, tuned for broadcast schematics.
+DEFAULT_ROLES: list[tuple[str, str, str]] = [
+    ("Camera Control Unit", "camera-control-unit", "1565c0"),
+    ("Patch Panel",         "patch-panel",         "78909c"),
+    ("Router",              "router",              "9c27b0"),
+    ("Network Switch",      "network-switch",      "607d8b"),
+    ("Core Switch",         "core-switch",         "455a64"),
+    ("Control Switch",      "control-switch",      "546e7a"),
+    ("Vision Mixer",        "vision-mixer",        "e91e63"),
+    ("Embedder",            "embedder",            "009688"),
+    ("De-embedder",         "de-embedder",         "00796b"),
+    ("Converter",           "converter",           "00bcd4"),
+    ("Camera",              "camera",              "2196f3"),
+    ("Decoder",             "decoder",             "f57c00"),
+    ("Fan",                 "fan",                 "90a4ae"),
+    ("Distribution Amplifier", "distribution-amplifier", "26a69a"),
+    ("Frame",               "frame",               "546e7a"),
+    ("Panel",               "panel",               "78909c"),
+    ("Stage-box",           "stage-box",           "8d6e63"),
+    ("Monitor",             "monitor",             "ffc107"),
+    ("Power Supply",        "power-supply",        "455a64"),
+    ("Server",              "server",              "2e7d32"),
+    ("Video Server",        "video-server",        "43a047"),
+    ("Receiver",            "receiver",            "e65100"),
+    ("KVM",                 "kvm",                 "3f51b5"),
+    ("Transmitter",         "transmitter",         "ef6c00"),
+    ("Recorder Audio",      "recorder-audio",      "4caf50"),
+    ("Recorder Video",      "recorder-video",      "66bb6a"),
+    ("Synchro Generator",   "synchro-generator",   "00897b"),
+    ("Antenna",             "antenna",             "f44336"),
+]
+
+# Build slug→color lookup from DEFAULT_ROLES for backwards compat
+_DEFAULT_SLUG_TO_COLOR: dict[str, str] = {slug: color for _, slug, color in DEFAULT_ROLES}
+_DEFAULT_SLUG_SET: set[str] = {slug for _, slug, _ in DEFAULT_ROLES}
+
 # Canonical role → hex color mapping for SoT-DB (Source of Truth)
+# Includes default roles + legacy AI enrichment role keys
 ROLE_COLOR_MAP: dict[str, str] = {
+    **{slug: color for _, slug, color in DEFAULT_ROLES},
+    # Legacy AI enrichment keys (underscore-based slugs)
     "camera": "2196f3", "ccu": "1565c0", "switcher": "e91e63",
     "router": "9c27b0", "multiviewer": "673ab7", "processor": "3f51b5",
     "converter": "00bcd4", "framesync": "0097a7", "embedder": "009688",
@@ -2709,6 +2752,8 @@ def commit_import(
     all_roles = repo.list_device_roles(session)
     for r in all_roles:
         role_cache[r["name"].lower().strip()] = r["id"]
+        # Also cache by slug for default role matching
+        role_cache[r["slug"]] = r["id"]
 
     for idx, product in enumerate(products):
         # Use a savepoint per product so that a single failure (e.g. duplicate
@@ -2745,14 +2790,56 @@ def commit_import(
             mfr_id = mfr_cache[mfr_key]
 
             # 2. Find-or-create DeviceRole
+            # First try to match a default role by mapping AI role names to
+            # default role slugs.  Fall back to creating a custom role.
             role_key = role_name.lower().strip()
             if role_key not in role_cache:
-                role_color = ROLE_COLOR_MAP.get(role_name, "9e9e9e")
-                created_role = repo.create_device_role(
-                    session, name=role_name, color=role_color
-                )
-                role_cache[role_key] = created_role["id"]
-                stats["roles"] += 1
+                # Map common AI role names → default role slugs
+                _AI_ROLE_TO_DEFAULT_SLUG: dict[str, str] = {
+                    "camera": "camera",
+                    "ccu": "camera-control-unit",
+                    "switcher": "vision-mixer",
+                    "router": "router",
+                    "network_switch": "network-switch",
+                    "patch_panel": "patch-panel",
+                    "embedder": "embedder",
+                    "deembedder": "de-embedder",
+                    "converter": "converter",
+                    "decoder": "decoder",
+                    "monitor": "monitor",
+                    "power_supply": "power-supply",
+                    "server": "server",
+                    "receiver": "receiver",
+                    "transmitter": "transmitter",
+                    "frame": "frame",
+                    "antenna": "antenna",
+                    "distribution_amp": "distribution-amplifier",
+                    "sync": "synchro-generator",
+                    "control_panel": "panel",
+                }
+                default_slug = _AI_ROLE_TO_DEFAULT_SLUG.get(role_key)
+                if default_slug and default_slug in role_cache:
+                    role_cache[role_key] = role_cache[default_slug]
+                elif default_slug:
+                    # Try DB lookup by slug
+                    default_role = repo.get_device_role_by_slug(session, default_slug)
+                    if default_role:
+                        role_cache[role_key] = default_role["id"]
+                        role_cache[default_slug] = default_role["id"]
+                    else:
+                        role_color = ROLE_COLOR_MAP.get(role_name, "9e9e9e")
+                        created_role = repo.create_device_role(
+                            session, name=role_name, color=role_color
+                        )
+                        role_cache[role_key] = created_role["id"]
+                        stats["roles"] += 1
+                else:
+                    role_color = ROLE_COLOR_MAP.get(role_name, "9e9e9e")
+                    created_role = repo.create_device_role(
+                        session, name=role_name, color=role_color
+                    )
+                    role_cache[role_key] = created_role["id"]
+                    stats["roles"] += 1
             role_id = role_cache[role_key]
 
             # 3. Find-or-create DeviceType

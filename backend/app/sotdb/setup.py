@@ -57,6 +57,32 @@ def _add_missing_columns(engine, metadata):
                 conn.execute(text(ddl))
 
 
+def _seed_default_roles(engine):
+    """Insert default device roles if they don't already exist."""
+    from sqlalchemy.orm import Session as OrmSession
+
+    from .models import SotDeviceRole
+    from ..sotdb.router import DEFAULT_ROLES
+
+    with OrmSession(engine) as session:
+        for name, slug, color in DEFAULT_ROLES:
+            existing = session.query(SotDeviceRole).filter_by(slug=slug).first()
+            if existing:
+                # Ensure the is_default flag is set on pre-existing matches
+                if not existing.is_default:
+                    existing.is_default = True
+                continue
+            role = SotDeviceRole(
+                name=name,
+                slug=slug,
+                color=color,
+                is_default=True,
+            )
+            session.add(role)
+            logger.info("Seeded default role: %s (%s)", name, slug)
+        session.commit()
+
+
 def init_sotdb():
     """Initialize SoT-DB tables in the database."""
     USE_DB = os.getenv("USE_DB", "0") == "1"
@@ -79,3 +105,10 @@ def init_sotdb():
     logger.info("Creating SoT-DB tables...")
     SotBase.metadata.create_all(engine)
     logger.info("SoT-DB tables created successfully")
+
+    # Seed default roles
+    logger.info("Seeding default device roles...")
+    try:
+        _seed_default_roles(engine)
+    except Exception as exc:
+        logger.warning("Default role seeding failed (non-fatal): %s", exc)

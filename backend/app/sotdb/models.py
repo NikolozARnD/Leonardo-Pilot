@@ -209,6 +209,7 @@ class SotDeviceRole(SotBase):
     color: Mapped[str] = mapped_column(String(6), default="9e9e9e", nullable=False)  # hex color
     description: Mapped[str | None] = mapped_column(Text, nullable=True)
     vm_role: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    is_default: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     created_at: Mapped[datetime] = mapped_column(
         TIMESTAMP(timezone=True), server_default=func.now(), nullable=False
     )

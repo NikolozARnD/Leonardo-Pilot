@@ -357,6 +357,7 @@ class SotDbRepository:
             "slug": role.slug,
             "color": role.color,
             "description": role.description,
+            "is_default": role.is_default,
         }
 
     # =====================
@@ -626,7 +627,7 @@ class SotDbRepository:
 
         role_dict = None
         if device.role:
-            role_dict = {"id": device.role.id, "name": device.role.name, "slug": device.role.slug, "color": device.role.color}
+            role_dict = {"id": device.role.id, "name": device.role.name, "slug": device.role.slug, "color": device.role.color, "is_default": device.role.is_default}
 
         site_dict = None
         if device.site:
