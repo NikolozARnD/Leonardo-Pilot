@@ -826,6 +826,12 @@ export async function deleteSotFrontPortTemplate(templateId: number): Promise<{ 
   return result;
 }
 
+export async function clearSotDeviceTypeTemplates(deviceTypeId: number): Promise<{ deleted: boolean; interface_templates: number; rear_port_templates: number; front_port_templates: number }> {
+  const result = await http<{ deleted: boolean; interface_templates: number; rear_port_templates: number; front_port_templates: number }>(`/sotdb/device-types/${deviceTypeId}/templates`, { method: "DELETE" });
+  await cacheManager.invalidateByPattern("sotdb:deviceTypes");
+  return result;
+}
+
 // ==================
 // Device Interfaces
 // ==================
