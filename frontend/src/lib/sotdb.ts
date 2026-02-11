@@ -599,18 +599,23 @@ export async function deleteSotRole(roleId: number): Promise<{ ok: boolean }> {
 export async function fetchSotDeviceTypes(params?: {
   manufacturer_id?: number;
   manufacturer?: string;
+  force?: boolean;
 }): Promise<SotDeviceType[]> {
   const cacheKey = "sotdb:deviceTypes";
-  const cached = await cacheManager.get<SotDeviceType[]>(cacheKey);
-  if (cached && !params?.manufacturer_id && !params?.manufacturer) {
-    perfMonitor.recordCacheHit(cacheKey);
-    return cached;
+  const force = params?.force;
+  if (!force) {
+    const cached = await cacheManager.get<SotDeviceType[]>(cacheKey);
+    if (cached && !params?.manufacturer_id && !params?.manufacturer) {
+      perfMonitor.recordCacheHit(cacheKey);
+      return cached;
+    }
   }
   if (!params?.manufacturer_id && !params?.manufacturer) {
     perfMonitor.recordCacheMiss(cacheKey);
   }
 
-  const result = await http<SotDeviceType[]>(`/sotdb/device-types${qs(params)}`);
+  const { force: _omit, ...queryParams } = params || {};
+  const result = await http<SotDeviceType[]>(`/sotdb/device-types${qs(Object.keys(queryParams).length ? queryParams : undefined)}`);
   if (!params?.manufacturer_id && !params?.manufacturer) {
     await cacheManager.set(cacheKey, result, undefined, 30000);
   }
