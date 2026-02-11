@@ -12,7 +12,7 @@ import { getDeviceUiName } from "../lib/deviceDisplay";
 import { clampZoom, addConnection, moveDevice, isFamilyInLayer } from "../lib/editor";
 import { checkPortCompatibility } from "../lib/portCompatibility";
 import { normalizeHexColor } from "../lib/colors";
-import { formatPortTypeLabel, getPortTypeColorFromType } from "../lib/portTypeStyles";
+import { formatPortTypeLabel, getPortTypeColor, getPortTypeColorFromType } from "../lib/portTypeStyles";
 import {
   eventToCanvasPoint,
   worldToScreen,
@@ -3080,16 +3080,16 @@ export function Canvas({
     return () => window.removeEventListener("pointermove", onMove);
   }, [clientToWorld, pending, viewport]);
 
-    // --- Connection color picking ---
+    // --- Connection color picking (aligned with signal-type bible) ---
   const DEFAULT_CONN_COLORS = [
-    { name: "Red",    hex: "#ef4444" },
-    { name: "Green",  hex: "#22c55e" },
-    { name: "Blue",   hex: "#3b82f6" },
-    { name: "Pink",   hex: "#ec4899" },
-    { name: "Grey",   hex: "#94a3b8" },
-    { name: "Purple", hex: "#a855f7" },
-    { name: "Yellow", hex: "#eab308" },
-    { name: "Orange", hex: "#f97316" },
+    { name: "Video",   hex: "#f97316" },
+    { name: "Audio",   hex: "#ec4899" },
+    { name: "Sync",    hex: "#14b8a6" },
+    { name: "Comm",    hex: "#38bdf8" },
+    { name: "IP",      hex: "#22c55e" },
+    { name: "Fiber",   hex: "#a855f7" },
+    { name: "Power",   hex: "#ef4444" },
+    { name: "General", hex: "#eab308" },
   ];
   // default when user hasn’t picked anything yet
   const FALLBACK_CONN_COLOR = "#94a3b8";
@@ -3164,24 +3164,25 @@ export function Canvas({
     }
 
     // Check port compatibility before connecting
-    const compat = checkPortCompatibility(
-      aPort.direction === "OUT" ? aPort : bPort,
-      aPort.direction === "IN" ? aPort : bPort,
-    );
+    const fromPort = aPort.direction === "OUT" ? aPort : bPort;
+    const toPort = aPort.direction === "IN" ? aPort : bPort;
+    const compat = checkPortCompatibility(fromPort, toPort);
+    // Auto-assign cable color from the OUT port's signal type
+    const autoColor = getPortTypeColor(fromPort) ?? getPortTypeColor(toPort) ?? pendingConnColor ?? FALLBACK_CONN_COLOR;
     if (!compat.compatible) {
       // Show compatibility warning modal instead of silently blocking
       setCompatWarning({
         reason: compat.reason || "Incompatible port types",
         fromEnd,
         toEnd,
-        color: pendingConnColor || FALLBACK_CONN_COLOR,
+        color: autoColor,
       });
       setPending(null);
       setCursorWorld(null);
       return;
     }
 
-    onChange(addConnection(graph, fromEnd, toEnd, pendingConnColor || FALLBACK_CONN_COLOR));
+    onChange(addConnection(graph, fromEnd, toEnd, autoColor));
     setPending(null);
     setCursorWorld(null);
   }
@@ -3496,7 +3497,9 @@ export function Canvas({
           const videoFlowPortKey = `${d.id}:${port.id}`;
           const isInVideoFlow = videoFlowPath.portKeys.has(videoFlowPortKey);
           const radius = selected || isSelectedPort || isInVideoFlow ? 6 : 5;
-          const strokeColor = isInVideoFlow ? "#22d3ee" : isSelectedPort ? "#bef264" : selected ? "#34d399" : "white";
+          const signalColor = getPortTypeColor(port) ?? "#94a3b8";
+          const fillColor = isInVideoFlow ? "#06b6d4" : signalColor;
+          const strokeColor = isInVideoFlow ? "#22d3ee" : isSelectedPort ? "#bef264" : selected ? "#34d399" : "rgba(255,255,255,0.7)";
           return (
             <g
               key={port.id}
@@ -3511,9 +3514,9 @@ export function Canvas({
                 cx={cx}
                 cy={cy}
                 r={radius}
-                fill={isInVideoFlow ? "#06b6d4" : "#10b981"}
+                fill={fillColor}
                 stroke={strokeColor}
-                strokeWidth={selected || isSelectedPort || isInVideoFlow ? 3 : 2}
+                strokeWidth={selected || isSelectedPort || isInVideoFlow ? 3 : 1.5}
               />
               <text x={cx + 9} y={cy + 0.5} fontSize={PORT_FONT} fill="#e2e8f0" dominantBaseline="middle">
                 {port.name}
@@ -3543,7 +3546,9 @@ export function Canvas({
           const videoFlowPortKey = `${d.id}:${port.id}`;
           const isInVideoFlow = videoFlowPath.portKeys.has(videoFlowPortKey);
           const radius = selected || isSelectedPort || isInVideoFlow ? 6 : 5;
-          const strokeColor = isInVideoFlow ? "#22d3ee" : isSelectedPort ? "#bef264" : selected ? "#60a5fa" : "white";
+          const signalColor = getPortTypeColor(port) ?? "#94a3b8";
+          const fillColor = isInVideoFlow ? "#06b6d4" : signalColor;
+          const strokeColor = isInVideoFlow ? "#22d3ee" : isSelectedPort ? "#bef264" : selected ? "#60a5fa" : "rgba(255,255,255,0.7)";
 
           // Position text to the left of the port
           const labelX = cx - 9;
@@ -3563,9 +3568,9 @@ export function Canvas({
                 cx={cx}
                 cy={cy}
                 r={radius}
-                fill={isInVideoFlow ? "#06b6d4" : "#38bdf8"}
+                fill={fillColor}
                 stroke={strokeColor}
-                strokeWidth={selected || isSelectedPort || isInVideoFlow ? 3 : 2}
+                strokeWidth={selected || isSelectedPort || isInVideoFlow ? 3 : 1.5}
               />
               <text
                 x={labelX}
@@ -3583,7 +3588,7 @@ export function Canvas({
                   x={xyNameX}
                   y={cy + 0.5}
                   fontSize={8}
-                  fill="#38bdf8"
+                  fill={signalColor}
                   dominantBaseline="middle"
                   textAnchor="end"
                   pointerEvents="none"

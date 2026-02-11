@@ -2,6 +2,7 @@ import type { Port } from "./editor";
 
 const VIDEO_COLOR = "#f97316";
 const AUDIO_COLOR = "#ec4899";
+const SYNC_COLOR = "#14b8a6";
 const CONTROL_COLOR = "#38bdf8";
 const NETWORK_COLOR = "#22c55e";
 const FIBER_COLOR = "#a855f7";
@@ -59,9 +60,26 @@ const COLOR_RULES: ColorRule[] = [
       "SPEAKON",
       "INTERCOM",
       "LOUDSPEAKER",
+      "MADI",
+      "DANTE",
+      "RAVENNA",
+      "AES67",
+    ],
+  },
+  {
+    color: SYNC_COLOR,
+    includes: [
+      "SYNC",
+      "GENLOCK",
+      "BLACKBURST",
+      "BBREF",
       "WORDCLOCK",
       "LTC",
+      "TIMECODE",
+      "PPS",
+      "TRILEVEL",
     ],
+    exact: ["REF"],
   },
   {
     color: NETWORK_COLOR,
@@ -77,6 +95,8 @@ const COLOR_RULES: ColorRule[] = [
       "RS485",
       "MIDI",
       "GPI",
+      "GPIO",
+      "TALLY",
       "KVM",
       "PS2",
       "FIREWIRE",
