@@ -500,6 +500,7 @@ class SotDbRepository:
         site_slug: Optional[str] = None,
         rack_id: Optional[int] = None,
         role_id: Optional[int] = None,
+        location_id: Optional[int] = None,
     ) -> List[dict]:
         stmt = select(SotDevice).options(
             joinedload(SotDevice.device_type).joinedload(SotDeviceType.manufacturer),
@@ -519,6 +520,8 @@ class SotDbRepository:
             stmt = stmt.where(SotDevice.rack_id == rack_id)
         if role_id:
             stmt = stmt.where(SotDevice.role_id == role_id)
+        if location_id:
+            stmt = stmt.where(SotDevice.location_id == location_id)
         stmt = stmt.order_by(SotDevice.name)
         rows = session.scalars(stmt).unique().all()
         return [self._device_to_dict(r, include_ports=True) for r in rows]

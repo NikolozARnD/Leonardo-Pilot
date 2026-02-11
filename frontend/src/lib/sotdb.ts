@@ -673,6 +673,7 @@ export async function fetchSotDevices(params?: {
   site?: string;
   rack_id?: number;
   role_id?: number;
+  location_id?: number;
 }): Promise<SotDevice[]> {
   const cacheKey = `sotdb:devices:${params?.site_id || "all"}`;
   const cached = await cacheManager.get<SotDevice[]>(cacheKey);

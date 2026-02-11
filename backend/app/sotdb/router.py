@@ -839,12 +839,13 @@ def list_devices(
     site_slug: Optional[str] = Query(None, alias="site"),
     rack_id: Optional[int] = Query(None),
     role_id: Optional[int] = Query(None),
+    location_id: Optional[int] = Query(None),
     session: Session = Depends(get_session),
     repo: SotDbRepository = Depends(get_repo),
     user: User = Depends(get_current_user),
 ):
-    """List devices, optionally filtered by site, rack, or role."""
-    return repo.list_devices(session, site_id=site_id, site_slug=site_slug, rack_id=rack_id, role_id=role_id)
+    """List devices, optionally filtered by site, rack, role, or location."""
+    return repo.list_devices(session, site_id=site_id, site_slug=site_slug, rack_id=rack_id, role_id=role_id, location_id=location_id)
 
 
 @router.get("/devices/{device_id}")
