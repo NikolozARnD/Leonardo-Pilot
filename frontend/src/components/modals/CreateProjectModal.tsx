@@ -581,18 +581,70 @@ export default function CreateProjectModal({
 
               {parseResult && !enriched.length && !commitResult && (
                 <div style={{ marginTop: 12 }}>
-                  <div style={{ color: "#e2e8f0", fontSize: 14, marginBottom: 8 }}>
-                    Parsed {parseResult.total_rows} products from "{parseResult.sheet_name}"
+                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 12 }}>
+                    <span style={{ color: "#e2e8f0", fontSize: 14 }}>
+                      Found{" "}
+                      <strong>{parseResult.unique_products || parseResult.products.length}</strong> unique products from{" "}
+                      <strong>{parseResult.total_rows}</strong> rows
+                      {(parseResult.duplicates_merged ?? 0) > 0 && (
+                        <span style={{ color: "#94a3b8", fontSize: 12, marginLeft: 8 }}>
+                          ({parseResult.duplicates_merged} duplicates merged)
+                        </span>
+                      )}
+                    </span>
+                    <span style={{ color: "#64748b", fontSize: 12 }}>
+                      Sheet: {parseResult.sheet_name}
+                    </span>
                   </div>
-                  <div style={{ color: "#94a3b8", fontSize: 12, marginBottom: 12 }}>
-                    Unique manufacturers: {parseResult.unique_manufacturers?.join(", ") || "N/A"}
+
+                  {/* Product table preview */}
+                  <div
+                    style={{
+                      maxHeight: 260,
+                      overflowY: "auto",
+                      borderRadius: 8,
+                      border: "1px solid #1e293b",
+                      marginBottom: 12,
+                    }}
+                  >
+                    <table
+                      style={{
+                        width: "100%",
+                        borderCollapse: "collapse",
+                        fontSize: 12,
+                      }}
+                    >
+                      <thead>
+                        <tr style={{ background: "#1e293b", position: "sticky", top: 0 }}>
+                          <th style={thStyle}>Model Code</th>
+                          <th style={thStyle}>Model</th>
+                          <th style={thStyle}>Manufacturer</th>
+                          <th style={thStyle}>Description</th>
+                          <th style={thStyle}>Qty</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {parseResult.products.map((p, i) => (
+                          <tr key={i} style={{ background: i % 2 === 0 ? "#0f172a" : "#131c2e" }}>
+                            <td style={{ ...tdStyle, fontFamily: "monospace", fontSize: 11 }}>{p.model_code || "-"}</td>
+                            <td style={tdStyle}>{p.model || p.model_code || "-"}</td>
+                            <td style={tdStyle}>{p.manufacturer || "-"}</td>
+                            <td style={{ ...tdStyle, maxWidth: 200, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                              {p.description || p.description_en || "-"}
+                            </td>
+                            <td style={tdStyle}>{p.quantity}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
                   </div>
+
                   <button
                     onClick={handleEnrich}
                     disabled={enriching}
                     style={{ ...btnPrimary, background: "#14b8a6" }}
                   >
-                    {enriching ? "Enriching with AI..." : "Enrich with AI & Import"}
+                    {enriching ? "Enriching with AI..." : `Enrich ${parseResult.products.length} products with AI`}
                   </button>
                   {enrichError && (
                     <div style={{ marginTop: 8, color: "#fca5a5", fontSize: 12 }}>{enrichError}</div>
@@ -786,3 +838,19 @@ export default function CreateProjectModal({
     </div>
   );
 }
+
+const thStyle: React.CSSProperties = {
+  padding: "10px 12px",
+  textAlign: "left",
+  color: "#94a3b8",
+  fontWeight: 600,
+  fontSize: 12,
+  textTransform: "uppercase",
+  letterSpacing: "0.05em",
+};
+
+const tdStyle: React.CSSProperties = {
+  padding: "8px 12px",
+  color: "#e2e8f0",
+  borderBottom: "1px solid #1e293b",
+};
