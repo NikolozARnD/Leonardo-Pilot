@@ -5,7 +5,7 @@ import type { GraphState, Device, Port, Connection } from "./editor";
 import type { DrawingsState, DrawingObject, ShapePresetType } from "./drawing";
 import { getShapePreviewPath, LINE_VARIANTS } from "./drawing";
 import type { RouteShape, RouteStyle } from "./routes";
-import { getPortTypeColor, getPortShape, portShapeSvgAttrs } from "./portTypeStyles";
+import { getPortCategoryColor, getPortShape, portShapeSvgAttrs } from "./portTypeStyles";
 
 // Page dimensions in mm
 const PAGE_SIZES: Record<string, { w: number; h: number }> = {
@@ -189,7 +189,7 @@ function renderDevice(dev: Device, bwMode: boolean): string {
     ports.forEach((port, i) => {
       const py = BODY_PAD_TOP + i * spacing;
       const px = side === "left" ? 0 : w;
-      const portColor = bwMode ? "#000" : (getPortTypeColor(port) || "#94a3b8");
+      const portColor = bwMode ? "#000" : (getPortCategoryColor(port) || "#94a3b8");
       const strokeCol = bwMode ? "#000" : "#1e293b";
       const shapeInfo = getPortShape(port);
       const r = 4;

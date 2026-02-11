@@ -12,7 +12,8 @@ import { getDeviceUiName } from "../lib/deviceDisplay";
 import { clampZoom, addConnection, moveDevice, isFamilyInLayer } from "../lib/editor";
 import { checkPortCompatibility } from "../lib/portCompatibility";
 import { normalizeHexColor } from "../lib/colors";
-import { formatPortTypeLabel, getPortTypeColor, getPortTypeColorFromType, getPortShape, type PortShapeType } from "../lib/portTypeStyles";
+import { formatPortTypeLabel, getPortTypeColor, getPortTypeColorFromType, getPortCategoryColor, getPortShape, type PortShapeType } from "../lib/portTypeStyles";
+import { resolveSignalLineStyle } from "../lib/cableColorConfig";
 import {
   eventToCanvasPoint,
   worldToScreen,
@@ -3120,18 +3121,17 @@ export function Canvas({
 
     // --- Connection color picking (aligned with signal-type bible) ---
   const DEFAULT_CONN_COLORS = [
-    { name: "Video",   hex: "#f97316" },
-    { name: "Audio",   hex: "#ec4899" },
-    { name: "Sync",    hex: "#14b8a6" },
-    { name: "Comm",    hex: "#38bdf8" },
-    { name: "IP",      hex: "#22c55e" },
-    { name: "Fiber",   hex: "#a855f7" },
+    { name: "Video",   hex: "#a855f7" },
+    { name: "Audio",   hex: "#10b981" },
+    { name: "Network", hex: "#0ea5e9" },
+    { name: "Control", hex: "#06b6d4" },
+    { name: "Fiber",   hex: "#f59e0b" },
     { name: "Power",   hex: "#ef4444" },
     { name: "General", hex: "#eab308" },
   ];
   // default when user hasn’t picked anything yet
   const FALLBACK_CONN_COLOR = "#94a3b8";
-  const [pendingConnColor, setPendingConnColor] = useState<string>(DEFAULT_CONN_COLORS[2].hex);
+  const [pendingConnColor, setPendingConnColor] = useState<string>(DEFAULT_CONN_COLORS[0].hex);
 
   function handlePortClick(d: Device, p: Port) {
     // Video Flow mode: trace signal path from this port
@@ -3540,8 +3540,8 @@ export function Canvas({
           const isInVideoFlow = videoFlowPath.portKeys.has(videoFlowPortKey);
           const baseRadius = selected || isSelectedPort || isInVideoFlow ? 7 : 6;
           const radius = baseRadius * pf;
-          const signalColor = getPortTypeColor(port) ?? "#94a3b8";
-          const fillColor = isInVideoFlow ? "#06b6d4" : signalColor;
+          const categoryColor = getPortCategoryColor(port) ?? "#94a3b8";
+          const fillColor = isInVideoFlow ? "#06b6d4" : categoryColor;
           const strokeColor = isInVideoFlow ? "#22d3ee" : isSelectedPort ? "#bef264" : selected ? "#34d399" : "rgba(255,255,255,0.7)";
           const sw = (selected || isSelectedPort || isInVideoFlow ? 3 : 1.5) * pf;
           const shapeInfo = getPortShape(port);
@@ -3606,8 +3606,8 @@ export function Canvas({
           const isInVideoFlow = videoFlowPath.portKeys.has(videoFlowPortKey);
           const baseRadius = selected || isSelectedPort || isInVideoFlow ? 7 : 6;
           const radius = baseRadius * pf;
-          const signalColor = getPortTypeColor(port) ?? "#94a3b8";
-          const fillColor = isInVideoFlow ? "#06b6d4" : signalColor;
+          const categoryColor = getPortCategoryColor(port) ?? "#94a3b8";
+          const fillColor = isInVideoFlow ? "#06b6d4" : categoryColor;
           const strokeColor = isInVideoFlow ? "#22d3ee" : isSelectedPort ? "#bef264" : selected ? "#60a5fa" : "rgba(255,255,255,0.7)";
           const sw = (selected || isSelectedPort || isInVideoFlow ? 3 : 1.5) * pf;
           const shapeInfo = getPortShape(port);
@@ -4018,17 +4018,35 @@ export function Canvas({
             : geom.paths;
 
           const isInVideoFlow = videoFlowPath.connectionIds.has(c.id);
-          return renderPaths.map((path, idx) => (
-            <path
-              key={`${c.id}-${idx}`}
-              d={path.d}
-              fill="none"
-              stroke={isInVideoFlow ? "#22d3ee" : c.color ?? "rgba(148,163,184,0.9)"}
-              strokeWidth={isInVideoFlow ? 3 : path.thin ? 1.5 : 2}
-              pointerEvents="none"
-              opacity={mode === "videoFlow" && videoFlowHighlight && !isInVideoFlow ? 0.2 : 1}
-            />
-          ));
+
+          // Detect power cable (double-line style) from connected port types
+          const _fromDev = deviceMap.get(c.from.deviceId);
+          const _toDev = deviceMap.get(c.to.deviceId);
+          const _fromPort = _fromDev ? resolvePortForDevice(_fromDev, c.from, visiblePortsByDevice.get(_fromDev.id) ?? _fromDev.ports ?? []) : null;
+          const _toPort = _toDev ? resolvePortForDevice(_toDev, c.to, visiblePortsByDevice.get(_toDev.id) ?? _toDev.ports ?? []) : null;
+          const isPowerCable = (_fromPort?.type && resolveSignalLineStyle(String(_fromPort.type)) === "double") ||
+                               (_toPort?.type && resolveSignalLineStyle(String(_toPort.type)) === "double");
+          const cableColor = isInVideoFlow ? "#22d3ee" : c.color ?? "rgba(148,163,184,0.9)";
+          const flowOpacity = mode === "videoFlow" && videoFlowHighlight && !isInVideoFlow ? 0.2 : 1;
+
+          return renderPaths.map((path, idx) =>
+            isPowerCable && !isInVideoFlow ? (
+              <g key={`${c.id}-${idx}`}>
+                <path d={path.d} fill="none" stroke={cableColor} strokeWidth={path.thin ? 3 : 5} pointerEvents="none" opacity={flowOpacity} />
+                <path d={path.d} fill="none" stroke={canvasBgColor} strokeWidth={path.thin ? 1 : 1.5} pointerEvents="none" opacity={flowOpacity} />
+              </g>
+            ) : (
+              <path
+                key={`${c.id}-${idx}`}
+                d={path.d}
+                fill="none"
+                stroke={cableColor}
+                strokeWidth={isInVideoFlow ? 3 : path.thin ? 1.5 : 2}
+                pointerEvents="none"
+                opacity={flowOpacity}
+              />
+            )
+          );
         })}
 
         {/* Connection + routes overlay */}
@@ -4175,6 +4193,15 @@ export function Canvas({
               const inlineBoundsHeight = inlineBoxHeight;
 
               const isInVideoFlow = videoFlowPath.connectionIds.has(c.id);
+              const isPowerCableInteractive =
+                (Aport?.type && resolveSignalLineStyle(String(Aport.type)) === "double") ||
+                (Bport?.type && resolveSignalLineStyle(String(Bport.type)) === "double");
+              const interactiveCableColor = isSelected
+                ? "rgba(59,130,246,0.95)"
+                : isInVideoFlow
+                ? "#22d3ee"
+                : c.color ?? "rgba(148,163,184,0.9)";
+              const interactiveFlowOpacity = mode === "videoFlow" && videoFlowHighlight && !isInVideoFlow ? 0.2 : 1;
               return (
                 <g key={c.id}>
                   {renderPaths.map((path, idx) => (
@@ -4190,22 +4217,23 @@ export function Canvas({
                         style={{ cursor: "pointer" }}
                         onMouseDown={(e) => handleConnectionMouseDown(c, e)}
                       />
-                      {/* visible cable */}
-                      <path
-                        d={path.d}
-                        fill="none"
-                        stroke={
-                          isSelected
-                            ? "rgba(59,130,246,0.95)"
-                            : isInVideoFlow
-                            ? "#22d3ee"
-                            : c.color ?? "rgba(148,163,184,0.9)"
-                        }
-                        strokeWidth={isSelected ? (path.thin ? 2 : 3) : isInVideoFlow ? 3 : path.thin ? 1.5 : 2}
-                        data-connection-id={c.id}
-                        pointerEvents="none"
-                        opacity={mode === "videoFlow" && videoFlowHighlight && !isInVideoFlow ? 0.2 : 1}
-                      />
+                      {/* visible cable (double line for power, single for others) */}
+                      {isPowerCableInteractive && !isSelected && !isInVideoFlow ? (
+                        <>
+                          <path d={path.d} fill="none" stroke={interactiveCableColor} strokeWidth={path.thin ? 3 : 5} data-connection-id={c.id} pointerEvents="none" opacity={interactiveFlowOpacity} />
+                          <path d={path.d} fill="none" stroke={canvasBgColor} strokeWidth={path.thin ? 1 : 1.5} pointerEvents="none" opacity={interactiveFlowOpacity} />
+                        </>
+                      ) : (
+                        <path
+                          d={path.d}
+                          fill="none"
+                          stroke={interactiveCableColor}
+                          strokeWidth={isSelected ? (path.thin ? 2 : 3) : isInVideoFlow ? 3 : path.thin ? 1.5 : 2}
+                          data-connection-id={c.id}
+                          pointerEvents="none"
+                          opacity={interactiveFlowOpacity}
+                        />
+                      )}
                     </g>
                   ))}
 
@@ -5015,11 +5043,13 @@ export function Canvas({
                 : deviceCenter(dev);
               const B = cursorWorld;
               const midX = (A.x + B.x) / 2;
+              // Auto-detect Bible color from port type, fall back to picker color
+              const ghostColor = (firstPort ? getPortTypeColor(firstPort) : null) ?? pendingConnColor ?? FALLBACK_CONN_COLOR;
               return (
                 <path
                   d={`M ${A.x},${A.y} C ${midX},${A.y} ${midX},${B.y} ${B.x},${B.y}`}
                   fill="none"
-                  stroke={pendingConnColor || FALLBACK_CONN_COLOR}
+                  stroke={ghostColor}
                   strokeDasharray="6 6"
                   strokeWidth={2}
                   pointerEvents="none"

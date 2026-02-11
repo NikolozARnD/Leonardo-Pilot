@@ -259,3 +259,90 @@ export function resolveSignalId(portType: string): string | null {
   }
   return null;
 }
+
+/* ================================================================
+   PORT CATEGORY COLOURS (for port shape fills on the canvas)
+   ================================================================
+   These match the Port Types tab in the Bible modal.
+   Port fills use broad category colours for quick visual scanning,
+   while cable colours use the signal-specific colours above.
+   ================================================================ */
+export const PORT_CATEGORY_COLORS: Record<string, string> = {
+  video:   "#a855f7",
+  audio:   "#10b981",
+  network: "#0ea5e9",
+  control: "#06b6d4",
+  fiber:   "#f59e0b",
+  power:   "#ef4444",
+  general: "#eab308",
+};
+
+type CategoryRule = {
+  category: string;
+  includes?: string[];
+  exact?: string[];
+};
+
+/**
+ * Category rules – checked in order, first match wins.
+ * Fiber & Network come first because their connectors can carry
+ * signals from multiple broader categories.
+ */
+const CATEGORY_RULES: CategoryRule[] = [
+  { category: "fiber",   includes: ["FIBER", "LC", "SC", "ST", "MTRJ", "E2000", "SFP", "QSFP", "MPO", "MTP", "FIBERSM", "SINGLEMODE"] },
+  { category: "network", includes: ["RJ45", "RJ12", "8P8C", "BASET", "ETHERNET", "NETWORK", "DANTE", "RAVENNA", "AES67"] },
+  { category: "power",   includes: ["POWER", "PSU", "PWR", "IEC", "CEE", "POWERCON", "PWRCON", "WAGO"] },
+  { category: "audio",   includes: ["XLR", "JACK", "AES", "ANALOGAUDIO", "ANALOG", "SPDIF", "TOSLINK", "SPEAKON", "INTERCOM", "LOUDSPEAKER", "MADI", "LTC", "TIMECODE", "WORDCLOCK", "TELEPHONE"] },
+  { category: "control", includes: ["USB", "SERIAL", "RS232", "RS422", "RS485", "MIDI", "GPI", "GPIO", "TALLY", "KVM", "PS2", "FIREWIRE", "THUNDERBOLT", "SUBD", "PHOENIX", "CNA", "PCIE", "SAS", "ESATA"] },
+  { category: "general", includes: ["MULTIPIN", "DHI", "DHCAM", "SMPTE"] },
+  { category: "video",   includes: ["BNC", "MICROBNC", "BNCLOOP", "DIN1023", "SDI", "HDSDI", "12GSDI", "6GSDI", "3GSDI", "ASI", "CVBS", "ANALOGVIDEO", "VIDEO", "RCA", "SCART", "YCVIDEO", "RF", "COAX", "HDMI", "DISPLAYPORT", "DVI", "VGA", "SYNC", "GENLOCK", "BLACKBURST", "BBREF", "TRILEVEL", "PPS"] },
+  { category: "video",   exact: ["F", "N", "SMA", "REF", "DP"] },
+];
+
+function matchesCategoryRule(typeKey: string, rule: CategoryRule): boolean {
+  if (!typeKey) return false;
+  const exact = rule.exact?.map(normalizeKey) ?? [];
+  if (exact.includes(typeKey)) return true;
+  const includes = rule.includes?.map(normalizeKey) ?? [];
+  return includes.some((frag) => frag && typeKey.includes(frag));
+}
+
+/** Resolve the Bible category for a port type string (e.g. "video", "audio", "fiber"). */
+export function resolvePortCategory(portType: string): string | null {
+  if (!portType) return null;
+  const typeKey = normalizeKey(portType);
+  for (const rule of CATEGORY_RULES) {
+    if (matchesCategoryRule(typeKey, rule)) {
+      return rule.category;
+    }
+  }
+  return null;
+}
+
+/** Resolve the Bible category colour for a port type string. */
+export function resolvePortCategoryColor(portType: string): string | null {
+  const cat = resolvePortCategory(portType);
+  return cat ? PORT_CATEGORY_COLORS[cat] ?? null : null;
+}
+
+/* ================================================================
+   SIGNAL LINE STYLE RESOLUTION
+   ================================================================ */
+const _lineStyleMap = new Map<string, "double">();
+for (const defs of Object.values(ALL_SIGNAL_DEFAULTS)) {
+  for (const d of defs) {
+    if (d.lineStyle) _lineStyleMap.set(d.id, d.lineStyle);
+  }
+}
+
+/** Get the line style for a signal id (e.g. "double" for power cables). */
+export function getSignalLineStyle(signalId: string): "double" | undefined {
+  return _lineStyleMap.get(signalId);
+}
+
+/** Resolve the cable line style from a port type string. */
+export function resolveSignalLineStyle(portType: string): "double" | undefined {
+  const signalId = resolveSignalId(portType);
+  if (!signalId) return undefined;
+  return _lineStyleMap.get(signalId);
+}
