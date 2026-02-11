@@ -522,7 +522,7 @@ export default function SotDbPanel({ open, onClose, navigateToDeviceId, onNaviga
     if (kind === "fiber") return "FIB";
     if (kind === "control") return "GPI";
     if (kind === "power") return "PWR";
-    return kind.toUpperCase().slice(0, 4);
+    return (kind as string).toUpperCase().slice(0, 4);
   };
   const getSeed = (kind: PortKind, direction: "IN" | "OUT") =>
     portSeeds[seedKey(kind, direction)] || { base: defaultBaseFor(kind), qty: 1, type: "" };

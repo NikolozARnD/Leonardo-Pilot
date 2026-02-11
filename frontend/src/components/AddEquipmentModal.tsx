@@ -721,7 +721,7 @@ export default function AddEquipmentModal({ open, onClose, onSubmit }: Props) {
         type: seed.type || "",
         direction,
         kind,
-        source: "leonardo",
+        source: "leonardo" as const,
         positions: kind === "rear_port" ? 1 : undefined,
       })),
     ]);

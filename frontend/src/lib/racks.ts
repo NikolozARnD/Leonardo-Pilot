@@ -26,7 +26,7 @@ export interface Rack {
   netboxSiteId?: string | number;
   netboxSiteSlug?: string;
   netboxSiteName?: string | null;
-  netboxLocationId?: string | number;
+  netboxLocationId?: string | number | null;
   netboxLocationName?: string | null;
   netboxRackId?: string | number;
   netboxRackName?: string;

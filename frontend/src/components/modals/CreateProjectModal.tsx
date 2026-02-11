@@ -213,7 +213,7 @@ export default function CreateProjectModal({
     setEnrichError(null);
     try {
       const result = await aiEnrichProducts(parseResult.products);
-      setEnriched(result.map((p: any) => ({ ...p, _selected: true })));
+      setEnriched(result.enriched.map((p: any) => ({ ...p, _selected: true })));
     } catch (e: any) {
       setEnrichError(e?.message || "AI enrichment failed");
     } finally {
@@ -645,7 +645,7 @@ export default function CreateProjectModal({
                         </div>
                         <div style={{ flex: 1, minWidth: 0 }}>
                           <div style={{ color: "#e2e8f0", fontSize: 13, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
-                            {p.manufacturer || p.ai_manufacturer_normalized || "Unknown"} - {p.model_code || "N/A"}
+                            {p.manufacturer || p.ai_manufacturer || "Unknown"} - {p.model_code || "N/A"}
                           </div>
                           <div style={{ color: "#64748b", fontSize: 11 }}>
                             Role: {p.ai_role || "N/A"} | Qty: {p.quantity || 1}

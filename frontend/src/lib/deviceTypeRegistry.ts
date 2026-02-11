@@ -17,6 +17,7 @@ export type ModuleBayTemplate = {
 };
 
 export type DeviceTypeExtras = {
+  id?: number;
   deviceTypeId?: string | number;
   slug?: string | null;
   model?: string | null;

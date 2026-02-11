@@ -39,7 +39,7 @@ export default function McpHealth() {
       <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
         <strong>MCP NetBox</strong>
         {loading ? <span>⏳</span> : health?.ok ? <span>🟢</span> : <span>🔴</span>}
-        <button onClick={load} style={{ marginLeft: "auto" }}>Refresh</button>
+        <button onClick={() => load(() => true)} style={{ marginLeft: "auto" }}>Refresh</button>
       </div>
       {err && <div style={{ color: "#fca5a5", marginTop: 8 }}>Error: {err}</div>}
 

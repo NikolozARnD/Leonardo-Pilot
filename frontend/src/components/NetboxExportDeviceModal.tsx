@@ -722,7 +722,7 @@ export default function NetboxExportDeviceModal({
               <option value="">—</option>
               {rackOptions.map((r) => (
                 <option key={r.id} value={String(r.id)}>
-                  {r.name || r.display_name || r.id}
+                  {r.name || r.display || r.id}
                 </option>
               ))}
               {rack && !rackOptions.some((r) => String(r.id) === rack) ? (

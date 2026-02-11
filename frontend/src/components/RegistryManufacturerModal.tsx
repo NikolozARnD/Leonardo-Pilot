@@ -1,5 +1,5 @@
 import React, { useState } from "react";
-import { ensureNetboxManufacturer } from "../../lib/api";
+import { ensureNetboxManufacturer } from "../lib/api";
 import { useNetboxRegistry } from "../hooks/useNetboxRegistry";
 
 /* =========================================================

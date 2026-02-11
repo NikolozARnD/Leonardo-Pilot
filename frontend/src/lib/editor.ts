@@ -15,6 +15,7 @@ export interface DeviceVertex {
   deviceId: string;
   side: VertexSide;
   x: number;
+  y?: number;
   yTop: number;
   yBottom: number;
 }
@@ -132,6 +133,13 @@ export type DeviceNetboxMeta = {
     uEnd?: number | null;
   } | null;
   lastImportedRackVersion?: string | null;
+
+  // Extended NetBox metadata from device imports
+  location?: { id?: number | string; name?: string; slug?: string } | null;
+  tenant?: any;
+  status?: any;
+  tags?: any;
+  custom_fields?: Record<string, any> | null;
 };
 
 export interface Device {
@@ -143,10 +151,12 @@ export interface Device {
   h: number;     // BODY height
   color?: string;
   netboxRoleColor?: string | null;
+  name?: string;
   customName?: string;
   role?: string;
   manufacturer?: string;
   model?: string;
+  deviceType?: string;
   deviceTypeId?: string | number;
   deviceTypeRole?: "parent" | "child" | "neither";
   uHeight?: number | null;
@@ -161,6 +171,7 @@ export interface Device {
   // Optional NetBox metadata snapshot preserved across canvases
   netbox?: DeviceNetboxMeta;
   netboxDeviceId?: number | string | null;
+  netboxId?: number | string | null;
 }
 
 export interface ConnectionEnd {

@@ -318,7 +318,7 @@ describe("OperationQueue – conflict handling", () => {
     vi.useFakeTimers();
     operationQueue.clear();
     onConflictSpy = vi.fn();
-    operationQueue.configure({ onConflict: onConflictSpy });
+    operationQueue.configure({ onConflict: onConflictSpy as any });
     operationQueue.setProject("test-project", 1);
 
     fetchSpy = vi.fn().mockResolvedValue({
@@ -364,7 +364,7 @@ describe("OperationQueue – retry on failure", () => {
     operationQueue.configure({
       maxRetries: 2,
       retryDelayMs: 1000,
-      onError: onErrorSpy,
+      onError: onErrorSpy as any,
     });
     operationQueue.setProject("test-project", 1);
   });

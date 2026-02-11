@@ -936,7 +936,7 @@ export default function NetworkConfigModal({
 
     const ip: IPAddress = {
       id: crypto.randomUUID(),
-      address: newIP.address,
+      address: newIP.address!,
       vlanId: newIP.vlanId,
       deviceId: newIP.deviceId,
       deviceName: devices?.find((d) => d.id === newIP.deviceId)?.name,

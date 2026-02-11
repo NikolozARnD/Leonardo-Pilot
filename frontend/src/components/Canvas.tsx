@@ -53,7 +53,8 @@ type Mode =
   | "vertexConnect"
   | "patchPanel"
   | "crossPoints"
-  | "videoFlow";
+  | "videoFlow"
+  | "networkConfig";
 
 type Props = {
   graph: GraphState;
@@ -152,6 +153,10 @@ type Props = {
 
   /** Callback when connections are deleted — passes labels of removed connections */
   onConnectionsDeleted?: (labels: string[]) => void;
+
+  /** Port label sizing */
+  portLabelBasePx?: number;
+  portLabelScale?: number;
 };
 
 const BOX_W = 160;
@@ -1409,7 +1414,7 @@ export function Canvas({
 
   function resolvePortForDevice(
     dev: Device | undefined,
-    end: { portId?: string; portName?: string },
+    end: { portId?: string | null; portName?: string },
     portsOverride?: Port[]
   ) {
     if (!dev) return undefined;
@@ -4707,7 +4712,7 @@ export function Canvas({
                             fontSize={10 / zoom} // constant label size on screen
                             fill="#cbd5e1"
                             textAnchor="middle"
-                            dominantBaseline="baseline"
+                            dominantBaseline="auto"
                             style={{ userSelect: "none" }}
                           >
                             {a.label}
