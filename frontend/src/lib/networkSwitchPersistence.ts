@@ -218,7 +218,7 @@ async function saveNetworkConfigToBackend(
         console.debug("[NetworkConfig] Backend endpoint not available, using localStorage only");
         return true;
       }
-      throw new Error(`HTTP ${response.status}`);
+      throw new Error(`Request failed (${response.status})`);
     }
 
     console.debug(`[NetworkConfig] Saved to backend for project ${projectId}`);
@@ -241,7 +241,7 @@ export async function loadNetworkConfigFromBackend(projectId: string | null): Pr
       if (response.status === 404) {
         return null; // No saved config
       }
-      throw new Error(`HTTP ${response.status}`);
+      throw new Error(`Request failed (${response.status})`);
     }
 
     const data = await response.json();

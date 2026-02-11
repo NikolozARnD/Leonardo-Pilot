@@ -2,6 +2,12 @@
 import { API_ROOT, authHeaders } from "../components/lib/auth";
 const BASE = `${API_ROOT}/projects`;
 
+async function extractErr(res: Response, fallback: string): Promise<string> {
+  const text = await res.text().catch(() => "");
+  try { const j = JSON.parse(text); if (j && typeof j.detail === "string") return j.detail; } catch {}
+  return text || `${fallback} (${res.status})`;
+}
+
 export type PortEndpoint = {
   deviceId: string;
   portId?: string | null;
@@ -23,13 +29,13 @@ export async function previewNextLabel(projectId: string, prefix: string) {
   const res = await fetch(`${BASE}/${projectId}/labels/preview?prefix=${encodeURIComponent(prefix)}`, {
     headers: authHeaders(),
   });
-  if (!res.ok) throw new Error(`previewNextLabel failed: ${res.status}`);
+  if (!res.ok) throw new Error(await extractErr(res, "Preview label failed"));
   return res.json() as Promise<{ label: string; number: number }>;
 }
 
 export async function listCables(projectId: string) {
   const res = await fetch(`${BASE}/${projectId}/cables`, { headers: authHeaders() });
-  if (!res.ok) throw new Error(`listCables failed: ${res.status}`);
+  if (!res.ok) throw new Error(await extractErr(res, "Listing cables failed"));
   return res.json() as Promise<CableRecord[]>;
 }
 
@@ -45,7 +51,7 @@ export async function allocateCable(
     headers: authHeaders({ "Content-Type": "application/json" }),
     body: JSON.stringify({ connectionType, a, b, ...opts }),
   });
-  if (!res.ok) throw new Error(`allocateCable failed: ${res.status}`);
+  if (!res.ok) throw new Error(await extractErr(res, "Allocating cable failed"));
   return res.json() as Promise<CableRecord>;
 }
 
@@ -55,7 +61,7 @@ export async function renameCable(projectId: string, currentLabel: string, newLa
     headers: authHeaders({ "Content-Type": "application/json" }),
     body: JSON.stringify({ newLabel, notes }),
   });
-  if (!res.ok) throw new Error(`renameCable failed: ${res.status}`);
+  if (!res.ok) throw new Error(await extractErr(res, "Renaming cable failed"));
   return res.json() as Promise<CableRecord>;
 }
 
@@ -64,7 +70,7 @@ export async function deleteCable(projectId: string, label: string) {
     method: "DELETE",
     headers: authHeaders(),
   });
-  if (!res.ok && res.status !== 404) throw new Error(`deleteCable failed: ${res.status}`);
+  if (!res.ok && res.status !== 404) throw new Error(await extractErr(res, "Deleting cable failed"));
   return res.json() as Promise<{ deleted: string }>;
 }
 
@@ -74,7 +80,7 @@ export async function bulkDeleteCables(projectId: string, labels: string[]) {
     headers: authHeaders({ "Content-Type": "application/json" }),
     body: JSON.stringify({ labels }),
   });
-  if (!res.ok) throw new Error(`bulkDeleteCables failed: ${res.status}`);
+  if (!res.ok) throw new Error(await extractErr(res, "Bulk deleting cables failed"));
   return res.json() as Promise<{ deleted: string[] }>;
 }
 
@@ -93,6 +99,6 @@ export async function bulkRegisterCables(projectId: string, cables: BulkCableIte
     headers: authHeaders({ "Content-Type": "application/json" }),
     body: JSON.stringify({ cables }),
   });
-  if (!res.ok) throw new Error(`bulkRegisterCables failed: ${res.status}`);
+  if (!res.ok) throw new Error(await extractErr(res, "Bulk registering cables failed"));
   return res.json() as Promise<CableRecord[]>;
 }

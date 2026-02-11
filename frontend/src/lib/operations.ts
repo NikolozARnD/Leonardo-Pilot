@@ -431,7 +431,9 @@ class OperationQueue {
 
     if (!res.ok) {
       const details = await res.text().catch(() => "");
-      throw new Error(`Operation flush failed: ${res.status} ${details}`.trim());
+      let detail = details;
+      try { const j = JSON.parse(details); if (j && typeof j.detail === "string") detail = j.detail; } catch {}
+      throw new Error(detail || `Operation flush failed (${res.status})`);
     }
 
     return res.json();

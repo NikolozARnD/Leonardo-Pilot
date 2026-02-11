@@ -85,10 +85,15 @@ class SotDbRepository:
         session.flush()
         return self._site_to_dict(site)
 
-    def delete_site(self, session: Session, site_id: int) -> bool:
+    def delete_site(self, session: Session, site_id: int) -> bool | str:
         site = session.scalar(select(SotSite).where(SotSite.id == site_id))
         if not site:
             return False
+        device_count = session.scalar(
+            select(func.count()).select_from(SotDevice).where(SotDevice.site_id == site_id)
+        ) or 0
+        if device_count > 0:
+            return f"Cannot delete site '{site.name}': {device_count} device(s) still assigned to this site"
         session.delete(site)
         session.flush()
         return True
@@ -274,10 +279,15 @@ class SotDbRepository:
         session.flush()
         return self._manufacturer_to_dict(mfr)
 
-    def delete_manufacturer(self, session: Session, manufacturer_id: int) -> bool:
+    def delete_manufacturer(self, session: Session, manufacturer_id: int) -> bool | str:
         mfr = session.scalar(select(SotManufacturer).where(SotManufacturer.id == manufacturer_id))
         if not mfr:
             return False
+        dt_count = session.scalar(
+            select(func.count()).select_from(SotDeviceType).where(SotDeviceType.manufacturer_id == manufacturer_id)
+        ) or 0
+        if dt_count > 0:
+            return f"Cannot delete manufacturer '{mfr.name}': {dt_count} device type(s) still assigned to this manufacturer"
         session.delete(mfr)
         session.flush()
         return True
@@ -327,10 +337,15 @@ class SotDbRepository:
         session.flush()
         return self._role_to_dict(role)
 
-    def delete_device_role(self, session: Session, role_id: int) -> bool:
+    def delete_device_role(self, session: Session, role_id: int) -> bool | str:
         role = session.scalar(select(SotDeviceRole).where(SotDeviceRole.id == role_id))
         if not role:
             return False
+        device_count = session.scalar(
+            select(func.count()).select_from(SotDevice).where(SotDevice.role_id == role_id)
+        ) or 0
+        if device_count > 0:
+            return f"Cannot delete device role '{role.name}': {device_count} device(s) still assigned to this role"
         session.delete(role)
         session.flush()
         return True
@@ -404,10 +419,21 @@ class SotDbRepository:
         session.flush()
         return self._device_type_to_dict(dt)
 
-    def delete_device_type(self, session: Session, device_type_id: int) -> bool:
+    def delete_device_type(self, session: Session, device_type_id: int) -> bool | str:
         dt = session.scalar(select(SotDeviceType).where(SotDeviceType.id == device_type_id))
         if not dt:
             return False
+        device_count = session.scalar(
+            select(func.count()).select_from(SotDevice).where(SotDevice.device_type_id == device_type_id)
+        ) or 0
+        if device_count > 0:
+            names = [
+                d.name for d in session.scalars(
+                    select(SotDevice).where(SotDevice.device_type_id == device_type_id).limit(5)
+                ).all()
+            ]
+            suffix = f" and {device_count - len(names)} more" if device_count > len(names) else ""
+            return f"Cannot delete device type '{dt.model}': {device_count} device(s) still assigned ({', '.join(names)}{suffix})"
         session.delete(dt)
         session.flush()
         return True
@@ -518,7 +544,13 @@ class SotDbRepository:
         role_id: int,
         site_id: int,
         **kwargs
-    ) -> dict:
+    ) -> dict | str:
+        # Check for duplicate name within the same site
+        existing = session.scalar(
+            select(SotDevice).where(SotDevice.site_id == site_id, SotDevice.name == name)
+        )
+        if existing:
+            return f"Cannot create device: a device named '{name}' already exists in this site"
         device = SotDevice(
             name=name,
             device_type_id=device_type_id,
@@ -531,11 +563,24 @@ class SotDbRepository:
         session.refresh(device)
         return self._device_to_dict(device)
 
-    def update_device(self, session: Session, device_id: int, **kwargs) -> Optional[dict]:
+    def update_device(self, session: Session, device_id: int, **kwargs) -> Optional[dict] | str:
         stmt = select(SotDevice).where(SotDevice.id == device_id)
         device = session.scalar(stmt)
         if not device:
             return None
+        # Check for duplicate name within the same site
+        new_name = kwargs.get("name")
+        new_site_id = kwargs.get("site_id", device.site_id)
+        if new_name and (new_name != device.name or new_site_id != device.site_id):
+            existing = session.scalar(
+                select(SotDevice).where(
+                    SotDevice.site_id == new_site_id,
+                    SotDevice.name == new_name,
+                    SotDevice.id != device_id,
+                )
+            )
+            if existing:
+                return f"Cannot rename device: a device named '{new_name}' already exists in this site"
         # Allow nullable FK fields to be cleared (set to None)
         _nullable_fk_fields = {"rack_id", "location_id", "parent_device_id", "position", "face", "bay_role", "bay_capacity"}
         for key, value in kwargs.items():
