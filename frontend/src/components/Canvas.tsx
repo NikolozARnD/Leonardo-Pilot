@@ -3494,6 +3494,91 @@ export function Canvas({
     const OUTs = ports.filter((p) => getPortDirection(p) === "OUT");
     const armed = pending?.from?.deviceId === d.id ? pending.from.portName : null;
 
+    // Bay unified: compute section-based Y positions for ports
+    const bayUnified = (d as any).bayUnified as Device["bayUnified"] | undefined;
+    const SECTION_LABEL_H = 20; // Height for section name label
+    const SECTION_DIVIDER_H = 1; // Divider line height
+
+    // Build a map of portId → sectionIndex for bay unified devices
+    const portSectionMap = new Map<string, number>();
+    if (bayUnified) {
+      bayUnified.sections.forEach((section, sIdx) => {
+        for (const pid of section.portIds) {
+          portSectionMap.set(pid, sIdx);
+        }
+      });
+    }
+
+    // Compute per-section layout for bay unified devices
+    type SectionLayout = { yStart: number; yEnd: number; label: string };
+    let sectionLayouts: SectionLayout[] = [];
+    if (bayUnified && bayUnified.sections.length > 0) {
+      const numSections = bayUnified.sections.length;
+      const availableH = h - BODY_PAD_TOP - BODY_PAD_BOTTOM;
+      const totalLabelSpace = numSections * SECTION_LABEL_H;
+      const totalDividerSpace = (numSections - 1) * SECTION_DIVIDER_H;
+      const portAreaH = Math.max(0, availableH - totalLabelSpace - totalDividerSpace);
+
+      // Distribute port area proportionally to port count per section
+      const sectionPortCounts = bayUnified.sections.map((sec) => {
+        return ports.filter((p) => sec.portIds.includes(p.id)).length;
+      });
+      const totalPortCount = sectionPortCounts.reduce((a, b) => a + b, 0) || 1;
+
+      let yOffset = BODY_PAD_TOP;
+      for (let i = 0; i < numSections; i++) {
+        const sectionPortH = Math.max(24, (sectionPortCounts[i] / totalPortCount) * portAreaH);
+        sectionLayouts.push({
+          yStart: yOffset,
+          yEnd: yOffset + SECTION_LABEL_H + sectionPortH,
+          label: bayUnified.sections[i].childName,
+        });
+        yOffset += SECTION_LABEL_H + sectionPortH + SECTION_DIVIDER_H;
+      }
+    }
+
+    // Helper: compute Y for a port within its bay section
+    function pinYBaySection(portId: string, portsInSection: number, idxInSection: number): number {
+      const sIdx = portSectionMap.get(portId);
+      if (sIdx == null || !sectionLayouts[sIdx]) return pinYLocalBody(h, portsInSection, idxInSection);
+      const sec = sectionLayouts[sIdx];
+      const portAreaStart = sec.yStart + SECTION_LABEL_H;
+      const portAreaH = sec.yEnd - portAreaStart;
+      if (portsInSection <= 1) return portAreaStart + portAreaH / 2;
+      const gap = portAreaH / (portsInSection + 1);
+      return portAreaStart + gap * (idxInSection + 1);
+    }
+
+    // For bay unified, group ports by section to compute per-section indices
+    let inPortSectionIndices = new Map<string, { count: number; idx: number }>();
+    let outPortSectionIndices = new Map<string, { count: number; idx: number }>();
+    if (bayUnified) {
+      // Group IN ports by section
+      const inBySection = new Map<number, Port[]>();
+      for (const p of INs) {
+        const sIdx = portSectionMap.get(p.id) ?? -1;
+        if (!inBySection.has(sIdx)) inBySection.set(sIdx, []);
+        inBySection.get(sIdx)!.push(p);
+      }
+      for (const [sIdx, sectionPorts] of inBySection) {
+        sectionPorts.forEach((p, idx) => {
+          inPortSectionIndices.set(p.id, { count: sectionPorts.length, idx });
+        });
+      }
+      // Group OUT ports by section
+      const outBySection = new Map<number, Port[]>();
+      for (const p of OUTs) {
+        const sIdx = portSectionMap.get(p.id) ?? -1;
+        if (!outBySection.has(sIdx)) outBySection.set(sIdx, []);
+        outBySection.get(sIdx)!.push(p);
+      }
+      for (const [sIdx, sectionPorts] of outBySection) {
+        sectionPorts.forEach((p, idx) => {
+          outPortSectionIndices.set(p.id, { count: sectionPorts.length, idx });
+        });
+      }
+    }
+
     // Calculate position info for IN ports with X-Y names
     const inPortPositions = INs.map((p, idx) => {
       const xyName = (p.commentIn ?? "").trim();
@@ -3501,10 +3586,14 @@ export function Canvas({
       const xyNameWidth = xyName ? xyName.length * scaledXyFont * 0.6 : 0;
       // Total text width: port circle + gap + port name + gap + xy name
       const totalTextEndX = PIN_INSET + 9 * pf + portNameWidth + (xyName ? 8 * pf + xyNameWidth : 0);
+      const secInfo = inPortSectionIndices.get(p.id);
+      const cy = bayUnified && secInfo
+        ? pinYBaySection(p.id, secInfo.count, secInfo.idx)
+        : pinYLocalBody(h, INs.length, idx);
       return {
         port: p,
         cx: PIN_INSET,
-        cy: pinYLocalBody(h, INs.length, idx),
+        cy,
         xyName,
         portNameWidth,
         xyNameWidth,
@@ -3519,10 +3608,14 @@ export function Canvas({
       const xyNameWidth = xyName ? xyName.length * scaledXyFont * 0.6 : 0;
       // Total text start position from the right
       const totalTextStartX = (w - PIN_INSET) - 9 * pf - portNameWidth - (xyName ? 8 * pf + xyNameWidth : 0);
+      const secInfo = outPortSectionIndices.get(p.id);
+      const cy = bayUnified && secInfo
+        ? pinYBaySection(p.id, secInfo.count, secInfo.idx)
+        : pinYLocalBody(h, OUTs.length, idx);
       return {
         port: p,
         cx: w - PIN_INSET,
-        cy: pinYLocalBody(h, OUTs.length, idx),
+        cy,
         xyName,
         portNameWidth,
         xyNameWidth,
@@ -3584,6 +3677,37 @@ export function Canvas({
             </g>
           );
         })}
+
+        {/* Bay unified section dividers and labels */}
+        {bayUnified && sectionLayouts.map((sec, sIdx) => (
+          <g key={`bay-section-${sIdx}`}>
+            {/* Section label */}
+            <text
+              x={w / 2}
+              y={sec.yStart + SECTION_LABEL_H * 0.65}
+              fontSize={11 * pf}
+              fill="rgba(148,163,184,0.7)"
+              dominantBaseline="middle"
+              textAnchor="middle"
+              fontWeight="600"
+              pointerEvents="none"
+            >
+              {sec.label}
+            </text>
+            {/* Separator line between sections (not after the last one) */}
+            {sIdx < sectionLayouts.length - 1 && (
+              <line
+                x1={4}
+                y1={sec.yEnd + SECTION_DIVIDER_H * 0.5}
+                x2={w - 4}
+                y2={sec.yEnd + SECTION_DIVIDER_H * 0.5}
+                stroke="rgba(148,163,184,0.25)"
+                strokeWidth={1}
+                pointerEvents="none"
+              />
+            )}
+          </g>
+        ))}
 
         {/* IN Ports */}
         {inPortPositions.map(({ port, cx, cy, xyName, portNameWidth }) => {

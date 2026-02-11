@@ -210,7 +210,7 @@ class DeviceCreate(BaseModel):
     asset_tag: Optional[str] = None
     description: Optional[str] = None
     parent_device_id: Optional[int] = None
-    bay_role: Optional[str] = None  # "frame", "holder", "card", "module"
+    bay_role: Optional[str] = None  # "frame", "holder", "bay", "card", "module"
     bay_capacity: Optional[int] = None  # number of slots (1-20)
 
 
@@ -227,7 +227,7 @@ class DeviceUpdate(BaseModel):
     asset_tag: Optional[str] = None
     description: Optional[str] = None
     parent_device_id: Optional[int] = None
-    bay_role: Optional[str] = None  # "frame", "holder", "card", "module"
+    bay_role: Optional[str] = None  # "frame", "holder", "bay", "card", "module"
     bay_capacity: Optional[int] = None  # number of slots (1-20)
 
 

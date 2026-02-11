@@ -112,7 +112,7 @@ export type SotDevice = {
   asset_tag?: string | null;
   description?: string | null;
   parent_device_id?: number | null;
-  bay_role?: string | null;  // "frame", "holder", "card", "module"
+  bay_role?: string | null;  // "frame", "holder", "bay", "card", "module"
   bay_capacity?: number | null;  // number of slots for frame/holder (1-20)
   interfaces?: Array<{ id: number; name: string; label?: string | null; type: string; kind?: string | null; enabled: boolean; description?: string | null }>;
   rear_ports?: Array<{ id: number; name: string; label?: string | null; type: string; kind?: string | null; positions: number; description?: string | null }>;

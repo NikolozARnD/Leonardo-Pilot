@@ -168,6 +168,17 @@ export interface Device {
   ports: Port[];
   // Cross-points for internal routing (input to output mappings)
   crossPoints?: DeviceCrossPoint[];
+  // Bay unified device: when a Bay's children are sent to canvas as one device
+  bayUnified?: {
+    bayDeviceId: number;     // SoT-DB bay (parent) device id
+    bayName: string;         // Bay device name (e.g., "RTR.01")
+    sections: Array<{
+      sotDeviceId: number;   // SoT-DB child device id
+      childName: string;     // Child device name
+      bayRole: string;       // "card" or "module"
+      portIds: string[];     // Port IDs belonging to this section
+    }>;
+  };
   // Optional NetBox metadata snapshot preserved across canvases
   netbox?: DeviceNetboxMeta;
   netboxDeviceId?: number | string | null;

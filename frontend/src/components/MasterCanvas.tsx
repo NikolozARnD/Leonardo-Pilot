@@ -964,6 +964,140 @@ const MasterCanvasInner: React.FC<Props> = ({
     return createdDevice;
   };
 
+  // Create a single unified device from multiple Bay children
+  const createBayUnifiedDevice = (bayParent: SotDevice, childSotDevices: SotDevice[]): Device | null => {
+    if (childSotDevices.length === 0) return null;
+
+    const bayDeviceId = `sotdb-bay-${bayParent.id}-${Date.now()}`;
+    const allPorts: Port[] = [];
+    const sections: Array<{ sotDeviceId: number; childName: string; bayRole: string; portIds: string[] }> = [];
+
+    for (const child of childSotDevices) {
+      const sectionPortIds: string[] = [];
+
+      if (child.interfaces) {
+        child.interfaces.forEach((iface: any) => {
+          const dir = portDirectionFromText(iface.name, iface.description);
+          const portId = `${bayDeviceId}-${child.id}-iface-${iface.id}`;
+          sectionPortIds.push(portId);
+          allPorts.push({
+            id: portId,
+            name: iface.name,
+            type: (iface.type || "other").toUpperCase(),
+            direction: dir,
+            kind: "interface",
+            source: "leonardo",
+            description: iface.description,
+          });
+        });
+      }
+      if (child.rear_ports) {
+        child.rear_ports.forEach((rp: any) => {
+          const dir = portDirectionFromText(rp.name, rp.description);
+          const portId = `${bayDeviceId}-${child.id}-rp-${rp.id}`;
+          sectionPortIds.push(portId);
+          allPorts.push({
+            id: portId,
+            name: rp.name,
+            type: (rp.type || "other").toUpperCase(),
+            direction: dir,
+            kind: "rear_port",
+            source: "leonardo",
+            positions: rp.positions,
+            description: rp.description,
+          });
+        });
+      }
+      if (child.front_ports) {
+        child.front_ports.forEach((fp: any) => {
+          const dir = portDirectionFromText(fp.name, fp.description);
+          const portId = `${bayDeviceId}-${child.id}-fp-${fp.id}`;
+          sectionPortIds.push(portId);
+          allPorts.push({
+            id: portId,
+            name: fp.name,
+            type: (fp.type || "other").toUpperCase(),
+            direction: dir,
+            kind: "front_port",
+            source: "leonardo",
+            description: fp.description,
+          });
+        });
+      }
+
+      sections.push({
+        sotDeviceId: child.id,
+        childName: child.name,
+        bayRole: child.bay_role || "card",
+        portIds: sectionPortIds,
+      });
+    }
+
+    const roleColorRaw = bayParent.role?.color;
+    const normalizedRoleColor = roleColorRaw
+      ? normalizeHexColor(`#${roleColorRaw.replace(/^#/, "")}`)
+      : null;
+
+    const inheritedRack = bayParent.rack ? { id: bayParent.rack.id, name: bayParent.rack.name } : null;
+
+    // Calculate height based on number of sections and ports
+    const maxPortsPerSection = Math.max(...sections.map((s) => s.portIds.length), 1);
+    const totalPorts = allPorts.length;
+    const estimatedHeight = Math.max(100, 72 + sections.length * 28 + totalPorts * 18);
+
+    const createdDevice = {
+      id: bayDeviceId,
+      type: bayParent.device_type?.model || "Bay",
+      x: 100,
+      y: 100,
+      w: 240,
+      h: estimatedHeight,
+      ports: allPorts,
+      name: bayParent.name,
+      customName: bayParent.name,
+      model: bayParent.device_type?.model,
+      manufacturer: bayParent.device_type?.manufacturer?.name,
+      role: bayParent.role?.slug,
+      uHeight: bayParent.device_type?.u_height || 1,
+      sotDbDeviceId: bayParent.id,
+      source: "sotdb",
+      sotDbRoleColor: normalizedRoleColor,
+      color: normalizedRoleColor || "#1f2937",
+      bayUnified: {
+        bayDeviceId: bayParent.id,
+        bayName: bayParent.name,
+        sections,
+      },
+      sotDbMeta: {
+        site: bayParent.site ? { id: bayParent.site.id, name: bayParent.site.name, slug: bayParent.site.slug } : null,
+        location: bayParent.location ? { id: bayParent.location.id, name: bayParent.location.name, slug: bayParent.location.slug } : null,
+        role: bayParent.role ? { id: bayParent.role.id, name: bayParent.role.name, slug: bayParent.role.slug, color: bayParent.role.color } : null,
+        deviceType: bayParent.device_type ? {
+          id: bayParent.device_type.id,
+          model: bayParent.device_type.model,
+          slug: bayParent.device_type.slug,
+          u_height: bayParent.device_type.u_height,
+          manufacturer: bayParent.device_type.manufacturer ? {
+            id: bayParent.device_type.manufacturer.id,
+            name: bayParent.device_type.manufacturer.name,
+            slug: bayParent.device_type.manufacturer.slug,
+          } : null,
+        } : null,
+        rack: inheritedRack,
+        position: bayParent.position,
+        face: bayParent.face,
+        parentDeviceId: null,
+      },
+    } as Device;
+
+    setGraphs((prev) => ({
+      ...prev,
+      master: { ...prev.master, devices: [...(prev.master.devices || []), createdDevice] },
+    }));
+
+    return createdDevice;
+  };
+
   // Uninstall a device from a Frame/Holder
   const uninstallFromFrame = async (childSotDbId: number) => {
     try {
@@ -1562,7 +1696,7 @@ const MasterCanvasInner: React.FC<Props> = ({
         const sotDev = await fetchSotDevice(sotDbId);
         if (cancelled) return;
         const role = sotDev.bay_role;
-        if (role === "frame" || role === "holder") {
+        if (role === "frame" || role === "holder" || role === "bay") {
           setSotBayParentDevice(sotDev);
           // Fetch all devices to find children (parent_device_id === this device)
           const allDevices = await fetchSotDevices(
@@ -1628,6 +1762,21 @@ const MasterCanvasInner: React.FC<Props> = ({
       const meta = LAYER_META.find((m) => m.key === e.key);
       if (!meta) return;
       e.preventDefault();
+      // Bay unified: when parent is a Bay and multiple children are selected, create one merged device
+      if (sotBayParentDevice?.bay_role === "bay" && selectedBayChildIds.size > 0) {
+        const selectedChildSotDevices = sotBayChildren.filter((child) => {
+          const leonardoDev = devices.find((d) => (d as any).sotDbDeviceId === child.id);
+          return leonardoDev && selectedBayChildIds.has(leonardoDev.id);
+        });
+        if (selectedChildSotDevices.length > 0 && meta.id) {
+          const unified = createBayUnifiedDevice(sotBayParentDevice, selectedChildSotDevices);
+          if (unified) {
+            onAssignDeviceToLayer?.(unified.id, meta.id);
+            showRackNotice(`Added Bay "${sotBayParentDevice.name}" with ${selectedChildSotDevices.length} cards/modules`, "success");
+          }
+        }
+        return;
+      }
       // Send all selected bay children (multi-select), or just the active device
       const idsToSend = selectedBayChildIds.size > 0
         ? [...selectedBayChildIds]
@@ -1638,7 +1787,7 @@ const MasterCanvasInner: React.FC<Props> = ({
     }
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [activeDeviceId, selectedBayChildIds, onAssignDeviceToLayer]);
+  }, [activeDeviceId, selectedBayChildIds, sotBayParentDevice, sotBayChildren, devices, onAssignDeviceToLayer]);
 
   // Keyboard Delete/Backspace handler: remove selected device from rack
   useEffect(() => {
@@ -3663,6 +3812,22 @@ const MasterCanvasInner: React.FC<Props> = ({
               key={id}
               className="rounded bg-slate-700 px-2 py-1 hover:bg-slate-600"
               onClick={() => {
+                // Bay unified: when parent is a Bay and multiple children are selected, create one merged device
+                if (sotBayParentDevice?.bay_role === "bay" && selectedBayChildIds.size > 0) {
+                  // Gather the SoT child devices for the selected Leonardo device IDs
+                  const selectedChildSotDevices = sotBayChildren.filter((child) => {
+                    const leonardoDev = devices.find((d) => (d as any).sotDbDeviceId === child.id);
+                    return leonardoDev && selectedBayChildIds.has(leonardoDev.id);
+                  });
+                  if (selectedChildSotDevices.length > 0) {
+                    const unified = createBayUnifiedDevice(sotBayParentDevice, selectedChildSotDevices);
+                    if (unified) {
+                      onAssignDeviceToLayer?.(unified.id, id);
+                      showRackNotice(`Added Bay "${sotBayParentDevice.name}" with ${selectedChildSotDevices.length} cards/modules`, "success");
+                    }
+                  }
+                  return;
+                }
                 // Send all selected bay children (multi-select), or just the active device
                 const idsToSend = selectedBayChildIds.size > 0
                   ? [...selectedBayChildIds]
@@ -4027,7 +4192,7 @@ const MasterCanvasInner: React.FC<Props> = ({
                             {device.name}
                             {device.bay_role && (
                               <span className={`ml-1.5 text-[10px] px-1 py-0.5 rounded ${
-                                device.bay_role === "frame" || device.bay_role === "holder"
+                                device.bay_role === "frame" || device.bay_role === "holder" || device.bay_role === "bay"
                                   ? "bg-emerald-900/50 text-emerald-300"
                                   : "bg-amber-900/50 text-amber-300"
                               }`}>
@@ -4605,7 +4770,7 @@ const MasterCanvasInner: React.FC<Props> = ({
                       <div className="mt-4 border border-emerald-800 rounded bg-slate-950">
                         <div className="px-3 py-2 text-xs font-semibold uppercase tracking-wide text-emerald-400 flex items-center justify-between">
                           <span>
-                            {sotBayParentDevice.bay_role === "frame" ? "Frame" : "Holder"}: {sotBayParentDevice.name}
+                            {sotBayParentDevice.bay_role === "frame" ? "Frame" : sotBayParentDevice.bay_role === "bay" ? "Bay" : "Holder"}: {sotBayParentDevice.name}
                             {" "}({sotBayChildren.length}/{sotBaySlotCount || "?"})
                           </span>
                           <span className="text-emerald-400/60 text-[10px] normal-case">SoT-DB</span>
