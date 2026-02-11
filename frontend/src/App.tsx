@@ -5209,6 +5209,38 @@ function LeonardoApp({
     return () => window.removeEventListener("sotdb-device-updated", handler);
   }, [updateGraphsWithHistory]);
 
+  // When devices are deleted from SoT-DB, remove them from all canvases
+  useEffect(() => {
+    const handler = (e: Event) => {
+      const sotDbDeviceIds: number[] = (e as CustomEvent).detail?.sotDbDeviceIds;
+      if (!sotDbDeviceIds || sotDbDeviceIds.length === 0) return;
+      const sotIdSet = new Set(sotDbDeviceIds);
+      updateGraphsWithHistory((mc) => {
+        // Find canvas device IDs that match the deleted SoT-DB device IDs
+        const canvasDeviceIds = new Set<string>();
+        const collectIds = (g: GraphState) => {
+          for (const d of g.devices) {
+            if (sotIdSet.has((d as any).sotDbDeviceId)) {
+              canvasDeviceIds.add(d.id);
+            }
+          }
+        };
+        collectIds(mc.master);
+        for (const g of Object.values(mc.layers)) {
+          collectIds(g as GraphState);
+        }
+        if (canvasDeviceIds.size === 0) return mc;
+        let result = mc;
+        for (const devId of canvasDeviceIds) {
+          result = removeDeviceEverywhere(result, devId);
+        }
+        return result;
+      });
+    };
+    window.addEventListener("sotdb-devices-deleted", handler);
+    return () => window.removeEventListener("sotdb-devices-deleted", handler);
+  }, [updateGraphsWithHistory]);
+
   /** Open the SoT-DB panel and navigate to the device's entry in the Devices tab */
   const handleEditInDatabase = useCallback(
     (device: any) => {

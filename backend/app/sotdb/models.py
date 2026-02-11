@@ -158,7 +158,7 @@ class SotRack(SotBase):
     site: Mapped["SotSite"] = relationship(back_populates="racks")
     location: Mapped["SotLocation | None"] = relationship(back_populates="racks")
     devices: Mapped[list["SotDevice"]] = relationship(
-        back_populates="rack", cascade="all, delete-orphan"
+        back_populates="rack",  # No cascade delete — FK ondelete="SET NULL" handles it
     )
 
     __table_args__ = (
