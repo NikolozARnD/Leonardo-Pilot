@@ -539,15 +539,14 @@ export default function SotDbPanel({ open, onClose, navigateToDeviceId, onNaviga
   const scopedDevices = projectSotdbSiteId
     ? devices.filter((d) => d.site_id === projectSotdbSiteId && (!projectSotdbLocationIds?.length || !d.location_id || scopedLocationIds.has(d.location_id!)))
     : devices;
-  // Only show device types that have at least one device in scope (or all if no scope)
-  const scopedDeviceTypeIds = projectSotdbSiteId ? new Set(scopedDevices.map((d) => d.device_type_id)) : null;
-  const scopedDeviceTypes = scopedDeviceTypeIds ? deviceTypes.filter((dt) => scopedDeviceTypeIds.has(dt.id)) : deviceTypes;
+  // Device types are universal — show all regardless of site/location scope
+  const scopedDeviceTypes = deviceTypes;
 
   const filteredSites = fl ? scopedSites.filter((s) => (s.name + " " + s.slug + " " + (s.status || "")).toLowerCase().includes(fl)) : scopedSites;
   const filteredManufacturers = fl ? manufacturers.filter((m) => (m.name + " " + m.slug).toLowerCase().includes(fl)) : manufacturers;
   const filteredRoles = fl ? roles.filter((r) => (r.name + " " + r.slug).toLowerCase().includes(fl)) : roles;
   const filteredDeviceTypes = fl ? scopedDeviceTypes.filter((dt) => (dt.model + " " + (dt.manufacturer?.name || "") + " " + dt.slug).toLowerCase().includes(fl)) : scopedDeviceTypes;
-  const filteredDevices = fl ? scopedDevices.filter((d) => (d.name + " " + (d.device_type?.model || "") + " " + (d.device_type?.manufacturer?.name || "") + " " + (d.role?.name || "") + " " + (d.site?.name || "") + " " + (d.rack?.name || "")).toLowerCase().includes(fl)) : scopedDevices;
+  const filteredDevices = fl ? scopedDevices.filter((d) => (d.name + " " + (d.device_type?.model || "") + " " + (d.device_type?.manufacturer?.name || "") + " " + (d.role?.name || "") + " " + (d.site?.name || "") + " " + (d.location?.name || "") + " " + (d.rack?.name || "")).toLowerCase().includes(fl)) : scopedDevices;
   const filteredCables = fl ? cables.filter((c) => ((c.label || "") + " " + (c.type || "") + " " + c.status + " " + c.termination_a_type + " " + c.termination_b_type).toLowerCase().includes(fl)) : cables;
   const filteredNetworkSwitches = fl ? networkSwitches.filter((sw) => ((sw.device_name || "") + " " + (sw.management_ip || "") + " " + (sw.status || "") + " " + (sw.hostname || "")).toLowerCase().includes(fl)) : networkSwitches;
   const filteredLocations = fl ? scopedLocations.filter((l) => (l.name + " " + l.slug + " " + (l.site?.name || "")).toLowerCase().includes(fl)) : scopedLocations;
@@ -1235,8 +1234,9 @@ export default function SotDbPanel({ open, onClose, navigateToDeviceId, onNaviga
   const loadDevices = useCallback(async () => {
     setLoading(true);
     try {
-      const params: { site_id?: number; rack_id?: number } = {};
+      const params: { site_id?: number; rack_id?: number; location_id?: number } = {};
       if (selectedSite) params.site_id = selectedSite;
+      if (selectedLocation) params.location_id = selectedLocation;
       const data = await fetchSotDevices(Object.keys(params).length ? params : undefined);
       setDevices(data);
       setError(null);
@@ -1245,7 +1245,7 @@ export default function SotDbPanel({ open, onClose, navigateToDeviceId, onNaviga
     } finally {
       setLoading(false);
     }
-  }, [selectedSite]);
+  }, [selectedSite, selectedLocation]);
 
   const loadNetworkSwitches = useCallback(async () => {
     setLoading(true);
@@ -3687,7 +3687,10 @@ export default function SotDbPanel({ open, onClose, navigateToDeviceId, onNaviga
                   )}
                   <select
                     value={selectedSite || ""}
-                    onChange={(e) => setSelectedSite(e.target.value ? Number(e.target.value) : null)}
+                    onChange={(e) => {
+                      setSelectedSite(e.target.value ? Number(e.target.value) : null);
+                      setSelectedLocation(null);
+                    }}
                     style={{
                       padding: "6px 10px",
                       background: "#1e293b",
@@ -3704,6 +3707,27 @@ export default function SotDbPanel({ open, onClose, navigateToDeviceId, onNaviga
                       </option>
                     ))}
                   </select>
+                  {selectedSite && (
+                    <select
+                      value={selectedLocation || ""}
+                      onChange={(e) => setSelectedLocation(e.target.value ? Number(e.target.value) : null)}
+                      style={{
+                        padding: "6px 10px",
+                        background: "#1e293b",
+                        border: "1px solid #334155",
+                        borderRadius: 6,
+                        color: "#e2e8f0",
+                        fontSize: 13,
+                      }}
+                    >
+                      <option value="">All Locations</option>
+                      {scopedLocations.filter((l) => l.site_id === selectedSite).map((loc) => (
+                        <option key={loc.id} value={loc.id}>
+                          {loc.name}
+                        </option>
+                      ))}
+                    </select>
+                  )}
                 </div>
                 <div style={{ display: "flex", gap: 8 }}>
                   {selectedIds.size > 0 && (
@@ -4154,6 +4178,7 @@ export default function SotDbPanel({ open, onClose, navigateToDeviceId, onNaviga
                     <th style={{ textAlign: "left", padding: 8, color: "#94a3b8", fontSize: 12 }}>Type</th>
                     <th style={{ textAlign: "left", padding: 8, color: "#94a3b8", fontSize: 12 }}>Role</th>
                     <th style={{ textAlign: "left", padding: 8, color: "#94a3b8", fontSize: 12 }}>Site</th>
+                    <th style={{ textAlign: "left", padding: 8, color: "#94a3b8", fontSize: 12 }}>Location</th>
                     <th style={{ textAlign: "left", padding: 8, color: "#94a3b8", fontSize: 12 }}>Rack</th>
                     <th style={{ textAlign: "left", padding: 8, color: "#94a3b8", fontSize: 12 }}>Bay Role</th>
                     <th style={{ textAlign: "right", padding: 8, color: "#94a3b8", fontSize: 12 }}>Actions</th>
@@ -4236,6 +4261,7 @@ export default function SotDbPanel({ open, onClose, navigateToDeviceId, onNaviga
                         </span>
                       </td>
                       <td style={{ padding: 8, color: "#64748b" }}>{device.site?.name || "-"}</td>
+                      <td style={{ padding: 8, color: "#64748b" }}>{device.location?.name || "-"}</td>
                       <td style={{ padding: 8, color: "#64748b" }}>{device.rack?.name || "-"}</td>
                       {/* Bay Role column */}
                       <td style={{ padding: 8 }}>
