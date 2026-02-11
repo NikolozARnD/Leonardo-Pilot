@@ -15,3 +15,4 @@ __pycache__/
 .env.lithuania
 .env.germany
 backend/.env
+docker-compose.override.yml

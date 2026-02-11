@@ -1,5 +1,12 @@
 services:
   leonardo-backend:
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
     environment:
       # you already had these
       MCP_NETBOX_URL: ${MCP_NETBOX_URL}
