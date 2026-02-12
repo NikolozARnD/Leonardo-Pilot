@@ -1,0 +1,13 @@
+export const LEONARDO_MODES = { STUDIO: "studio", SERVER: "server" } as const;
+
+// Command action types (must match backend/app/command_router.py)
+export const DEVICE_ADD = "DEVICE_ADD";
+export const DEVICE_MOVE = "DEVICE_MOVE";
+export const DEVICE_DELETE = "DEVICE_DELETE";
+export const DEVICE_UPDATE = "DEVICE_UPDATE";
+export const CONNECTION_ADD = "CONNECTION_ADD";
+export const CONNECTION_DELETE = "CONNECTION_DELETE";
+export const PORT_ADD = "PORT_ADD";
+export const PORT_DELETE = "PORT_DELETE";
+export const PORT_UPDATE = "PORT_UPDATE";
+export const GRAPH_REPLACE = "GRAPH_REPLACE";
