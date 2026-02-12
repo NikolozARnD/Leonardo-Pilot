@@ -612,6 +612,24 @@ class SotDeviceLicense(SotBase):
     )
 
 
+class SotLicense(SotBase):
+    """
+    A license catalog entry (product code, model, license name).
+    Equivalent to SotDeviceType but for licenses.
+    Users can assign catalog licenses to devices.
+    """
+    __tablename__ = "sot_licenses"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    product_code: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    model: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    license_name: Mapped[str] = mapped_column(String(255), nullable=False, unique=True)
+    description: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        TIMESTAMP(timezone=True), server_default=func.now(), nullable=False
+    )
+
+
 class SotCable(SotBase):
     """
     A cable connection between two endpoints.

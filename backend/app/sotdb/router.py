@@ -60,6 +60,7 @@ DEFAULT_ROLES: list[tuple[str, str, str]] = [
     ("Recorder Video",      "recorder-video",      "66bb6a"),
     ("Synchro Generator",   "synchro-generator",   "00897b"),
     ("Antenna",             "antenna",             "f44336"),
+    ("License",              "license",             "7c3aed"),
 ]
 
 # Build slug→color lookup from DEFAULT_ROLES for backwards compat
@@ -1453,6 +1454,83 @@ def delete_front_port(
     """Delete a front port."""
     if not repo.delete_front_port(session, front_port_id):
         raise HTTPException(status_code=404, detail="Front port not found")
+    return {"ok": True}
+
+
+# ==================
+# License Catalog
+# ==================
+
+
+class LicenseCatalogCreate(BaseModel):
+    license_name: str
+    product_code: Optional[str] = None
+    model: Optional[str] = None
+    description: Optional[str] = None
+
+
+class LicenseCatalogUpdate(BaseModel):
+    license_name: Optional[str] = None
+    product_code: Optional[str] = None
+    model: Optional[str] = None
+    description: Optional[str] = None
+
+
+@router.get("/licenses")
+def list_licenses(
+    session: Session = Depends(get_session),
+    repo: SotDbRepository = Depends(get_repo),
+    user: User = Depends(get_current_user),
+):
+    return repo.list_licenses(session)
+
+
+@router.get("/licenses/{license_id}")
+def get_license(
+    license_id: int,
+    session: Session = Depends(get_session),
+    repo: SotDbRepository = Depends(get_repo),
+    user: User = Depends(get_current_user),
+):
+    result = repo.get_license(session, license_id)
+    if not result:
+        raise HTTPException(404, "License not found")
+    return result
+
+
+@router.post("/licenses")
+def create_license(
+    body: LicenseCatalogCreate,
+    session: Session = Depends(get_session),
+    repo: SotDbRepository = Depends(get_repo),
+    user: User = Depends(get_current_user),
+):
+    return repo.create_license(session, **body.model_dump())
+
+
+@router.patch("/licenses/{license_id}")
+def update_license(
+    license_id: int,
+    body: LicenseCatalogUpdate,
+    session: Session = Depends(get_session),
+    repo: SotDbRepository = Depends(get_repo),
+    user: User = Depends(get_current_user),
+):
+    result = repo.update_license(session, license_id, **{k: v for k, v in body.model_dump().items() if v is not None})
+    if not result:
+        raise HTTPException(404, "License not found")
+    return result
+
+
+@router.delete("/licenses/{license_id}")
+def delete_license(
+    license_id: int,
+    session: Session = Depends(get_session),
+    repo: SotDbRepository = Depends(get_repo),
+    user: User = Depends(get_current_user),
+):
+    if not repo.delete_license(session, license_id):
+        raise HTTPException(404, "License not found")
     return {"ok": True}
 
 

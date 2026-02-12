@@ -24,6 +24,7 @@ from .models import (
     SotFrontPortTemplate,
     SotInterface,
     SotInterfaceTemplate,
+    SotLicense,
     SotLocation,
     SotManufacturer,
     SotModuleBayTemplate,
@@ -1128,6 +1129,52 @@ class SotDbRepository:
             "id": lic.id,
             "device_id": lic.device_id,
             "device": device_dict,
+            "product_code": lic.product_code,
+            "model": lic.model,
+            "license_name": lic.license_name,
+            "description": lic.description,
+        }
+
+    # =====================
+    # License Catalog
+    # =====================
+
+    def list_licenses(self, session: Session) -> List[dict]:
+        stmt = select(SotLicense).order_by(SotLicense.id)
+        rows = session.scalars(stmt).all()
+        return [self._license_to_dict(lic) for lic in rows]
+
+    def get_license(self, session: Session, license_id: int) -> Optional[dict]:
+        row = session.scalar(select(SotLicense).where(SotLicense.id == license_id))
+        return self._license_to_dict(row) if row else None
+
+    def create_license(self, session: Session, license_name: str, **kwargs) -> dict:
+        lic = SotLicense(license_name=license_name, **kwargs)
+        session.add(lic)
+        session.flush()
+        return self._license_to_dict(lic)
+
+    def update_license(self, session: Session, license_id: int, **kwargs) -> Optional[dict]:
+        lic = session.scalar(select(SotLicense).where(SotLicense.id == license_id))
+        if not lic:
+            return None
+        for key, value in kwargs.items():
+            if hasattr(lic, key) and value is not None:
+                setattr(lic, key, value)
+        session.flush()
+        return self._license_to_dict(lic)
+
+    def delete_license(self, session: Session, license_id: int) -> bool:
+        lic = session.scalar(select(SotLicense).where(SotLicense.id == license_id))
+        if not lic:
+            return False
+        session.delete(lic)
+        session.flush()
+        return True
+
+    def _license_to_dict(self, lic: SotLicense) -> dict:
+        return {
+            "id": lic.id,
             "product_code": lic.product_code,
             "model": lic.model,
             "license_name": lic.license_name,

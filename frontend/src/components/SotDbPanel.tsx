@@ -65,7 +65,11 @@ import {
   clearSotDeviceTypeTemplates,
   cleanupGhostPorts,
   createSotDeviceLicense,
+  fetchSotLicenses,
+  createSotLicense,
+  deleteSotLicense,
   type SotSite,
+  type SotLicense,
   type SotLocation,
   type SotRack,
   type SotManufacturer,
@@ -504,7 +508,7 @@ function SearchableSelect({
   );
 }
 
-type Tab = "overview" | "sites" | "locations" | "racks" | "manufacturers" | "roles" | "device-types" | "devices" | "interfaces-ports" | "cables" | "network-switches";
+type Tab = "overview" | "sites" | "locations" | "racks" | "manufacturers" | "roles" | "device-types" | "devices" | "licenses" | "interfaces-ports" | "cables" | "network-switches";
 
 // Network switch designation type
 interface NetworkSwitch {
@@ -549,6 +553,7 @@ export default function SotDbPanel({ open, onClose, navigateToDeviceId, onNaviga
   const [roles, setRoles] = useState<SotDeviceRole[]>([]);
   const [deviceTypes, setDeviceTypes] = useState<SotDeviceType[]>([]);
   const [devices, setDevices] = useState<SotDevice[]>([]);
+  const [licenseCatalog, setLicenseCatalog] = useState<SotLicense[]>([]);
   const [networkSwitches, setNetworkSwitches] = useState<NetworkSwitch[]>([]);
   const [selectedNetworkDeviceId, setSelectedNetworkDeviceId] = useState<string | null>(null);
   const [showExcelImport, setShowExcelImport] = useState(false);
@@ -649,8 +654,8 @@ export default function SotDbPanel({ open, onClose, navigateToDeviceId, onNaviga
   const [portRows, setPortRows] = useState<PortPlanRow[]>([]);
   const [portSeeds, setPortSeeds] = useState<Record<string, { base: string; qty: number; type: string }>>({});
 
-  // License planning state for device creation
-  const [licenseRows, setLicenseRows] = useState<{ id: string; product_code: string; model: string; license_name: string }[]>([]);
+  // License planning state for device creation (selected catalog license IDs)
+  const [selectedLicenseIds, setSelectedLicenseIds] = useState<number[]>([]);
 
   // NetBox port type choices
   const [portTypeChoices, setPortTypeChoices] = useState<{
@@ -980,6 +985,7 @@ export default function SotDbPanel({ open, onClose, navigateToDeviceId, onNaviga
           case "rear-port": await deleteSotRearPort(id); break;
           case "front-port": await deleteSotFrontPort(id); break;
           case "cable": await deleteSotCable(id); break;
+          case "license": await deleteSotLicense(id); break;
         }
       }
 
@@ -1427,6 +1433,19 @@ export default function SotDbPanel({ open, onClose, navigateToDeviceId, onNaviga
     }
   }, [selectedSite, selectedLocation]);
 
+  const loadLicenseCatalog = useCallback(async () => {
+    setLoading(true);
+    try {
+      const data = await fetchSotLicenses();
+      setLicenseCatalog(data);
+      setError(null);
+    } catch (e: any) {
+      setError(e.message);
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
   const loadNetworkSwitches = useCallback(async () => {
     setLoading(true);
     try {
@@ -1605,6 +1624,10 @@ export default function SotDbPanel({ open, onClose, navigateToDeviceId, onNaviga
         loadDeviceTypes({ force: true });
         loadRacks();
         loadDevices();
+        loadLicenseCatalog();
+        break;
+      case "licenses":
+        loadLicenseCatalog();
         break;
       case "interfaces-ports":
         loadDevices();
@@ -1815,6 +1838,10 @@ export default function SotDbPanel({ open, onClose, navigateToDeviceId, onNaviga
           await createSotRole(createFormData as { name: string });
           await loadRoles();
           break;
+        case "licenses":
+          await createSotLicense(createFormData as { license_name: string; product_code?: string; model?: string });
+          await loadLicenseCatalog();
+          break;
         case "device-types": {
           const dt = await createSotDeviceType(createFormData as { model: string; manufacturer_id: number });
           // Create port templates from portRows
@@ -1891,19 +1918,20 @@ export default function SotDbPanel({ open, onClose, navigateToDeviceId, onNaviga
               });
             }
           }
-          // Create licenses for the device
-          for (const lic of licenseRows) {
-            if (!lic.license_name.trim()) continue;
+          // Create licenses for the device from catalog selections
+          for (const licId of selectedLicenseIds) {
+            const catLic = licenseCatalog.find((l) => l.id === licId);
+            if (!catLic) continue;
             await createSotDeviceLicense({
               device_id: device.id,
-              license_name: lic.license_name.trim(),
-              product_code: lic.product_code.trim() || undefined,
-              model: lic.model.trim() || undefined,
+              license_name: catLic.license_name,
+              product_code: catLic.product_code || undefined,
+              model: catLic.model || undefined,
             });
           }
           setPortRows([]);
           setPortSeeds({});
-          setLicenseRows([]);
+          setSelectedLicenseIds([]);
           await loadDevices();
           break;
         }
@@ -2046,6 +2074,10 @@ export default function SotDbPanel({ open, onClose, navigateToDeviceId, onNaviga
           await deleteSotDeviceType(id);
           await loadDeviceTypes();
           break;
+        case "license":
+          await deleteSotLicense(id);
+          await loadLicenseCatalog();
+          break;
         case "device":
           await deleteSotDevice(id);
           // Notify canvas to remove the deleted device visually
@@ -2092,6 +2124,7 @@ export default function SotDbPanel({ open, onClose, navigateToDeviceId, onNaviga
     { key: "roles", label: "Device Roles" },
     { key: "device-types", label: "Device Types" },
     { key: "devices", label: "Devices" },
+    { key: "licenses", label: "Licenses" },
     { key: "interfaces-ports", label: "Interfaces & Ports" },
     { key: "cables", label: "Cables" },
     { key: "network-switches", label: "Network Switches" },
@@ -2112,7 +2145,7 @@ export default function SotDbPanel({ open, onClose, navigateToDeviceId, onNaviga
       <div
         style={{
           width: "90%",
-          maxWidth: 1200,
+          maxWidth: 1800,
           height: "85%",
           background: "#0b1220",
           border: "1px solid #26324b",
@@ -4475,67 +4508,54 @@ export default function SotDbPanel({ open, onClose, navigateToDeviceId, onNaviga
                     )}
                   </div>
 
-                  {/* License Planning Section */}
+                  {/* License Selection Section */}
                   <div style={{ marginTop: 16, borderTop: "1px solid #334155", paddingTop: 12 }}>
-                    <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 12 }}>
-                      <h4 style={{ color: "#94a3b8", margin: 0, fontSize: 13 }}>Licenses (Optional)</h4>
-                      <button
-                        onClick={() =>
-                          setLicenseRows((prev) => [
-                            ...prev,
-                            { id: `lic-${Date.now()}-${Math.random().toString(36).slice(2)}`, product_code: "", model: "", license_name: "" },
-                          ])
-                        }
-                        style={{ padding: "4px 10px", background: "#7c3aed", border: "none", borderRadius: 4, color: "#fff", cursor: "pointer", fontSize: 11 }}
-                      >
-                        + Add License
-                      </button>
-                    </div>
-                    {licenseRows.length === 0 ? (
-                      <div style={{ color: "#64748b", fontSize: 12 }}>No licenses added.</div>
+                    <h4 style={{ color: "#94a3b8", margin: "0 0 12px 0", fontSize: 13 }}>Licenses (Optional)</h4>
+                    {licenseCatalog.length === 0 ? (
+                      <div style={{ color: "#64748b", fontSize: 12 }}>No licenses in catalog. Create licenses in the Licenses tab first.</div>
                     ) : (
-                      <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-                        {licenseRows.map((lic) => (
-                          <div key={lic.id} style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1.5fr auto", gap: 8, alignItems: "center" }}>
-                            <input
-                              placeholder="Product code"
-                              value={lic.product_code}
-                              onChange={(e) =>
-                                setLicenseRows((prev) =>
-                                  prev.map((r) => (r.id === lic.id ? { ...r, product_code: e.target.value } : r))
-                                )
-                              }
-                              style={{ padding: "6px 10px", background: "#0f172a", border: "1px solid #334155", borderRadius: 6, color: "#e2e8f0", fontSize: 12 }}
-                            />
-                            <input
-                              placeholder="Model"
-                              value={lic.model}
-                              onChange={(e) =>
-                                setLicenseRows((prev) =>
-                                  prev.map((r) => (r.id === lic.id ? { ...r, model: e.target.value } : r))
-                                )
-                              }
-                              style={{ padding: "6px 10px", background: "#0f172a", border: "1px solid #334155", borderRadius: 6, color: "#e2e8f0", fontSize: 12 }}
-                            />
-                            <input
-                              placeholder="License name"
-                              value={lic.license_name}
-                              onChange={(e) =>
-                                setLicenseRows((prev) =>
-                                  prev.map((r) => (r.id === lic.id ? { ...r, license_name: e.target.value } : r))
-                                )
-                              }
-                              style={{ padding: "6px 10px", background: "#0f172a", border: "1px solid #334155", borderRadius: 6, color: "#e2e8f0", fontSize: 12 }}
-                            />
-                            <button
-                              onClick={() => setLicenseRows((prev) => prev.filter((r) => r.id !== lic.id))}
-                              style={{ padding: "4px 8px", background: "#991b1b", border: "none", borderRadius: 4, color: "#fff", cursor: "pointer", fontSize: 11 }}
-                            >
-                              x
-                            </button>
+                      <>
+                        <SearchableSelect
+                          options={licenseCatalog
+                            .filter((l) => !selectedLicenseIds.includes(l.id))
+                            .map((l) => ({
+                              label: `${l.license_name}${l.product_code ? ` (${l.product_code})` : ""}`,
+                              value: l.id,
+                            }))}
+                          value=""
+                          onChange={(val) => {
+                            if (val && typeof val === "number") {
+                              setSelectedLicenseIds((prev) => [...prev, val]);
+                            }
+                          }}
+                          placeholder="Search and add license..."
+                          style={{ marginBottom: 8 }}
+                        />
+                        {selectedLicenseIds.length > 0 && (
+                          <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+                            {selectedLicenseIds.map((licId) => {
+                              const catLic = licenseCatalog.find((l) => l.id === licId);
+                              if (!catLic) return null;
+                              return (
+                                <div key={licId} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", padding: "6px 10px", background: "#0f172a", border: "1px solid #334155", borderRadius: 6 }}>
+                                  <div>
+                                    <span style={{ color: "#e2e8f0", fontSize: 12 }}>{catLic.license_name}</span>
+                                    <span style={{ color: "#64748b", fontSize: 11, marginLeft: 8 }}>
+                                      {[catLic.product_code, catLic.model].filter(Boolean).join(" · ")}
+                                    </span>
+                                  </div>
+                                  <button
+                                    onClick={() => setSelectedLicenseIds((prev) => prev.filter((id) => id !== licId))}
+                                    style={{ padding: "2px 6px", background: "#991b1b", border: "none", borderRadius: 4, color: "#fff", cursor: "pointer", fontSize: 11 }}
+                                  >
+                                    x
+                                  </button>
+                                </div>
+                              );
+                            })}
                           </div>
-                        ))}
-                      </div>
+                        )}
+                      </>
                     )}
                   </div>
 
@@ -4566,7 +4586,7 @@ export default function SotDbPanel({ open, onClose, navigateToDeviceId, onNaviga
                         setCreateFormData({});
                         setPortRows([]);
                         setPortSeeds({});
-                        setLicenseRows([]);
+                        setSelectedLicenseIds([]);
                       }}
                       style={{
                         padding: "6px 12px",
@@ -5180,6 +5200,142 @@ export default function SotDbPanel({ open, onClose, navigateToDeviceId, onNaviga
                   {fl ? "No devices match the filter." : "No devices found. Click \"Add Device\" to create one."}
                 </div>
               )}
+            </div>
+          )}
+
+          {/* Licenses Catalog Tab */}
+          {activeTab === "licenses" && (
+            <div onMouseDown={(e) => { if (e.shiftKey) e.preventDefault(); }}>
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 16, flexWrap: "wrap", gap: 8 }}>
+                <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
+                  <h3 style={{ color: "#e2e8f0", margin: 0 }}>
+                    Licenses{" "}
+                    <span style={{ color: "#64748b", fontWeight: 400 }}>({licenseCatalog.length})</span>
+                  </h3>
+                </div>
+                <div style={{ display: "flex", gap: 8 }}>
+                  {selectedIds.size > 0 && (
+                    <>
+                      <button
+                        onClick={() => handleBulkDelete("license", selectedIds, loadLicenseCatalog)}
+                        style={{ padding: "6px 12px", borderRadius: 6, border: "none", background: "#ef4444", color: "#fff", cursor: "pointer", fontSize: 13 }}
+                      >
+                        Delete Selected ({selectedIds.size})
+                      </button>
+                      <button onClick={clearSelection} style={{ padding: "6px 12px", borderRadius: 6, border: "1px solid #475569", background: "transparent", color: "#94a3b8", cursor: "pointer", fontSize: 13 }}>
+                        Clear
+                      </button>
+                    </>
+                  )}
+                  {selectedIds.size === 0 && licenseCatalog.length > 0 && (
+                    <button onClick={() => selectAll(licenseCatalog.map((l) => l.id))} style={{ padding: "6px 12px", borderRadius: 6, border: "1px solid #475569", background: "transparent", color: "#94a3b8", cursor: "pointer", fontSize: 13 }}>
+                      Select All
+                    </button>
+                  )}
+                  <button
+                    onClick={() => setShowCreateForm(!showCreateForm)}
+                    style={{ padding: "6px 12px", borderRadius: 6, border: "none", background: "#22c55e", color: "#fff", cursor: "pointer", fontSize: 13 }}
+                  >
+                    + Add License
+                  </button>
+                </div>
+              </div>
+
+              {showCreateForm && (
+                <div style={{ marginBottom: 16, padding: 12, background: "#1e293b", borderRadius: 8 }}>
+                  <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1.5fr", gap: 12, marginBottom: 12 }}>
+                    <input
+                      placeholder="Product code"
+                      value={createFormData.product_code || ""}
+                      onChange={(e) => setCreateFormData({ ...createFormData, product_code: e.target.value })}
+                      style={{ padding: "8px 12px", background: "#0f172a", border: "1px solid #334155", borderRadius: 6, color: "#e2e8f0" }}
+                    />
+                    <input
+                      placeholder="Model"
+                      value={createFormData.model || ""}
+                      onChange={(e) => setCreateFormData({ ...createFormData, model: e.target.value })}
+                      style={{ padding: "8px 12px", background: "#0f172a", border: "1px solid #334155", borderRadius: 6, color: "#e2e8f0" }}
+                    />
+                    <input
+                      placeholder="License name *"
+                      value={createFormData.license_name || ""}
+                      onChange={(e) => setCreateFormData({ ...createFormData, license_name: e.target.value })}
+                      style={{ padding: "8px 12px", background: "#0f172a", border: "1px solid #334155", borderRadius: 6, color: "#e2e8f0" }}
+                    />
+                  </div>
+                  <div style={{ display: "flex", gap: 8 }}>
+                    <button
+                      onClick={handleCreate}
+                      disabled={!createFormData.license_name}
+                      style={{ padding: "6px 12px", borderRadius: 6, border: "none", background: createFormData.license_name ? "#3b82f6" : "#475569", color: "#fff", cursor: createFormData.license_name ? "pointer" : "not-allowed" }}
+                    >
+                      Create
+                    </button>
+                    <button
+                      onClick={() => { setShowCreateForm(false); setCreateFormData({}); }}
+                      style={{ padding: "6px 12px", borderRadius: 6, border: "1px solid #475569", background: "transparent", color: "#94a3b8", cursor: "pointer" }}
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              <input
+                placeholder="Filter by name, product code, model..."
+                value={tabFilterText}
+                onChange={(e) => setTabFilterText(e.target.value)}
+                style={filterInputStyle}
+              />
+
+              <table style={{ width: "100%", borderCollapse: "collapse" }}>
+                <thead>
+                  <tr style={{ borderBottom: "1px solid #334155" }}>
+                    <th style={{ textAlign: "left", padding: 8, color: "#94a3b8", fontSize: 12 }}>License Name</th>
+                    <th style={{ textAlign: "left", padding: 8, color: "#94a3b8", fontSize: 12 }}>Product Code</th>
+                    <th style={{ textAlign: "left", padding: 8, color: "#94a3b8", fontSize: 12 }}>Model</th>
+                    <th style={{ textAlign: "right", padding: 8, color: "#94a3b8", fontSize: 12 }}>Actions</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {(() => {
+                    const fl = tabFilterText.toLowerCase();
+                    const filtered = licenseCatalog.filter((l) =>
+                      !fl ||
+                      l.license_name.toLowerCase().includes(fl) ||
+                      (l.product_code || "").toLowerCase().includes(fl) ||
+                      (l.model || "").toLowerCase().includes(fl)
+                    );
+                    return filtered.length > 0 ? (
+                      filtered.map((lic) => (
+                        <tr
+                          key={lic.id}
+                          style={{ borderBottom: "1px solid #1e293b", cursor: "pointer", background: selectedIds.has(lic.id) ? "rgba(59,130,246,0.15)" : "transparent" }}
+                          onClick={(e) => { if (e.shiftKey) { e.preventDefault(); toggleSelect(lic.id); } }}
+                        >
+                          <td style={{ padding: 8, color: "#e2e8f0", fontSize: 13 }}>{lic.license_name}</td>
+                          <td style={{ padding: 8, color: "#94a3b8", fontSize: 13 }}>{lic.product_code || "—"}</td>
+                          <td style={{ padding: 8, color: "#94a3b8", fontSize: 13 }}>{lic.model || "—"}</td>
+                          <td style={{ padding: 8, textAlign: "right" }}>
+                            <button
+                              onClick={(e) => { e.stopPropagation(); handleDelete("license", lic.id); }}
+                              style={{ padding: "4px 8px", borderRadius: 4, border: "none", background: "#991b1b", color: "#fff", cursor: "pointer", fontSize: 11 }}
+                            >
+                              Delete
+                            </button>
+                          </td>
+                        </tr>
+                      ))
+                    ) : (
+                      <tr>
+                        <td colSpan={4} style={{ textAlign: "center", padding: 24, color: "#64748b" }}>
+                          {fl ? "No licenses match the filter." : "No licenses found. Click \"Add License\" to create one."}
+                        </td>
+                      </tr>
+                    );
+                  })()}
+                </tbody>
+              </table>
             </div>
           )}
 
