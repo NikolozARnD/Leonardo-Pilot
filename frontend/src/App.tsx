@@ -6605,7 +6605,7 @@ function LeonardoApp({
             ) : canvasKind === "master" ? (
               <MasterCanvas
                 graphs={graphs}
-                setGraphs={(updater) => updateGraphsWithHistory((prev) => {
+                setGraphs={(updater) => { updateGraphsWithHistory((prev) => {
                   const next = updater(prev);
                   // Track device AND connection changes for partial sync dirty state.
                   // MasterCanvas may add/remove devices via setGraphs() directly
@@ -6663,8 +6663,9 @@ function LeonardoApp({
                         break;
                       }
                     }
-                    return next;
-                  });
+                  }
+                  return next;
+                });
                   serverSyncAfterMultiCanvasUpdate();
                 }}
                 rackLayout={rackLayout}
