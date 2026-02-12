@@ -27,6 +27,7 @@ export function useServerMode(): ServerModeState {
       })
       .then((data: { mode: Mode }) => {
         cachedMode = data.mode;
+        sessionStorage.setItem("leonardo_mode", data.mode);
         setMode(data.mode);
       })
       .catch(() => {

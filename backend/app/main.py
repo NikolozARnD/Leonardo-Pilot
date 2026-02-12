@@ -342,6 +342,24 @@ async def startup_websocket_manager():  # pragma: no cover - startup hook
         )
 
 
+@app.on_event("startup")
+async def startup_state_cache():  # pragma: no cover - startup hook
+    """Start server-mode state cache (Phase 3A)."""
+    from .mode import is_server_mode
+    if is_server_mode():
+        from .server_mode.state_cache import state_cache
+        await state_cache.start()
+
+
+@app.on_event("shutdown")
+async def shutdown_state_cache():  # pragma: no cover - shutdown hook
+    """Flush and stop server-mode state cache (Phase 3A)."""
+    from .mode import is_server_mode
+    if is_server_mode():
+        from .server_mode.state_cache import state_cache
+        await state_cache.stop()
+
+
 @app.on_event("shutdown")
 async def shutdown_websocket_manager():  # pragma: no cover - shutdown hook
     """Shutdown WebSocket manager and close all connections."""

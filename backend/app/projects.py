@@ -2381,6 +2381,12 @@ async def project_websocket(
     # should skip the accept() call - we need to update the manager too)
     await ws_manager.connect_accepted(websocket, project_id, user.id)
 
+    # Server mode: register project as having active clients (prevents eviction)
+    from .mode import is_server_mode
+    if is_server_mode():
+        from .server_mode.state_cache import state_cache
+        state_cache.register_project(project_id)
+
     try:
         while True:
             # Receive messages from client (heartbeat, cursor, etc.)
@@ -2461,19 +2467,22 @@ async def project_websocket(
                         **cmd_result,
                         "timestamp": datetime.now(timezone.utc).isoformat()
                     })
-                    # If command was accepted, broadcast state change to all other clients
+                    # If command was accepted, push authoritative state to ALL clients
                     if cmd_result.get("status") == "accepted":
+                        from .server_mode.state_cache import state_cache as _push_sc
+                        full_state = await _push_sc.get_state(project_id)
+                        current_version = await _push_sc.get_version(project_id)
                         await ws_manager.broadcast_to_project(
                             project_id,
                             {
-                                "type": "server_state_update",
+                                "type": "server_state_push",
+                                "state": full_state,
+                                "version": current_version,
+                                "triggeredBy": user.id,
                                 "action": cmd_result.get("action"),
-                                "payload": cmd_result.get("payload", {}),
-                                "userId": user.id,
-                                "version": cmd_result.get("version", 0),
-                                "timestamp": datetime.now(timezone.utc).isoformat()
+                                "timestamp": datetime.now(timezone.utc).isoformat(),
                             },
-                            exclude=websocket
+                            # Do NOT exclude sender — everyone gets authoritative state
                         )
 
             else:
@@ -2485,6 +2494,12 @@ async def project_websocket(
         logger.error(f"WebSocket error for user {user.id} in project {project_id}: {e}")
     finally:
         await ws_manager.disconnect(websocket)
+        # Server mode: unregister project if no other clients remain
+        if is_server_mode():
+            from .server_mode.state_cache import state_cache as _sc
+            remaining = ws_manager.get_connection_count(project_id)
+            if remaining == 0:
+                _sc.unregister_project(project_id)
 
 
 @router.get("/{project_id}/ws/status")
