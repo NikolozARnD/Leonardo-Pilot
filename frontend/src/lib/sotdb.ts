@@ -718,7 +718,16 @@ export async function fetchSotDevices(params?: {
 }
 
 export async function fetchSotDevice(deviceId: number): Promise<SotDevice> {
-  return http(`/sotdb/devices/${deviceId}`);
+  const cacheKey = `sotdb:device:${deviceId}`;
+  const cached = await cacheManager.get<SotDevice>(cacheKey);
+  if (cached) {
+    perfMonitor.recordCacheHit(cacheKey);
+    return cached;
+  }
+  perfMonitor.recordCacheMiss(cacheKey);
+  const result = await http<SotDevice>(`/sotdb/devices/${deviceId}`);
+  await cacheManager.set(cacheKey, result, undefined, 30000);
+  return result;
 }
 
 /** Fetch devices filtered by role slug (e.g. "patch-panel"). */
