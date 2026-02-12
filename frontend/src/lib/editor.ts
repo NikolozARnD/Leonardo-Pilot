@@ -1174,7 +1174,7 @@ function deserializeDeviceVertex(raw: SerializedDeviceVertex): DeviceVertex {
 
 export function deserializeGraph(raw: SerializedGraph): GraphState {
   const graph: GraphState = {
-    devices: (raw.devices ?? []).map((d) => ({ ...d, ports: normalizePorts(d.ports ?? []) })),
+    devices: (raw.devices ?? []).map((d) => ({ ...d, ports: normalizePorts(d.ports ?? []), crossPoints: Array.isArray(d.crossPoints) ? d.crossPoints : [] })),
     connections: (raw.connections ?? []).map(deserializeConnection),
     deviceVertices: (raw.deviceVertices ?? []).map(deserializeDeviceVertex),
     routes: raw.routes ?? [],

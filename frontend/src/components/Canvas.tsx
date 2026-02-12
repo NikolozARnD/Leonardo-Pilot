@@ -761,7 +761,7 @@ export function Canvas({
           portKeys.add(otherPortKey);
 
           // Check for cross-points in the other device
-          const crossPoints = otherDevice?.crossPoints ?? [];
+          const crossPoints = Array.isArray(otherDevice?.crossPoints) ? otherDevice.crossPoints : [];
           for (const xp of crossPoints) {
             // If signal comes into an input port, check if there's a cross-point routing to an output
             if (otherPort.direction === "IN" && xp.fromPortId === otherPort.id) {
@@ -776,7 +776,7 @@ export function Canvas({
       }
 
       // Also check cross-points within the starting device
-      const crossPoints = device.crossPoints ?? [];
+      const crossPoints = Array.isArray(device.crossPoints) ? device.crossPoints : [];
       for (const xp of crossPoints) {
         if (port.direction === "IN" && xp.fromPortId === portId) {
           // This input goes to an output via cross-point
@@ -3642,7 +3642,7 @@ export function Canvas({
         style={{ overflow: "visible" }}
       >
         {/* Cross-point internal routing lines - rendered first (behind ports) */}
-        {(d.crossPoints ?? []).map((xp) => {
+        {(Array.isArray(d.crossPoints) ? d.crossPoints : []).map((xp) => {
           const inPos = inPortPositions.find((p) => p.port.id === xp.fromPortId);
           const outPos = outPortPositions.find((p) => p.port.id === xp.toPortId);
           if (!inPos || !outPos) return null;
