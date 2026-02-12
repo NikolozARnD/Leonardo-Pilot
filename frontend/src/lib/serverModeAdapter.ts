@@ -3,6 +3,7 @@ import {
   DEVICE_ADD, DEVICE_MOVE, DEVICE_DELETE, DEVICE_UPDATE,
   CONNECTION_ADD, CONNECTION_DELETE,
   GRAPH_REPLACE,
+  RACK_UPDATE, DRAWINGS_UPDATE,
 } from "./modeConstants";
 
 /**
@@ -120,5 +121,27 @@ export async function serverReplaceGraph(
     await commandBus.sendCommand(GRAPH_REPLACE, { graph });
   } catch (e) {
     console.warn("[ServerMode] GRAPH_REPLACE failed:", e);
+  }
+}
+
+export async function serverUpdateRackLayout(
+  rackLayout: Record<string, any>
+): Promise<void> {
+  lastCommandTimestamp = Date.now();
+  try {
+    await commandBus.sendCommand(RACK_UPDATE, { rackLayout });
+  } catch (e) {
+    console.warn("[ServerMode] RACK_UPDATE failed:", e);
+  }
+}
+
+export async function serverUpdateDrawings(
+  drawings: Record<string, any>
+): Promise<void> {
+  lastCommandTimestamp = Date.now();
+  try {
+    await commandBus.sendCommand(DRAWINGS_UPDATE, { drawings });
+  } catch (e) {
+    console.warn("[ServerMode] DRAWINGS_UPDATE failed:", e);
   }
 }

@@ -583,9 +583,22 @@ function LeonardoApp({
   const handleRackLayoutChange = useCallback(
     (updater: React.SetStateAction<RackLayoutState>) => {
       setIsDirty(true);
-      setRackLayout((prev) =>
-        typeof updater === "function" ? (updater as (prev: RackLayoutState) => RackLayoutState)(prev) : updater
-      );
+      let resolvedNext: RackLayoutState | undefined;
+      setRackLayout((prev) => {
+        const next =
+          typeof updater === "function" ? (updater as (prev: RackLayoutState) => RackLayoutState)(prev) : updater;
+        resolvedNext = next;
+        return next;
+      });
+      // Phase 4B: In server mode, send rack layout update to the server
+      if (resolvedNext !== undefined) {
+        const modeFromSession = sessionStorage.getItem("leonardo_mode");
+        if (modeFromSession === "server") {
+          import("./lib/serverModeAdapter").then(({ serverUpdateRackLayout }) => {
+            serverUpdateRackLayout(resolvedNext!);
+          });
+        }
+      }
     },
     []
   );
@@ -1999,6 +2012,10 @@ function LeonardoApp({
             const nextRackLayout = buildRackLayoutFromState(serverState);
             setRackLayout(nextRackLayout);
             applyGraphsState(nextGraphs, { source: "remote" });
+            // Phase 4B: Apply drawings from server state push
+            if (serverState.drawings) {
+              setDrawings(serverState.drawings);
+            }
             setCurrentProjectVersionSync(message.version);
 
             // Clear dirty state — server is authoritative, no local changes to preserve
@@ -2905,12 +2922,24 @@ function LeonardoApp({
       opts?: { skipHistory?: boolean }
     ) => {
       setIsDirty(true);
+      let resolvedNext: DrawingsState | undefined;
       setDrawings((prev) => {
         if (!opts?.skipHistory && !historyLocked.current) {
           pushHistory(graphsRef.current, prev);
         }
-        return updater(prev);
+        const next = updater(prev);
+        resolvedNext = next;
+        return next;
       });
+      // Phase 4B: In server mode, send drawings update to the server
+      if (resolvedNext !== undefined) {
+        const modeFromSession = sessionStorage.getItem("leonardo_mode");
+        if (modeFromSession === "server") {
+          import("./lib/serverModeAdapter").then(({ serverUpdateDrawings }) => {
+            serverUpdateDrawings(resolvedNext!);
+          });
+        }
+      }
     },
     [pushHistory]
   );
@@ -3315,6 +3344,25 @@ function LeonardoApp({
     getCurrentGraphRef
   );
 
+  // ---- Phase 4B: Server-mode multi-canvas sync helper ----
+  // After user-initiated updateGraphsWithHistory calls, send the full
+  // multi-canvas state to the server via GRAPH_REPLACE so other clients
+  // see layer operations, cross-canvas changes, and route edits.
+  const serverSyncAfterMultiCanvasUpdate = useCallback(() => {
+    const modeFromSession = sessionStorage.getItem("leonardo_mode");
+    if (modeFromSession !== "server") return;
+    setTimeout(async () => {
+      const { serverReplaceGraph } = await import("./lib/serverModeAdapter");
+      const currentGraphs = graphsRef.current;
+      const masterGraph = currentGraphs.master;
+      serverReplaceGraph({
+        devices: masterGraph.devices ?? [],
+        connections: masterGraph.connections ?? [],
+        graphsByCanvas: currentGraphs,
+      });
+    }, 50);
+  }, []);
+
   // ---- Phase 2: Operation-aware update helpers ----
   // These helpers both update local state AND queue operations for OT sync
 
@@ -3565,6 +3613,7 @@ function LeonardoApp({
         },
       };
     });
+    serverSyncAfterMultiCanvasUpdate();
   }
 
   function setCurrentGraph(next: GraphState | ((g: GraphState) => GraphState)) {
@@ -3582,6 +3631,7 @@ function LeonardoApp({
         nextGraphs,
       );
     });
+    serverSyncAfterMultiCanvasUpdate();
   }
 
   const setGraph = serverAwareUpdateGraph;
@@ -3629,8 +3679,9 @@ function LeonardoApp({
           },
         };
       });
+      serverSyncAfterMultiCanvasUpdate();
     },
-    [canvasKind, normalizedActiveLayer, setCanvasView, updateGraphsWithHistory]
+    [canvasKind, normalizedActiveLayer, serverSyncAfterMultiCanvasUpdate, setCanvasView, updateGraphsWithHistory]
   );
   const clearSelection = useCallback(() => {
     setSelectedIds(new Set());
@@ -3710,6 +3761,7 @@ function LeonardoApp({
       opts,
     );
     setRoutes(resolved);
+    serverSyncAfterMultiCanvasUpdate();
   }
 
   function updateRouteStyle(
@@ -3726,6 +3778,7 @@ function LeonardoApp({
       opts,
     );
     setRouteStyle(resolved);
+    serverSyncAfterMultiCanvasUpdate();
   }
 
   const emitDeviceVertex = useCallback(
@@ -4409,8 +4462,9 @@ function LeonardoApp({
         if (nextMaster === prev.master && !layersChanged) return prev;
         return { ...prev, master: nextMaster, layers: nextLayers };
       });
+      serverSyncAfterMultiCanvasUpdate();
     },
-    [handleRackLayoutChange, updateGraphsWithHistory],
+    [handleRackLayoutChange, serverSyncAfterMultiCanvasUpdate, updateGraphsWithHistory],
   );
 
   useEffect(() => {
@@ -5074,6 +5128,7 @@ function LeonardoApp({
       }),
       { markDirty: true }
     );
+    serverSyncAfterMultiCanvasUpdate();
 
     handleRackLayoutChange((prev) => ({
       ...prev,
@@ -5113,11 +5168,12 @@ function LeonardoApp({
           ) as MultiCanvasState["layers"],
         };
       });
+      serverSyncAfterMultiCanvasUpdate();
       // Mark the device dirty so the name change is persisted by auto-save
       markDeviceDirty(dirtyStateRef.current, deviceId);
       setDeviceNameEdited(false);
     },
-    [deviceNameEdited, draftDeviceName, updateGraphsWithHistory]
+    [deviceNameEdited, draftDeviceName, serverSyncAfterMultiCanvasUpdate, updateGraphsWithHistory]
   );
 
   /** Sync device changes (name, height, ports) to Leonardo SoT-DB */
@@ -5266,6 +5322,7 @@ function LeonardoApp({
             Object.entries(mc.layers).map(([k, g]) => [k, patchGraph(g as GraphState)]),
           ) as MultiCanvasState["layers"],
         }));
+        serverSyncAfterMultiCanvasUpdate();
         // Mark the device dirty so synced name/metadata is persisted by auto-save
         markDeviceDirty(dirtyStateRef.current, deviceId);
 
@@ -5331,6 +5388,7 @@ function LeonardoApp({
             Object.entries(mc.layers).map(([k, g]) => [k, patchGraph(g as GraphState)]),
           ) as MultiCanvasState["layers"],
         }));
+        serverSyncAfterMultiCanvasUpdate();
 
         // Mark all affected canvas devices dirty so auto-save persists
         // the refreshed name/metadata from the SoT-DB update
@@ -5376,10 +5434,11 @@ function LeonardoApp({
         }
         return result;
       });
+      serverSyncAfterMultiCanvasUpdate();
     };
     window.addEventListener("sotdb-devices-deleted", handler);
     return () => window.removeEventListener("sotdb-devices-deleted", handler);
-  }, [updateGraphsWithHistory]);
+  }, [serverSyncAfterMultiCanvasUpdate, updateGraphsWithHistory]);
 
   /** Open the SoT-DB panel and navigate to the device's entry in the Devices tab */
   const handleEditInDatabase = useCallback(
@@ -5507,6 +5566,7 @@ function LeonardoApp({
               Object.entries(mc.layers).map(([k, g]) => [k, patchGraph(g as GraphState)]),
             ) as MultiCanvasState["layers"],
           }));
+          serverSyncAfterMultiCanvasUpdate();
           // Mark the device dirty so the SoT-DB link is persisted by auto-save
           markDeviceDirty(dirtyStateRef.current, deviceId);
           registered++;
@@ -6545,51 +6605,54 @@ function LeonardoApp({
             ) : canvasKind === "master" ? (
               <MasterCanvas
                 graphs={graphs}
-                setGraphs={(updater) => updateGraphsWithHistory((prev) => {
-                  const next = updater(prev);
-                  // Track device AND connection changes for partial sync dirty state.
-                  // MasterCanvas may add/remove devices via setGraphs() directly
-                  // (e.g. handleDropDeviceOnRack for SoT-DB devices, or
-                  // handleDeleteDeviceEverywhere which cascades to connections),
-                  // bypassing updateGraph() which normally calls trackGraphChanges().
-                  const dirty = dirtyStateRef.current;
-                  const prevIds = new Set(prev.master.devices.map(d => d.id));
-                  const nextIds = new Set(next.master.devices.map(d => d.id));
-                  const prevMap = new Map(prev.master.devices.map(d => [d.id, d]));
-                  for (const device of next.master.devices) {
-                    if (!prevIds.has(device.id) || prevMap.get(device.id) !== device) {
-                      markDeviceDirty(dirty, device.id);
+                setGraphs={(updater) => {
+                  updateGraphsWithHistory((prev) => {
+                    const next = updater(prev);
+                    // Track device AND connection changes for partial sync dirty state.
+                    // MasterCanvas may add/remove devices via setGraphs() directly
+                    // (e.g. handleDropDeviceOnRack for SoT-DB devices, or
+                    // handleDeleteDeviceEverywhere which cascades to connections),
+                    // bypassing updateGraph() which normally calls trackGraphChanges().
+                    const dirty = dirtyStateRef.current;
+                    const prevIds = new Set(prev.master.devices.map(d => d.id));
+                    const nextIds = new Set(next.master.devices.map(d => d.id));
+                    const prevMap = new Map(prev.master.devices.map(d => [d.id, d]));
+                    for (const device of next.master.devices) {
+                      if (!prevIds.has(device.id) || prevMap.get(device.id) !== device) {
+                        markDeviceDirty(dirty, device.id);
+                      }
                     }
-                  }
-                  for (const device of prev.master.devices) {
-                    if (!nextIds.has(device.id)) {
-                      markDeviceDeleted(dirty, device.id);
+                    for (const device of prev.master.devices) {
+                      if (!nextIds.has(device.id)) {
+                        markDeviceDeleted(dirty, device.id);
+                      }
                     }
-                  }
-                  // Track connection deletions from master (e.g. cascaded by removeDeviceEverywhere)
-                  const prevConnIds = new Set(prev.master.connections.map(c => c.id));
-                  const nextConnIds = new Set(next.master.connections.map(c => c.id));
-                  for (const conn of prev.master.connections) {
-                    if (!nextConnIds.has(conn.id)) {
-                      markConnectionDeleted(dirty, conn.id);
+                    // Track connection deletions from master (e.g. cascaded by removeDeviceEverywhere)
+                    const prevConnIds = new Set(prev.master.connections.map(c => c.id));
+                    const nextConnIds = new Set(next.master.connections.map(c => c.id));
+                    for (const conn of prev.master.connections) {
+                      if (!nextConnIds.has(conn.id)) {
+                        markConnectionDeleted(dirty, conn.id);
+                      }
                     }
-                  }
-                  for (const conn of next.master.connections) {
-                    if (!prevConnIds.has(conn.id)) {
-                      markConnectionDirty(dirty, conn.id);
+                    for (const conn of next.master.connections) {
+                      if (!prevConnIds.has(conn.id)) {
+                        markConnectionDirty(dirty, conn.id);
+                      }
                     }
-                  }
-                  // If any layer canvas changed, mark graphsByCanvas dirty so the
-                  // full multi-canvas state is saved (layers are not covered by
-                  // flat-level partial sync fields).
-                  for (const key of Object.keys(prev.layers)) {
-                    if ((prev.layers as any)[key] !== (next.layers as any)[key]) {
-                      markGraphsByCanvasDirty(dirty);
-                      break;
+                    // If any layer canvas changed, mark graphsByCanvas dirty so the
+                    // full multi-canvas state is saved (layers are not covered by
+                    // flat-level partial sync fields).
+                    for (const key of Object.keys(prev.layers)) {
+                      if ((prev.layers as any)[key] !== (next.layers as any)[key]) {
+                        markGraphsByCanvasDirty(dirty);
+                        break;
+                      }
                     }
-                  }
-                  return next;
-                })}
+                    return next;
+                  });
+                  serverSyncAfterMultiCanvasUpdate();
+                }}
                 rackLayout={rackLayout}
                 setRackLayout={handleRackLayoutChange}
                 focusedRackId={focusedRack.rackId}
