@@ -332,6 +332,177 @@ function DeviceTypeTemplateSection({
   );
 }
 
+// ---------- Searchable select dropdown ----------
+
+type SearchableSelectOption = { label: string; value: number | string };
+
+function SearchableSelect({
+  options,
+  value,
+  onChange,
+  placeholder = "Search & select...",
+  style,
+}: {
+  options: SearchableSelectOption[];
+  value: number | string;
+  onChange: (value: number | string) => void;
+  placeholder?: string;
+  style?: React.CSSProperties;
+}) {
+  const [isOpen, setIsOpen] = useState(false);
+  const [search, setSearch] = useState("");
+  const containerRef = useRef<HTMLDivElement>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
+
+  const selectedOption = options.find((o) => String(o.value) === String(value));
+
+  const filtered = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    if (!q) return options;
+    return options.filter((o) => o.label.toLowerCase().includes(q));
+  }, [options, search]);
+
+  // Close on outside click
+  useEffect(() => {
+    if (!isOpen) return;
+    const handler = (e: MouseEvent) => {
+      if (containerRef.current && !containerRef.current.contains(e.target as Node)) {
+        setIsOpen(false);
+        setSearch("");
+      }
+    };
+    document.addEventListener("mousedown", handler);
+    return () => document.removeEventListener("mousedown", handler);
+  }, [isOpen]);
+
+  return (
+    <div ref={containerRef} style={{ position: "relative", ...style }}>
+      <div
+        onClick={() => {
+          setIsOpen(!isOpen);
+          if (!isOpen) setTimeout(() => inputRef.current?.focus(), 0);
+        }}
+        style={{
+          padding: "8px 12px",
+          background: "#0f172a",
+          border: "1px solid #334155",
+          borderRadius: 6,
+          color: selectedOption ? "#e2e8f0" : "#64748b",
+          cursor: "pointer",
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "space-between",
+          minHeight: 38,
+          fontSize: 14,
+        }}
+      >
+        <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", flex: 1 }}>
+          {selectedOption ? selectedOption.label : placeholder}
+        </span>
+        <span style={{ marginLeft: 8, color: "#64748b", fontSize: 10 }}>{isOpen ? "\u25B2" : "\u25BC"}</span>
+      </div>
+      {isOpen && (
+        <div
+          style={{
+            position: "absolute",
+            top: "100%",
+            left: 0,
+            right: 0,
+            zIndex: 100,
+            background: "#0f172a",
+            border: "1px solid #334155",
+            borderRadius: 6,
+            marginTop: 2,
+            maxHeight: 240,
+            display: "flex",
+            flexDirection: "column",
+            boxShadow: "0 4px 12px rgba(0,0,0,0.4)",
+          }}
+        >
+          <div style={{ padding: 6, borderBottom: "1px solid #1e293b" }}>
+            <input
+              ref={inputRef}
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Type to search..."
+              style={{
+                width: "100%",
+                padding: "6px 8px",
+                background: "#1e293b",
+                border: "1px solid #334155",
+                borderRadius: 4,
+                color: "#e2e8f0",
+                fontSize: 13,
+                outline: "none",
+              }}
+              onKeyDown={(e) => {
+                if (e.key === "Escape") {
+                  setIsOpen(false);
+                  setSearch("");
+                } else if (e.key === "Enter" && filtered.length === 1) {
+                  onChange(filtered[0].value);
+                  setIsOpen(false);
+                  setSearch("");
+                }
+              }}
+            />
+          </div>
+          <div style={{ overflowY: "auto", flex: 1 }}>
+            <div
+              onClick={() => {
+                onChange("");
+                setIsOpen(false);
+                setSearch("");
+              }}
+              style={{
+                padding: "6px 10px",
+                cursor: "pointer",
+                color: "#64748b",
+                fontSize: 13,
+                background: !value ? "#1e293b" : "transparent",
+              }}
+              onMouseEnter={(e) => (e.currentTarget.style.background = "#1e293b")}
+              onMouseLeave={(e) => (e.currentTarget.style.background = !value ? "#1e293b" : "transparent")}
+            >
+              {placeholder}
+            </div>
+            {filtered.length === 0 ? (
+              <div style={{ padding: "8px 10px", color: "#475569", fontSize: 12, textAlign: "center" }}>
+                No matches
+              </div>
+            ) : (
+              filtered.map((opt) => {
+                const isSelected = String(opt.value) === String(value);
+                return (
+                  <div
+                    key={opt.value}
+                    onClick={() => {
+                      onChange(opt.value);
+                      setIsOpen(false);
+                      setSearch("");
+                    }}
+                    style={{
+                      padding: "6px 10px",
+                      cursor: "pointer",
+                      color: isSelected ? "#60a5fa" : "#e2e8f0",
+                      fontSize: 13,
+                      background: isSelected ? "#1e293b" : "transparent",
+                    }}
+                    onMouseEnter={(e) => (e.currentTarget.style.background = "#1e293b")}
+                    onMouseLeave={(e) => (e.currentTarget.style.background = isSelected ? "#1e293b" : "transparent")}
+                  >
+                    {opt.label}
+                  </div>
+                );
+              })
+            )}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
 type Tab = "overview" | "sites" | "locations" | "racks" | "manufacturers" | "roles" | "device-types" | "devices" | "interfaces-ports" | "cables" | "network-switches";
 
 // Network switch designation type
@@ -1223,10 +1394,10 @@ export default function SotDbPanel({ open, onClose, navigateToDeviceId, onNaviga
     }
   }, []);
 
-  const loadDeviceTypes = useCallback(async () => {
+  const loadDeviceTypes = useCallback(async (opts?: { force?: boolean }) => {
     setLoading(true);
     try {
-      const data = await fetchSotDeviceTypes();
+      const data = await fetchSotDeviceTypes(opts?.force ? { force: true } : undefined);
       setDeviceTypes(data);
       setError(null);
     } catch (e: any) {
@@ -1427,7 +1598,7 @@ export default function SotDbPanel({ open, onClose, navigateToDeviceId, onNaviga
       case "devices":
         loadSites();
         loadRoles();
-        loadDeviceTypes();
+        loadDeviceTypes({ force: true });
         loadRacks();
         loadDevices();
         break;
@@ -1676,7 +1847,7 @@ export default function SotDbPanel({ open, onClose, navigateToDeviceId, onNaviga
           }
           setPortRows([]);
           setPortSeeds({});
-          await loadDeviceTypes();
+          await loadDeviceTypes({ force: true });
           break;
         }
         case "devices": {
@@ -3910,7 +4081,14 @@ export default function SotDbPanel({ open, onClose, navigateToDeviceId, onNaviga
                     </button>
                   )}
                   <button
-                    onClick={() => setShowCreateForm(!showCreateForm)}
+                    onClick={() => {
+                      const willOpen = !showCreateForm;
+                      setShowCreateForm(willOpen);
+                      if (willOpen) {
+                        // Force-refresh device types to pick up any recently created types
+                        loadDeviceTypes({ force: true });
+                      }
+                    }}
                     style={{
                       padding: "6px 12px",
                       borderRadius: 6,
@@ -3941,29 +4119,20 @@ export default function SotDbPanel({ open, onClose, navigateToDeviceId, onNaviga
                         color: "#e2e8f0",
                       }}
                     />
-                    <select
+                    <SearchableSelect
+                      options={deviceTypes.map((dt) => ({
+                        label: `${dt.manufacturer?.name || ""} ${dt.model}`.trim(),
+                        value: dt.id,
+                      }))}
                       value={createFormData.device_type_id || ""}
-                      onChange={(e) => {
-                        const dtId = Number(e.target.value);
+                      onChange={(val) => {
+                        const dtId = val ? Number(val) : "";
                         setCreateFormData({ ...createFormData, device_type_id: dtId });
                         // Clear any manual port rows when device type changes
                         setPortRows([]);
                       }}
-                      style={{
-                        padding: "8px 12px",
-                        background: "#0f172a",
-                        border: "1px solid #334155",
-                        borderRadius: 6,
-                        color: "#e2e8f0",
-                      }}
-                    >
-                      <option value="">Select Device Type</option>
-                      {deviceTypes.map((dt) => (
-                        <option key={dt.id} value={dt.id}>
-                          {dt.manufacturer?.name} {dt.model}
-                        </option>
-                      ))}
-                    </select>
+                      placeholder="Select Device Type"
+                    />
                     <select
                       value={createFormData.role_id || ""}
                       onChange={(e) => setCreateFormData({ ...createFormData, role_id: Number(e.target.value) })}

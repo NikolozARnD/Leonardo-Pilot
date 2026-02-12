@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { fetchNetboxChoices, type NetboxDeviceType, type NetboxRole, type NetboxSite, createNetboxDevice } from "../../lib/api";
 import { useNetboxRegistry } from "../../hooks/useNetboxRegistry";
+import SearchableSelect from "../SearchableSelect";
 
 type PortKind = "interface" | "rear_port" | "front_port" | "power_port";
 
@@ -391,16 +392,16 @@ export default function CreateDeviceModal({ open, onClose, projectId, onProjectR
 
             <label className="flex flex-col">
               <span className="text-xs text-slate-400">Device Type</span>
-              <select
+              <SearchableSelect
+                className="mt-1"
+                options={(deviceTypes as NetboxDeviceType[]).map((t) => ({
+                  label: t.manufacturer?.name ? `${t.manufacturer.name} ${t.model}` : t.model,
+                  value: t.id,
+                }))}
                 value={deviceTypeId}
-                onChange={(e) => setDeviceTypeId(e.target.value)}
-                className="mt-1 bg-slate-800 border border-slate-700 rounded px-2 py-1"
-              >
-                <option value="">Select device type...</option>
-                {(deviceTypes as NetboxDeviceType[]).map((t) => (
-                  <option key={t.id} value={t.id}>{t.model}</option>
-                ))}
-              </select>
+                onChange={(val) => setDeviceTypeId(String(val))}
+                placeholder="Select device type..."
+              />
             </label>
           </div>
 
