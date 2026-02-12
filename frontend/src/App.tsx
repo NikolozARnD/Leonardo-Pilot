@@ -218,7 +218,7 @@ import {
 // Server mode hooks (Phase 3B)
 import { useServerModeGraph } from "./hooks/useServerModeGraph";
 import { useServerMode } from "./hooks/useServerMode";
-import { getLastCommandTimestamp, serverReplaceGraph } from "./lib/serverModeAdapter";
+import { getLastCommandTimestamp, serverAddDevice, serverDeleteDevices } from "./lib/serverModeAdapter";
 
 // 3D Canvas imports
 import { ThreeCanvas } from "./components/ThreeCanvas";
@@ -6605,27 +6605,41 @@ function LeonardoApp({
             ) : canvasKind === "master" ? (
               <MasterCanvas
                 graphs={graphs}
-                setGraphs={(updater) => {
-                  updateGraphsWithHistory((prev) => {
-                    const next = updater(prev);
-                    // Track device AND connection changes for partial sync dirty state.
-                    // MasterCanvas may add/remove devices via setGraphs() directly
-                    // (e.g. handleDropDeviceOnRack for SoT-DB devices, or
-                    // handleDeleteDeviceEverywhere which cascades to connections),
-                    // bypassing updateGraph() which normally calls trackGraphChanges().
-                    const dirty = dirtyStateRef.current;
-                    const prevIds = new Set(prev.master.devices.map(d => d.id));
-                    const nextIds = new Set(next.master.devices.map(d => d.id));
-                    const prevMap = new Map(prev.master.devices.map(d => [d.id, d]));
-                    for (const device of next.master.devices) {
-                      if (!prevIds.has(device.id) || prevMap.get(device.id) !== device) {
-                        markDeviceDirty(dirty, device.id);
-                      }
+                setGraphs={(updater) => updateGraphsWithHistory((prev) => {
+                  const next = updater(prev);
+                  // Track device AND connection changes for partial sync dirty state.
+                  // MasterCanvas may add/remove devices via setGraphs() directly
+                  // (e.g. handleDropDeviceOnRack for SoT-DB devices, or
+                  // handleDeleteDeviceEverywhere which cascades to connections),
+                  // bypassing updateGraph() which normally calls trackGraphChanges().
+                  const dirty = dirtyStateRef.current;
+                  const prevIds = new Set(prev.master.devices.map(d => d.id));
+                  const nextIds = new Set(next.master.devices.map(d => d.id));
+                  const prevMap = new Map(prev.master.devices.map(d => [d.id, d]));
+                  const addedDevices: Record<string, any>[] = [];
+                  const deletedIds: string[] = [];
+                  for (const device of next.master.devices) {
+                    if (!prevIds.has(device.id)) {
+                      markDeviceDirty(dirty, device.id);
+                      addedDevices.push(device as Record<string, any>);
+                    } else if (prevMap.get(device.id) !== device) {
+                      markDeviceDirty(dirty, device.id);
                     }
-                    for (const device of prev.master.devices) {
-                      if (!nextIds.has(device.id)) {
-                        markDeviceDeleted(dirty, device.id);
-                      }
+                  }
+                  for (const device of prev.master.devices) {
+                    if (!nextIds.has(device.id)) {
+                      markDeviceDeleted(dirty, device.id);
+                      deletedIds.push(device.id);
+                    }
+                  }
+                  // In server mode, send CommandBus commands so the server-side
+                  // state cache stays in sync (setGraphs bypasses useServerModeGraph).
+                  if (isServerMode) {
+                    for (const device of addedDevices) {
+                      serverAddDevice(device);
+                    }
+                    if (deletedIds.length > 0) {
+                      serverDeleteDevices(deletedIds);
                     }
                     // Track connection deletions from master (e.g. cascaded by removeDeviceEverywhere)
                     const prevConnIds = new Set(prev.master.connections.map(c => c.id));
