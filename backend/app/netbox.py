@@ -124,12 +124,6 @@ class NetboxDevicePortsPlan(BaseModel):
     power_ports: List[NetboxPortPlanItem] = Field(default_factory=list)
 
 
-class DeviceLicensePlanItem(BaseModel):
-    product_code: Optional[str] = None
-    model: Optional[str] = None
-    license_name: str
-
-
 class CreateNetboxDeviceRequest(BaseModel):
     project_id: UUID
     name: str
@@ -138,7 +132,6 @@ class CreateNetboxDeviceRequest(BaseModel):
     device_type_id: int
     device_role_id: int
     ports_plan: Optional[NetboxDevicePortsPlan] = Field(default=None, alias="portsPlan")
-    licenses_plan: Optional[List[DeviceLicensePlanItem]] = Field(default=None, alias="licensesPlan")
 
     class Config:
         allow_population_by_field_name = True
@@ -6636,43 +6629,6 @@ async def create_netbox_device(req: CreateNetboxDeviceRequest):
     )
     if created_project_device is None:
         raise HTTPException(404, "Project not found or device import failed")
-
-    # Create licenses in SoT-DB if provided
-    sot_device_id = None
-    if req.licenses_plan and is_db_enabled():
-        try:
-            from .sotdb.repository import SotDbRepository as _SotLicRepo
-            _sot_lic_repo = _SotLicRepo()
-            session_factory = get_sessionmaker()
-            with session_factory() as sot_session:
-                # Find SoT device by name and site
-                sot_devices = _sot_lic_repo.list_devices(sot_session, site_id=req.site_id)
-                sot_device = next((d for d in sot_devices if d["name"] == req.name), None)
-                if sot_device:
-                    sot_device_id = sot_device["id"]
-                else:
-                    # Create a SoT device to hold the licenses
-                    result = _sot_lic_repo.create_device(
-                        sot_session,
-                        name=req.name,
-                        device_type_id=req.device_type_id,
-                        role_id=req.device_role_id,
-                        site_id=req.site_id or 1,
-                    )
-                    if isinstance(result, dict):
-                        sot_device_id = result["id"]
-                if sot_device_id:
-                    for lic_item in req.licenses_plan:
-                        _sot_lic_repo.create_device_license(
-                            sot_session,
-                            device_id=sot_device_id,
-                            license_name=lic_item.license_name,
-                            product_code=lic_item.product_code,
-                            model=lic_item.model,
-                        )
-                sot_session.commit()
-        except Exception:
-            logger.warning("Failed to create SoT-DB licenses for device %s", req.name, exc_info=True)
 
     logger.info(
         "NetBox device created and imported",
