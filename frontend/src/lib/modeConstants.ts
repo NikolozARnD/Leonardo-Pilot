@@ -11,3 +11,5 @@ export const PORT_ADD = "PORT_ADD";
 export const PORT_DELETE = "PORT_DELETE";
 export const PORT_UPDATE = "PORT_UPDATE";
 export const GRAPH_REPLACE = "GRAPH_REPLACE";
+export const RACK_UPDATE = "RACK_UPDATE";
+export const DRAWINGS_UPDATE = "DRAWINGS_UPDATE";

@@ -23,6 +23,8 @@ SUPPORTED_ACTIONS: set[str] = {
     "PORT_DELETE",
     "PORT_UPDATE",
     "GRAPH_REPLACE",
+    "RACK_UPDATE",
+    "DRAWINGS_UPDATE",
 }
 
 
@@ -63,6 +65,8 @@ class CommandRouter:
             "PORT_ADD": self._handle_device_update,
             "PORT_DELETE": self._handle_device_update,
             "PORT_UPDATE": self._handle_device_update,
+            "RACK_UPDATE": self._handle_rack_update,
+            "DRAWINGS_UPDATE": self._handle_drawings_update,
         }
 
         if is_server_mode():
@@ -265,7 +269,7 @@ class CommandRouter:
         return {"ok": True}
 
     async def _handle_graph_replace(self, state: dict, payload: dict) -> dict:
-        """Replace entire graph state (used for AI generation results)."""
+        """Replace entire graph state (used for AI generation, undo/redo, multi-canvas ops)."""
         new_graph = payload.get("graph")
         if not new_graph:
             return {"ok": False, "reason": "missing graph data"}
@@ -275,6 +279,40 @@ class CommandRouter:
             state["connections"] = new_graph["connections"]
         if "graphsByCanvas" in new_graph:
             state["graphsByCanvas"] = new_graph["graphsByCanvas"]
+        if "rackLayout" in new_graph:
+            state["rackLayout"] = new_graph["rackLayout"]
+        if "drawings" in new_graph:
+            state["drawings"] = new_graph["drawings"]
+        if "deviceVertices" in new_graph:
+            state["deviceVertices"] = new_graph["deviceVertices"]
+        if "routes" in new_graph:
+            state["routes"] = new_graph["routes"]
+        if "routeStyle" in new_graph:
+            state["routeStyle"] = new_graph["routeStyle"]
+        if "policy" in new_graph:
+            state["policy"] = new_graph["policy"]
+        if "cables" in new_graph:
+            state["cables"] = new_graph["cables"]
+        if "labelCounters" in new_graph:
+            state["labelCounters"] = new_graph["labelCounters"]
+        if "labelPrefixMap" in new_graph:
+            state["labelPrefixMap"] = new_graph["labelPrefixMap"]
+        return {"ok": True}
+
+    async def _handle_rack_update(self, state: dict, payload: dict) -> dict:
+        """Update rack layout state."""
+        rack_layout = payload.get("rackLayout")
+        if rack_layout is None:
+            return {"ok": False, "reason": "missing rackLayout"}
+        state["rackLayout"] = rack_layout
+        return {"ok": True}
+
+    async def _handle_drawings_update(self, state: dict, payload: dict) -> dict:
+        """Update drawings state."""
+        drawings = payload.get("drawings")
+        if drawings is None:
+            return {"ok": False, "reason": "missing drawings"}
+        state["drawings"] = drawings
         return {"ok": True}
 
 
