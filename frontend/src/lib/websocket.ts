@@ -42,7 +42,9 @@ export type WebSocketMessage =
       timestamp: string;
     }
   | { type: "pong"; timestamp: string }
-  | { type: "error"; code: number; message: string; timestamp: string };
+  | { type: "error"; code: number; message: string; timestamp: string }
+  | { type: "command_result"; commandId: string; status: string; action?: string; reason?: string; version?: number; timestamp: string }
+  | { type: "server_state_update"; action: string; payload: any; userId: string; version: number; timestamp: string };
 
 export type MessageHandler = (message: WebSocketMessage) => void;
 
@@ -420,6 +422,16 @@ class WebSocketClient {
    */
   isConnected(): boolean {
     return this.ws !== null && this.ws.readyState === WebSocket.OPEN;
+  }
+
+  /**
+   * Send a raw JSON string via WebSocket.
+   * Used by CommandBus for server-authoritative mode commands.
+   */
+  sendRaw(data: string): void {
+    if (this.ws?.readyState === WebSocket.OPEN) {
+      this.ws.send(data);
+    }
   }
 
   /**

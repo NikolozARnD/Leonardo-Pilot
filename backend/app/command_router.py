@@ -1,12 +1,14 @@
 """Command router for server-authoritative mode.
 
-In Phase 1 this only validates and acknowledges incoming commands.
-Actual command processing will be added in Phase 2+.
+Routes incoming commands to action-specific handlers that mutate project state.
 """
 
 from __future__ import annotations
 
 import logging
+from copy import deepcopy
+
+from .mode import is_server_mode
 
 logger = logging.getLogger("leonardo.command_router")
 
@@ -25,7 +27,7 @@ SUPPORTED_ACTIONS: set[str] = {
 
 
 class CommandRouter:
-    """Routes commands to the appropriate handler (Phase 2+)."""
+    """Routes commands to the appropriate handler and persists state changes."""
 
     async def handle_command(
         self, command: dict, user_id: str, project_id: str
@@ -41,6 +43,8 @@ class CommandRouter:
         if action not in SUPPORTED_ACTIONS:
             return {"status": "rejected", "reason": "unknown_action"}
 
+        command_id = command.get("commandId")
+
         logger.info(
             "Command received: %s (user=%s, project=%s)",
             action,
@@ -48,7 +52,193 @@ class CommandRouter:
             project_id,
         )
 
-        return {"status": "accepted", "action": action}
+        from .projects import load_project, _commit_project_change
+
+        project = load_project(project_id)
+        if project is None:
+            result = {"status": "rejected", "reason": "project_not_found"}
+            result["commandId"] = command_id
+            return result
+
+        state = deepcopy(project.get("state", {}))
+
+        ACTION_HANDLERS = {
+            "DEVICE_MOVE": self._handle_device_move,
+            "DEVICE_ADD": self._handle_device_add,
+            "DEVICE_DELETE": self._handle_device_delete,
+            "DEVICE_UPDATE": self._handle_device_update,
+            "CONNECTION_ADD": self._handle_connection_add,
+            "CONNECTION_DELETE": self._handle_connection_delete,
+            "GRAPH_REPLACE": self._handle_graph_replace,
+            # Phase 3: Dedicated port handlers when server state cache is added
+            "PORT_ADD": self._handle_device_update,
+            "PORT_DELETE": self._handle_device_update,
+            "PORT_UPDATE": self._handle_device_update,
+        }
+
+        handler = ACTION_HANDLERS.get(action)
+        if not handler:
+            result = {"status": "rejected", "reason": "no_handler_for_action"}
+            result["commandId"] = command_id
+            return result
+
+        handler_result = await handler(state, payload)
+
+        if not handler_result.get("ok"):
+            result = {
+                "status": "rejected",
+                "reason": handler_result.get("reason", "handler_failed"),
+                "commandId": command_id,
+            }
+            return result
+
+        # Persist the mutated state
+        project["state"] = state
+        project["version"] = int(project.get("version", 1)) + 1
+        _commit_project_change(project, bump_version=False, snapshot=True)
+
+        result = {
+            "status": "accepted",
+            "action": action,
+            "version": project["version"],
+            "payload": payload,
+            "commandId": command_id,
+        }
+        return result
+
+    # ------------------------------------------------------------------
+    # Private action handlers
+    # ------------------------------------------------------------------
+
+    async def _handle_device_move(self, state: dict, payload: dict) -> dict:
+        """Move a device to new coordinates."""
+        device_id = payload.get("deviceId")
+        new_pos = payload.get("position")  # {x: number, y: number}
+        if not device_id or not new_pos:
+            return {"ok": False, "reason": "missing deviceId or position"}
+        devices = state.get("devices", [])
+        for d in devices:
+            if d.get("id") == device_id:
+                d["x"] = new_pos["x"]
+                d["y"] = new_pos["y"]
+                return {"ok": True}
+        # Also check graphsByCanvas.master.devices
+        master = state.get("graphsByCanvas", {}).get("master", {})
+        master_devices = master.get("devices", [])
+        for d in master_devices:
+            if d.get("id") == device_id:
+                d["x"] = new_pos["x"]
+                d["y"] = new_pos["y"]
+                return {"ok": True}
+        return {"ok": False, "reason": f"device {device_id} not found"}
+
+    async def _handle_device_add(self, state: dict, payload: dict) -> dict:
+        """Add a new device."""
+        device = payload.get("device")
+        if not device or not device.get("id"):
+            return {"ok": False, "reason": "missing device data"}
+        devices = state.get("devices", [])
+        # Check for duplicate
+        if any(d.get("id") == device["id"] for d in devices):
+            return {"ok": False, "reason": f"device {device['id']} already exists"}
+        devices.append(device)
+        state["devices"] = devices
+        # Also add to graphsByCanvas.master if it exists
+        master = state.get("graphsByCanvas", {}).get("master", {})
+        if "devices" in master:
+            master["devices"].append(device)
+        return {"ok": True}
+
+    async def _handle_device_delete(self, state: dict, payload: dict) -> dict:
+        """Delete a device and its connections."""
+        device_id = payload.get("deviceId")
+        if not device_id:
+            return {"ok": False, "reason": "missing deviceId"}
+        # Remove from devices
+        state["devices"] = [d for d in state.get("devices", []) if d.get("id") != device_id]
+        # Remove connections involving this device
+        state["connections"] = [
+            c for c in state.get("connections", [])
+            if c.get("fromDevice") != device_id and c.get("toDevice") != device_id
+        ]
+        # Also clean graphsByCanvas.master
+        master = state.get("graphsByCanvas", {}).get("master", {})
+        if "devices" in master:
+            master["devices"] = [d for d in master["devices"] if d.get("id") != device_id]
+        if "connections" in master:
+            master["connections"] = [
+                c for c in master["connections"]
+                if c.get("fromDevice") != device_id and c.get("toDevice") != device_id
+            ]
+        return {"ok": True}
+
+    async def _handle_device_update(self, state: dict, payload: dict) -> dict:
+        """Update device properties."""
+        device_id = payload.get("deviceId")
+        updates = payload.get("updates", {})
+        if not device_id:
+            return {"ok": False, "reason": "missing deviceId"}
+        for device_list in [
+            state.get("devices", []),
+            state.get("graphsByCanvas", {}).get("master", {}).get("devices", [])
+        ]:
+            for d in device_list:
+                if d.get("id") == device_id:
+                    d.update(updates)
+        return {"ok": True}
+
+    async def _handle_connection_add(self, state: dict, payload: dict) -> dict:
+        """Add a new connection."""
+        connection = payload.get("connection")
+        if not connection:
+            return {"ok": False, "reason": "missing connection data"}
+        required = ["fromDevice", "fromPort", "toDevice", "toPort"]
+        if not all(connection.get(k) for k in required):
+            return {"ok": False, "reason": "connection missing required fields"}
+        connections = state.get("connections", [])
+        connections.append(connection)
+        state["connections"] = connections
+        master = state.get("graphsByCanvas", {}).get("master", {})
+        if "connections" in master:
+            master["connections"].append(connection)
+        return {"ok": True}
+
+    async def _handle_connection_delete(self, state: dict, payload: dict) -> dict:
+        """Delete a connection."""
+        conn_id = payload.get("connectionId")
+        from_device = payload.get("fromDevice")
+        from_port = payload.get("fromPort")
+        to_device = payload.get("toDevice")
+        to_port = payload.get("toPort")
+
+        def matches(c):
+            if conn_id and c.get("id") == conn_id:
+                return True
+            if (from_device and from_port and to_device and to_port and
+                c.get("fromDevice") == from_device and c.get("fromPort") == from_port and
+                c.get("toDevice") == to_device and c.get("toPort") == to_port):
+                return True
+            return False
+
+        for conn_list_key in ["connections"]:
+            state[conn_list_key] = [c for c in state.get(conn_list_key, []) if not matches(c)]
+        master = state.get("graphsByCanvas", {}).get("master", {})
+        if "connections" in master:
+            master["connections"] = [c for c in master["connections"] if not matches(c)]
+        return {"ok": True}
+
+    async def _handle_graph_replace(self, state: dict, payload: dict) -> dict:
+        """Replace entire graph state (used for AI generation results)."""
+        new_graph = payload.get("graph")
+        if not new_graph:
+            return {"ok": False, "reason": "missing graph data"}
+        if "devices" in new_graph:
+            state["devices"] = new_graph["devices"]
+        if "connections" in new_graph:
+            state["connections"] = new_graph["connections"]
+        if "graphsByCanvas" in new_graph:
+            state["graphsByCanvas"] = new_graph["graphsByCanvas"]
+        return {"ok": True}
 
 
 command_router = CommandRouter()
