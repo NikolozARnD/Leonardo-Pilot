@@ -17,6 +17,10 @@ import {
  * so failed commands effectively "roll back" automatically.
  */
 
+// Timestamp of the last command sent (used by App.tsx to suppress snap-back)
+let lastCommandTimestamp = 0;
+export function getLastCommandTimestamp(): number { return lastCommandTimestamp; }
+
 // Throttle map: deviceId -> timeout handle
 const moveThrottles = new Map<string, ReturnType<typeof setTimeout>>();
 
@@ -24,6 +28,7 @@ export async function serverMoveDevice(
   deviceId: string,
   position: { x: number; y: number }
 ): Promise<void> {
+  lastCommandTimestamp = Date.now();
   // Cancel any pending move for this device
   const existing = moveThrottles.get(deviceId);
   if (existing) clearTimeout(existing);
@@ -44,6 +49,7 @@ export async function serverMoveDevice(
 export async function serverAddDevice(
   device: Record<string, any>
 ): Promise<void> {
+  lastCommandTimestamp = Date.now();
   try {
     await commandBus.sendCommand(DEVICE_ADD, { device });
   } catch (e) {
@@ -54,6 +60,7 @@ export async function serverAddDevice(
 export async function serverDeleteDevices(
   deviceIds: string[]
 ): Promise<void> {
+  lastCommandTimestamp = Date.now();
   // Send individual delete commands for each device
   // (CommandRouter handles one device at a time)
   for (const deviceId of deviceIds) {
@@ -69,6 +76,7 @@ export async function serverUpdateDevice(
   deviceId: string,
   updates: Record<string, any>
 ): Promise<void> {
+  lastCommandTimestamp = Date.now();
   try {
     await commandBus.sendCommand(DEVICE_UPDATE, { deviceId, updates });
   } catch (e) {
@@ -79,6 +87,7 @@ export async function serverUpdateDevice(
 export async function serverAddConnection(
   connection: Record<string, any>
 ): Promise<void> {
+  lastCommandTimestamp = Date.now();
   try {
     await commandBus.sendCommand(CONNECTION_ADD, { connection });
   } catch (e) {
@@ -93,6 +102,7 @@ export async function serverDeleteConnection(
   toDevice?: string,
   toPort?: string
 ): Promise<void> {
+  lastCommandTimestamp = Date.now();
   try {
     await commandBus.sendCommand(CONNECTION_DELETE, {
       connectionId, fromDevice, fromPort, toDevice, toPort,
@@ -105,6 +115,7 @@ export async function serverDeleteConnection(
 export async function serverReplaceGraph(
   graph: Record<string, any>
 ): Promise<void> {
+  lastCommandTimestamp = Date.now();
   try {
     await commandBus.sendCommand(GRAPH_REPLACE, { graph });
   } catch (e) {

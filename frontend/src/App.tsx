@@ -218,6 +218,7 @@ import {
 // Server mode hooks (Phase 3B)
 import { useServerModeGraph } from "./hooks/useServerModeGraph";
 import { useServerMode } from "./hooks/useServerMode";
+import { getLastCommandTimestamp } from "./lib/serverModeAdapter";
 
 // 3D Canvas imports
 import { ThreeCanvas } from "./components/ThreeCanvas";
@@ -379,8 +380,6 @@ function LeonardoApp({
   const [extraVisibleLayers, setExtraVisibleLayers] = useState<Set<LayerId>>(new Set());
   const [graphs, setGraphsRaw] = useState<MultiCanvasState>(() => createInitialMultiCanvas());
   const graphsRef = useRef(graphs);
-  // Ref to suppress server_state_push while user is actively dragging (Phase 3B)
-  const isDraggingRef = useRef(false);
   // Synchronous wrapper: update the ref immediately so that WebSocket handlers
   // (state_sync merge, updateGraph diff detection) always see the latest state.
   // Without this, graphsRef.current lags behind by one render cycle because
@@ -1982,11 +1981,14 @@ function LeonardoApp({
             `[ServerMode] Authoritative state push: ${message.action} by ${message.triggeredBy} (v${message.version})`
           );
 
-          // Don't apply server state while user is actively dragging
-          // (optimistic local state takes priority during interaction)
-          if (isDraggingRef.current) {
-            console.debug("[ServerMode] Skipping state push during active drag");
-            // Still update version so next push applies correctly
+          // Skip server state pushes that arrive within 500ms of our last command.
+          // Our command's effect will arrive in a subsequent push.
+          // This prevents snap-back during drag and other rapid interactions.
+          const msSinceLastCommand = Date.now() - getLastCommandTimestamp();
+          if (msSinceLastCommand < 500) {
+            console.debug(
+              `[ServerMode] Skipping state push (${msSinceLastCommand}ms since last command)`
+            );
             setCurrentProjectVersionSync(message.version);
             break;
           }
@@ -3312,25 +3314,6 @@ function LeonardoApp({
     updateGraph,
     getCurrentGraphRef
   );
-
-  useEffect(() => {
-    if (!isServerMode) return;
-    let dragging = false;
-    const onMouseDown = () => { dragging = true; isDraggingRef.current = true; };
-    const onMouseUp = () => {
-      if (dragging) {
-        // Small delay to let final drag position settle before accepting server state
-        setTimeout(() => { isDraggingRef.current = false; }, 200);
-        dragging = false;
-      }
-    };
-    window.addEventListener("mousedown", onMouseDown);
-    window.addEventListener("mouseup", onMouseUp);
-    return () => {
-      window.removeEventListener("mousedown", onMouseDown);
-      window.removeEventListener("mouseup", onMouseUp);
-    };
-  }, [isServerMode]);
 
   // ---- Phase 2: Operation-aware update helpers ----
   // These helpers both update local state AND queue operations for OT sync
