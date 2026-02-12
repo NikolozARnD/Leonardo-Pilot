@@ -1,0 +1,113 @@
+import { commandBus } from "./commandBus";
+import {
+  DEVICE_ADD, DEVICE_MOVE, DEVICE_DELETE, DEVICE_UPDATE,
+  CONNECTION_ADD, CONNECTION_DELETE,
+  GRAPH_REPLACE,
+} from "./modeConstants";
+
+/**
+ * Server Mode Adapter
+ *
+ * Translates frontend graph mutations into CommandBus commands.
+ * Each method fires-and-forgets — the server_state_push handler
+ * in App.tsx will apply the authoritative result.
+ *
+ * Error handling: commands that fail are logged. The local optimistic
+ * state will be overwritten by the next server_state_push anyway,
+ * so failed commands effectively "roll back" automatically.
+ */
+
+// Throttle map: deviceId -> timeout handle
+const moveThrottles = new Map<string, ReturnType<typeof setTimeout>>();
+
+export async function serverMoveDevice(
+  deviceId: string,
+  position: { x: number; y: number }
+): Promise<void> {
+  // Cancel any pending move for this device
+  const existing = moveThrottles.get(deviceId);
+  if (existing) clearTimeout(existing);
+
+  // Debounce: only send after 150ms of no new moves (drag end)
+  const timeout = setTimeout(async () => {
+    moveThrottles.delete(deviceId);
+    try {
+      await commandBus.sendCommand(DEVICE_MOVE, { deviceId, position });
+    } catch (e) {
+      console.warn("[ServerMode] DEVICE_MOVE failed:", e);
+    }
+  }, 150);
+
+  moveThrottles.set(deviceId, timeout);
+}
+
+export async function serverAddDevice(
+  device: Record<string, any>
+): Promise<void> {
+  try {
+    await commandBus.sendCommand(DEVICE_ADD, { device });
+  } catch (e) {
+    console.warn("[ServerMode] DEVICE_ADD failed:", e);
+  }
+}
+
+export async function serverDeleteDevices(
+  deviceIds: string[]
+): Promise<void> {
+  // Send individual delete commands for each device
+  // (CommandRouter handles one device at a time)
+  for (const deviceId of deviceIds) {
+    try {
+      await commandBus.sendCommand(DEVICE_DELETE, { deviceId });
+    } catch (e) {
+      console.warn("[ServerMode] DEVICE_DELETE failed for", deviceId, e);
+    }
+  }
+}
+
+export async function serverUpdateDevice(
+  deviceId: string,
+  updates: Record<string, any>
+): Promise<void> {
+  try {
+    await commandBus.sendCommand(DEVICE_UPDATE, { deviceId, updates });
+  } catch (e) {
+    console.warn("[ServerMode] DEVICE_UPDATE failed:", e);
+  }
+}
+
+export async function serverAddConnection(
+  connection: Record<string, any>
+): Promise<void> {
+  try {
+    await commandBus.sendCommand(CONNECTION_ADD, { connection });
+  } catch (e) {
+    console.warn("[ServerMode] CONNECTION_ADD failed:", e);
+  }
+}
+
+export async function serverDeleteConnection(
+  connectionId: string,
+  fromDevice?: string,
+  fromPort?: string,
+  toDevice?: string,
+  toPort?: string
+): Promise<void> {
+  try {
+    await commandBus.sendCommand(CONNECTION_DELETE, {
+      connectionId, fromDevice, fromPort, toDevice, toPort,
+    });
+  } catch (e) {
+    console.warn("[ServerMode] CONNECTION_DELETE failed:", e);
+  }
+}
+
+export async function serverReplaceGraph(
+  graph: Record<string, any>
+): Promise<void> {
+  try {
+    await commandBus.sendCommand(GRAPH_REPLACE, { graph });
+  } catch (e) {
+    console.warn("[ServerMode] GRAPH_REPLACE failed:", e);
+  }
+}
