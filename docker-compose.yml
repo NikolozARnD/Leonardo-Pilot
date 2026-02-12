@@ -20,6 +20,7 @@ services:
       DATABASE_URL: postgresql+psycopg2://${POSTGRES_USER:-leonardo}:${POSTGRES_PASSWORD:-leonardo}@leonardo-postgres:5432/${POSTGRES_DB:-leonardo}
       # Phase 3: Redis URL for WebSocket real-time sync
       REDIS_URL: redis://leonardo-redis:6379
+      LEONARDO_MODE: ${LEONARDO_MODE:-studio}
     ports:
       - "10001:10001"
     volumes:
