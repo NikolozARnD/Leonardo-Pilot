@@ -73,7 +73,7 @@ class SotSite(SotBase):
         back_populates="site", cascade="all, delete-orphan"
     )
     devices: Mapped[list["SotDevice"]] = relationship(
-        back_populates="site", cascade="all, delete-orphan"
+        back_populates="site", cascade="save-update, merge"
     )
 
     __table_args__ = (
@@ -219,7 +219,7 @@ class SotDeviceRole(SotBase):
 
     # Relationships
     devices: Mapped[list["SotDevice"]] = relationship(
-        back_populates="role", cascade="all, delete-orphan"
+        back_populates="role", cascade="save-update, merge"
     )
 
     __table_args__ = (
@@ -256,7 +256,7 @@ class SotDeviceType(SotBase):
     # Relationships
     manufacturer: Mapped["SotManufacturer"] = relationship(back_populates="device_types")
     devices: Mapped[list["SotDevice"]] = relationship(
-        back_populates="device_type", cascade="all, delete-orphan"
+        back_populates="device_type", cascade="save-update, merge"
     )
     interface_templates: Mapped[list["SotInterfaceTemplate"]] = relationship(
         back_populates="device_type", cascade="all, delete-orphan"
@@ -290,13 +290,13 @@ class SotDevice(SotBase):
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     name: Mapped[str] = mapped_column(String(255), nullable=False)
     device_type_id: Mapped[int] = mapped_column(
-        Integer, ForeignKey("sot_device_types.id", ondelete="CASCADE"), nullable=False, index=True
+        Integer, ForeignKey("sot_device_types.id", ondelete="RESTRICT"), nullable=False, index=True
     )
     role_id: Mapped[int] = mapped_column(
-        Integer, ForeignKey("sot_device_roles.id", ondelete="CASCADE"), nullable=False, index=True
+        Integer, ForeignKey("sot_device_roles.id", ondelete="RESTRICT"), nullable=False, index=True
     )
     site_id: Mapped[int] = mapped_column(
-        Integer, ForeignKey("sot_sites.id", ondelete="CASCADE"), nullable=False, index=True
+        Integer, ForeignKey("sot_sites.id", ondelete="RESTRICT"), nullable=False, index=True
     )
     location_id: Mapped[int | None] = mapped_column(
         Integer, ForeignKey("sot_locations.id", ondelete="SET NULL"), nullable=True, index=True

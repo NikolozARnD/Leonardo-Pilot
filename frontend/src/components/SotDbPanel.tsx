@@ -1785,6 +1785,53 @@ export default function SotDbPanel({ open, onClose, navigateToDeviceId, onNaviga
   };
 
   const handleDelete = async (type: string, id: number) => {
+    // ---- Dependency guard checks (mirror handleBulkDelete guards) ----
+    try {
+      if (type === "device-type") {
+        const allDevices = await fetchSotDevices();
+        const depDevices = allDevices.filter((d) => d.device_type_id === id);
+        if (depDevices.length > 0) {
+          showAlert("Cannot Delete", `Cannot delete device type: ${depDevices.length} device(s) still use this type. Delete the devices first.`);
+          return;
+        }
+      }
+      if (type === "role") {
+        const allDevices = await fetchSotDevices();
+        const depDevices = allDevices.filter((d) => d.role_id === id);
+        if (depDevices.length > 0) {
+          showAlert("Cannot Delete", `Cannot delete role: ${depDevices.length} device(s) still use this role. Delete the devices first.`);
+          return;
+        }
+      }
+      if (type === "site") {
+        const allDevices = await fetchSotDevices();
+        const allLocations = await fetchSotLocations();
+        const allRacks = await fetchSotRacks();
+        const depDevices = allDevices.filter((d) => d.site_id === id);
+        const depLocations = allLocations.filter((l) => l.site_id === id);
+        const depRacks = allRacks.filter((r) => r.site_id === id);
+        if (depDevices.length > 0 || depLocations.length > 0 || depRacks.length > 0) {
+          const parts: string[] = [];
+          if (depLocations.length) parts.push(`${depLocations.length} location(s)`);
+          if (depRacks.length) parts.push(`${depRacks.length} rack(s)`);
+          if (depDevices.length) parts.push(`${depDevices.length} device(s)`);
+          showAlert("Cannot Delete", `Cannot delete site: there are still ${parts.join(", ")} assigned. Delete them first.`);
+          return;
+        }
+      }
+      if (type === "manufacturer") {
+        const allDeviceTypes = await fetchSotDeviceTypes();
+        const depTypes = allDeviceTypes.filter((dt) => dt.manufacturer_id === id);
+        if (depTypes.length > 0) {
+          showAlert("Cannot Delete", `Cannot delete manufacturer: ${depTypes.length} device type(s) still assigned. Delete them first.`);
+          return;
+        }
+      }
+    } catch (e: any) {
+      setError(`Dependency check failed: ${e.message}`);
+      return;
+    }
+
     if (!(await showConfirm("Confirm Delete", `Delete this ${type}? This action cannot be undone.`))) return;
     setLoading(true);
     try {
@@ -1815,6 +1862,12 @@ export default function SotDbPanel({ open, onClose, navigateToDeviceId, onNaviga
           break;
         case "device":
           await deleteSotDevice(id);
+          // Notify canvas to remove the deleted device visually
+          window.dispatchEvent(
+            new CustomEvent("sotdb-devices-deleted", {
+              detail: { sotDbDeviceIds: [id] },
+            })
+          );
           await loadDevices();
           break;
         case "interface":
