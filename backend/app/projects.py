@@ -2438,6 +2438,44 @@ async def project_websocket(
                 # Client wants to receive cursor updates (opt-in for performance)
                 logger.debug(f"User {user.id} subscribed to cursors in project {project_id}")
 
+            elif msg_type == "command":
+                # Server-authoritative mode: process commands through CommandRouter
+                from .mode import is_server_mode
+                if not is_server_mode():
+                    await websocket.send_json({
+                        "type": "command_result",
+                        "status": "rejected",
+                        "reason": "Commands only available in server mode",
+                        "timestamp": datetime.now(timezone.utc).isoformat()
+                    })
+                else:
+                    from .command_router import command_router
+                    cmd_result = await command_router.handle_command(
+                        command=message,
+                        user_id=user.id,
+                        project_id=project_id
+                    )
+                    # Send result back to the commanding client
+                    await websocket.send_json({
+                        "type": "command_result",
+                        **cmd_result,
+                        "timestamp": datetime.now(timezone.utc).isoformat()
+                    })
+                    # If command was accepted, broadcast state change to all other clients
+                    if cmd_result.get("status") == "accepted":
+                        await ws_manager.broadcast_to_project(
+                            project_id,
+                            {
+                                "type": "server_state_update",
+                                "action": cmd_result.get("action"),
+                                "payload": cmd_result.get("payload", {}),
+                                "userId": user.id,
+                                "version": cmd_result.get("version", 0),
+                                "timestamp": datetime.now(timezone.utc).isoformat()
+                            },
+                            exclude=websocket
+                        )
+
             else:
                 logger.debug(f"Unknown WebSocket message type: {msg_type}")
 

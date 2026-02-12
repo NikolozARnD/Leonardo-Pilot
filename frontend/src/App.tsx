@@ -1612,7 +1612,7 @@ function LeonardoApp({
     wsClient.connect(currentProjectId, user.id);
 
     // Subscribe to WebSocket messages
-    const unsubscribe = wsClient.subscribe((message: WebSocketMessage) => {
+    const unsubscribe = wsClient.subscribe(async (message: WebSocketMessage) => {
       switch (message.type) {
         case "connected":
           console.log(`[WebSocket] Connected to project ${message.projectId}`);
@@ -1947,6 +1947,23 @@ function LeonardoApp({
           console.error(`[WebSocket] Server error: ${message.message} (code: ${message.code})`);
           // The connection will be closed by the server after sending this error
           break;
+
+        case "command_result": {
+          // Forward to CommandBus for promise resolution
+          const { commandBus } = await import("./lib/commandBus");
+          commandBus.handleResult(message);
+          break;
+        }
+
+        case "server_state_update": {
+          // Server-authoritative: another client's command was applied
+          // For Phase 2, log only. Phase 3 will apply state from server push.
+          console.log(
+            `[ServerMode] State update from ${message.userId}: ${message.action} (v${message.version})`
+          );
+          // Phase 3: Apply server state to local Zustand store here
+          break;
+        }
 
         default:
           console.debug("[WebSocket] Unknown message type:", message);
