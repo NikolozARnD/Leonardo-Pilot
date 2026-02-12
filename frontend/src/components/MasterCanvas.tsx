@@ -1677,23 +1677,21 @@ const MasterCanvasInner: React.FC<Props> = ({
   }, [selectedBayChildDeviceId, selectedBayParentDeviceId, selectedDeviceId]);
 
   // SoT-DB bay children: when a device is selected, check if it's a Frame/Holder and load children
+  const selectedSotDbDeviceId = (selectedDevice as any)?.sotDbDeviceId as number | undefined;
+
   useEffect(() => {
-    if (!selectedDeviceId) {
+    if (!selectedSotDbDeviceId) {
       setSotBayParentDevice(null);
       setSotBayChildren([]);
       setSotBaySlotCount(0);
       return;
     }
-    const dev = devices.find((d) => d.id === selectedDeviceId);
-    if (!dev) return;
-    const sotDbId = (dev as any).sotDbDeviceId;
-    if (!sotDbId) return;
 
     // Fetch the SoT-DB device to check bay_role and children
     let cancelled = false;
     (async () => {
       try {
-        const sotDev = await fetchSotDevice(sotDbId);
+        const sotDev = await fetchSotDevice(selectedSotDbDeviceId);
         if (cancelled) return;
         const role = sotDev.bay_role;
         if (role === "frame" || role === "holder" || role === "bay") {
@@ -1725,7 +1723,7 @@ const MasterCanvasInner: React.FC<Props> = ({
       }
     })();
     return () => { cancelled = true; };
-  }, [selectedDeviceId, devices]);
+  }, [selectedSotDbDeviceId]);
 
   useEffect(() => {
     if (!selectedAssignment) return;
