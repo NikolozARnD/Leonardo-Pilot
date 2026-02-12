@@ -64,6 +64,7 @@ import {
   deleteSotFrontPortTemplate,
   clearSotDeviceTypeTemplates,
   cleanupGhostPorts,
+  createSotDeviceLicense,
   type SotSite,
   type SotLocation,
   type SotRack,
@@ -647,6 +648,9 @@ export default function SotDbPanel({ open, onClose, navigateToDeviceId, onNaviga
   // Port planning state for device creation
   const [portRows, setPortRows] = useState<PortPlanRow[]>([]);
   const [portSeeds, setPortSeeds] = useState<Record<string, { base: string; qty: number; type: string }>>({});
+
+  // License planning state for device creation
+  const [licenseRows, setLicenseRows] = useState<{ id: string; product_code: string; model: string; license_name: string }[]>([]);
 
   // NetBox port type choices
   const [portTypeChoices, setPortTypeChoices] = useState<{
@@ -1887,8 +1891,19 @@ export default function SotDbPanel({ open, onClose, navigateToDeviceId, onNaviga
               });
             }
           }
+          // Create licenses for the device
+          for (const lic of licenseRows) {
+            if (!lic.license_name.trim()) continue;
+            await createSotDeviceLicense({
+              device_id: device.id,
+              license_name: lic.license_name.trim(),
+              product_code: lic.product_code.trim() || undefined,
+              model: lic.model.trim() || undefined,
+            });
+          }
           setPortRows([]);
           setPortSeeds({});
+          setLicenseRows([]);
           await loadDevices();
           break;
         }
@@ -4460,6 +4475,70 @@ export default function SotDbPanel({ open, onClose, navigateToDeviceId, onNaviga
                     )}
                   </div>
 
+                  {/* License Planning Section */}
+                  <div style={{ marginTop: 16, borderTop: "1px solid #334155", paddingTop: 12 }}>
+                    <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 12 }}>
+                      <h4 style={{ color: "#94a3b8", margin: 0, fontSize: 13 }}>Licenses (Optional)</h4>
+                      <button
+                        onClick={() =>
+                          setLicenseRows((prev) => [
+                            ...prev,
+                            { id: `lic-${Date.now()}-${Math.random().toString(36).slice(2)}`, product_code: "", model: "", license_name: "" },
+                          ])
+                        }
+                        style={{ padding: "4px 10px", background: "#7c3aed", border: "none", borderRadius: 4, color: "#fff", cursor: "pointer", fontSize: 11 }}
+                      >
+                        + Add License
+                      </button>
+                    </div>
+                    {licenseRows.length === 0 ? (
+                      <div style={{ color: "#64748b", fontSize: 12 }}>No licenses added.</div>
+                    ) : (
+                      <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+                        {licenseRows.map((lic) => (
+                          <div key={lic.id} style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1.5fr auto", gap: 8, alignItems: "center" }}>
+                            <input
+                              placeholder="Product code"
+                              value={lic.product_code}
+                              onChange={(e) =>
+                                setLicenseRows((prev) =>
+                                  prev.map((r) => (r.id === lic.id ? { ...r, product_code: e.target.value } : r))
+                                )
+                              }
+                              style={{ padding: "6px 10px", background: "#0f172a", border: "1px solid #334155", borderRadius: 6, color: "#e2e8f0", fontSize: 12 }}
+                            />
+                            <input
+                              placeholder="Model"
+                              value={lic.model}
+                              onChange={(e) =>
+                                setLicenseRows((prev) =>
+                                  prev.map((r) => (r.id === lic.id ? { ...r, model: e.target.value } : r))
+                                )
+                              }
+                              style={{ padding: "6px 10px", background: "#0f172a", border: "1px solid #334155", borderRadius: 6, color: "#e2e8f0", fontSize: 12 }}
+                            />
+                            <input
+                              placeholder="License name"
+                              value={lic.license_name}
+                              onChange={(e) =>
+                                setLicenseRows((prev) =>
+                                  prev.map((r) => (r.id === lic.id ? { ...r, license_name: e.target.value } : r))
+                                )
+                              }
+                              style={{ padding: "6px 10px", background: "#0f172a", border: "1px solid #334155", borderRadius: 6, color: "#e2e8f0", fontSize: 12 }}
+                            />
+                            <button
+                              onClick={() => setLicenseRows((prev) => prev.filter((r) => r.id !== lic.id))}
+                              style={{ padding: "4px 8px", background: "#991b1b", border: "none", borderRadius: 4, color: "#fff", cursor: "pointer", fontSize: 11 }}
+                            >
+                              x
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+
                   <div style={{ display: "flex", gap: 8, marginTop: 12 }}>
                     <button
                       onClick={handleCreate}
@@ -4487,6 +4566,7 @@ export default function SotDbPanel({ open, onClose, navigateToDeviceId, onNaviga
                         setCreateFormData({});
                         setPortRows([]);
                         setPortSeeds({});
+                        setLicenseRows([]);
                       }}
                       style={{
                         padding: "6px 12px",

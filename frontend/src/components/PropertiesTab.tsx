@@ -4,7 +4,7 @@ import type { GraphState } from "../lib/editor";
 import { getDeviceUiName } from "../lib/deviceDisplay";
 import { useNetboxRegistry } from "../hooks/useNetboxRegistry";
 import { useStore } from "../store/useStore";
-import { fetchSotDevice, fetchSotDevices, fetchSotDeviceLicenses, type SotDevice, type SotDeviceLicense } from "../lib/sotdb";
+import { fetchSotDevice, fetchSotDevices, type SotDevice, type SotDeviceLicense } from "../lib/sotdb";
 
 interface PropertiesTabProps {
   graph: GraphState;
@@ -96,24 +96,27 @@ function InstalledCardsInfo({
 }) {
   const [expandedCards, setExpandedCards] = React.useState<Set<string>>(new Set());
   const [sotChildren, setSotChildren] = React.useState<SotDevice[]>([]);
+  const [deviceLicenses, setDeviceLicenses] = React.useState<SotDeviceLicense[]>([]);
   const [loading, setLoading] = React.useState(false);
 
   const sotDbId = (selectedDevice as any)?.sotDbDeviceId;
 
   React.useEffect(() => {
-    if (!sotDbId) { setSotChildren([]); return; }
+    if (!sotDbId) { setSotChildren([]); setDeviceLicenses([]); return; }
     let cancelled = false;
     setLoading(true);
     (async () => {
       try {
         const sotDev = await fetchSotDevice(sotDbId);
         if (cancelled) return;
+        // Extract licenses from device data (already included by backend)
+        setDeviceLicenses((sotDev as any).licenses || []);
         if (sotDev.bay_role === "frame" || sotDev.bay_role === "holder" || sotDev.bay_role === "bay") {
           const allDevices = await fetchSotDevices(sotDev.site_id ? { site_id: sotDev.site_id } : undefined);
           if (cancelled) return;
           setSotChildren(allDevices.filter((d) => d.parent_device_id === sotDev.id));
         } else { setSotChildren([]); }
-      } catch { if (!cancelled) setSotChildren([]); }
+      } catch { if (!cancelled) { setSotChildren([]); setDeviceLicenses([]); } }
       finally { if (!cancelled) setLoading(false); }
     })();
     return () => { cancelled = true; };
@@ -311,20 +314,6 @@ export default function PropertiesTab({
   const [customDeviceType, setCustomDeviceType] = React.useState("");
   const [customRole, setCustomRole] = React.useState("");
 
-  const [deviceLicenses, setDeviceLicenses] = React.useState<SotDeviceLicense[]>([]);
-  const sotDbId = (selectedDevice as any)?.sotDbDeviceId;
-
-  React.useEffect(() => {
-    if (!sotDbId) { setDeviceLicenses([]); return; }
-    let cancelled = false;
-    (async () => {
-      try {
-        const lics = await fetchSotDeviceLicenses({ device_id: sotDbId });
-        if (!cancelled) setDeviceLicenses(lics);
-      } catch { if (!cancelled) setDeviceLicenses([]); }
-    })();
-    return () => { cancelled = true; };
-  }, [sotDbId]);
 
   const displayNameForDeviceId = React.useCallback(
     (id?: string | null) => {
