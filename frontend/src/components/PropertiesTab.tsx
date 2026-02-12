@@ -159,7 +159,7 @@ function InstalledCardsInfo({
     return result;
   }, [sotChildren, canvasOnlyChildren, graph.devices]);
 
-  if (mergedChildren.length === 0 && !loading) return null;
+  if (mergedChildren.length === 0 && deviceLicenses.length === 0 && !loading) return null;
 
   const frameRack = (selectedDevice as any)?.sotDbMeta?.rack?.name || null;
 
@@ -172,6 +172,8 @@ function InstalledCardsInfo({
   };
 
   return (
+    <>
+    {mergedChildren.length > 0 && (
     <div className="px-3 pb-2">
       <SectionHead label="Cards / Modules" count={loading ? undefined : mergedChildren.length} color="emerald" />
       {loading ? (
@@ -287,6 +289,29 @@ function InstalledCardsInfo({
         </PanelCard>
       )}
     </div>
+    )}
+
+    {/* ── Licenses ── */}
+    {deviceLicenses.length > 0 && (
+      <div className="px-3">
+        <SectionHead label="Licenses" count={deviceLicenses.length} color="violet" />
+        <PanelCard accent="violet">
+          <div className="max-h-52 overflow-y-auto">
+            <div className="divide-y divide-slate-700/30">
+              {deviceLicenses.map((lic) => (
+                <div key={lic.id} className="px-3 py-1.5 hover:bg-white/[0.02] transition-colors">
+                  <div className="text-[11px] font-medium text-slate-200">{lic.license_name}</div>
+                  <div className="text-[10px] text-slate-500">
+                    {[lic.product_code, lic.model].filter(Boolean).join(" · ") || "—"}
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        </PanelCard>
+      </div>
+    )}
+    </>
   );
 }
 
@@ -479,27 +504,6 @@ export default function PropertiesTab({
           </div>
         </PanelCard>
       </div>
-
-      {/* ── Licenses ── */}
-      {deviceLicenses.length > 0 && (
-        <div className="px-3">
-          <SectionHead label="Licenses" count={deviceLicenses.length} color="violet" />
-          <PanelCard accent="violet">
-            <div className="max-h-52 overflow-y-auto">
-              <div className="divide-y divide-slate-700/30">
-                {deviceLicenses.map((lic) => (
-                  <div key={lic.id} className="px-3 py-1.5 hover:bg-white/[0.02] transition-colors">
-                    <div className="text-[11px] font-medium text-slate-200">{lic.license_name}</div>
-                    <div className="text-[10px] text-slate-500">
-                      {[lic.product_code, lic.model].filter(Boolean).join(" · ") || "—"}
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </div>
-          </PanelCard>
-        </div>
-      )}
 
       {/* ── Connections ── */}
       <div className="px-3">
