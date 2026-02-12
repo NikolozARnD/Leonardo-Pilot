@@ -154,24 +154,43 @@ class CommandRouter:
     async def _handle_device_move(self, state: dict, payload: dict) -> dict:
         """Move a device to new coordinates."""
         device_id = payload.get("deviceId")
-        new_pos = payload.get("position")  # {x: number, y: number}
+        new_pos = payload.get("position")
         if not device_id or not new_pos:
             return {"ok": False, "reason": "missing deviceId or position"}
-        devices = state.get("devices", [])
-        for d in devices:
+
+        found = False
+
+        # Update in flat devices list
+        for d in state.get("devices", []):
             if d.get("id") == device_id:
                 d["x"] = new_pos["x"]
                 d["y"] = new_pos["y"]
-                return {"ok": True}
-        # Also check graphsByCanvas.master.devices
+                found = True
+                break
+
+        # Update in graphsByCanvas.master.devices
         master = state.get("graphsByCanvas", {}).get("master", {})
-        master_devices = master.get("devices", [])
-        for d in master_devices:
+        for d in master.get("devices", []):
             if d.get("id") == device_id:
                 d["x"] = new_pos["x"]
                 d["y"] = new_pos["y"]
-                return {"ok": True}
-        return {"ok": False, "reason": f"device {device_id} not found"}
+                found = True
+                break
+
+        # Also check all layer canvases
+        layers = state.get("graphsByCanvas", {}).get("layers", {})
+        for layer_key, layer_graph in layers.items():
+            if isinstance(layer_graph, dict):
+                for d in layer_graph.get("devices", []):
+                    if d.get("id") == device_id:
+                        d["x"] = new_pos["x"]
+                        d["y"] = new_pos["y"]
+                        found = True
+                        break
+
+        if not found:
+            return {"ok": False, "reason": f"device {device_id} not found"}
+        return {"ok": True}
 
     async def _handle_device_add(self, state: dict, payload: dict) -> dict:
         """Add a new device."""
@@ -195,22 +214,54 @@ class CommandRouter:
         device_id = payload.get("deviceId")
         if not device_id:
             return {"ok": False, "reason": "missing deviceId"}
-        # Remove from devices
-        state["devices"] = [d for d in state.get("devices", []) if d.get("id") != device_id]
-        # Remove connections involving this device
+
+        found = False
+
+        # Remove from flat devices list
+        old_devices = state.get("devices", [])
+        new_devices = [d for d in old_devices if d.get("id") != device_id]
+        if len(new_devices) < len(old_devices):
+            found = True
+        state["devices"] = new_devices
+
+        # Remove connections involving this device from flat list
         state["connections"] = [
             c for c in state.get("connections", [])
             if c.get("fromDevice") != device_id and c.get("toDevice") != device_id
         ]
-        # Also clean graphsByCanvas.master
+
+        # Remove from graphsByCanvas.master
         master = state.get("graphsByCanvas", {}).get("master", {})
         if "devices" in master:
-            master["devices"] = [d for d in master["devices"] if d.get("id") != device_id]
+            old_master = master["devices"]
+            new_master = [d for d in old_master if d.get("id") != device_id]
+            if len(new_master) < len(old_master):
+                found = True
+            master["devices"] = new_master
         if "connections" in master:
             master["connections"] = [
                 c for c in master["connections"]
                 if c.get("fromDevice") != device_id and c.get("toDevice") != device_id
             ]
+
+        # Remove from all layer canvases
+        layers = state.get("graphsByCanvas", {}).get("layers", {})
+        for layer_key, layer_graph in layers.items():
+            if isinstance(layer_graph, dict):
+                if "devices" in layer_graph:
+                    old_layer = layer_graph["devices"]
+                    new_layer = [d for d in old_layer if d.get("id") != device_id]
+                    if len(new_layer) < len(old_layer):
+                        found = True
+                    layer_graph["devices"] = new_layer
+                if "connections" in layer_graph:
+                    layer_graph["connections"] = [
+                        c for c in layer_graph["connections"]
+                        if c.get("fromDevice") != device_id and c.get("toDevice") != device_id
+                    ]
+
+        if not found:
+            return {"ok": False, "reason": f"device {device_id} not found"}
         return {"ok": True}
 
     async def _handle_device_update(self, state: dict, payload: dict) -> dict:
@@ -219,13 +270,36 @@ class CommandRouter:
         updates = payload.get("updates", {})
         if not device_id:
             return {"ok": False, "reason": "missing deviceId"}
-        for device_list in [
-            state.get("devices", []),
-            state.get("graphsByCanvas", {}).get("master", {}).get("devices", [])
-        ]:
-            for d in device_list:
-                if d.get("id") == device_id:
-                    d.update(updates)
+
+        found = False
+
+        # Update in flat devices list
+        for d in state.get("devices", []):
+            if d.get("id") == device_id:
+                d.update(updates)
+                found = True
+                break
+
+        # Update in graphsByCanvas.master.devices
+        master = state.get("graphsByCanvas", {}).get("master", {})
+        for d in master.get("devices", []):
+            if d.get("id") == device_id:
+                d.update(updates)
+                found = True
+                break
+
+        # Update in all layer canvases
+        layers = state.get("graphsByCanvas", {}).get("layers", {})
+        for layer_key, layer_graph in layers.items():
+            if isinstance(layer_graph, dict):
+                for d in layer_graph.get("devices", []):
+                    if d.get("id") == device_id:
+                        d.update(updates)
+                        found = True
+                        break
+
+        if not found:
+            return {"ok": False, "reason": f"device {device_id} not found"}
         return {"ok": True}
 
     async def _handle_connection_add(self, state: dict, payload: dict) -> dict:
@@ -236,12 +310,23 @@ class CommandRouter:
         required = ["fromDevice", "fromPort", "toDevice", "toPort"]
         if not all(connection.get(k) for k in required):
             return {"ok": False, "reason": "connection missing required fields"}
+
+        # Add to flat connections list
         connections = state.get("connections", [])
         connections.append(connection)
         state["connections"] = connections
+
+        # Add to graphsByCanvas.master.connections
         master = state.get("graphsByCanvas", {}).get("master", {})
         if "connections" in master:
             master["connections"].append(connection)
+
+        # Add to all layer canvases
+        layers = state.get("graphsByCanvas", {}).get("layers", {})
+        for layer_key, layer_graph in layers.items():
+            if isinstance(layer_graph, dict) and "connections" in layer_graph:
+                layer_graph["connections"].append(connection)
+
         return {"ok": True}
 
     async def _handle_connection_delete(self, state: dict, payload: dict) -> dict:
@@ -261,11 +346,36 @@ class CommandRouter:
                 return True
             return False
 
-        for conn_list_key in ["connections"]:
-            state[conn_list_key] = [c for c in state.get(conn_list_key, []) if not matches(c)]
+        found = False
+
+        # Remove from flat connections list
+        old_conns = state.get("connections", [])
+        new_conns = [c for c in old_conns if not matches(c)]
+        if len(new_conns) < len(old_conns):
+            found = True
+        state["connections"] = new_conns
+
+        # Remove from graphsByCanvas.master.connections
         master = state.get("graphsByCanvas", {}).get("master", {})
         if "connections" in master:
-            master["connections"] = [c for c in master["connections"] if not matches(c)]
+            old_master = master["connections"]
+            new_master = [c for c in old_master if not matches(c)]
+            if len(new_master) < len(old_master):
+                found = True
+            master["connections"] = new_master
+
+        # Remove from all layer canvases
+        layers = state.get("graphsByCanvas", {}).get("layers", {})
+        for layer_key, layer_graph in layers.items():
+            if isinstance(layer_graph, dict) and "connections" in layer_graph:
+                old_layer = layer_graph["connections"]
+                new_layer = [c for c in old_layer if not matches(c)]
+                if len(new_layer) < len(old_layer):
+                    found = True
+                layer_graph["connections"] = new_layer
+
+        if not found:
+            return {"ok": False, "reason": "connection not found"}
         return {"ok": True}
 
     async def _handle_graph_replace(self, state: dict, payload: dict) -> dict:
