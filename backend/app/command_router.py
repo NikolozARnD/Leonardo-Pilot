@@ -159,10 +159,14 @@ class CommandRouter:
             return {"ok": False, "reason": "missing deviceId or position"}
 
         found = False
+        old_x = None
+        old_y = None
 
         # Update in flat devices list
         for d in state.get("devices", []):
             if d.get("id") == device_id:
+                old_x = d.get("x", 0)
+                old_y = d.get("y", 0)
                 d["x"] = new_pos["x"]
                 d["y"] = new_pos["y"]
                 found = True
@@ -172,6 +176,9 @@ class CommandRouter:
         master = state.get("graphsByCanvas", {}).get("master", {})
         for d in master.get("devices", []):
             if d.get("id") == device_id:
+                if old_x is None:
+                    old_x = d.get("x", 0)
+                    old_y = d.get("y", 0)
                 d["x"] = new_pos["x"]
                 d["y"] = new_pos["y"]
                 found = True
@@ -183,6 +190,9 @@ class CommandRouter:
             if isinstance(layer_graph, dict):
                 for d in layer_graph.get("devices", []):
                     if d.get("id") == device_id:
+                        if old_x is None:
+                            old_x = d.get("x", 0)
+                            old_y = d.get("y", 0)
                         d["x"] = new_pos["x"]
                         d["y"] = new_pos["y"]
                         found = True
@@ -190,7 +200,39 @@ class CommandRouter:
 
         if not found:
             return {"ok": False, "reason": f"device {device_id} not found"}
+
+        # Move associated deviceVertices by the same delta.
+        # Vertices use absolute world coordinates (x, yTop, yBottom),
+        # so they must shift when their parent device moves.
+        dx = new_pos["x"] - (old_x or 0)
+        dy = new_pos["y"] - (old_y or 0)
+        if dx != 0 or dy != 0:
+            self._shift_device_vertices(state, device_id, dx, dy)
+
         return {"ok": True}
+
+    @staticmethod
+    def _shift_device_vertices(state: dict, device_id: str, dx: float, dy: float) -> None:
+        """Shift all deviceVertices belonging to *device_id* by (dx, dy)."""
+        def _shift_list(vertices: list) -> None:
+            for v in vertices:
+                if v.get("deviceId") == device_id:
+                    v["x"] = v.get("x", 0) + dx
+                    v["yTop"] = v.get("yTop", 0) + dy
+                    v["yBottom"] = v.get("yBottom", 0) + dy
+
+        # Top-level deviceVertices
+        _shift_list(state.get("deviceVertices", []))
+
+        # graphsByCanvas.master.deviceVertices
+        master = state.get("graphsByCanvas", {}).get("master", {})
+        _shift_list(master.get("deviceVertices", []))
+
+        # All layer canvases
+        layers = state.get("graphsByCanvas", {}).get("layers", {})
+        for layer_graph in layers.values():
+            if isinstance(layer_graph, dict):
+                _shift_list(layer_graph.get("deviceVertices", []))
 
     async def _handle_device_add(self, state: dict, payload: dict) -> dict:
         """Add a new device."""
@@ -230,6 +272,12 @@ class CommandRouter:
             if c.get("fromDevice") != device_id and c.get("toDevice") != device_id
         ]
 
+        # Remove deviceVertices belonging to this device from flat list
+        state["deviceVertices"] = [
+            v for v in state.get("deviceVertices", [])
+            if v.get("deviceId") != device_id
+        ]
+
         # Remove from graphsByCanvas.master
         master = state.get("graphsByCanvas", {}).get("master", {})
         if "devices" in master:
@@ -242,6 +290,11 @@ class CommandRouter:
             master["connections"] = [
                 c for c in master["connections"]
                 if c.get("fromDevice") != device_id and c.get("toDevice") != device_id
+            ]
+        if "deviceVertices" in master:
+            master["deviceVertices"] = [
+                v for v in master["deviceVertices"]
+                if v.get("deviceId") != device_id
             ]
 
         # Remove from all layer canvases
@@ -258,6 +311,11 @@ class CommandRouter:
                     layer_graph["connections"] = [
                         c for c in layer_graph["connections"]
                         if c.get("fromDevice") != device_id and c.get("toDevice") != device_id
+                    ]
+                if "deviceVertices" in layer_graph:
+                    layer_graph["deviceVertices"] = [
+                        v for v in layer_graph["deviceVertices"]
+                        if v.get("deviceId") != device_id
                     ]
 
         if not found:
