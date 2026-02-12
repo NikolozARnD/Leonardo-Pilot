@@ -84,6 +84,16 @@ export type SotDeviceType = {
   module_bays?: Array<{ id: number; name: string; position?: number | null }>;
 };
 
+export type SotDeviceLicense = {
+  id: number;
+  device_id: number;
+  device?: { id: number; name: string } | null;
+  product_code?: string | null;
+  model?: string | null;
+  license_name: string;
+  description?: string | null;
+};
+
 export type SotDevice = {
   id: number;
   name: string;
@@ -118,6 +128,7 @@ export type SotDevice = {
   interfaces?: Array<{ id: number; name: string; label?: string | null; type: string; kind?: string | null; enabled: boolean; description?: string | null }>;
   rear_ports?: Array<{ id: number; name: string; label?: string | null; type: string; kind?: string | null; positions: number; description?: string | null }>;
   front_ports?: Array<{ id: number; name: string; label?: string | null; type: string; kind?: string | null; rear_port_id?: number | null; description?: string | null }>;
+  licenses?: Array<{ id: number; product_code?: string | null; model?: string | null; license_name: string; description?: string | null }>;
 };
 
 export type SotStats = {
@@ -931,6 +942,56 @@ export async function createSotFrontPort(data: {
 
 export async function deleteSotFrontPort(frontPortId: number): Promise<{ ok: boolean }> {
   const result = await http<{ ok: boolean }>(`/sotdb/front-ports/${frontPortId}`, { method: "DELETE" });
+  await cacheManager.invalidateByPattern("sotdb:devices");
+  return result;
+}
+
+// ==================
+// Device Licenses
+// ==================
+
+export async function fetchSotDeviceLicenses(params?: { device_id?: number }): Promise<SotDeviceLicense[]> {
+  return http(`/sotdb/device-licenses${qs(params)}`);
+}
+
+export async function fetchSotDeviceLicense(licenseId: number): Promise<SotDeviceLicense> {
+  return http(`/sotdb/device-licenses/${licenseId}`);
+}
+
+export async function createSotDeviceLicense(data: {
+  device_id: number;
+  license_name: string;
+  product_code?: string;
+  model?: string;
+  description?: string;
+}): Promise<SotDeviceLicense> {
+  const result = await http<SotDeviceLicense>("/sotdb/device-licenses", {
+    method: "POST",
+    body: JSON.stringify(data),
+  });
+  await cacheManager.invalidateByPattern("sotdb:devices");
+  return result;
+}
+
+export async function updateSotDeviceLicense(
+  licenseId: number,
+  data: Partial<{
+    license_name: string;
+    product_code: string;
+    model: string;
+    description: string;
+  }>
+): Promise<SotDeviceLicense> {
+  const result = await http<SotDeviceLicense>(`/sotdb/device-licenses/${licenseId}`, {
+    method: "PATCH",
+    body: JSON.stringify(data),
+  });
+  await cacheManager.invalidateByPattern("sotdb:devices");
+  return result;
+}
+
+export async function deleteSotDeviceLicense(licenseId: number): Promise<{ ok: boolean }> {
+  const result = await http<{ ok: boolean }>(`/sotdb/device-licenses/${licenseId}`, { method: "DELETE" });
   await cacheManager.invalidateByPattern("sotdb:devices");
   return result;
 }

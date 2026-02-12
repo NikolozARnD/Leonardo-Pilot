@@ -17,6 +17,7 @@ from .models import (
     SotCable,
     SotDevice,
     SotDeviceBayTemplate,
+    SotDeviceLicense,
     SotDeviceRole,
     SotDeviceType,
     SotFrontPort,
@@ -512,6 +513,7 @@ class SotDbRepository:
             joinedload(SotDevice.interfaces),
             joinedload(SotDevice.rear_ports),
             joinedload(SotDevice.front_ports),
+            joinedload(SotDevice.licenses),
         )
         if site_id:
             stmt = stmt.where(SotDevice.site_id == site_id)
@@ -537,6 +539,7 @@ class SotDbRepository:
             joinedload(SotDevice.interfaces),
             joinedload(SotDevice.rear_ports),
             joinedload(SotDevice.front_ports),
+            joinedload(SotDevice.licenses),
         ).where(SotDevice.id == device_id)
         row = session.scalar(stmt)
         return self._device_to_dict(row, include_ports=True) if row else None
@@ -683,6 +686,10 @@ class SotDbRepository:
             result["front_ports"] = [
                 {"id": fp.id, "name": fp.name, "label": fp.label, "type": fp.type, "kind": fp.kind, "rear_port_id": fp.rear_port_id, "description": fp.description}
                 for fp in (device.front_ports or [])
+            ]
+            result["licenses"] = [
+                {"id": lic.id, "product_code": lic.product_code, "model": lic.model, "license_name": lic.license_name, "description": lic.description}
+                for lic in (device.licenses or [])
             ]
 
         return result
@@ -1069,6 +1076,62 @@ class SotDbRepository:
             "rear_port_id": fp.rear_port_id,
             "rear_port_position": fp.rear_port_position,
             "description": fp.description,
+        }
+
+    # =====================
+    # Device Licenses
+    # =====================
+
+    def list_device_licenses(self, session: Session, device_id: Optional[int] = None) -> List[dict]:
+        stmt = select(SotDeviceLicense).options(joinedload(SotDeviceLicense.device))
+        if device_id:
+            stmt = stmt.where(SotDeviceLicense.device_id == device_id)
+        stmt = stmt.order_by(SotDeviceLicense.id)
+        rows = session.scalars(stmt).unique().all()
+        return [self._device_license_to_dict(lic) for lic in rows]
+
+    def get_device_license(self, session: Session, license_id: int) -> Optional[dict]:
+        stmt = select(SotDeviceLicense).options(joinedload(SotDeviceLicense.device)).where(SotDeviceLicense.id == license_id)
+        row = session.scalar(stmt)
+        return self._device_license_to_dict(row) if row else None
+
+    def create_device_license(self, session: Session, device_id: int, license_name: str, **kwargs) -> dict:
+        lic = SotDeviceLicense(device_id=device_id, license_name=license_name, **kwargs)
+        session.add(lic)
+        session.flush()
+        return {"id": lic.id, "device_id": lic.device_id, "product_code": lic.product_code, "model": lic.model, "license_name": lic.license_name, "description": lic.description}
+
+    def update_device_license(self, session: Session, license_id: int, **kwargs) -> Optional[dict]:
+        stmt = select(SotDeviceLicense).options(joinedload(SotDeviceLicense.device)).where(SotDeviceLicense.id == license_id)
+        lic = session.scalar(stmt)
+        if not lic:
+            return None
+        for key, value in kwargs.items():
+            if hasattr(lic, key) and value is not None:
+                setattr(lic, key, value)
+        session.flush()
+        return self._device_license_to_dict(lic)
+
+    def delete_device_license(self, session: Session, license_id: int) -> bool:
+        lic = session.scalar(select(SotDeviceLicense).where(SotDeviceLicense.id == license_id))
+        if not lic:
+            return False
+        session.delete(lic)
+        session.flush()
+        return True
+
+    def _device_license_to_dict(self, lic: SotDeviceLicense) -> dict:
+        device_dict = None
+        if lic.device:
+            device_dict = {"id": lic.device.id, "name": lic.device.name}
+        return {
+            "id": lic.id,
+            "device_id": lic.device_id,
+            "device": device_dict,
+            "product_code": lic.product_code,
+            "model": lic.model,
+            "license_name": lic.license_name,
+            "description": lic.description,
         }
 
     # =====================
