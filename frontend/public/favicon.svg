@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 400" width="400" height="400">
+  <rect width="400" height="400" rx="40" fill="#111827"/>
+
+  <!-- Red circle - outermost -->
+  <circle cx="200" cy="200" r="160" fill="none" stroke="rgba(239, 68, 68, 0.8)" stroke-width="8"/>
+  <!-- Green circle - middle -->
+  <circle cx="200" cy="200" r="135" fill="none" stroke="rgba(34, 197, 94, 0.6)" stroke-width="8"/>
+  <!-- Blue circle - inner -->
+  <circle cx="200" cy="200" r="110" fill="none" stroke="rgba(59, 130, 246, 0.5)" stroke-width="8"/>
+
+  <!-- White square -->
+  <rect x="110" y="110" width="180" height="180" fill="none" stroke="rgba(255,255,255,0.7)" stroke-width="8"/>
+
+  <!-- Golden ratio spiral -->
+  <path d="M 200 200 Q 200 150 250 150 Q 300 150 300 200 Q 300 280 220 280 Q 120 280 120 180 Q 120 80 220 80 Q 340 80 340 200"
+        fill="none" stroke="rgba(239, 68, 68, 0.5)" stroke-width="6"/>
+
+  <!-- Technical cross lines -->
+  <line x1="0" y1="200" x2="400" y2="200" stroke="rgba(239, 68, 68, 0.3)" stroke-width="3"/>
+  <line x1="200" y1="0" x2="200" y2="400" stroke="rgba(34, 197, 94, 0.3)" stroke-width="3"/>
+  <line x1="50" y1="50" x2="350" y2="350" stroke="rgba(59, 130, 246, 0.2)" stroke-width="2"/>
+  <line x1="350" y1="50" x2="50" y2="350" stroke="rgba(239, 68, 68, 0.2)" stroke-width="2"/>
+
+  <!-- Ornamental corners -->
+  <path d="M 20 20 L 80 20 L 80 30 L 30 30 L 30 80 L 20 80 Z" fill="#EF4444"/>
+  <path d="M 380 20 L 320 20 L 320 30 L 370 30 L 370 80 L 380 80 Z" fill="#22C55E"/>
+  <path d="M 20 380 L 80 380 L 80 370 L 30 370 L 30 320 L 20 320 Z" fill="#3B82F6"/>
+  <path d="M 380 380 L 320 380 L 320 370 L 370 370 L 370 320 L 380 320 Z" fill="#EF4444"/>
+
+  <!-- Central "L" letter -->
+  <text x="200" y="225" text-anchor="middle" font-family="Georgia, Garamond, serif" font-size="140" font-weight="300" font-style="italic" fill="white">L</text>
+</svg>
