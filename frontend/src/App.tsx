@@ -1305,6 +1305,10 @@ function LeonardoApp({
   );
 
   useEffect(() => {
+    // In server mode, the server persists state — no client auto-save
+    const modeFromSession = sessionStorage.getItem("leonardo_mode");
+    if (modeFromSession === "server") return;
+
     if (!currentProjectId) return;
     if (!isDirty) return;
     if (isEditingDeviceName) return;
@@ -1957,11 +1961,34 @@ function LeonardoApp({
 
         case "server_state_update": {
           // Server-authoritative: another client's command was applied
-          // For Phase 2, log only. Phase 3 will apply state from server push.
+          // (Legacy Phase 2 message — kept for backwards compatibility)
           console.log(
             `[ServerMode] State update from ${message.userId}: ${message.action} (v${message.version})`
           );
-          // Phase 3: Apply server state to local Zustand store here
+          break;
+        }
+
+        case "server_state_push": {
+          // Server-authoritative: apply full state from server
+          // This is the canonical state — no merge, no conflict resolution
+          console.log(
+            `[ServerMode] Authoritative state push: ${message.action} by ${message.triggeredBy} (v${message.version})`
+          );
+
+          const serverState = message.state;
+          if (serverState) {
+            const nextGraphs = buildGraphsFromState(serverState);
+            const nextRackLayout = buildRackLayoutFromState(serverState);
+            setRackLayout(nextRackLayout);
+            applyGraphsState(nextGraphs, { source: "remote" });
+            setCurrentProjectVersionSync(message.version);
+
+            // Clear dirty state — server is authoritative, no local changes to preserve
+            if (dirtyStateRef.current) {
+              clearDirtyState(dirtyStateRef.current);
+            }
+            setIsDirty(false);
+          }
           break;
         }
 

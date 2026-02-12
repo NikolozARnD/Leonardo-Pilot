@@ -52,16 +52,6 @@ class CommandRouter:
             project_id,
         )
 
-        from .projects import load_project, _commit_project_change
-
-        project = load_project(project_id)
-        if project is None:
-            result = {"status": "rejected", "reason": "project_not_found"}
-            result["commandId"] = command_id
-            return result
-
-        state = deepcopy(project.get("state", {}))
-
         ACTION_HANDLERS = {
             "DEVICE_MOVE": self._handle_device_move,
             "DEVICE_ADD": self._handle_device_add,
@@ -70,41 +60,88 @@ class CommandRouter:
             "CONNECTION_ADD": self._handle_connection_add,
             "CONNECTION_DELETE": self._handle_connection_delete,
             "GRAPH_REPLACE": self._handle_graph_replace,
-            # Phase 3: Dedicated port handlers when server state cache is added
             "PORT_ADD": self._handle_device_update,
             "PORT_DELETE": self._handle_device_update,
             "PORT_UPDATE": self._handle_device_update,
         }
 
-        handler = ACTION_HANDLERS.get(action)
-        if not handler:
-            result = {"status": "rejected", "reason": "no_handler_for_action"}
-            result["commandId"] = command_id
-            return result
+        if is_server_mode():
+            # ----- Server mode: use in-memory state cache (no DB round-trip) -----
+            from .server_mode.state_cache import state_cache
 
-        handler_result = await handler(state, payload)
+            # Ensure project is in cache
+            cached_state = await state_cache.get_state(project_id)
+            if cached_state is None:
+                return {"status": "rejected", "reason": "project_not_found", "commandId": command_id}
 
-        if not handler_result.get("ok"):
+            # Get mutable reference (no deepcopy, no DB round-trip)
+            state = state_cache.get_state_ref(project_id)
+            if state is None:
+                return {"status": "rejected", "reason": "cache_error", "commandId": command_id}
+
+            # Run handler (mutates state in-place)
+            handler = ACTION_HANDLERS.get(action)
+            if not handler:
+                return {"status": "rejected", "reason": "no_handler_for_action", "commandId": command_id}
+
+            handler_result = await handler(state, payload)
+
+            if handler_result.get("ok"):
+                new_version = state_cache.bump_version(project_id)
+                return {
+                    "status": "accepted",
+                    "action": action,
+                    "version": new_version,
+                    "payload": payload,
+                    "commandId": command_id,
+                }
+            else:
+                return {
+                    "status": "rejected",
+                    "reason": handler_result.get("reason", "handler_failed"),
+                    "commandId": command_id,
+                }
+        else:
+            # ----- Studio mode: existing DB-based logic (unchanged) -----
+            from .projects import load_project, _commit_project_change
+
+            project = load_project(project_id)
+            if project is None:
+                result = {"status": "rejected", "reason": "project_not_found"}
+                result["commandId"] = command_id
+                return result
+
+            state = deepcopy(project.get("state", {}))
+
+            handler = ACTION_HANDLERS.get(action)
+            if not handler:
+                result = {"status": "rejected", "reason": "no_handler_for_action"}
+                result["commandId"] = command_id
+                return result
+
+            handler_result = await handler(state, payload)
+
+            if not handler_result.get("ok"):
+                result = {
+                    "status": "rejected",
+                    "reason": handler_result.get("reason", "handler_failed"),
+                    "commandId": command_id,
+                }
+                return result
+
+            # Persist the mutated state
+            project["state"] = state
+            project["version"] = int(project.get("version", 1)) + 1
+            _commit_project_change(project, bump_version=False, snapshot=True)
+
             result = {
-                "status": "rejected",
-                "reason": handler_result.get("reason", "handler_failed"),
+                "status": "accepted",
+                "action": action,
+                "version": project["version"],
+                "payload": payload,
                 "commandId": command_id,
             }
             return result
-
-        # Persist the mutated state
-        project["state"] = state
-        project["version"] = int(project.get("version", 1)) + 1
-        _commit_project_change(project, bump_version=False, snapshot=True)
-
-        result = {
-            "status": "accepted",
-            "action": action,
-            "version": project["version"],
-            "payload": payload,
-            "commandId": command_id,
-        }
-        return result
 
     # ------------------------------------------------------------------
     # Private action handlers
