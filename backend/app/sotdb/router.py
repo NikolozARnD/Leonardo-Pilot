@@ -404,6 +404,21 @@ class CableUpdate(BaseModel):
     description: Optional[str] = None
 
 
+class DeviceLicenseCreate(BaseModel):
+    device_id: int
+    license_name: str
+    product_code: Optional[str] = None
+    model: Optional[str] = None
+    description: Optional[str] = None
+
+
+class DeviceLicenseUpdate(BaseModel):
+    license_name: Optional[str] = None
+    product_code: Optional[str] = None
+    model: Optional[str] = None
+    description: Optional[str] = None
+
+
 # ==================
 # Health & Stats
 # ==================
@@ -1438,6 +1453,75 @@ def delete_front_port(
     """Delete a front port."""
     if not repo.delete_front_port(session, front_port_id):
         raise HTTPException(status_code=404, detail="Front port not found")
+    return {"ok": True}
+
+
+# ==================
+# Device Licenses
+# ==================
+
+@router.get("/device-licenses")
+def list_device_licenses(
+    device_id: Optional[int] = Query(None),
+    session: Session = Depends(get_session),
+    repo: SotDbRepository = Depends(get_repo),
+    user: User = Depends(get_current_user),
+):
+    """List device licenses, optionally filtered by device."""
+    return repo.list_device_licenses(session, device_id=device_id)
+
+
+@router.get("/device-licenses/{license_id}")
+def get_device_license(
+    license_id: int,
+    session: Session = Depends(get_session),
+    repo: SotDbRepository = Depends(get_repo),
+    user: User = Depends(get_current_user),
+):
+    """Get a specific device license."""
+    lic = repo.get_device_license(session, license_id)
+    if not lic:
+        raise HTTPException(status_code=404, detail="Device license not found")
+    return lic
+
+
+@router.post("/device-licenses")
+def create_device_license(
+    body: DeviceLicenseCreate,
+    session: Session = Depends(get_session),
+    repo: SotDbRepository = Depends(get_repo),
+    user: User = Depends(get_current_user),
+):
+    """Create a license entry on a device."""
+    return repo.create_device_license(session, **body.model_dump())
+
+
+@router.patch("/device-licenses/{license_id}")
+def update_device_license(
+    license_id: int,
+    body: DeviceLicenseUpdate,
+    session: Session = Depends(get_session),
+    repo: SotDbRepository = Depends(get_repo),
+    user: User = Depends(get_current_user),
+):
+    """Update an existing device license."""
+    update_data = {k: v for k, v in body.model_dump().items() if v is not None}
+    lic = repo.update_device_license(session, license_id, **update_data)
+    if not lic:
+        raise HTTPException(status_code=404, detail="Device license not found")
+    return lic
+
+
+@router.delete("/device-licenses/{license_id}")
+def delete_device_license(
+    license_id: int,
+    session: Session = Depends(get_session),
+    repo: SotDbRepository = Depends(get_repo),
+    user: User = Depends(get_current_user),
+):
+    """Delete a device license."""
+    if not repo.delete_device_license(session, license_id):
+        raise HTTPException(status_code=404, detail="Device license not found")
     return {"ok": True}
 
 

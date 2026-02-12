@@ -20,6 +20,13 @@ type PortPlanRow = {
   kind: PortKind;
 };
 
+type LicenseRow = {
+  id: string;
+  product_code: string;
+  model: string;
+  license_name: string;
+};
+
 type Choice = { value: string; label: string };
 
 type Props = {
@@ -172,6 +179,7 @@ export default function CreateDeviceModal({ open, onClose, projectId, onProjectR
 
   const [portRows, setPortRows] = useState<PortPlanRow[]>([]);
   const [portSeeds, setPortSeeds] = useState<Record<string, { base: string; qty: number; type?: string }>>({});
+  const [licenseRows, setLicenseRows] = useState<LicenseRow[]>([]);
 
   useEffect(() => {
     if (!open) return;
@@ -182,6 +190,7 @@ export default function CreateDeviceModal({ open, onClose, projectId, onProjectR
     setRoleId("");
     setPortRows([]);
     setPortSeeds({});
+    setLicenseRows([]);
     fetchNetboxChoices().then(setChoices).catch(() => setChoices(null));
   }, [open]);
 
@@ -342,6 +351,13 @@ export default function CreateDeviceModal({ open, onClose, projectId, onProjectR
           front_ports: planForKind("front_port"),
           power_ports: planForKind("power_port"),
         },
+        licenses_plan: licenseRows
+          .filter((r) => r.license_name.trim())
+          .map((r) => ({
+            product_code: r.product_code.trim() || undefined,
+            model: r.model.trim() || undefined,
+            license_name: r.license_name.trim(),
+          })),
       });
       onProjectRefresh();
       onClose();
@@ -518,6 +534,76 @@ export default function CreateDeviceModal({ open, onClose, projectId, onProjectR
               </div>
             </div>
           </div>
+        </div>
+
+        {/* ── Licenses ── */}
+        <div className="border-t border-slate-700 pt-3 mt-3">
+          <div className="flex items-center justify-between mb-2">
+            <div className="text-xs text-slate-300 font-semibold">Licenses</div>
+            <button
+              type="button"
+              onClick={() =>
+                setLicenseRows((prev) => [
+                  ...prev,
+                  { id: mkRowId(), product_code: "", model: "", license_name: "" },
+                ])
+              }
+              className="px-2 py-1 rounded bg-slate-700 hover:bg-slate-600 text-[11px]"
+            >
+              + Add License
+            </button>
+          </div>
+          {licenseRows.length === 0 ? (
+            <div className="text-[12px] text-slate-500">No licenses added.</div>
+          ) : (
+            <div className="space-y-2">
+              {licenseRows.map((lic) => (
+                <div
+                  key={lic.id}
+                  className="grid grid-cols-[1fr,1fr,1.5fr,auto] items-center gap-3 text-xs bg-slate-800/50 border border-slate-700 rounded p-2"
+                >
+                  <input
+                    value={lic.product_code}
+                    onChange={(e) =>
+                      setLicenseRows((prev) =>
+                        prev.map((r) => (r.id === lic.id ? { ...r, product_code: e.target.value } : r))
+                      )
+                    }
+                    placeholder="Product code"
+                    className="bg-slate-900 border border-slate-700 rounded px-2 py-1"
+                  />
+                  <input
+                    value={lic.model}
+                    onChange={(e) =>
+                      setLicenseRows((prev) =>
+                        prev.map((r) => (r.id === lic.id ? { ...r, model: e.target.value } : r))
+                      )
+                    }
+                    placeholder="Model"
+                    className="bg-slate-900 border border-slate-700 rounded px-2 py-1"
+                  />
+                  <input
+                    value={lic.license_name}
+                    onChange={(e) =>
+                      setLicenseRows((prev) =>
+                        prev.map((r) => (r.id === lic.id ? { ...r, license_name: e.target.value } : r))
+                      )
+                    }
+                    placeholder="License name"
+                    className="bg-slate-900 border border-slate-700 rounded px-2 py-1"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setLicenseRows((prev) => prev.filter((r) => r.id !== lic.id))}
+                    className="px-2 py-1 rounded bg-slate-700 hover:bg-slate-600"
+                    title="Remove"
+                  >
+                    ✕
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
         </div>
 
         {error ? (

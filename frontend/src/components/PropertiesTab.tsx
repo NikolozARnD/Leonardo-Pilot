@@ -4,7 +4,7 @@ import type { GraphState } from "../lib/editor";
 import { getDeviceUiName } from "../lib/deviceDisplay";
 import { useNetboxRegistry } from "../hooks/useNetboxRegistry";
 import { useStore } from "../store/useStore";
-import { fetchSotDevice, fetchSotDevices, type SotDevice } from "../lib/sotdb";
+import { fetchSotDevice, fetchSotDevices, fetchSotDeviceLicenses, type SotDevice, type SotDeviceLicense } from "../lib/sotdb";
 
 interface PropertiesTabProps {
   graph: GraphState;
@@ -311,6 +311,21 @@ export default function PropertiesTab({
   const [customDeviceType, setCustomDeviceType] = React.useState("");
   const [customRole, setCustomRole] = React.useState("");
 
+  const [deviceLicenses, setDeviceLicenses] = React.useState<SotDeviceLicense[]>([]);
+  const sotDbId = (selectedDevice as any)?.sotDbDeviceId;
+
+  React.useEffect(() => {
+    if (!sotDbId) { setDeviceLicenses([]); return; }
+    let cancelled = false;
+    (async () => {
+      try {
+        const lics = await fetchSotDeviceLicenses({ device_id: sotDbId });
+        if (!cancelled) setDeviceLicenses(lics);
+      } catch { if (!cancelled) setDeviceLicenses([]); }
+    })();
+    return () => { cancelled = true; };
+  }, [sotDbId]);
+
   const displayNameForDeviceId = React.useCallback(
     (id?: string | null) => {
       const device = graph.devices.find((d) => d.id === id);
@@ -475,6 +490,27 @@ export default function PropertiesTab({
           </div>
         </PanelCard>
       </div>
+
+      {/* ── Licenses ── */}
+      {deviceLicenses.length > 0 && (
+        <div className="px-3">
+          <SectionHead label="Licenses" count={deviceLicenses.length} color="violet" />
+          <PanelCard accent="violet">
+            <div className="max-h-52 overflow-y-auto">
+              <div className="divide-y divide-slate-700/30">
+                {deviceLicenses.map((lic) => (
+                  <div key={lic.id} className="px-3 py-1.5 hover:bg-white/[0.02] transition-colors">
+                    <div className="text-[11px] font-medium text-slate-200">{lic.license_name}</div>
+                    <div className="text-[10px] text-slate-500">
+                      {[lic.product_code, lic.model].filter(Boolean).join(" · ") || "—"}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          </PanelCard>
+        </div>
+      )}
 
       {/* ── Connections ── */}
       <div className="px-3">

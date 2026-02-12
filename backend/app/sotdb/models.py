@@ -347,6 +347,9 @@ class SotDevice(SotBase):
     front_ports: Mapped[list["SotFrontPort"]] = relationship(
         back_populates="device", cascade="all, delete-orphan"
     )
+    licenses: Mapped[list["SotDeviceLicense"]] = relationship(
+        back_populates="device", cascade="all, delete-orphan"
+    )
 
     __table_args__ = (
         UniqueConstraint("site_id", "name", name="uq_sot_devices_site_name"),
@@ -579,6 +582,33 @@ class SotFrontPort(SotBase):
 
     __table_args__ = (
         UniqueConstraint("device_id", "name", name="uq_sot_front_ports_device_name"),
+    )
+
+
+class SotDeviceLicense(SotBase):
+    """
+    A software/hardware license installed on a device.
+    Tracks product codes, model identifiers, and license descriptions
+    so operators know which licenses are currently active on each device.
+    """
+    __tablename__ = "sot_device_licenses"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    device_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("sot_devices.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    product_code: Mapped[str | None] = mapped_column(String(255), nullable=True)  # Model/Product code
+    model: Mapped[str | None] = mapped_column(String(255), nullable=True)  # Model identifier
+    license_name: Mapped[str] = mapped_column(String(255), nullable=False)  # License name / description
+    description: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        TIMESTAMP(timezone=True), server_default=func.now(), nullable=False
+    )
+
+    device: Mapped["SotDevice"] = relationship(back_populates="licenses")
+
+    __table_args__ = (
+        Index("idx_sot_device_licenses_device", "device_id"),
     )
 
 
