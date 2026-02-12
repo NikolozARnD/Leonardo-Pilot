@@ -215,6 +215,10 @@ import {
   markRouteStyleDirty,
 } from "./lib/dirtyTracking";
 
+// Server mode hooks (Phase 3B)
+import { useServerModeGraph } from "./hooks/useServerModeGraph";
+import { useServerMode } from "./hooks/useServerMode";
+
 // 3D Canvas imports
 import { ThreeCanvas } from "./components/ThreeCanvas";
 import { Toolbar3D } from "./components/ThreeCanvas/Toolbar3D";
@@ -356,6 +360,7 @@ function LeonardoApp({
   currentProjectId,
   setCurrentProjectId,
 }: AppProps) {
+  const { isServer: isServerMode } = useServerMode();
   const [projectStorage, setProjectStorage] = useState<"remote" | "local">("remote");
   const [currentProjectVersion, setCurrentProjectVersion] = useState<number | null>(null);
   // Ref to track current version in WebSocket closures (avoids stale closure issue)
@@ -374,6 +379,8 @@ function LeonardoApp({
   const [extraVisibleLayers, setExtraVisibleLayers] = useState<Set<LayerId>>(new Set());
   const [graphs, setGraphsRaw] = useState<MultiCanvasState>(() => createInitialMultiCanvas());
   const graphsRef = useRef(graphs);
+  // Ref to suppress server_state_push while user is actively dragging (Phase 3B)
+  const isDraggingRef = useRef(false);
   // Synchronous wrapper: update the ref immediately so that WebSocket handlers
   // (state_sync merge, updateGraph diff detection) always see the latest state.
   // Without this, graphsRef.current lags behind by one render cycle because
@@ -1975,6 +1982,15 @@ function LeonardoApp({
             `[ServerMode] Authoritative state push: ${message.action} by ${message.triggeredBy} (v${message.version})`
           );
 
+          // Don't apply server state while user is actively dragging
+          // (optimistic local state takes priority during interaction)
+          if (isDraggingRef.current) {
+            console.debug("[ServerMode] Skipping state push during active drag");
+            // Still update version so next push applies correctly
+            setCurrentProjectVersionSync(message.version);
+            break;
+          }
+
           const serverState = message.state;
           if (serverState) {
             const nextGraphs = buildGraphsFromState(serverState);
@@ -3284,6 +3300,38 @@ function LeonardoApp({
     );
   }
 
+  // ---- Phase 3B: Server-mode graph wrapper ----
+  // Wraps updateGraph so that in server mode, canvas interactions also
+  // dispatch commands via the CommandBus. Studio mode is unaffected.
+  const getCurrentGraphRef = useCallback(() => {
+    return getGraphForCanvas(graphsRef.current, canvasKind, normalizedActiveLayer);
+  }, [canvasKind, normalizedActiveLayer]);
+
+  const serverAwareUpdateGraph = useServerModeGraph(
+    isServerMode,
+    updateGraph,
+    getCurrentGraphRef
+  );
+
+  useEffect(() => {
+    if (!isServerMode) return;
+    let dragging = false;
+    const onMouseDown = () => { dragging = true; isDraggingRef.current = true; };
+    const onMouseUp = () => {
+      if (dragging) {
+        // Small delay to let final drag position settle before accepting server state
+        setTimeout(() => { isDraggingRef.current = false; }, 200);
+        dragging = false;
+      }
+    };
+    window.addEventListener("mousedown", onMouseDown);
+    window.addEventListener("mouseup", onMouseUp);
+    return () => {
+      window.removeEventListener("mousedown", onMouseDown);
+      window.removeEventListener("mouseup", onMouseUp);
+    };
+  }, [isServerMode]);
+
   // ---- Phase 2: Operation-aware update helpers ----
   // These helpers both update local state AND queue operations for OT sync
 
@@ -3640,7 +3688,7 @@ function LeonardoApp({
   const onCanvasChange = (
     next: GraphState,
     opts?: { skipHistory?: boolean; markDirty?: boolean }
-  ) => updateGraph(next, opts);
+  ) => serverAwareUpdateGraph(next, opts);
 
   const handleSelectedVerticesChange = useCallback(
     (ids: Set<string>, opts?: { preserveDevices?: boolean; preserveConnections?: boolean }) => {
@@ -3950,7 +3998,7 @@ function LeonardoApp({
         }
         if (selectedIds.size) {
           e.preventDefault();
-          updateGraph(deleteSelectedDevices(graph, selectedIds));
+          serverAwareUpdateGraph(deleteSelectedDevices(graph, selectedIds));
           setSelectedIds(new Set());
         }
       }
@@ -4642,7 +4690,7 @@ function LeonardoApp({
   }) {
     setAddOpen(false);
 
-    updateGraph((g) => {
+    serverAwareUpdateGraph((g) => {
       let next = g;
 
       const qty = Math.max(1, Number(p.quantity || 1));
