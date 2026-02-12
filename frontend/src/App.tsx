@@ -3990,10 +3990,12 @@ function LeonardoApp({
           const undoMode = sessionStorage.getItem("leonardo_mode");
           if (undoMode === "server") {
             const undoneGraph = getGraphForCanvas(prev.graphs, canvasKind, normalizedActiveLayer);
-            serverReplaceGraph({
-              devices: undoneGraph.devices,
-              connections: undoneGraph.connections,
-              graphsByCanvas: prev.graphs,
+            import("./lib/serverModeAdapter").then(({ serverReplaceGraph: replaceGraph }) => {
+              replaceGraph({
+                devices: undoneGraph.devices,
+                connections: undoneGraph.connections,
+                graphsByCanvas: prev.graphs,
+              });
             });
           }
         }
@@ -4019,10 +4021,12 @@ function LeonardoApp({
           const redoMode = sessionStorage.getItem("leonardo_mode");
           if (redoMode === "server") {
             const redoneGraph = getGraphForCanvas(nxt.graphs, canvasKind, normalizedActiveLayer);
-            serverReplaceGraph({
-              devices: redoneGraph.devices,
-              connections: redoneGraph.connections,
-              graphsByCanvas: nxt.graphs,
+            import("./lib/serverModeAdapter").then(({ serverReplaceGraph: replaceGraph }) => {
+              replaceGraph({
+                devices: redoneGraph.devices,
+                connections: redoneGraph.connections,
+                graphsByCanvas: nxt.graphs,
+              });
             });
           }
         }
