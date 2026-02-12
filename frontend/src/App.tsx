@@ -8630,7 +8630,7 @@ function LeonardoApp({
                   if (!dev) {
                     return <div className="text-slate-500 text-sm italic">No device selected.</div>;
                   }
-                  const crossPoints = dev.crossPoints ?? [];
+                  const crossPoints = Array.isArray(dev.crossPoints) ? dev.crossPoints : [];
                   const inputPorts = (dev.ports ?? []).filter((p) => p.direction === "IN");
                   const outputPorts = (dev.ports ?? []).filter((p) => p.direction === "OUT");
 
