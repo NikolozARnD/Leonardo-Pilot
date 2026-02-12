@@ -583,9 +583,22 @@ function LeonardoApp({
   const handleRackLayoutChange = useCallback(
     (updater: React.SetStateAction<RackLayoutState>) => {
       setIsDirty(true);
-      setRackLayout((prev) =>
-        typeof updater === "function" ? (updater as (prev: RackLayoutState) => RackLayoutState)(prev) : updater
-      );
+      let resolvedNext: RackLayoutState | undefined;
+      setRackLayout((prev) => {
+        const next =
+          typeof updater === "function" ? (updater as (prev: RackLayoutState) => RackLayoutState)(prev) : updater;
+        resolvedNext = next;
+        return next;
+      });
+      // Phase 4B: In server mode, send rack layout update to the server
+      if (resolvedNext !== undefined) {
+        const modeFromSession = sessionStorage.getItem("leonardo_mode");
+        if (modeFromSession === "server") {
+          import("./lib/serverModeAdapter").then(({ serverUpdateRackLayout }) => {
+            serverUpdateRackLayout(resolvedNext!);
+          });
+        }
+      }
     },
     []
   );
@@ -1999,6 +2012,10 @@ function LeonardoApp({
             const nextRackLayout = buildRackLayoutFromState(serverState);
             setRackLayout(nextRackLayout);
             applyGraphsState(nextGraphs, { source: "remote" });
+            // Phase 4B: Apply drawings from server state push
+            if (serverState.drawings) {
+              setDrawings(serverState.drawings);
+            }
             setCurrentProjectVersionSync(message.version);
 
             // Clear dirty state — server is authoritative, no local changes to preserve
@@ -2905,12 +2922,24 @@ function LeonardoApp({
       opts?: { skipHistory?: boolean }
     ) => {
       setIsDirty(true);
+      let resolvedNext: DrawingsState | undefined;
       setDrawings((prev) => {
         if (!opts?.skipHistory && !historyLocked.current) {
           pushHistory(graphsRef.current, prev);
         }
-        return updater(prev);
+        const next = updater(prev);
+        resolvedNext = next;
+        return next;
       });
+      // Phase 4B: In server mode, send drawings update to the server
+      if (resolvedNext !== undefined) {
+        const modeFromSession = sessionStorage.getItem("leonardo_mode");
+        if (modeFromSession === "server") {
+          import("./lib/serverModeAdapter").then(({ serverUpdateDrawings }) => {
+            serverUpdateDrawings(resolvedNext!);
+          });
+        }
+      }
     },
     [pushHistory]
   );
@@ -3315,6 +3344,25 @@ function LeonardoApp({
     getCurrentGraphRef
   );
 
+  // ---- Phase 4B: Server-mode multi-canvas sync helper ----
+  // After user-initiated updateGraphsWithHistory calls, send the full
+  // multi-canvas state to the server via GRAPH_REPLACE so other clients
+  // see layer operations, cross-canvas changes, and route edits.
+  const serverSyncAfterMultiCanvasUpdate = useCallback(() => {
+    const modeFromSession = sessionStorage.getItem("leonardo_mode");
+    if (modeFromSession !== "server") return;
+    setTimeout(async () => {
+      const { serverReplaceGraph } = await import("./lib/serverModeAdapter");
+      const currentGraphs = graphsRef.current;
+      const masterGraph = currentGraphs.master;
+      serverReplaceGraph({
+        devices: masterGraph.devices ?? [],
+        connections: masterGraph.connections ?? [],
+        graphsByCanvas: currentGraphs,
+      });
+    }, 50);
+  }, []);
+
   // ---- Phase 2: Operation-aware update helpers ----
   // These helpers both update local state AND queue operations for OT sync
 
@@ -3565,6 +3613,7 @@ function LeonardoApp({
         },
       };
     });
+    serverSyncAfterMultiCanvasUpdate();
   }
 
   function setCurrentGraph(next: GraphState | ((g: GraphState) => GraphState)) {
@@ -3582,9 +3631,10 @@ function LeonardoApp({
         nextGraphs,
       );
     });
+    serverSyncAfterMultiCanvasUpdate();
   }
 
-  const setGraph = setCurrentGraph;
+  const setGraph = serverAwareUpdateGraph;
 
   const handleOpenInLayer = useCallback(
     (deviceId: string, layer: LayerId) => {
@@ -3629,8 +3679,9 @@ function LeonardoApp({
           },
         };
       });
+      serverSyncAfterMultiCanvasUpdate();
     },
-    [canvasKind, normalizedActiveLayer, setCanvasView, updateGraphsWithHistory]
+    [canvasKind, normalizedActiveLayer, serverSyncAfterMultiCanvasUpdate, setCanvasView, updateGraphsWithHistory]
   );
   const clearSelection = useCallback(() => {
     setSelectedIds(new Set());
@@ -3710,6 +3761,7 @@ function LeonardoApp({
       opts,
     );
     setRoutes(resolved);
+    serverSyncAfterMultiCanvasUpdate();
   }
 
   function updateRouteStyle(
@@ -3726,12 +3778,13 @@ function LeonardoApp({
       opts,
     );
     setRouteStyle(resolved);
+    serverSyncAfterMultiCanvasUpdate();
   }
 
   const emitDeviceVertex = useCallback(
     (deviceId: string, side: VertexSide) => {
       let nextSelected: string | null = null;
-      updateGraph((prev) => {
+      serverAwareUpdateGraph((prev) => {
         const base = normalizeGraphState(prev);
         const device = base.devices.find((d) => d.id === deviceId);
         if (!device) return base;
@@ -3770,12 +3823,12 @@ function LeonardoApp({
         setSelectedVertexIds(new Set([nextSelected]));
       }
     },
-    [setSelectedCableIds, setSelectedIds, updateGraph]
+    [setSelectedCableIds, setSelectedIds, serverAwareUpdateGraph]
   );
 
   const handleCreateVertexConnections = useCallback(
     async (payload: Parameters<typeof createConnectionsFromVertexMapping>[1]) => {
-      updateGraph((g) => createConnectionsFromVertexMapping(normalizeGraphState(g), payload));
+      serverAwareUpdateGraph((g) => createConnectionsFromVertexMapping(normalizeGraphState(g), payload));
 
       // Register cables with the backend for label tracking + SoT DB sync.
       // This is awaited so the caller (VertexConnectModal) can wait for
@@ -3810,7 +3863,7 @@ function LeonardoApp({
         }
       }
     },
-    [updateGraph, graph.deviceVertices]
+    [serverAwareUpdateGraph, graph.deviceVertices]
   );
 
   const handleDeleteVertices = useCallback(
@@ -3820,7 +3873,7 @@ function LeonardoApp({
       let remainingIds: Set<string> | null = null;
       const removeIds = new Set(vertexIds);
 
-      updateGraph((g) => {
+      serverAwareUpdateGraph((g) => {
         const base = normalizeGraphState(g);
         const nextVertices = (base.deviceVertices ?? []).filter((v) => !removeIds.has(v.id));
         const nextConnections = (base.connections ?? []).filter(
@@ -3846,7 +3899,7 @@ function LeonardoApp({
         return next;
       });
     },
-    [setSelectedCableIds, updateGraph]
+    [setSelectedCableIds, serverAwareUpdateGraph]
   );
 
   const handleDeleteVertex = useCallback(
@@ -3856,7 +3909,7 @@ function LeonardoApp({
 
   function renameConnectionLabel(connId: string, label: string) {
     const trimmed = (label ?? "").trim();
-    updateGraph((g) => ({
+    serverAwareUpdateGraph((g) => ({
       ...g,
       connections: g.connections.map((c: any) =>
         c.id === connId ? { ...c, label: trimmed } : c
@@ -3933,6 +3986,16 @@ function LeonardoApp({
           });
           applyGraphsState(prev.graphs);
           setDrawings(prev.drawings);
+          // In server mode, push the undone state to the server
+          const undoMode = sessionStorage.getItem("leonardo_mode");
+          if (undoMode === "server") {
+            const undoneGraph = getGraphForCanvas(prev.graphs, canvasKind, normalizedActiveLayer);
+            serverReplaceGraph({
+              devices: undoneGraph.devices,
+              connections: undoneGraph.connections,
+              graphsByCanvas: prev.graphs,
+            });
+          }
         }
         return;
       }
@@ -3952,6 +4015,16 @@ function LeonardoApp({
           });
           applyGraphsState(nxt.graphs);
           setDrawings(nxt.drawings);
+          // In server mode, push the redone state to the server
+          const redoMode = sessionStorage.getItem("leonardo_mode");
+          if (redoMode === "server") {
+            const redoneGraph = getGraphForCanvas(nxt.graphs, canvasKind, normalizedActiveLayer);
+            serverReplaceGraph({
+              devices: redoneGraph.devices,
+              connections: redoneGraph.connections,
+              graphsByCanvas: nxt.graphs,
+            });
+          }
         }
         return;
       }
@@ -3963,7 +4036,7 @@ function LeonardoApp({
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "v") {
         e.preventDefault();
         if (!clipboard.length) return;
-        updateGraph(pasteDevices(graph, clipboard));
+        serverAwareUpdateGraph(pasteDevices(graph, clipboard));
         return;
       }
       if (e.key === "Delete" || e.key === "Backspace") {
@@ -4291,7 +4364,7 @@ function LeonardoApp({
 
   const updateDeviceNetboxMeta = useCallback(
     (deviceId: string, patch: Partial<Device["netbox"]>) => {
-      updateGraph((g) => {
+      serverAwareUpdateGraph((g) => {
         const idx = g.devices.findIndex((d) => d.id === deviceId);
         if (idx < 0) return g;
         const target = g.devices[idx];
@@ -4301,7 +4374,7 @@ function LeonardoApp({
         return { ...g, devices };
       });
     },
-    [updateGraph],
+    [serverAwareUpdateGraph],
   );
 
   const readDeviceUnitHeight = useCallback((device: any): number | null => {
@@ -4389,8 +4462,9 @@ function LeonardoApp({
         if (nextMaster === prev.master && !layersChanged) return prev;
         return { ...prev, master: nextMaster, layers: nextLayers };
       });
+      serverSyncAfterMultiCanvasUpdate();
     },
-    [handleRackLayoutChange, updateGraphsWithHistory],
+    [handleRackLayoutChange, serverSyncAfterMultiCanvasUpdate, updateGraphsWithHistory],
   );
 
   useEffect(() => {
@@ -4416,7 +4490,7 @@ function LeonardoApp({
   }, [nbRacksBySite, refreshNbRacks, rightTab, selectedDeviceRackMeta.siteSlug, showRightPanel]);
 
   function patchSelectedDevice(patch: Record<string, any>) {
-    updateGraph((g) => {
+    serverAwareUpdateGraph((g) => {
       const id = Array.from(selectedIds)[0];
       const i = g.devices.findIndex((d) => d.id === id);
       if (i < 0) return g;
@@ -4554,7 +4628,7 @@ function LeonardoApp({
 
     const labels = makeSequentialCableLabels(pfx, ids.length, start, pad);
 
-    updateGraph((g) => {
+    serverAwareUpdateGraph((g) => {
       const map = new Map<string, string>();
       ids.forEach((id, i) => map.set(id, labels[i]));
       return {
@@ -5054,6 +5128,7 @@ function LeonardoApp({
       }),
       { markDirty: true }
     );
+    serverSyncAfterMultiCanvasUpdate();
 
     handleRackLayoutChange((prev) => ({
       ...prev,
@@ -5093,11 +5168,12 @@ function LeonardoApp({
           ) as MultiCanvasState["layers"],
         };
       });
+      serverSyncAfterMultiCanvasUpdate();
       // Mark the device dirty so the name change is persisted by auto-save
       markDeviceDirty(dirtyStateRef.current, deviceId);
       setDeviceNameEdited(false);
     },
-    [deviceNameEdited, draftDeviceName, updateGraphsWithHistory]
+    [deviceNameEdited, draftDeviceName, serverSyncAfterMultiCanvasUpdate, updateGraphsWithHistory]
   );
 
   /** Sync device changes (name, height, ports) to Leonardo SoT-DB */
@@ -5246,6 +5322,7 @@ function LeonardoApp({
             Object.entries(mc.layers).map(([k, g]) => [k, patchGraph(g as GraphState)]),
           ) as MultiCanvasState["layers"],
         }));
+        serverSyncAfterMultiCanvasUpdate();
         // Mark the device dirty so synced name/metadata is persisted by auto-save
         markDeviceDirty(dirtyStateRef.current, deviceId);
 
@@ -5311,6 +5388,7 @@ function LeonardoApp({
             Object.entries(mc.layers).map(([k, g]) => [k, patchGraph(g as GraphState)]),
           ) as MultiCanvasState["layers"],
         }));
+        serverSyncAfterMultiCanvasUpdate();
 
         // Mark all affected canvas devices dirty so auto-save persists
         // the refreshed name/metadata from the SoT-DB update
@@ -5356,10 +5434,11 @@ function LeonardoApp({
         }
         return result;
       });
+      serverSyncAfterMultiCanvasUpdate();
     };
     window.addEventListener("sotdb-devices-deleted", handler);
     return () => window.removeEventListener("sotdb-devices-deleted", handler);
-  }, [updateGraphsWithHistory]);
+  }, [serverSyncAfterMultiCanvasUpdate, updateGraphsWithHistory]);
 
   /** Open the SoT-DB panel and navigate to the device's entry in the Devices tab */
   const handleEditInDatabase = useCallback(
@@ -5487,6 +5566,7 @@ function LeonardoApp({
               Object.entries(mc.layers).map(([k, g]) => [k, patchGraph(g as GraphState)]),
             ) as MultiCanvasState["layers"],
           }));
+          serverSyncAfterMultiCanvasUpdate();
           // Mark the device dirty so the SoT-DB link is persisted by auto-save
           markDeviceDirty(dirtyStateRef.current, deviceId);
           registered++;
@@ -5506,12 +5586,12 @@ function LeonardoApp({
 
   const handleUpdateDevice = useCallback(
     (deviceId: string, updates: Record<string, unknown>) => {
-      updateGraph((g) => ({
+      serverAwareUpdateGraph((g) => ({
         ...g,
         devices: g.devices.map((d) => (d.id === deviceId ? { ...d, ...updates } : d)),
       }));
     },
-    [updateGraph]
+    [serverAwareUpdateGraph]
   );
 
   const getSelectedDevice = (): [Device | undefined, number] => {
@@ -5552,7 +5632,7 @@ function LeonardoApp({
   };
 
   const addNBPort = (payload: any) => {
-    updateGraph((g) => {
+    serverAwareUpdateGraph((g) => {
       const selId = Array.from(selectedIds)[0];
       const idx = g.devices.findIndex((d) => d.id === selId);
       if (idx < 0) return g;
@@ -5612,7 +5692,7 @@ function LeonardoApp({
   }
   
   const cloneLastNBPort = (kind: "interface" | "rear" | "front" | "video" | "audio" | "sync" | "communication" | "ip" | "fiber" | "control" | "power") => {
-    updateGraph((g) => {
+    serverAwareUpdateGraph((g) => {
       const selId = Array.from(selectedIds)[0];
       const idx = g.devices.findIndex((d) => d.id === selId);
       if (idx < 0) return g;
@@ -5772,7 +5852,7 @@ function LeonardoApp({
               // Now safe to clear canvas state — WebSocket is already closed
               undoStack.current = [];
               redoStack.current = [];
-              updateGraph({ devices: [], connections: [], policy: "mixed-allowed" }, { skipHistory: true });
+              serverAwareUpdateGraph({ devices: [], connections: [], policy: "mixed-allowed" }, { skipHistory: true });
               updateRoutes([], { skipHistory: true });
               updateRouteStyle(DEFAULT_ROUTE_STYLE, { skipHistory: true });
               setSelectedIds(new Set());
@@ -6389,7 +6469,7 @@ function LeonardoApp({
                     <button
                       type="button"
                       className="bg-slate-700 hover:bg-slate-600 disabled:opacity-50 disabled:cursor-not-allowed px-3 py-2 rounded-lg text-sm"
-                      onClick={() => clipboard.length && updateGraph(pasteDevices(graph, clipboard))}
+                      onClick={() => clipboard.length && serverAwareUpdateGraph(pasteDevices(graph, clipboard))}
                       disabled={!clipboard.length}
                       title="Paste previously copied devices"
                     >
@@ -6404,7 +6484,7 @@ function LeonardoApp({
                           return;
                         }
                         if (!selectedIds.size) return;
-                        updateGraph(deleteSelectedDevices(graph, selectedIds));
+                        serverAwareUpdateGraph(deleteSelectedDevices(graph, selectedIds));
                         setSelectedIds(new Set());
                       }}
                       disabled={!selectedIds.size && !selectedVertexIds.size}
@@ -6561,31 +6641,32 @@ function LeonardoApp({
                     if (deletedIds.length > 0) {
                       serverDeleteDevices(deletedIds);
                     }
-                  }
-                  // Track connection deletions from master (e.g. cascaded by removeDeviceEverywhere)
-                  const prevConnIds = new Set(prev.master.connections.map(c => c.id));
-                  const nextConnIds = new Set(next.master.connections.map(c => c.id));
-                  for (const conn of prev.master.connections) {
-                    if (!nextConnIds.has(conn.id)) {
-                      markConnectionDeleted(dirty, conn.id);
+                    // Track connection deletions from master (e.g. cascaded by removeDeviceEverywhere)
+                    const prevConnIds = new Set(prev.master.connections.map(c => c.id));
+                    const nextConnIds = new Set(next.master.connections.map(c => c.id));
+                    for (const conn of prev.master.connections) {
+                      if (!nextConnIds.has(conn.id)) {
+                        markConnectionDeleted(dirty, conn.id);
+                      }
                     }
-                  }
-                  for (const conn of next.master.connections) {
-                    if (!prevConnIds.has(conn.id)) {
-                      markConnectionDirty(dirty, conn.id);
+                    for (const conn of next.master.connections) {
+                      if (!prevConnIds.has(conn.id)) {
+                        markConnectionDirty(dirty, conn.id);
+                      }
                     }
-                  }
-                  // If any layer canvas changed, mark graphsByCanvas dirty so the
-                  // full multi-canvas state is saved (layers are not covered by
-                  // flat-level partial sync fields).
-                  for (const key of Object.keys(prev.layers)) {
-                    if ((prev.layers as any)[key] !== (next.layers as any)[key]) {
-                      markGraphsByCanvasDirty(dirty);
-                      break;
+                    // If any layer canvas changed, mark graphsByCanvas dirty so the
+                    // full multi-canvas state is saved (layers are not covered by
+                    // flat-level partial sync fields).
+                    for (const key of Object.keys(prev.layers)) {
+                      if ((prev.layers as any)[key] !== (next.layers as any)[key]) {
+                        markGraphsByCanvasDirty(dirty);
+                        break;
+                      }
                     }
-                  }
-                  return next;
-                })}
+                    return next;
+                  });
+                  serverSyncAfterMultiCanvasUpdate();
+                }}
                 rackLayout={rackLayout}
                 setRackLayout={handleRackLayoutChange}
                 focusedRackId={focusedRack.rackId}
@@ -7142,7 +7223,7 @@ function LeonardoApp({
                             value={resolvedDeviceColor}
                             onChange={(e) => {
                               const color = e.target.value;
-                              updateGraph((g) => ({
+                              serverAwareUpdateGraph((g) => ({
                                 ...g,
                                 devices: g.devices.map((d) => (d.id === dev.id ? { ...d, color } : d)),
                               }));
@@ -7154,7 +7235,7 @@ function LeonardoApp({
                             value={resolvedDeviceColor}
                             onChange={(e) => {
                               const color = e.target.value;
-                              updateGraph((g) => ({
+                              serverAwareUpdateGraph((g) => ({
                                 ...g,
                                 devices: g.devices.map((d) => (d.id === dev.id ? { ...d, color } : d)),
                               }));
@@ -7175,7 +7256,7 @@ function LeonardoApp({
                                 className="flex items-center gap-1 px-2 py-1 rounded text-[10px] font-medium border border-slate-600 hover:border-slate-400 bg-slate-800 hover:bg-slate-700 transition-colors"
                                 title="Use role color from database"
                                 onClick={() => {
-                                  updateGraph((g) => ({
+                                  serverAwareUpdateGraph((g) => ({
                                     ...g,
                                     devices: g.devices.map((d) =>
                                       d.id === dev.id ? { ...d, color: roleColor } : d
@@ -7533,7 +7614,7 @@ function LeonardoApp({
                                                     onChange={(e) => {
                                                       const pName = e.target.value;
                                                       const prevName = p.name;
-                                                      updateGraph((g) => ({
+                                                      serverAwareUpdateGraph((g) => ({
                                                         ...g,
                                                         devices: g.devices.map((d) => {
                                                           if (d.id !== canvasChild.id) return d;
@@ -7555,7 +7636,7 @@ function LeonardoApp({
                                                   <button
                                                     className="px-1 py-0 rounded bg-slate-700 hover:bg-slate-600 text-[9px] text-slate-300"
                                                     onClick={() => {
-                                                      updateGraph((g) => ({
+                                                      serverAwareUpdateGraph((g) => ({
                                                         ...g,
                                                         devices: g.devices.map((d) => {
                                                           if (d.id !== canvasChild.id) return d;
@@ -7577,7 +7658,7 @@ function LeonardoApp({
                                                           return (fh || th) && c.label;
                                                         })
                                                         .map((c) => c.label!);
-                                                      updateGraph((g) => ({
+                                                      serverAwareUpdateGraph((g) => ({
                                                         ...g,
                                                         devices: g.devices.map((d) => d.id === canvasChild.id ? { ...d, ports: d.ports.filter((x) => x.id !== p.id) } : d),
                                                         connections: g.connections.filter((c) => {
@@ -7686,7 +7767,7 @@ function LeonardoApp({
                                       }) && c.label
                                     )
                                     .map((c) => c.label!);
-                                  updateGraph((g) => ({
+                                  serverAwareUpdateGraph((g) => ({
                                     ...g,
                                     devices: g.devices.map((d) =>
                                       d.id === dev.id ? { ...d, ports: d.ports.filter((x) => !idsToRemove.has(x.id)) } : d
@@ -7757,7 +7838,7 @@ function LeonardoApp({
                                         : "bg-slate-700 border-slate-600 text-slate-300 hover:bg-slate-600"
                                     }`}
                                     onClick={() => {
-                                      updateGraph((g) => ({
+                                      serverAwareUpdateGraph((g) => ({
                                         ...g,
                                         devices: g.devices.map((d) => {
                                           if (d.id !== dev.id) return d;
@@ -7806,7 +7887,7 @@ function LeonardoApp({
                                   onDrop={(e) => {
                                     e.preventDefault();
                                     if (portDragIdx !== null && portDragIdx !== portIdx) {
-                                      updateGraph((g) => ({
+                                      serverAwareUpdateGraph((g) => ({
                                         ...g,
                                         devices: g.devices.map((d) => {
                                           if (d.id !== dev.id) return d;
@@ -7843,7 +7924,7 @@ function LeonardoApp({
                                     onChange={(e) => {
                                       const name = e.target.value;
                                       const prevName = p.name;
-                                      updateGraph((g) => ({
+                                      serverAwareUpdateGraph((g) => ({
                                         ...g,
                                         devices: g.devices.map((d) => {
                                           if (d.id !== dev.id) return d;
@@ -7896,7 +7977,7 @@ function LeonardoApp({
                                   <button
                                     className="px-1 py-0.5 rounded bg-slate-700 hover:bg-slate-600 text-[10px] text-slate-300"
                                     onClick={() => {
-                                      updateGraph((g) => ({
+                                      serverAwareUpdateGraph((g) => ({
                                         ...g,
                                         devices: g.devices.map((d) => {
                                           if (d.id !== dev.id) return d;
@@ -7926,7 +8007,7 @@ function LeonardoApp({
                                           return (fromHit || toHit) && c.label;
                                         })
                                         .map((c) => c.label!);
-                                      updateGraph((g) => ({
+                                      serverAwareUpdateGraph((g) => ({
                                         ...g,
                                         devices: g.devices.map((d) =>
                                           d.id === dev.id ? { ...d, ports: d.ports.filter((x) => x.id !== p.id) } : d
@@ -8136,7 +8217,7 @@ function LeonardoApp({
                                     value={p.commentIn ?? ""}
                                     onChange={(e) => {
                                       const comment = e.target.value;
-                                      updateGraph((g) => ({
+                                      serverAwareUpdateGraph((g) => ({
                                         ...g,
                                         devices: g.devices.map((d) =>
                                           d.id === dev.id
@@ -8174,7 +8255,7 @@ function LeonardoApp({
                                     value={p.commentOut ?? ""}
                                     onChange={(e) => {
                                       const comment = e.target.value;
-                                      updateGraph((g) => ({
+                                      serverAwareUpdateGraph((g) => ({
                                         ...g,
                                         devices: g.devices.map((d) =>
                                           d.id === dev.id
@@ -9328,7 +9409,7 @@ function LeonardoApp({
           onClose={() => setBulkAssignOpen(false)}
           onApply={(p) => {
             // write the same fields onto all selected devices
-            updateGraph((g) => {
+            serverAwareUpdateGraph((g) => {
               const devices = g.devices.map((d) => {
                 if (!selectedIds.has(d.id)) return d;
                 const patch: any = {};
