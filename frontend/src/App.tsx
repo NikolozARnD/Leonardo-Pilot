@@ -152,6 +152,7 @@ import {
   type SotManufacturer,
   type SotDeviceRole,
   type SotDeviceType,
+  reresolveSotCables,
 } from "./lib/sotdb";
 import { DEFAULT_ROUTE_STYLE, RouteAnchor, RoutePoint, RouteShape, RouteStyle } from "./lib/routes";
 import { createEmptyRackLayout, type Rack, type RackLayoutState } from "./lib/racks";
@@ -4917,7 +4918,7 @@ function LeonardoApp({
       name: p.name,
       type: p.type,
       direction: p.direction as "IN" | "OUT",
-      kind: p.kind || "video",
+      kind: (p.kind || "video") as Port["kind"],
       family: p.family || null,
       signal_kind: SIGNAL_KINDS.includes(p.kind) ? p.kind : undefined,
       tags: (p.kind === "video" ? ["video"] : p.kind === "audio" ? ["audio"] : p.kind === "sync" ? ["sync"] : p.kind === "ip" ? ["network"] : p.kind === "fiber" ? ["fiber"] : p.kind === "control" ? ["control"] : p.kind === "power" ? ["power"] : []) as any[],
@@ -5630,6 +5631,10 @@ function LeonardoApp({
         // Mark the device dirty so synced name/metadata is persisted by auto-save
         markDeviceDirty(dirtyStateRef.current, deviceId);
 
+        // Re-resolve any SoT cables with unresolved terminations
+        const pid = getSessionProjectId();
+        if (pid) { try { await reresolveSotCables(pid); } catch { /* best effort */ } }
+
         setSyncResult({ ok: true, message: "Synced successfully." });
       } catch (err: any) {
         setSyncResult({ ok: false, message: err?.message || "Sync failed." });
@@ -6004,6 +6009,12 @@ function LeonardoApp({
         }
 
         if (registered > 0) {
+          // Re-resolve any SoT cables that have unresolved terminations (id=0)
+          // now that the device and ports exist in the database
+          const projectId = getSessionProjectId();
+          if (projectId) {
+            try { await reresolveSotCables(projectId); } catch { /* best effort */ }
+          }
           setRegisterResult({ ok: true, message: `Registered ${registered} device(s) to SoT-DB.` });
         }
       } catch (err: any) {

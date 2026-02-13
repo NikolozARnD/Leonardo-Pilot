@@ -1260,6 +1260,120 @@ def _sync_cables_to_sotdb(project_id: str, cables: List[CableRecord]):
         logger.warning("Failed to sync cables to SoT DB: %s", exc)
 
 
+def reresolve_unresolved_cables(project_id: str):
+    """Re-resolve SoT cables with termination_id=0 after device registration.
+
+    When cables are synced to SoT DB before a device is registered, the
+    termination IDs can't be resolved and fall back to 0. This function
+    re-checks those cables and fills in the correct port IDs now that the
+    device and ports exist in SoT DB.
+    """
+    if not USE_DB or not SessionLocal:
+        return
+    try:
+        from .sotdb.repository import SotDbRepository
+        repo = SotDbRepository()
+
+        project = load_project(project_id)
+        state = project.get("state", {}) if project else {}
+        all_devices: list = state.get("devices", [])
+        master_devs = state.get("graphsByCanvas", {}).get("master", {}).get("devices", [])
+        if master_devs and not all_devices:
+            all_devices = master_devs
+
+        with SessionLocal() as session:
+            cables = repo.list_cables(session, project_id=project_id)
+            updated = 0
+            for cable in cables:
+                a_id = cable.get("termination_a_id", 0)
+                b_id = cable.get("termination_b_id", 0)
+                needs_update = (a_id == 0 or b_id == 0)
+                if not needs_update:
+                    continue
+
+                # Try to re-resolve from the cable description
+                desc = cable.get("description") or ""
+                parts = desc.split(" — ")
+                updates = {}
+
+                if a_id == 0 and len(parts) >= 1 and ">" in parts[0]:
+                    dev_name, port_name = [s.strip() for s in parts[0].split(">", 1)]
+                    resolved_type, resolved_id = _resolve_sot_port_by_name(
+                        repo, session, dev_name, port_name
+                    )
+                    if resolved_id != 0:
+                        updates["termination_a_type"] = resolved_type
+                        updates["termination_a_id"] = resolved_id
+
+                if b_id == 0 and len(parts) >= 2 and ">" in parts[1]:
+                    dev_name, port_name = [s.strip() for s in parts[1].split(">", 1)]
+                    resolved_type, resolved_id = _resolve_sot_port_by_name(
+                        repo, session, dev_name, port_name
+                    )
+                    if resolved_id != 0:
+                        updates["termination_b_type"] = resolved_type
+                        updates["termination_b_id"] = resolved_id
+
+                if updates:
+                    repo.update_cable(session, cable["id"], **updates)
+                    updated += 1
+
+            if updated:
+                session.commit()
+                logger.info(
+                    "Re-resolved %d cable(s) for project %s", updated, project_id
+                )
+    except Exception as exc:
+        logger.warning("Failed to re-resolve cables: %s", exc)
+
+
+def _resolve_sot_port_by_name(
+    repo, session, device_name: str, port_name: str
+) -> tuple:
+    """Resolve a SoT-DB port by device name and port name.
+
+    Returns (termination_type, port_id) or ("interface", 0) if unresolvable.
+    """
+    # Find the SoT device by name
+    devices = repo.list_devices(session)
+    sot_device = next(
+        (d for d in devices if d.get("name") == device_name), None
+    )
+    if not sot_device:
+        return ("interface", 0)
+
+    dev_id = sot_device["id"]
+
+    # Search interfaces
+    try:
+        interfaces = repo.list_interfaces(session, device_id=dev_id)
+        for iface in interfaces:
+            if iface.get("name") == port_name:
+                return ("interface", iface["id"])
+    except Exception:
+        pass
+
+    # Search rear ports
+    try:
+        rear_ports = repo.list_rear_ports(session, device_id=dev_id)
+        for rp in rear_ports:
+            if rp.get("name") == port_name:
+                return ("rear_port", rp["id"])
+    except Exception:
+        pass
+
+    # Search front ports
+    try:
+        front_ports = repo.list_front_ports(session, device_id=dev_id)
+        for fp in front_ports:
+            if fp.get("name") == port_name:
+                return ("front_port", fp["id"])
+    except Exception:
+        pass
+
+    return ("interface", 0)
+
+
 def _delete_cable_from_sotdb(project_id: str, label: str):
     """Best-effort removal of a cable from SoT DB."""
     if not USE_DB or not SessionLocal:

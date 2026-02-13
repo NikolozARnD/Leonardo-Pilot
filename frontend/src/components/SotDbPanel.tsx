@@ -1584,16 +1584,17 @@ export default function SotDbPanel({ open, onClose, navigateToDeviceId, onNaviga
     setLoading(true);
     try {
       const pid = getSessionProjectId() || undefined;
-      const [cablesData, allIfaces, allRear, allFront] = await Promise.all([
+      // Use allSettled so one failing endpoint doesn't block the rest
+      const [cablesRes, ifacesRes, rearRes, frontRes] = await Promise.allSettled([
         fetchSotCables(pid ? { project_id: pid } : undefined),
         fetchSotInterfaces(),
         fetchSotRearPorts(),
         fetchSotFrontPorts(),
       ]);
-      setCables(cablesData);
-      setAllInterfaces(allIfaces);
-      setAllRearPorts(allRear);
-      setAllFrontPorts(allFront);
+      if (cablesRes.status === "fulfilled") setCables(cablesRes.value);
+      if (ifacesRes.status === "fulfilled") setAllInterfaces(ifacesRes.value);
+      if (rearRes.status === "fulfilled") setAllRearPorts(rearRes.value);
+      if (frontRes.status === "fulfilled") setAllFrontPorts(frontRes.value);
       setError(null);
     } catch (e: any) {
       setError(e.message);
@@ -1694,7 +1695,7 @@ export default function SotDbPanel({ open, onClose, navigateToDeviceId, onNaviga
         loadRoles();
         break;
       case "device-types":
-        loadManufacturers().then(loadDeviceTypes);
+        loadManufacturers().then(() => loadDeviceTypes());
         // Also load devices so scoped device type filtering works correctly
         if (projectSotdbSiteId) loadDevices();
         break;
@@ -5197,7 +5198,7 @@ export default function SotDbPanel({ open, onClose, navigateToDeviceId, onNaviga
                         <tr
                           key={lic.id}
                           style={{ borderBottom: "1px solid #1e293b", cursor: "pointer", background: selectedIds.has(lic.id) ? "rgba(59,130,246,0.15)" : "transparent" }}
-                          onClick={(e) => { if (e.shiftKey) { e.preventDefault(); toggleSelect(lic.id); } }}
+                          onClick={(e) => { if (e.shiftKey) { e.preventDefault(); toggleSelect(lic.id, e.ctrlKey || e.metaKey); } }}
                         >
                           <td style={{ padding: 8, color: "#e2e8f0", fontSize: 13 }}>{lic.license_name}</td>
                           <td style={{ padding: 8, color: "#94a3b8", fontSize: 13 }}>{lic.product_code || "—"}</td>
@@ -6017,9 +6018,20 @@ export default function SotDbPanel({ open, onClose, navigateToDeviceId, onNaviga
                     portKind: PORT_KIND_LABELS[(fp.kind || "video") as PortKind] || fp.kind || "Port",
                   });
                 }
-                const resolveTermination = (type: string, id: number) => {
+                const resolveTermination = (type: string, id: number, cable: SotCable, side: "a" | "b") => {
                   const entry = portLookup.get(`${type}:${id}`);
                   if (entry) return `${entry.deviceName} / ${entry.portName}`;
+                  // Fallback: parse cable.description which has "DeviceName > PortName — DeviceName > PortName"
+                  if (cable.description) {
+                    const parts = cable.description.split(" — ");
+                    const part = side === "a" ? parts[0] : parts[1] || parts[0];
+                    if (part && part.includes(">")) {
+                      const trimmed = part.trim();
+                      const [devName, portName] = trimmed.split(">").map((s) => s.trim());
+                      if (devName && portName) return `${devName} / ${portName}`;
+                    }
+                  }
+                  if (id === 0) return "unresolved";
                   return `${type} #${id}`;
                 };
                 return (
@@ -6051,10 +6063,10 @@ export default function SotDbPanel({ open, onClose, navigateToDeviceId, onNaviga
                         <td style={{ padding: 8, color: "#e2e8f0" }}>{cable.label || "—"}</td>
                         <td style={{ padding: 8, color: "#64748b" }}>{cable.type || "—"}</td>
                         <td style={{ padding: 8, color: "#93c5fd", fontSize: 12 }}>
-                          {resolveTermination(cable.termination_a_type, cable.termination_a_id)}
+                          {resolveTermination(cable.termination_a_type, cable.termination_a_id, cable, "a")}
                         </td>
                         <td style={{ padding: 8, color: "#93c5fd", fontSize: 12 }}>
-                          {resolveTermination(cable.termination_b_type, cable.termination_b_id)}
+                          {resolveTermination(cable.termination_b_type, cable.termination_b_id, cable, "b")}
                         </td>
                         <td style={{ padding: 8 }}>
                           <span
