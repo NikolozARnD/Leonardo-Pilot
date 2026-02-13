@@ -2110,8 +2110,11 @@ def reresolve_cables(
     user: User = Depends(get_current_user),
 ):
     """Re-resolve cables with termination_id=0 after device registration."""
-    from ..projects import reresolve_unresolved_cables
-    reresolve_unresolved_cables(project_id)
+    try:
+        from ..projects import reresolve_unresolved_cables
+        reresolve_unresolved_cables(project_id)
+    except Exception as exc:
+        logger.warning("reresolve_cables failed: %s", exc)
     return {"ok": True}
 
 

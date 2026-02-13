@@ -1584,16 +1584,17 @@ export default function SotDbPanel({ open, onClose, navigateToDeviceId, onNaviga
     setLoading(true);
     try {
       const pid = getSessionProjectId() || undefined;
-      const [cablesData, allIfaces, allRear, allFront] = await Promise.all([
+      // Use allSettled so one failing endpoint doesn't block the rest
+      const [cablesRes, ifacesRes, rearRes, frontRes] = await Promise.allSettled([
         fetchSotCables(pid ? { project_id: pid } : undefined),
         fetchSotInterfaces(),
         fetchSotRearPorts(),
         fetchSotFrontPorts(),
       ]);
-      setCables(cablesData);
-      setAllInterfaces(allIfaces);
-      setAllRearPorts(allRear);
-      setAllFrontPorts(allFront);
+      if (cablesRes.status === "fulfilled") setCables(cablesRes.value);
+      if (ifacesRes.status === "fulfilled") setAllInterfaces(ifacesRes.value);
+      if (rearRes.status === "fulfilled") setAllRearPorts(rearRes.value);
+      if (frontRes.status === "fulfilled") setAllFrontPorts(frontRes.value);
       setError(null);
     } catch (e: any) {
       setError(e.message);
@@ -1694,7 +1695,7 @@ export default function SotDbPanel({ open, onClose, navigateToDeviceId, onNaviga
         loadRoles();
         break;
       case "device-types":
-        loadManufacturers().then(loadDeviceTypes);
+        loadManufacturers().then(() => loadDeviceTypes());
         // Also load devices so scoped device type filtering works correctly
         if (projectSotdbSiteId) loadDevices();
         break;
@@ -5197,7 +5198,7 @@ export default function SotDbPanel({ open, onClose, navigateToDeviceId, onNaviga
                         <tr
                           key={lic.id}
                           style={{ borderBottom: "1px solid #1e293b", cursor: "pointer", background: selectedIds.has(lic.id) ? "rgba(59,130,246,0.15)" : "transparent" }}
-                          onClick={(e) => { if (e.shiftKey) { e.preventDefault(); toggleSelect(lic.id); } }}
+                          onClick={(e) => { if (e.shiftKey) { e.preventDefault(); toggleSelect(lic.id, e.ctrlKey || e.metaKey); } }}
                         >
                           <td style={{ padding: 8, color: "#e2e8f0", fontSize: 13 }}>{lic.license_name}</td>
                           <td style={{ padding: 8, color: "#94a3b8", fontSize: 13 }}>{lic.product_code || "—"}</td>

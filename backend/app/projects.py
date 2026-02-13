@@ -1334,7 +1334,6 @@ def _resolve_sot_port_by_name(
 
     Returns (termination_type, port_id) or ("interface", 0) if unresolvable.
     """
-    from .sotdb.repository import SotDbRepository
     # Find the SoT device by name
     devices = repo.list_devices(session)
     sot_device = next(
@@ -1346,10 +1345,13 @@ def _resolve_sot_port_by_name(
     dev_id = sot_device["id"]
 
     # Search interfaces
-    interfaces = repo.list_interfaces(session, device_id=dev_id)
-    for iface in interfaces:
-        if iface.get("name") == port_name:
-            return ("interface", iface["id"])
+    try:
+        interfaces = repo.list_interfaces(session, device_id=dev_id)
+        for iface in interfaces:
+            if iface.get("name") == port_name:
+                return ("interface", iface["id"])
+    except Exception:
+        pass
 
     # Search rear ports
     try:

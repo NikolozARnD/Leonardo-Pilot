@@ -4918,7 +4918,7 @@ function LeonardoApp({
       name: p.name,
       type: p.type,
       direction: p.direction as "IN" | "OUT",
-      kind: p.kind || "video",
+      kind: (p.kind || "video") as Port["kind"],
       family: p.family || null,
       signal_kind: SIGNAL_KINDS.includes(p.kind) ? p.kind : undefined,
       tags: (p.kind === "video" ? ["video"] : p.kind === "audio" ? ["audio"] : p.kind === "sync" ? ["sync"] : p.kind === "ip" ? ["network"] : p.kind === "fiber" ? ["fiber"] : p.kind === "control" ? ["control"] : p.kind === "power" ? ["power"] : []) as any[],
