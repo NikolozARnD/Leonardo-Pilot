@@ -1127,6 +1127,10 @@ export async function deleteSotCable(cableId: number): Promise<{ ok: boolean }> 
   return result;
 }
 
+export async function reresolveSotCables(projectId: string): Promise<{ ok: boolean }> {
+  return http<{ ok: boolean }>(`/sotdb/cables/reresolve?project_id=${encodeURIComponent(projectId)}`, { method: "POST" });
+}
+
 // ==================
 // Interfaces (list / get / update)
 // ==================

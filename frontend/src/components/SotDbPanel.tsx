@@ -6017,9 +6017,20 @@ export default function SotDbPanel({ open, onClose, navigateToDeviceId, onNaviga
                     portKind: PORT_KIND_LABELS[(fp.kind || "video") as PortKind] || fp.kind || "Port",
                   });
                 }
-                const resolveTermination = (type: string, id: number) => {
+                const resolveTermination = (type: string, id: number, cable: SotCable, side: "a" | "b") => {
                   const entry = portLookup.get(`${type}:${id}`);
                   if (entry) return `${entry.deviceName} / ${entry.portName}`;
+                  // Fallback: parse cable.description which has "DeviceName > PortName — DeviceName > PortName"
+                  if (cable.description) {
+                    const parts = cable.description.split(" — ");
+                    const part = side === "a" ? parts[0] : parts[1] || parts[0];
+                    if (part && part.includes(">")) {
+                      const trimmed = part.trim();
+                      const [devName, portName] = trimmed.split(">").map((s) => s.trim());
+                      if (devName && portName) return `${devName} / ${portName}`;
+                    }
+                  }
+                  if (id === 0) return "unresolved";
                   return `${type} #${id}`;
                 };
                 return (
@@ -6051,10 +6062,10 @@ export default function SotDbPanel({ open, onClose, navigateToDeviceId, onNaviga
                         <td style={{ padding: 8, color: "#e2e8f0" }}>{cable.label || "—"}</td>
                         <td style={{ padding: 8, color: "#64748b" }}>{cable.type || "—"}</td>
                         <td style={{ padding: 8, color: "#93c5fd", fontSize: 12 }}>
-                          {resolveTermination(cable.termination_a_type, cable.termination_a_id)}
+                          {resolveTermination(cable.termination_a_type, cable.termination_a_id, cable, "a")}
                         </td>
                         <td style={{ padding: 8, color: "#93c5fd", fontSize: 12 }}>
-                          {resolveTermination(cable.termination_b_type, cable.termination_b_id)}
+                          {resolveTermination(cable.termination_b_type, cable.termination_b_id, cable, "b")}
                         </td>
                         <td style={{ padding: 8 }}>
                           <span

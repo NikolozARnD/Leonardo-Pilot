@@ -2102,6 +2102,19 @@ def update_cable(
     return cable
 
 
+@router.post("/cables/reresolve")
+def reresolve_cables(
+    project_id: str = Query(...),
+    session: Session = Depends(get_session),
+    repo: SotDbRepository = Depends(get_repo),
+    user: User = Depends(get_current_user),
+):
+    """Re-resolve cables with termination_id=0 after device registration."""
+    from ..projects import reresolve_unresolved_cables
+    reresolve_unresolved_cables(project_id)
+    return {"ok": True}
+
+
 @router.delete("/cables/{cable_id}")
 def delete_cable(
     cable_id: int,
