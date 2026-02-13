@@ -22,6 +22,9 @@ SUPPORTED_ACTIONS: set[str] = {
     "PORT_ADD",
     "PORT_DELETE",
     "PORT_UPDATE",
+    "VERTEX_ADD",
+    "VERTEX_DELETE",
+    "VERTEX_MOVE",
     "GRAPH_REPLACE",
     "RACK_UPDATE",
     "DRAWINGS_UPDATE",
@@ -65,6 +68,9 @@ class CommandRouter:
             "PORT_ADD": self._handle_device_update,
             "PORT_DELETE": self._handle_device_update,
             "PORT_UPDATE": self._handle_device_update,
+            "VERTEX_ADD": self._handle_vertex_add,
+            "VERTEX_DELETE": self._handle_vertex_delete,
+            "VERTEX_MOVE": self._handle_vertex_move,
             "RACK_UPDATE": self._handle_rack_update,
             "DRAWINGS_UPDATE": self._handle_drawings_update,
         }
@@ -465,6 +471,111 @@ class CommandRouter:
             state["labelCounters"] = new_graph["labelCounters"]
         if "labelPrefixMap" in new_graph:
             state["labelPrefixMap"] = new_graph["labelPrefixMap"]
+        return {"ok": True}
+
+    async def _handle_vertex_add(self, state: dict, payload: dict) -> dict:
+        """Add a device vertex."""
+        vertex = payload.get("vertex")
+        if not vertex or not vertex.get("id"):
+            return {"ok": False, "reason": "missing vertex data"}
+
+        vertex_id = vertex["id"]
+
+        def _add_to_list(vertices: list) -> None:
+            if not any(v.get("id") == vertex_id for v in vertices):
+                vertices.append(vertex)
+
+        # Top-level deviceVertices
+        dv = state.setdefault("deviceVertices", [])
+        _add_to_list(dv)
+
+        # graphsByCanvas.master.deviceVertices
+        master = state.get("graphsByCanvas", {}).get("master", {})
+        if "deviceVertices" in master:
+            _add_to_list(master["deviceVertices"])
+
+        # All layer canvases
+        layers = state.get("graphsByCanvas", {}).get("layers", {})
+        for layer_graph in layers.values():
+            if isinstance(layer_graph, dict) and "deviceVertices" in layer_graph:
+                _add_to_list(layer_graph["deviceVertices"])
+
+        return {"ok": True}
+
+    async def _handle_vertex_delete(self, state: dict, payload: dict) -> dict:
+        """Delete a device vertex."""
+        vertex_id = payload.get("vertexId")
+        if not vertex_id:
+            return {"ok": False, "reason": "missing vertexId"}
+
+        found = False
+
+        # Top-level deviceVertices
+        old = state.get("deviceVertices", [])
+        new = [v for v in old if v.get("id") != vertex_id]
+        if len(new) < len(old):
+            found = True
+        state["deviceVertices"] = new
+
+        # graphsByCanvas.master.deviceVertices
+        master = state.get("graphsByCanvas", {}).get("master", {})
+        if "deviceVertices" in master:
+            old_m = master["deviceVertices"]
+            new_m = [v for v in old_m if v.get("id") != vertex_id]
+            if len(new_m) < len(old_m):
+                found = True
+            master["deviceVertices"] = new_m
+
+        # All layer canvases
+        layers = state.get("graphsByCanvas", {}).get("layers", {})
+        for layer_graph in layers.values():
+            if isinstance(layer_graph, dict) and "deviceVertices" in layer_graph:
+                old_l = layer_graph["deviceVertices"]
+                new_l = [v for v in old_l if v.get("id") != vertex_id]
+                if len(new_l) < len(old_l):
+                    found = True
+                layer_graph["deviceVertices"] = new_l
+
+        if not found:
+            return {"ok": False, "reason": f"vertex {vertex_id} not found"}
+        return {"ok": True}
+
+    async def _handle_vertex_move(self, state: dict, payload: dict) -> dict:
+        """Move a device vertex to new coordinates."""
+        vertex_id = payload.get("vertexId")
+        position = payload.get("position")
+        if not vertex_id or not position:
+            return {"ok": False, "reason": "missing vertexId or position"}
+
+        found = False
+
+        def _update_vertex(vertices: list) -> bool:
+            for v in vertices:
+                if v.get("id") == vertex_id:
+                    v["x"] = position.get("x", v.get("x", 0))
+                    v["yTop"] = position.get("yTop", v.get("yTop", 0))
+                    v["yBottom"] = position.get("yBottom", v.get("yBottom", 0))
+                    return True
+            return False
+
+        # Top-level deviceVertices
+        if _update_vertex(state.get("deviceVertices", [])):
+            found = True
+
+        # graphsByCanvas.master.deviceVertices
+        master = state.get("graphsByCanvas", {}).get("master", {})
+        if _update_vertex(master.get("deviceVertices", [])):
+            found = True
+
+        # All layer canvases
+        layers = state.get("graphsByCanvas", {}).get("layers", {})
+        for layer_graph in layers.values():
+            if isinstance(layer_graph, dict):
+                if _update_vertex(layer_graph.get("deviceVertices", [])):
+                    found = True
+
+        if not found:
+            return {"ok": False, "reason": f"vertex {vertex_id} not found"}
         return {"ok": True}
 
     async def _handle_rack_update(self, state: dict, payload: dict) -> dict:

@@ -2,6 +2,7 @@ import { commandBus } from "./commandBus";
 import {
   DEVICE_ADD, DEVICE_MOVE, DEVICE_DELETE, DEVICE_UPDATE,
   CONNECTION_ADD, CONNECTION_DELETE,
+  VERTEX_ADD, VERTEX_DELETE, VERTEX_MOVE,
   GRAPH_REPLACE,
   RACK_UPDATE, DRAWINGS_UPDATE,
 } from "./modeConstants";
@@ -23,14 +24,18 @@ import {
 let lastCommandTimestamp = 0;
 export function getLastCommandTimestamp(): number { return lastCommandTimestamp; }
 
-// Throttle map: deviceId -> timeout handle
+// Throttle/debounce maps for batching rapid operations
 const moveThrottles = new Map<string, ReturnType<typeof setTimeout>>();
+const updateThrottles = new Map<string, ReturnType<typeof setTimeout>>();
+const vertexMoveThrottles = new Map<string, ReturnType<typeof setTimeout>>();
 
 /**
- * Returns true while device move commands are queued but not yet sent.
+ * Returns true while debounced commands are queued but not yet sent.
  * Used by App.tsx to skip server_state_push during active drag operations.
  */
-export function hasPendingMoves(): boolean { return moveThrottles.size > 0; }
+export function hasPendingMoves(): boolean {
+  return moveThrottles.size > 0 || updateThrottles.size > 0 || vertexMoveThrottles.size > 0;
+}
 
 export async function serverMoveDevice(
   deviceId: string,
@@ -80,16 +85,64 @@ export async function serverDeleteDevices(
   }
 }
 
-export async function serverUpdateDevice(
+export function serverUpdateDevice(
   deviceId: string,
   updates: Record<string, any>
-): Promise<void> {
+): void {
+  // Cancel any pending update for this device
+  const existing = updateThrottles.get(deviceId);
+  if (existing) clearTimeout(existing);
+
+  // Debounce: only send after 150ms of no new updates (e.g. resize drag end)
+  const timeout = setTimeout(async () => {
+    updateThrottles.delete(deviceId);
+    lastCommandTimestamp = Date.now();
+    try {
+      await commandBus.sendCommand(DEVICE_UPDATE, { deviceId, updates });
+    } catch (e) {
+      console.warn("[ServerMode] DEVICE_UPDATE failed:", e);
+    }
+  }, 150);
+
+  updateThrottles.set(deviceId, timeout);
+}
+
+export function serverAddVertex(
+  vertex: Record<string, any>
+): void {
   lastCommandTimestamp = Date.now();
-  try {
-    await commandBus.sendCommand(DEVICE_UPDATE, { deviceId, updates });
-  } catch (e) {
-    console.warn("[ServerMode] DEVICE_UPDATE failed:", e);
-  }
+  commandBus.sendCommand(VERTEX_ADD, { vertex }).catch((e) => {
+    console.warn("[ServerMode] VERTEX_ADD failed:", e);
+  });
+}
+
+export function serverDeleteVertex(
+  vertexId: string
+): void {
+  lastCommandTimestamp = Date.now();
+  commandBus.sendCommand(VERTEX_DELETE, { vertexId }).catch((e) => {
+    console.warn("[ServerMode] VERTEX_DELETE failed:", e);
+  });
+}
+
+export function serverMoveVertex(
+  vertexId: string,
+  position: { x: number; yTop: number; yBottom: number }
+): void {
+  const existing = vertexMoveThrottles.get(vertexId);
+  if (existing) clearTimeout(existing);
+
+  const timeout = setTimeout(async () => {
+    vertexMoveThrottles.delete(vertexId);
+    lastCommandTimestamp = Date.now();
+    try {
+      await commandBus.sendCommand(VERTEX_MOVE, { vertexId, position });
+    } catch (e) {
+      console.warn("[ServerMode] VERTEX_MOVE failed:", e);
+    }
+  }, 150);
+
+  vertexMoveThrottles.set(vertexId, timeout);
 }
 
 export async function serverAddConnection(
