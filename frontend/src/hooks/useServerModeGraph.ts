@@ -36,6 +36,14 @@ function devicePropsChanged(prev: Device, next: Device): boolean {
   if ((prev as any).visible !== (next as any).visible) return true;
   if ((prev as any).crossPoints?.length !== (next as any).crossPoints?.length) return true;
   if (JSON.stringify((prev as any).crossPoints) !== JSON.stringify((next as any).crossPoints)) return true;
+  // Check SoT-DB metadata, source, and identity fields so server stays in sync
+  if ((prev as any).customName !== (next as any).customName) return true;
+  if ((prev as any).source !== (next as any).source) return true;
+  if ((prev as any).sotDbDeviceId !== (next as any).sotDbDeviceId) return true;
+  if (JSON.stringify((prev as any).sotDbMeta) !== JSON.stringify((next as any).sotDbMeta)) return true;
+  if ((prev as any).model !== (next as any).model) return true;
+  if ((prev as any).manufacturer !== (next as any).manufacturer) return true;
+  if ((prev as any).uHeight !== (next as any).uHeight) return true;
   return false;
 }
 
