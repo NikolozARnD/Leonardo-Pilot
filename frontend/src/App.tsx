@@ -4916,12 +4916,14 @@ function LeonardoApp({
     sotDbMeta?: any;
     sotDbDeviceId?: number;
   }) {
+    const SIGNAL_KINDS = ["video", "audio", "sync", "communication", "ip", "fiber", "control", "power"];
     const defaultPorts = payload.ports.map((p) => ({
       name: p.name,
       type: p.type,
       direction: p.direction as "IN" | "OUT",
       kind: (p.kind === "interface" || p.kind === "rear_port" || p.kind === "front_port") ? p.kind : "interface" as const,
       family: p.family || null,
+      signal_kind: SIGNAL_KINDS.includes(p.kind) ? p.kind : undefined,
       tags: (p.kind === "video" ? ["video"] : p.kind === "audio" ? ["audio"] : p.kind === "sync" ? ["sync"] : p.kind === "ip" ? ["network"] : p.kind === "fiber" ? ["fiber"] : p.kind === "control" ? ["control"] : p.kind === "power" ? ["power"] : []) as any[],
     }));
 
@@ -4949,6 +4951,7 @@ function LeonardoApp({
       (addedDevice as any).sotDbMeta = payload.sotDbMeta || {};
       if (payload.sotDbDeviceId) {
         (addedDevice as any).sotDbDeviceId = payload.sotDbDeviceId;
+        (addedDevice as any).source = "sotdb";
       }
       // Set customName directly (addDevice may append a number)
       addedDevice.customName = payload.name;
@@ -5506,12 +5509,15 @@ function LeonardoApp({
         // Create new ports that exist on canvas but not in DB
         for (const port of canvasPorts) {
           const kind = port.kind || "interface";
+          // Resolve signal kind from signal_kind property or tags
+          const signalKind = port.signal_kind || (port.tags?.includes("video") ? "video" : port.tags?.includes("audio") ? "audio" : port.tags?.includes("sync") ? "sync" : port.tags?.includes("network") ? "ip" : port.tags?.includes("fiber") ? "fiber" : port.tags?.includes("control") ? "control" : port.tags?.includes("power") ? "power" : undefined);
           if (kind === "rear_port" || kind === "rearport") {
             if (!dbRearNames.has(port.name)) {
               await createSotRearPort({
                 device_id: sotDbDeviceId,
                 name: port.name,
                 type: (port.type || "other").toLowerCase(),
+                kind: signalKind,
               });
             }
           } else if (kind === "front_port" || kind === "frontport") {
@@ -5520,6 +5526,7 @@ function LeonardoApp({
                 device_id: sotDbDeviceId,
                 name: port.name,
                 type: (port.type || "other").toLowerCase(),
+                kind: signalKind,
               });
             }
           } else {
@@ -5529,6 +5536,7 @@ function LeonardoApp({
                 device_id: sotDbDeviceId,
                 name: port.name,
                 type: (port.type || "other").toLowerCase(),
+                kind: signalKind,
               });
             }
           }
@@ -5863,7 +5871,7 @@ function LeonardoApp({
           for (const port of device.ports || []) {
             if (existingPortNames.has(port.name)) continue; // already created by template
             const portKind = (port as any).kind || "interface";
-            const signalKind = (port as any).signal_kind || undefined;
+            const signalKind = (port as any).signal_kind || (port.tags?.includes("video") ? "video" : port.tags?.includes("audio") ? "audio" : port.tags?.includes("sync") ? "sync" : port.tags?.includes("network") ? "ip" : port.tags?.includes("fiber") ? "fiber" : port.tags?.includes("control") ? "control" : port.tags?.includes("power") ? "power" : undefined);
             try {
               if (portKind === "rear_port" || portKind === "rearport") {
                 await createSotRearPort({
