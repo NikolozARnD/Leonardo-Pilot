@@ -3870,6 +3870,13 @@ export function Canvas({
     );
   }
 
+  // Pre-compute connection geometries once per render to avoid duplicate calculations
+  // in the visual pass and interactive pass
+  const geometryCache = new Map<string, ConnectionGeometry | null>();
+  for (const c of visibleConnections) {
+    geometryCache.set(c.id, buildConnectionGeometry(c));
+  }
+
   return (
     <div
       ref={canvasRef}
@@ -4197,7 +4204,7 @@ export function Canvas({
 
         {/* Device-to-device connections (existing graph.connections) */}
         {visibleConnections.map((c) => {
-          const geom = buildConnectionGeometry(c);
+          const geom = geometryCache.get(c.id);
           if (!geom) return null;
 
           const hasVertexRouting = Boolean(c.sourceVertexId || c.targetVertexId);
@@ -4270,7 +4277,7 @@ export function Canvas({
           {/* Device-to-device connections (interactive + selectable) */}
           <g pointerEvents="visibleStroke">
             {visibleConnections.map((c) => {
-              const geom = buildConnectionGeometry(c);
+              const geom = geometryCache.get(c.id);
               const Adev = deviceMap.get(c.from.deviceId);
               const Bdev = deviceMap.get(c.to.deviceId);
               if (!geom) return null;

@@ -1,6 +1,6 @@
 // frontend/src/App.tsx
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { flushSync } from "react-dom";
+// flushSync removed for better canvas performance during device drag operations
 import { Canvas } from "./components/Canvas";
 import MasterCanvas from "./components/MasterCanvas";
 import AddEquipmentModal from "./components/AddEquipmentModal";
@@ -1722,11 +1722,9 @@ function LeonardoApp({
           }
 
           // Apply the operation to local state
-          // React 18+ batches state updates, but WebSocket events run outside the normal
-          // event loop. Use flushSync to ensure immediate UI update for real-time feel.
-          flushSync(() => {
-            applyRemoteOperationToState(op);
-          });
+          // Let React 18+ batch state updates naturally for better performance
+          // during device drag operations (avoids forced synchronous DOM updates)
+          applyRemoteOperationToState(op);
           break;
         }
 
@@ -1903,8 +1901,8 @@ function LeonardoApp({
           const hasRecentTransient = !isFromSameUser && recentTransientCount > 0;
           const needsMerge = hasLocalDirtyChanges || hasRecentTransient;
 
-          // Apply the remote state using flushSync for immediate UI update
-          flushSync(() => {
+          // Apply the remote state - let React batch naturally for better perf
+          {
             const remoteGraphs = buildGraphsFromState(remoteState);
 
             if (needsMerge) {
@@ -1951,7 +1949,7 @@ function LeonardoApp({
               clearDirtyState(dirty);
             }
             // If hasLocalDirtyChanges: keep isDirty=true so auto-save fires
-          });
+          }
 
           // Diagnostic: log applied state summary
           console.debug(
@@ -2301,19 +2299,14 @@ function LeonardoApp({
     const nextRoutes = Array.isArray(nextCurrent.routes) ? nextCurrent.routes : [];
     const nextRouteIds = new Set(nextRoutes.map((r) => r.id));
 
-    // Use flushSync for remote changes to ensure immediate UI updates
-    // This is important when syncing after tab becomes visible
+    // Let React batch state updates naturally for better canvas performance
     const updateState = () => {
       setGraphs(next);
       setRoutes(nextRoutes);
       setRouteStyle(nextCurrent.routeStyle ?? DEFAULT_ROUTE_STYLE);
     };
 
-    if (source === "remote") {
-      flushSync(updateState);
-    } else {
-      updateState();
-    }
+    updateState();
 
     if (source === "remote") {
       // Use functional updaters to read the CURRENT selection state.
@@ -4924,7 +4917,7 @@ function LeonardoApp({
       name: p.name,
       type: p.type,
       direction: p.direction as "IN" | "OUT",
-      kind: (p.kind === "interface" || p.kind === "rear_port" || p.kind === "front_port") ? p.kind : "interface" as const,
+      kind: p.kind || "video",
       family: p.family || null,
       signal_kind: SIGNAL_KINDS.includes(p.kind) ? p.kind : undefined,
       tags: (p.kind === "video" ? ["video"] : p.kind === "audio" ? ["audio"] : p.kind === "sync" ? ["sync"] : p.kind === "ip" ? ["network"] : p.kind === "fiber" ? ["fiber"] : p.kind === "control" ? ["control"] : p.kind === "power" ? ["power"] : []) as any[],
@@ -5511,10 +5504,11 @@ function LeonardoApp({
         const dbFrontByName = new Map(dbFrontPorts.map((f) => [f.name, f]));
 
         // Create new ports or update existing ones with correct signal kind
+        const SYNC_SIGNAL_KINDS = new Set(["video", "audio", "sync", "communication", "ip", "fiber", "control", "power"]);
         for (const port of canvasPorts) {
-          const kind = port.kind || "interface";
-          // Resolve signal kind from signal_kind property or tags
-          const signalKind = port.signal_kind || (port.tags?.includes("video") ? "video" : port.tags?.includes("audio") ? "audio" : port.tags?.includes("sync") ? "sync" : port.tags?.includes("network") ? "ip" : port.tags?.includes("fiber") ? "fiber" : port.tags?.includes("control") ? "control" : port.tags?.includes("power") ? "power" : undefined);
+          const kind = port.kind || "video";
+          // Resolve signal kind: port.kind itself may be a signal kind, or check signal_kind/tags
+          const signalKind = (SYNC_SIGNAL_KINDS.has(kind) ? kind : undefined) || port.signal_kind || (port.tags?.includes("video") ? "video" : port.tags?.includes("audio") ? "audio" : port.tags?.includes("sync") ? "sync" : port.tags?.includes("network") ? "ip" : port.tags?.includes("fiber") ? "fiber" : port.tags?.includes("control") ? "control" : port.tags?.includes("power") ? "power" : undefined);
           if (kind === "rear_port" || kind === "rearport") {
             const existing = dbRearByName.get(port.name);
             if (!existing) {
@@ -6048,6 +6042,7 @@ function LeonardoApp({
             ? "IN"
             : portDirectionFromText(vName, vDesc);
 
+      const signalKind = (payload as any).signal_kind || undefined;
       copy.ports = [
         ...(copy.ports || []),
         {
@@ -6055,9 +6050,9 @@ function LeonardoApp({
           name: vName,
           type: vType,
           direction: vDir,
-          kind: nbFamily || undefined,
+          kind: signalKind || nbFamily || undefined,
           nb_family: nbFamily || undefined,
-          signal_kind: (payload as any).signal_kind || undefined,
+          signal_kind: signalKind,
         },
       ];
 
@@ -6100,7 +6095,7 @@ function LeonardoApp({
         type: string,
         description?: string,
         forcedDir?: "IN" | "OUT",
-        nbFamily?: "interface" | "rear_port" | "front_port" | null,
+        nbFamily?: string | null,
         signalKind?: string
       ) => {
         const dir: "IN" | "OUT" = forcedDir || portDirectionFromText(name, description);
@@ -6111,7 +6106,7 @@ function LeonardoApp({
             name,
             type: String(type || "GEN").toUpperCase(),
             direction: dir,
-            kind: nbFamily || undefined,
+            kind: signalKind || nbFamily || undefined,
             nb_family: nbFamily || undefined,
             signal_kind: signalKind || undefined,
           },
@@ -6127,12 +6122,12 @@ function LeonardoApp({
         if (!filtered.length) return g;
         const last = filtered[filtered.length - 1];
         const next: any = { ...last, name: bump(last.name) };
-        next.nb_family = "interface";
+        next.nb_family = kind;
         next.signal_kind = kind;
         const dir = directionForClone(copy, last);
         next.__direction = dir === "OUT" ? "out" : "in";
         copy.__nb_interfaces = [...arr, next];
-        addVisual(next.name, next.type, next.description, dir, "interface", kind);
+        addVisual(next.name, next.type, next.description, dir, kind as any, kind);
       } else if (kind === "interface") {
         const arr = copy.__nb_interfaces as any[];
         if (!arr.length) return g;
