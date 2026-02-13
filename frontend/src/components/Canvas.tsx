@@ -1963,19 +1963,32 @@ export function Canvas({
       const moveIds = drag.moveIds || drag.ids;
       cancelAnimationFrame(drag.raf ?? 0);
       const raf = requestAnimationFrame(() => {
+        // Compute device positions first so we can derive snapped deltas
+        const deviceDeltas = new Map<string, { dx: number; dy: number }>();
+        const nextDevices = graph.devices.map((d) => {
+          if (!moveIds.includes(d.id)) return d;
+          const start = drag.orig[d.id] ?? { x: d.x ?? 0, y: d.y ?? 0 };
+          const moved = moveDevice({ ...d, x: start.x, y: start.y }, dx, dy, {
+            snapToGrid: snapEnabled,
+            gridSize,
+          });
+          deviceDeltas.set(d.id, {
+            dx: (moved.x ?? 0) - start.x,
+            dy: (moved.y ?? 0) - start.y,
+          });
+          return moved;
+        });
         const next: GraphState = {
           ...graph,
-          devices: graph.devices.map((d) => {
-            if (!moveIds.includes(d.id)) return d;
-            const start = drag.orig[d.id] ?? { x: d.x ?? 0, y: d.y ?? 0 };
-            return moveDevice({ ...d, x: start.x, y: start.y }, dx, dy, {
-              snapToGrid: snapEnabled,
-              gridSize,
-            });
-          }),
+          devices: nextDevices,
           deviceVertices: (graph.deviceVertices ?? []).map((v) => {
             const orig = drag.vertexOrig?.[v.id];
             if (!orig) return v;
+            // Use the parent device's snapped delta so vertex stays in sync
+            const dd = deviceDeltas.get(orig.deviceId);
+            if (dd) {
+              return { ...v, x: orig.x + dd.dx, yTop: orig.yTop + dd.dy, yBottom: orig.yBottom + dd.dy };
+            }
             return { ...v, x: orig.x + dx, yTop: orig.yTop + dy, yBottom: orig.yBottom + dy };
           }),
         };
