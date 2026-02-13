@@ -32,9 +32,9 @@ import {
 
 // --- Inline searchable-creatable select ---
 
-type SCOption = { value: string; label: string; isNew?: boolean };
+export type SCOption = { value: string; label: string; isNew?: boolean };
 
-function SearchableCreatableSelect({
+export function SearchableCreatableSelect({
   options,
   value,
   onChange,
@@ -53,6 +53,12 @@ function SearchableCreatableSelect({
   const inputRef = useRef<HTMLInputElement>(null);
 
   const selected = options.find((o) => o.value === value);
+  // When value is a custom entry (__new__:xxx), show the custom name
+  const displayLabel = selected
+    ? selected.label
+    : value.startsWith("__new__:")
+      ? value.slice(8)
+      : null;
 
   useEffect(() => {
     if (!open) return;
@@ -87,7 +93,7 @@ function SearchableCreatableSelect({
           background: "#0f172a",
           border: "1px solid #334155",
           borderRadius: 6,
-          color: selected ? "#e2e8f0" : "#64748b",
+          color: displayLabel ? "#e2e8f0" : "#64748b",
           cursor: disabled ? "not-allowed" : "pointer",
           fontSize: 13,
           minHeight: 38,
@@ -98,7 +104,7 @@ function SearchableCreatableSelect({
         }}
       >
         <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-          {selected ? selected.label : placeholder}
+          {displayLabel ? displayLabel : placeholder}
         </span>
         <span style={{ color: "#64748b", fontSize: 10, marginLeft: 8 }}>&#x25BC;</span>
       </div>
@@ -555,6 +561,20 @@ export default function DummyDeviceModal({ open, onClose, onAddToCanvas }: Dummy
         }
       } else {
         deviceTypeId = parsedDT.id;
+
+        // Even for existing device types, register port templates for any new ports
+        if (deviceTypeId && portRows.length > 0) {
+          for (const port of portRows) {
+            const isSignal = SIGNAL_PORT_KINDS.includes(port.kind as any);
+            if (port.kind === "rear_port") {
+              try { await createSotRearPortTemplate({ device_type_id: deviceTypeId, name: port.name, type: port.type || "other", positions: 1 }); } catch { /* template may already exist */ }
+            } else if (port.kind === "front_port") {
+              try { await createSotFrontPortTemplate({ device_type_id: deviceTypeId, name: port.name, type: port.type || "other" }); } catch { /* template may already exist */ }
+            } else {
+              try { await createSotInterfaceTemplate({ device_type_id: deviceTypeId, name: port.name, type: port.type || "other", kind: isSignal ? port.kind : undefined }); } catch { /* template may already exist */ }
+            }
+          }
+        }
       }
 
       if (!deviceTypeId) {
@@ -664,7 +684,7 @@ export default function DummyDeviceModal({ open, onClose, onAddToCanvas }: Dummy
         background: "rgba(0,0,0,0.6)",
         backdropFilter: "blur(4px)",
       }}
-      onClick={(e) => { if (e.target === e.currentTarget) handleClose(); }}
+      /* Modal only closes via X button – clicking the backdrop does nothing */
     >
       <div
         style={{
