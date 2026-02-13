@@ -1147,6 +1147,7 @@ export async function updateSotInterface(
     name: string;
     label: string;
     type: string;
+    kind: string;
     enabled: boolean;
     description: string;
   }>
@@ -1179,6 +1180,7 @@ export async function updateSotRearPort(
     name: string;
     label: string;
     type: string;
+    kind: string;
     positions: number;
     description: string;
   }>
@@ -1211,6 +1213,7 @@ export async function updateSotFrontPort(
     name: string;
     label: string;
     type: string;
+    kind: string;
     rear_port_id: number;
     rear_port_position: number;
     description: string;

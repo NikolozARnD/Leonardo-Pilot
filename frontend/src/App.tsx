@@ -121,10 +121,13 @@ import {
   fetchSotDevices,
   createSotDevice,
   createSotInterface,
+  updateSotInterface,
   deleteSotInterface,
   createSotRearPort,
+  updateSotRearPort,
   deleteSotRearPort,
   createSotFrontPort,
+  updateSotFrontPort,
   deleteSotFrontPort,
   fetchSotInterfaces,
   fetchSotRearPorts,
@@ -5500,44 +5503,54 @@ function LeonardoApp({
           fetchSotFrontPorts({ device_id: sotDbDeviceId }),
         ]);
 
-        // Build sets of existing DB port names for comparison
-        const dbIfaceNames = new Set(dbInterfaces.map((i) => i.name));
-        const dbRearNames = new Set(dbRearPorts.map((r) => r.name));
-        const dbFrontNames = new Set(dbFrontPorts.map((f) => f.name));
         const canvasPortNames = new Set(canvasPorts.map((p: any) => p.name));
 
-        // Create new ports that exist on canvas but not in DB
+        // Build name→record maps for existing DB ports to allow creation and kind updates
+        const dbIfaceByName = new Map(dbInterfaces.map((i) => [i.name, i]));
+        const dbRearByName = new Map(dbRearPorts.map((r) => [r.name, r]));
+        const dbFrontByName = new Map(dbFrontPorts.map((f) => [f.name, f]));
+
+        // Create new ports or update existing ones with correct signal kind
         for (const port of canvasPorts) {
           const kind = port.kind || "interface";
           // Resolve signal kind from signal_kind property or tags
           const signalKind = port.signal_kind || (port.tags?.includes("video") ? "video" : port.tags?.includes("audio") ? "audio" : port.tags?.includes("sync") ? "sync" : port.tags?.includes("network") ? "ip" : port.tags?.includes("fiber") ? "fiber" : port.tags?.includes("control") ? "control" : port.tags?.includes("power") ? "power" : undefined);
           if (kind === "rear_port" || kind === "rearport") {
-            if (!dbRearNames.has(port.name)) {
+            const existing = dbRearByName.get(port.name);
+            if (!existing) {
               await createSotRearPort({
                 device_id: sotDbDeviceId,
                 name: port.name,
                 type: (port.type || "other").toLowerCase(),
                 kind: signalKind,
               });
+            } else if (signalKind && !existing.kind) {
+              await updateSotRearPort(existing.id, { kind: signalKind });
             }
           } else if (kind === "front_port" || kind === "frontport") {
-            if (!dbFrontNames.has(port.name)) {
+            const existing = dbFrontByName.get(port.name);
+            if (!existing) {
               await createSotFrontPort({
                 device_id: sotDbDeviceId,
                 name: port.name,
                 type: (port.type || "other").toLowerCase(),
                 kind: signalKind,
               });
+            } else if (signalKind && !existing.kind) {
+              await updateSotFrontPort(existing.id, { kind: signalKind });
             }
           } else {
             // Default to interface
-            if (!dbIfaceNames.has(port.name)) {
+            const existing = dbIfaceByName.get(port.name);
+            if (!existing) {
               await createSotInterface({
                 device_id: sotDbDeviceId,
                 name: port.name,
                 type: (port.type || "other").toLowerCase(),
                 kind: signalKind,
               });
+            } else if (signalKind && (!existing.kind || existing.kind === "interface")) {
+              await updateSotInterface(existing.id, { kind: signalKind });
             }
           }
         }
