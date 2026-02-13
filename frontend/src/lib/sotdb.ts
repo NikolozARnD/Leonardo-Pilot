@@ -138,9 +138,9 @@ export type SotDevice = {
   parent_device_id?: number | null;
   bay_role?: string | null;  // "frame", "holder", "bay", "card", "module"
   bay_capacity?: number | null;  // number of slots for frame/holder (1-20)
-  interfaces?: Array<{ id: number; name: string; label?: string | null; type: string; kind?: string | null; enabled: boolean; description?: string | null }>;
-  rear_ports?: Array<{ id: number; name: string; label?: string | null; type: string; kind?: string | null; positions: number; description?: string | null }>;
-  front_ports?: Array<{ id: number; name: string; label?: string | null; type: string; kind?: string | null; rear_port_id?: number | null; description?: string | null }>;
+  interfaces?: Array<{ id: number; name: string; label?: string | null; type: string; kind?: string | null; direction?: string | null; enabled: boolean; description?: string | null }>;
+  rear_ports?: Array<{ id: number; name: string; label?: string | null; type: string; kind?: string | null; direction?: string | null; positions: number; description?: string | null }>;
+  front_ports?: Array<{ id: number; name: string; label?: string | null; type: string; kind?: string | null; direction?: string | null; rear_port_id?: number | null; description?: string | null }>;
   licenses?: Array<{ id: number; product_code?: string | null; model?: string | null; license_name: string; description?: string | null }>;
 };
 
@@ -166,6 +166,7 @@ export type SotInterface = {
   label?: string | null;
   type: string;
   kind?: string | null;
+  direction?: string | null;
   enabled: boolean;
   description?: string | null;
 };
@@ -178,6 +179,7 @@ export type SotRearPort = {
   label?: string | null;
   type: string;
   kind?: string | null;
+  direction?: string | null;
   positions: number;
   description?: string | null;
 };
@@ -190,6 +192,7 @@ export type SotFrontPort = {
   label?: string | null;
   type: string;
   kind?: string | null;
+  direction?: string | null;
   rear_port_id?: number | null;
   rear_port_position?: number;
   description?: string | null;
@@ -901,10 +904,11 @@ export async function createSotInterface(data: {
   name: string;
   type: string;
   kind?: string;
+  direction?: string;
   label?: string;
   enabled?: boolean;
   description?: string;
-}): Promise<{ id: number; name: string; label?: string | null; type: string; kind?: string | null; enabled: boolean }> {
+}): Promise<{ id: number; name: string; label?: string | null; type: string; kind?: string | null; direction?: string | null; enabled: boolean; description?: string | null }> {
   const result = await http<{ id: number; name: string; label?: string | null; type: string; enabled: boolean }>("/sotdb/interfaces", {
     method: "POST",
     body: JSON.stringify(data),
@@ -928,10 +932,11 @@ export async function createSotRearPort(data: {
   name: string;
   type: string;
   kind?: string;
+  direction?: string;
   positions?: number;
   label?: string;
   description?: string;
-}): Promise<{ id: number; name: string; label?: string | null; type: string; kind?: string | null; positions: number }> {
+}): Promise<{ id: number; name: string; label?: string | null; type: string; kind?: string | null; direction?: string | null; positions: number; description?: string | null }> {
   const result = await http<{ id: number; name: string; label?: string | null; type: string; positions: number }>("/sotdb/rear-ports", {
     method: "POST",
     body: JSON.stringify(data),
@@ -955,11 +960,12 @@ export async function createSotFrontPort(data: {
   name: string;
   type: string;
   kind?: string;
+  direction?: string;
   rear_port_id?: number;
   rear_port_position?: number;
   label?: string;
   description?: string;
-}): Promise<{ id: number; name: string; label?: string | null; type: string; kind?: string | null; rear_port_id?: number | null }> {
+}): Promise<{ id: number; name: string; label?: string | null; type: string; kind?: string | null; direction?: string | null; rear_port_id?: number | null; description?: string | null }> {
   const result = await http<{ id: number; name: string; label?: string | null; type: string; rear_port_id?: number | null }>("/sotdb/front-ports", {
     method: "POST",
     body: JSON.stringify(data),

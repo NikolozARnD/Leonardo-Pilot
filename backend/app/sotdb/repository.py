@@ -682,15 +682,15 @@ class SotDbRepository:
 
         if include_ports:
             result["interfaces"] = [
-                {"id": i.id, "name": i.name, "label": i.label, "type": i.type, "kind": i.kind, "enabled": i.enabled, "description": i.description}
+                {"id": i.id, "name": i.name, "label": i.label, "type": i.type, "kind": i.kind, "direction": getattr(i, "direction", None), "enabled": i.enabled, "description": i.description}
                 for i in (device.interfaces or [])
             ]
             result["rear_ports"] = [
-                {"id": rp.id, "name": rp.name, "label": rp.label, "type": rp.type, "kind": rp.kind, "positions": rp.positions, "description": rp.description}
+                {"id": rp.id, "name": rp.name, "label": rp.label, "type": rp.type, "kind": rp.kind, "direction": getattr(rp, "direction", None), "positions": rp.positions, "description": rp.description}
                 for rp in (device.rear_ports or [])
             ]
             result["front_ports"] = [
-                {"id": fp.id, "name": fp.name, "label": fp.label, "type": fp.type, "kind": fp.kind, "rear_port_id": fp.rear_port_id, "description": fp.description}
+                {"id": fp.id, "name": fp.name, "label": fp.label, "type": fp.type, "kind": fp.kind, "direction": getattr(fp, "direction", None), "rear_port_id": fp.rear_port_id, "description": fp.description}
                 for fp in (device.front_ports or [])
             ]
             result["licenses"] = [
@@ -912,7 +912,7 @@ class SotDbRepository:
         iface = SotInterface(device_id=device_id, name=name, type=type, **kwargs)
         session.add(iface)
         session.flush()
-        return {"id": iface.id, "device_id": iface.device_id, "name": iface.name, "label": iface.label, "type": iface.type, "kind": iface.kind, "enabled": iface.enabled, "description": iface.description}
+        return {"id": iface.id, "device_id": iface.device_id, "name": iface.name, "label": iface.label, "type": iface.type, "kind": iface.kind, "direction": getattr(iface, "direction", None), "enabled": iface.enabled, "description": iface.description}
 
     def update_interface(self, session: Session, interface_id: int, **kwargs) -> Optional[dict]:
         stmt = select(SotInterface).options(joinedload(SotInterface.device)).where(SotInterface.id == interface_id)
@@ -961,6 +961,7 @@ class SotDbRepository:
             "label": iface.label,
             "type": iface.type,
             "kind": iface.kind,
+            "direction": getattr(iface, "direction", None),
             "enabled": iface.enabled,
             "description": iface.description,
         }
@@ -1020,6 +1021,7 @@ class SotDbRepository:
             "label": rp.label,
             "type": rp.type,
             "kind": rp.kind,
+            "direction": getattr(rp, "direction", None),
             "positions": rp.positions,
             "description": rp.description,
         }
@@ -1079,6 +1081,7 @@ class SotDbRepository:
             "label": fp.label,
             "type": fp.type,
             "kind": fp.kind,
+            "direction": getattr(fp, "direction", None),
             "rear_port_id": fp.rear_port_id,
             "rear_port_position": fp.rear_port_position,
             "description": fp.description,

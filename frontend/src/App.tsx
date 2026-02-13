@@ -5497,12 +5497,14 @@ function LeonardoApp({
           fetchSotFrontPorts({ device_id: sotDbDeviceId }),
         ]);
 
-        const canvasPortNames = new Set(canvasPorts.map((p: any) => p.name));
+        // Key by name:direction so same-name ports with different directions are distinct
+        const syncPortKey = (name: string, dir?: string | null) => `${name}:${(dir || "").toUpperCase()}`;
+        const canvasPortKeys = new Set(canvasPorts.map((p: any) => syncPortKey(p.name, p.direction)));
 
-        // Build name→record maps for existing DB ports to allow creation and kind updates
-        const dbIfaceByName = new Map(dbInterfaces.map((i) => [i.name, i]));
-        const dbRearByName = new Map(dbRearPorts.map((r) => [r.name, r]));
-        const dbFrontByName = new Map(dbFrontPorts.map((f) => [f.name, f]));
+        // Build name:direction→record maps for existing DB ports
+        const dbIfaceByKey = new Map(dbInterfaces.map((i) => [syncPortKey(i.name, i.direction), i]));
+        const dbRearByKey = new Map(dbRearPorts.map((r) => [syncPortKey(r.name, r.direction), r]));
+        const dbFrontByKey = new Map(dbFrontPorts.map((f) => [syncPortKey(f.name, f.direction), f]));
 
         // Create new ports or update existing ones with correct signal kind
         const SYNC_SIGNAL_KINDS = new Set(["video", "audio", "sync", "communication", "ip", "fiber", "control", "power"]);
@@ -5522,39 +5524,44 @@ function LeonardoApp({
         for (const port of canvasPorts) {
           const kind = port.kind || "video";
           const signalKind = syncResolveSignalKind(port);
+          const portDir = ((port as any).direction || "").toUpperCase() || undefined;
+          const pk = syncPortKey(port.name, portDir);
           if (kind === "rear_port" || kind === "rearport") {
-            const existing = dbRearByName.get(port.name);
+            const existing = dbRearByKey.get(pk);
             if (!existing) {
               await createSotRearPort({
                 device_id: sotDbDeviceId,
                 name: port.name,
                 type: (port.type || "other").toLowerCase(),
                 kind: signalKind,
+                direction: portDir,
               });
             } else if (signalKind && !existing.kind) {
               await updateSotRearPort(existing.id, { kind: signalKind });
             }
           } else if (kind === "front_port" || kind === "frontport") {
-            const existing = dbFrontByName.get(port.name);
+            const existing = dbFrontByKey.get(pk);
             if (!existing) {
               await createSotFrontPort({
                 device_id: sotDbDeviceId,
                 name: port.name,
                 type: (port.type || "other").toLowerCase(),
                 kind: signalKind,
+                direction: portDir,
               });
             } else if (signalKind && !existing.kind) {
               await updateSotFrontPort(existing.id, { kind: signalKind });
             }
           } else {
             // Default to interface
-            const existing = dbIfaceByName.get(port.name);
+            const existing = dbIfaceByKey.get(pk);
             if (!existing) {
               await createSotInterface({
                 device_id: sotDbDeviceId,
                 name: port.name,
                 type: (port.type || "other").toLowerCase(),
                 kind: signalKind,
+                direction: portDir,
               });
             } else if (signalKind && (!existing.kind || existing.kind === "interface")) {
               await updateSotInterface(existing.id, { kind: signalKind });
@@ -5564,17 +5571,17 @@ function LeonardoApp({
 
         // Delete DB ports that are no longer on canvas
         for (const iface of dbInterfaces) {
-          if (!canvasPortNames.has(iface.name)) {
+          if (!canvasPortKeys.has(syncPortKey(iface.name, iface.direction))) {
             await deleteSotInterface(iface.id);
           }
         }
         for (const rp of dbRearPorts) {
-          if (!canvasPortNames.has(rp.name)) {
+          if (!canvasPortKeys.has(syncPortKey(rp.name, rp.direction))) {
             await deleteSotRearPort(rp.id);
           }
         }
         for (const fp of dbFrontPorts) {
-          if (!canvasPortNames.has(fp.name)) {
+          if (!canvasPortKeys.has(syncPortKey(fp.name, fp.direction))) {
             await deleteSotFrontPort(fp.id);
           }
         }
@@ -5900,21 +5907,24 @@ function LeonardoApp({
             return undefined;
           };
 
-          const existingIfaceByName = new Map<string, { id: number; kind?: string | null }>();
-          const existingRearByName = new Map<string, { id: number; kind?: string | null }>();
-          const existingFrontByName = new Map<string, { id: number; kind?: string | null }>();
-          if (created.interfaces) for (const p of created.interfaces) existingIfaceByName.set(p.name, { id: p.id, kind: p.kind });
-          if (created.rear_ports) for (const p of created.rear_ports) existingRearByName.set(p.name, { id: p.id, kind: p.kind });
-          if (created.front_ports) for (const p of created.front_ports) existingFrontByName.set(p.name, { id: p.id, kind: p.kind });
+          // Key by name:direction so same-name ports with different directions are distinct
+          const portKey = (name: string, dir?: string | null) => `${name}:${(dir || "").toUpperCase()}`;
+          const existingIfaceByKey = new Map<string, { id: number; kind?: string | null }>();
+          const existingRearByKey = new Map<string, { id: number; kind?: string | null }>();
+          const existingFrontByKey = new Map<string, { id: number; kind?: string | null }>();
+          if (created.interfaces) for (const p of created.interfaces) existingIfaceByKey.set(portKey(p.name, p.direction), { id: p.id, kind: p.kind });
+          if (created.rear_ports) for (const p of created.rear_ports) existingRearByKey.set(portKey(p.name, p.direction), { id: p.id, kind: p.kind });
+          if (created.front_ports) for (const p of created.front_ports) existingFrontByKey.set(portKey(p.name, p.direction), { id: p.id, kind: p.kind });
 
           for (const port of device.ports || []) {
             const portKind = (port as any).kind || "video";
             const signalKind = resolveSignalKind(port);
+            const portDir = ((port as any).direction || "").toUpperCase() || undefined;
+            const pk = portKey(port.name, portDir);
             try {
               if (portKind === "rear_port" || portKind === "rearport") {
-                const existing = existingRearByName.get(port.name);
+                const existing = existingRearByKey.get(pk);
                 if (existing) {
-                  // Template port exists - update its kind if needed
                   if (signalKind && existing.kind !== signalKind) {
                     await updateSotRearPort(existing.id, { kind: signalKind });
                   }
@@ -5924,11 +5934,12 @@ function LeonardoApp({
                     name: port.name,
                     type: (port.type || "other").toLowerCase(),
                     kind: signalKind,
+                    direction: portDir,
                     description: port.description || undefined,
                   });
                 }
               } else if (portKind === "front_port" || portKind === "frontport") {
-                const existing = existingFrontByName.get(port.name);
+                const existing = existingFrontByKey.get(pk);
                 if (existing) {
                   if (signalKind && existing.kind !== signalKind) {
                     await updateSotFrontPort(existing.id, { kind: signalKind });
@@ -5939,12 +5950,13 @@ function LeonardoApp({
                     name: port.name,
                     type: (port.type || "other").toLowerCase(),
                     kind: signalKind,
+                    direction: portDir,
                     description: port.description || undefined,
                   });
                 }
               } else {
                 // Signal kinds and "interface" all stored as SotInterface
-                const existing = existingIfaceByName.get(port.name);
+                const existing = existingIfaceByKey.get(pk);
                 if (existing) {
                   if (signalKind && existing.kind !== signalKind) {
                     await updateSotInterface(existing.id, { kind: signalKind });
@@ -5955,6 +5967,7 @@ function LeonardoApp({
                     name: port.name,
                     type: (port.type || "other").toLowerCase(),
                     kind: signalKind,
+                    direction: portDir,
                     description: port.description || undefined,
                   });
                 }

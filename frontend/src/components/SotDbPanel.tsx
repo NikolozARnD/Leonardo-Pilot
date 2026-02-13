@@ -5451,8 +5451,18 @@ export default function SotDbPanel({ open, onClose, navigateToDeviceId, onNaviga
               {/* Interfaces Section (only non-signal-kind interfaces) */}
               {(() => {
                 const plainInterfaces = interfaces.filter((i) => !i.kind || i.kind === "interface");
-                const filtered = fl ? plainInterfaces.filter((i) => (i.name + " " + i.type + " " + (i.label || "") + " " + (i.device?.name || "")).toLowerCase().includes(fl)) : plainInterfaces;
-                return filtered.length > 0 ? (
+                const filtered = fl ? plainInterfaces.filter((i) => (i.name + " " + i.type + " " + (i.label || "") + " " + (i.device?.name || "") + " " + (i.direction || "")).toLowerCase().includes(fl)) : plainInterfaces;
+                // Sort: device name asc → IN before OUT → port name natural order
+                const sorted = [...filtered].sort((a, b) => {
+                  const devA = (a.device?.name || "").toLowerCase();
+                  const devB = (b.device?.name || "").toLowerCase();
+                  if (devA !== devB) return devA.localeCompare(devB);
+                  const dirOrder = (d: string | null | undefined) => d === "IN" ? 0 : d === "OUT" ? 1 : 2;
+                  const dirDiff = dirOrder(a.direction) - dirOrder(b.direction);
+                  if (dirDiff !== 0) return dirDiff;
+                  return a.name.localeCompare(b.name, undefined, { numeric: true });
+                });
+                return sorted.length > 0 ? (
                   <div style={{ marginBottom: 24 }}>
                     <h4 style={{ color: PORT_KIND_COLORS.interface, margin: "0 0 8px", fontSize: 14 }}>Interfaces ({plainInterfaces.length})</h4>
                     <table style={{ width: "100%", borderCollapse: "collapse" }}>
@@ -5460,18 +5470,17 @@ export default function SotDbPanel({ open, onClose, navigateToDeviceId, onNaviga
                         <tr style={{ borderBottom: "1px solid #334155" }}>
                           <th style={{ textAlign: "left", padding: 8, color: "#94a3b8", fontSize: 12 }}>Name</th>
                           <th style={{ textAlign: "left", padding: 8, color: "#94a3b8", fontSize: 12 }}>Device</th>
+                          <th style={{ textAlign: "left", padding: 8, color: "#94a3b8", fontSize: 12 }}>Direction</th>
                           <th style={{ textAlign: "left", padding: 8, color: "#94a3b8", fontSize: 12 }}>Type</th>
                           <th style={{ textAlign: "left", padding: 8, color: "#94a3b8", fontSize: 12 }}>Enabled</th>
-                          <th style={{ textAlign: "left", padding: 8, color: "#94a3b8", fontSize: 12 }}>Label</th>
-                          <th style={{ textAlign: "left", padding: 8, color: "#94a3b8", fontSize: 12 }}>Description</th>
                           <th style={{ textAlign: "right", padding: 8, color: "#94a3b8", fontSize: 12 }}>Actions</th>
                         </tr>
                       </thead>
                       <tbody>
-                        {filtered.map((iface) => (
+                        {sorted.map((iface) => (
                           <tr
                             key={iface.id}
-                            onClick={(e) => toggleSelect(iface.id, e.ctrlKey || e.metaKey, e.shiftKey, plainInterfaces.map((i) => i.id))}
+                            onClick={(e) => toggleSelect(iface.id, e.ctrlKey || e.metaKey, e.shiftKey, sorted.map((i) => i.id))}
                             style={{
                               borderBottom: "1px solid #1e293b",
                               cursor: "pointer",
@@ -5480,10 +5489,9 @@ export default function SotDbPanel({ open, onClose, navigateToDeviceId, onNaviga
                           >
                             <td style={{ padding: 8, color: "#e2e8f0", fontWeight: 500 }}>{iface.name}</td>
                             <td style={{ padding: 8, color: iface.device ? "#64748b" : "#f87171" }}>{iface.device?.name || `#${iface.device_id} (orphaned)`}</td>
+                            <td style={{ padding: 8, color: iface.direction === "IN" ? "#22d3ee" : iface.direction === "OUT" ? "#f97316" : "#64748b", fontWeight: 500, fontSize: 12 }}>{iface.direction || "—"}</td>
                             <td style={{ padding: 8, color: "#64748b" }}>{iface.type}</td>
                             <td style={{ padding: 8, color: iface.enabled ? "#22c55e" : "#ef4444" }}>{iface.enabled ? "Yes" : "No"}</td>
-                            <td style={{ padding: 8, color: "#64748b" }}>{iface.label || "—"}</td>
-                            <td style={{ padding: 8, color: "#64748b", fontSize: 12 }}>{iface.description || "—"}</td>
                             <td style={{ padding: 8, textAlign: "right" }}>
                               <button
                                 onClick={(e) => { e.stopPropagation(); handleEditInterface(iface); }}
@@ -5507,7 +5515,18 @@ export default function SotDbPanel({ open, onClose, navigateToDeviceId, onNaviga
               })()}
 
               {/* Rear Ports Section */}
-              {rearPorts.length > 0 && (
+              {rearPorts.length > 0 && (() => {
+                const filteredRear = fl ? rearPorts.filter((r) => (r.name + " " + r.type + " " + (r.label || "") + " " + (r.device?.name || "") + " " + (r.direction || "")).toLowerCase().includes(fl)) : rearPorts;
+                const sortedRear = [...filteredRear].sort((a, b) => {
+                  const devA = (a.device?.name || "").toLowerCase();
+                  const devB = (b.device?.name || "").toLowerCase();
+                  if (devA !== devB) return devA.localeCompare(devB);
+                  const dirOrder = (d: string | null | undefined) => d === "IN" ? 0 : d === "OUT" ? 1 : 2;
+                  const dirDiff = dirOrder(a.direction) - dirOrder(b.direction);
+                  if (dirDiff !== 0) return dirDiff;
+                  return a.name.localeCompare(b.name, undefined, { numeric: true });
+                });
+                return sortedRear.length > 0 ? (
                 <div style={{ marginBottom: 24 }}>
                   <h4 style={{ color: "#a855f7", margin: "0 0 8px", fontSize: 14 }}>Rear Ports ({rearPorts.length})</h4>
                   <table style={{ width: "100%", borderCollapse: "collapse" }}>
@@ -5515,18 +5534,17 @@ export default function SotDbPanel({ open, onClose, navigateToDeviceId, onNaviga
                       <tr style={{ borderBottom: "1px solid #334155" }}>
                         <th style={{ textAlign: "left", padding: 8, color: "#94a3b8", fontSize: 12 }}>Name</th>
                         <th style={{ textAlign: "left", padding: 8, color: "#94a3b8", fontSize: 12 }}>Device</th>
+                        <th style={{ textAlign: "left", padding: 8, color: "#94a3b8", fontSize: 12 }}>Direction</th>
                         <th style={{ textAlign: "left", padding: 8, color: "#94a3b8", fontSize: 12 }}>Type</th>
                         <th style={{ textAlign: "left", padding: 8, color: "#94a3b8", fontSize: 12 }}>Positions</th>
-                        <th style={{ textAlign: "left", padding: 8, color: "#94a3b8", fontSize: 12 }}>Label</th>
-                        <th style={{ textAlign: "left", padding: 8, color: "#94a3b8", fontSize: 12 }}>Description</th>
                         <th style={{ textAlign: "right", padding: 8, color: "#94a3b8", fontSize: 12 }}>Actions</th>
                       </tr>
                     </thead>
                     <tbody>
-                      {(fl ? rearPorts.filter((r) => (r.name + " " + r.type + " " + (r.label || "") + " " + (r.device?.name || "")).toLowerCase().includes(fl)) : rearPorts).map((rp) => (
+                      {sortedRear.map((rp) => (
                         <tr
                           key={rp.id}
-                          onClick={(e) => toggleSelect(rp.id, e.ctrlKey || e.metaKey, e.shiftKey, rearPorts.map((r) => r.id))}
+                          onClick={(e) => toggleSelect(rp.id, e.ctrlKey || e.metaKey, e.shiftKey, sortedRear.map((r) => r.id))}
                           style={{
                             borderBottom: "1px solid #1e293b",
                             cursor: "pointer",
@@ -5535,10 +5553,9 @@ export default function SotDbPanel({ open, onClose, navigateToDeviceId, onNaviga
                         >
                           <td style={{ padding: 8, color: "#e2e8f0", fontWeight: 500 }}>{rp.name}</td>
                           <td style={{ padding: 8, color: rp.device ? "#64748b" : "#f87171" }}>{rp.device?.name || `#${rp.device_id} (orphaned)`}</td>
+                          <td style={{ padding: 8, color: rp.direction === "IN" ? "#22d3ee" : rp.direction === "OUT" ? "#f97316" : "#64748b", fontWeight: 500, fontSize: 12 }}>{rp.direction || "—"}</td>
                           <td style={{ padding: 8, color: "#64748b" }}>{rp.type}</td>
                           <td style={{ padding: 8, color: "#64748b" }}>{rp.positions}</td>
-                          <td style={{ padding: 8, color: "#64748b" }}>{rp.label || "—"}</td>
-                          <td style={{ padding: 8, color: "#64748b", fontSize: 12 }}>{rp.description || "—"}</td>
                           <td style={{ padding: 8, textAlign: "right" }}>
                             <button
                               onClick={(e) => { e.stopPropagation(); handleEditRearPort(rp); }}
@@ -5558,10 +5575,22 @@ export default function SotDbPanel({ open, onClose, navigateToDeviceId, onNaviga
                     </tbody>
                   </table>
                 </div>
-              )}
+                ) : null;
+              })()}
 
               {/* Front Ports Section */}
-              {frontPorts.length > 0 && (
+              {frontPorts.length > 0 && (() => {
+                const filteredFront = fl ? frontPorts.filter((f) => (f.name + " " + f.type + " " + (f.label || "") + " " + (f.device?.name || "") + " " + (f.direction || "")).toLowerCase().includes(fl)) : frontPorts;
+                const sortedFront = [...filteredFront].sort((a, b) => {
+                  const devA = (a.device?.name || "").toLowerCase();
+                  const devB = (b.device?.name || "").toLowerCase();
+                  if (devA !== devB) return devA.localeCompare(devB);
+                  const dirOrder = (d: string | null | undefined) => d === "IN" ? 0 : d === "OUT" ? 1 : 2;
+                  const dirDiff = dirOrder(a.direction) - dirOrder(b.direction);
+                  if (dirDiff !== 0) return dirDiff;
+                  return a.name.localeCompare(b.name, undefined, { numeric: true });
+                });
+                return sortedFront.length > 0 ? (
                 <div style={{ marginBottom: 24 }}>
                   <h4 style={{ color: "#f97316", margin: "0 0 8px", fontSize: 14 }}>Front Ports ({frontPorts.length})</h4>
                   <table style={{ width: "100%", borderCollapse: "collapse" }}>
@@ -5569,6 +5598,7 @@ export default function SotDbPanel({ open, onClose, navigateToDeviceId, onNaviga
                       <tr style={{ borderBottom: "1px solid #334155" }}>
                         <th style={{ textAlign: "left", padding: 8, color: "#94a3b8", fontSize: 12 }}>Name</th>
                         <th style={{ textAlign: "left", padding: 8, color: "#94a3b8", fontSize: 12 }}>Device</th>
+                        <th style={{ textAlign: "left", padding: 8, color: "#94a3b8", fontSize: 12 }}>Direction</th>
                         <th style={{ textAlign: "left", padding: 8, color: "#94a3b8", fontSize: 12 }}>Type</th>
                         <th style={{ textAlign: "left", padding: 8, color: "#94a3b8", fontSize: 12 }}>Rear Port</th>
                         <th style={{ textAlign: "left", padding: 8, color: "#94a3b8", fontSize: 12 }}>Label</th>
@@ -5577,10 +5607,10 @@ export default function SotDbPanel({ open, onClose, navigateToDeviceId, onNaviga
                       </tr>
                     </thead>
                     <tbody>
-                      {(fl ? frontPorts.filter((f) => (f.name + " " + f.type + " " + (f.label || "") + " " + (f.device?.name || "")).toLowerCase().includes(fl)) : frontPorts).map((fp) => (
+                      {sortedFront.map((fp) => (
                         <tr
                           key={fp.id}
-                          onClick={(e) => toggleSelect(fp.id, e.ctrlKey || e.metaKey, e.shiftKey, frontPorts.map((f) => f.id))}
+                          onClick={(e) => toggleSelect(fp.id, e.ctrlKey || e.metaKey, e.shiftKey, sortedFront.map((f) => f.id))}
                           style={{
                             borderBottom: "1px solid #1e293b",
                             cursor: "pointer",
@@ -5589,10 +5619,9 @@ export default function SotDbPanel({ open, onClose, navigateToDeviceId, onNaviga
                         >
                           <td style={{ padding: 8, color: "#e2e8f0", fontWeight: 500 }}>{fp.name}</td>
                           <td style={{ padding: 8, color: fp.device ? "#64748b" : "#f87171" }}>{fp.device?.name || `#${fp.device_id} (orphaned)`}</td>
+                          <td style={{ padding: 8, color: fp.direction === "IN" ? "#22d3ee" : fp.direction === "OUT" ? "#f97316" : "#64748b", fontWeight: 500, fontSize: 12 }}>{fp.direction || "—"}</td>
                           <td style={{ padding: 8, color: "#64748b" }}>{fp.type}</td>
                           <td style={{ padding: 8, color: "#64748b" }}>{fp.rear_port_id ? `#${fp.rear_port_id}` : "—"}</td>
-                          <td style={{ padding: 8, color: "#64748b" }}>{fp.label || "—"}</td>
-                          <td style={{ padding: 8, color: "#64748b", fontSize: 12 }}>{fp.description || "—"}</td>
                           <td style={{ padding: 8, textAlign: "right" }}>
                             <button
                               onClick={(e) => { e.stopPropagation(); handleEditFrontPort(fp); }}
@@ -5612,13 +5641,24 @@ export default function SotDbPanel({ open, onClose, navigateToDeviceId, onNaviga
                     </tbody>
                   </table>
                 </div>
-              )}
+                ) : null;
+              })()}
 
               {/* Signal-Kind Port Sections */}
               {SIGNAL_PORT_KINDS.map((sk) => {
                 const kindPorts = interfaces.filter((i) => i.kind === sk);
-                const filtered = fl ? kindPorts.filter((i) => (i.name + " " + i.type + " " + (i.label || "") + " " + (i.device?.name || "")).toLowerCase().includes(fl)) : kindPorts;
+                const filtered = fl ? kindPorts.filter((i) => (i.name + " " + i.type + " " + (i.label || "") + " " + (i.device?.name || "") + " " + (i.direction || "")).toLowerCase().includes(fl)) : kindPorts;
                 if (filtered.length === 0) return null;
+                // Sort: device name asc → IN before OUT → port name natural order
+                const sorted = [...filtered].sort((a, b) => {
+                  const devA = (a.device?.name || "").toLowerCase();
+                  const devB = (b.device?.name || "").toLowerCase();
+                  if (devA !== devB) return devA.localeCompare(devB);
+                  const dirOrder = (d: string | null | undefined) => d === "IN" ? 0 : d === "OUT" ? 1 : 2;
+                  const dirDiff = dirOrder(a.direction) - dirOrder(b.direction);
+                  if (dirDiff !== 0) return dirDiff;
+                  return a.name.localeCompare(b.name, undefined, { numeric: true });
+                });
                 return (
                   <div key={sk} style={{ marginBottom: 24 }}>
                     <h4 style={{ color: PORT_KIND_COLORS[sk], margin: "0 0 8px", fontSize: 14 }}>
@@ -5629,18 +5669,17 @@ export default function SotDbPanel({ open, onClose, navigateToDeviceId, onNaviga
                         <tr style={{ borderBottom: "1px solid #334155" }}>
                           <th style={{ textAlign: "left", padding: 8, color: "#94a3b8", fontSize: 12 }}>Name</th>
                           <th style={{ textAlign: "left", padding: 8, color: "#94a3b8", fontSize: 12 }}>Device</th>
+                          <th style={{ textAlign: "left", padding: 8, color: "#94a3b8", fontSize: 12 }}>Direction</th>
                           <th style={{ textAlign: "left", padding: 8, color: "#94a3b8", fontSize: 12 }}>Type</th>
                           <th style={{ textAlign: "left", padding: 8, color: "#94a3b8", fontSize: 12 }}>Enabled</th>
-                          <th style={{ textAlign: "left", padding: 8, color: "#94a3b8", fontSize: 12 }}>Label</th>
-                          <th style={{ textAlign: "left", padding: 8, color: "#94a3b8", fontSize: 12 }}>Description</th>
                           <th style={{ textAlign: "right", padding: 8, color: "#94a3b8", fontSize: 12 }}>Actions</th>
                         </tr>
                       </thead>
                       <tbody>
-                        {filtered.map((iface) => (
+                        {sorted.map((iface) => (
                           <tr
                             key={iface.id}
-                            onClick={(e) => toggleSelect(iface.id, e.ctrlKey || e.metaKey, e.shiftKey, kindPorts.map((i) => i.id))}
+                            onClick={(e) => toggleSelect(iface.id, e.ctrlKey || e.metaKey, e.shiftKey, sorted.map((i) => i.id))}
                             style={{
                               borderBottom: "1px solid #1e293b",
                               cursor: "pointer",
@@ -5649,10 +5688,9 @@ export default function SotDbPanel({ open, onClose, navigateToDeviceId, onNaviga
                           >
                             <td style={{ padding: 8, color: "#e2e8f0", fontWeight: 500 }}>{iface.name}</td>
                             <td style={{ padding: 8, color: iface.device ? "#64748b" : "#f87171" }}>{iface.device?.name || `#${iface.device_id} (orphaned)`}</td>
+                            <td style={{ padding: 8, color: iface.direction === "IN" ? "#22d3ee" : iface.direction === "OUT" ? "#f97316" : "#64748b", fontWeight: 500, fontSize: 12 }}>{iface.direction || "—"}</td>
                             <td style={{ padding: 8, color: "#64748b" }}>{iface.type}</td>
                             <td style={{ padding: 8, color: iface.enabled ? "#22c55e" : "#ef4444" }}>{iface.enabled ? "Yes" : "No"}</td>
-                            <td style={{ padding: 8, color: "#64748b" }}>{iface.label || "—"}</td>
-                            <td style={{ padding: 8, color: "#64748b", fontSize: 12 }}>{iface.description || "—"}</td>
                             <td style={{ padding: 8, textAlign: "right" }}>
                               <button
                                 onClick={(e) => { e.stopPropagation(); handleEditInterface(iface); }}
