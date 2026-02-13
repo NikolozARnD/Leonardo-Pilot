@@ -55,7 +55,7 @@ import RiverConnectionsModal from "./components/modals/RiverConnectionsModal";
 import CrossPointsModal from "./components/modals/CrossPointsModal";
 import NetworkConfigModal from "./components/modals/NetworkConfigModal";
 import HelpModal from "./components/modals/HelpModal";
-import DummyDeviceModal from "./components/modals/DummyDeviceModal";
+import DummyDeviceModal, { SearchableCreatableSelect } from "./components/modals/DummyDeviceModal";
 import PortCableBibleModal from "./components/modals/PortCableBibleModal";
 import ExportCanvasPdfModal from "./components/modals/ExportCanvasPdfModal";
 import DrawingToolbar, { type DrawingTool } from "./components/DrawingToolbar";
@@ -1043,6 +1043,20 @@ function LeonardoApp({
   const [expandedControlCards, setExpandedControlCards] = useState<Set<string>>(new Set());
   const [controlSotChildren, setControlSotChildren] = useState<SotDevice[]>([]);
   const [controlSotChildrenLoading, setControlSotChildrenLoading] = useState(false);
+
+  // SoT-DB reference data for Control tab searchable fields
+  const [ctrlSotSites, setCtrlSotSites] = useState<SotSite[]>([]);
+  const [ctrlSotLocations, setCtrlSotLocations] = useState<SotLocation[]>([]);
+  const [ctrlSotManufacturers, setCtrlSotManufacturers] = useState<SotManufacturer[]>([]);
+  const [ctrlSotRoles, setCtrlSotRoles] = useState<SotDeviceRole[]>([]);
+  const [ctrlSotDeviceTypes, setCtrlSotDeviceTypes] = useState<SotDeviceType[]>([]);
+  const [ctrlSotLoaded, setCtrlSotLoaded] = useState(false);
+  const [ctrlSelSite, setCtrlSelSite] = useState("");
+  const [ctrlSelLocation, setCtrlSelLocation] = useState("");
+  const [ctrlSelManufacturer, setCtrlSelManufacturer] = useState("");
+  const [ctrlSelRole, setCtrlSelRole] = useState("");
+  const [ctrlSelDeviceType, setCtrlSelDeviceType] = useState("");
+
   // Designated patch panel device (selected via Cross Points tab "Set as Patch Panel" button)
   const [designatedPatchPanelDeviceId, setDesignatedPatchPanelDeviceId] = useState<number | null>(null);
 
@@ -4627,6 +4641,151 @@ function LeonardoApp({
     return () => { cancelled = true; };
   }, [controlSotDbId]);
 
+  // Load SoT-DB reference data for Control tab searchable fields
+  useEffect(() => {
+    if (ctrlSotLoaded) return;
+    let cancelled = false;
+    (async () => {
+      try {
+        const [s, l, m, r, dt] = await Promise.all([
+          fetchSotSites(), fetchSotLocations(), fetchSotManufacturers(), fetchSotRoles(), fetchSotDeviceTypes(),
+        ]);
+        if (cancelled) return;
+        setCtrlSotSites(s); setCtrlSotLocations(l); setCtrlSotManufacturers(m); setCtrlSotRoles(r); setCtrlSotDeviceTypes(dt);
+        setCtrlSotLoaded(true);
+      } catch { /* ignore */ }
+    })();
+    return () => { cancelled = true; };
+  }, [ctrlSotLoaded]);
+
+  // Sync Control tab SoT-DB field selections when device selection changes
+  useEffect(() => {
+    const devId = selectedIds.size === 1 ? Array.from(selectedIds)[0] : null;
+    const dev = devId ? graph.devices.find((d) => d.id === devId) : null;
+    if (!dev) {
+      setCtrlSelSite(""); setCtrlSelLocation(""); setCtrlSelManufacturer(""); setCtrlSelRole(""); setCtrlSelDeviceType("");
+      return;
+    }
+    const meta = (dev as any).sotDbMeta;
+    if (meta) {
+      setCtrlSelSite(meta.site?.id ? String(meta.site.id) : meta.site?.name ? `__new__:${meta.site.name}` : "");
+      setCtrlSelLocation(meta.location?.id ? String(meta.location.id) : meta.location?.name ? `__new__:${meta.location.name}` : "");
+      setCtrlSelManufacturer(meta.manufacturer?.id ? String(meta.manufacturer.id) : meta.manufacturer?.name ? `__new__:${meta.manufacturer.name}` : "");
+      setCtrlSelRole(meta.role?.id ? String(meta.role.id) : meta.role?.name ? `__new__:${meta.role.name}` : "");
+      setCtrlSelDeviceType(meta.deviceType?.id ? String(meta.deviceType.id) : meta.deviceType?.model ? `__new__:${meta.deviceType.model}` : "");
+    } else {
+      const asAny = dev as any;
+      setCtrlSelManufacturer(asAny.manufacturer ? `__new__:${asAny.manufacturer}` : "");
+      setCtrlSelDeviceType(asAny.model ? `__new__:${asAny.model}` : "");
+      setCtrlSelRole(asAny.role ? `__new__:${asAny.role}` : "");
+      setCtrlSelSite(""); setCtrlSelLocation("");
+    }
+  }, [selectedIds, graph.devices]);
+
+  // Helper to parse __new__ values for Control tab
+  const ctrlParseVal = useCallback((val: string): { id: number | null; name: string; isNew: boolean } => {
+    if (val.startsWith("__new__:")) return { id: null, name: val.slice(8), isNew: true };
+    const numId = parseInt(val, 10);
+    return { id: isNaN(numId) ? null : numId, name: "", isNew: false };
+  }, []);
+
+  // Filtered lists for Control tab
+  const ctrlFilteredLocations = useMemo(() => {
+    const { id: siteId } = ctrlParseVal(ctrlSelSite);
+    if (!siteId) return ctrlSotLocations;
+    return ctrlSotLocations.filter((l) => l.site_id === siteId);
+  }, [ctrlSotLocations, ctrlSelSite, ctrlParseVal]);
+
+  const ctrlFilteredDeviceTypes = useMemo(() => {
+    const { id: mfgId } = ctrlParseVal(ctrlSelManufacturer);
+    if (!mfgId) return ctrlSotDeviceTypes;
+    return ctrlSotDeviceTypes.filter((dt) => dt.manufacturer_id === mfgId);
+  }, [ctrlSotDeviceTypes, ctrlSelManufacturer, ctrlParseVal]);
+
+  // Commit SoT-DB field changes from Control tab
+  const commitCtrlSotField = useCallback(async (field: string, val: string, isNew: boolean) => {
+    const devId = selectedIds.size === 1 ? Array.from(selectedIds)[0] : null;
+    const dev = devId ? graph.devices.find((d) => d.id === devId) : null;
+    if (!dev) return;
+
+    switch (field) {
+      case "site": setCtrlSelSite(val); setCtrlSelLocation(""); break;
+      case "location": setCtrlSelLocation(val); break;
+      case "manufacturer": setCtrlSelManufacturer(val); setCtrlSelDeviceType(""); break;
+      case "role": setCtrlSelRole(val); break;
+      case "deviceType": setCtrlSelDeviceType(val); break;
+    }
+
+    const currentMeta = (dev as any).sotDbMeta || {};
+    const updates: Record<string, unknown> = {};
+    const parsed = ctrlParseVal(val);
+
+    if (isNew) {
+      const customName = val.startsWith("__new__:") ? val.slice(8) : val;
+      try {
+        if (field === "site") {
+          const created = await createSotSite({ name: customName, slug: customName.toLowerCase().replace(/\s+/g, "-") });
+          setCtrlSotSites((prev) => [...prev, created]);
+          setCtrlSelSite(String(created.id));
+          updates.sotDbMeta = { ...currentMeta, site: { id: created.id, name: created.name, slug: created.slug } };
+        } else if (field === "location") {
+          const siteId = ctrlParseVal(ctrlSelSite).id;
+          if (siteId) {
+            const created = await createSotLocation({ name: customName, slug: customName.toLowerCase().replace(/\s+/g, "-"), site_id: siteId });
+            setCtrlSotLocations((prev) => [...prev, created]);
+            setCtrlSelLocation(String(created.id));
+            updates.sotDbMeta = { ...currentMeta, location: { id: created.id, name: created.name, slug: created.slug } };
+          }
+        } else if (field === "manufacturer") {
+          const created = await createSotManufacturer({ name: customName, slug: customName.toLowerCase().replace(/\s+/g, "-") });
+          setCtrlSotManufacturers((prev) => [...prev, created]);
+          setCtrlSelManufacturer(String(created.id));
+          updates.manufacturer = customName;
+          updates.sotDbMeta = { ...currentMeta, manufacturer: { id: created.id, name: created.name } };
+        } else if (field === "role") {
+          const created = await createSotRole({ name: customName, slug: customName.toLowerCase().replace(/\s+/g, "-") });
+          setCtrlSotRoles((prev) => [...prev, created]);
+          setCtrlSelRole(String(created.id));
+          updates.role = customName;
+          updates.sotDbMeta = { ...currentMeta, role: { id: created.id, name: created.name, slug: created.slug } };
+        } else if (field === "deviceType") {
+          const mfgId = ctrlParseVal(ctrlSelManufacturer).id;
+          if (mfgId) {
+            const created = await createSotDeviceType({ model: customName, slug: customName.toLowerCase().replace(/\s+/g, "-"), manufacturer_id: mfgId });
+            setCtrlSotDeviceTypes((prev) => [...prev, created]);
+            setCtrlSelDeviceType(String(created.id));
+            updates.model = customName;
+            updates.sotDbMeta = { ...currentMeta, deviceType: { id: created.id, model: created.model, slug: created.slug, manufacturer: created.manufacturer } };
+          }
+        }
+      } catch { /* creation failed */ }
+    } else {
+      if (field === "site") {
+        const site = parsed.id ? ctrlSotSites.find((s) => s.id === parsed.id) : null;
+        updates.sotDbMeta = { ...currentMeta, site: site ? { id: site.id, name: site.name, slug: site.slug } : undefined };
+      } else if (field === "location") {
+        const loc = parsed.id ? ctrlSotLocations.find((l) => l.id === parsed.id) : null;
+        updates.sotDbMeta = { ...currentMeta, location: loc ? { id: loc.id, name: loc.name, slug: loc.slug } : undefined };
+      } else if (field === "manufacturer") {
+        const mfg = parsed.id ? ctrlSotManufacturers.find((m) => m.id === parsed.id) : null;
+        updates.manufacturer = mfg?.name || undefined;
+        updates.sotDbMeta = { ...currentMeta, manufacturer: mfg ? { id: mfg.id, name: mfg.name } : undefined };
+      } else if (field === "role") {
+        const role = parsed.id ? ctrlSotRoles.find((r) => r.id === parsed.id) : null;
+        updates.role = role?.name || undefined;
+        updates.sotDbMeta = { ...currentMeta, role: role ? { id: role.id, name: role.name, slug: role.slug, color: role.color } : undefined };
+      } else if (field === "deviceType") {
+        const dt = parsed.id ? ctrlSotDeviceTypes.find((d) => d.id === parsed.id) : null;
+        updates.model = dt?.model || undefined;
+        updates.sotDbMeta = { ...currentMeta, deviceType: dt ? { id: dt.id, model: dt.model, slug: dt.slug, u_height: dt.u_height, manufacturer: dt.manufacturer } : undefined };
+      }
+    }
+
+    if (Object.keys(updates).length > 0) {
+      patchSelectedDevice(updates);
+    }
+  }, [selectedIds, graph.devices, ctrlSelSite, ctrlSelManufacturer, ctrlSotSites, ctrlSotLocations, ctrlSotManufacturers, ctrlSotRoles, ctrlSotDeviceTypes, ctrlParseVal, patchSelectedDevice]);
+
   // Get all connections touching a device, decorated with "other end"
   function getDeviceCables(devId: string) {
     return graph.connections
@@ -7498,75 +7657,62 @@ function LeonardoApp({
                         </div>
                       </div>
 
-                      {/* Leonardo SoT-DB Information */}
-                      {(dev as any).source === "sotdb" && (dev as any).sotDbMeta && (
-                        <div className="rounded-lg border border-slate-700/60 bg-gradient-to-br from-slate-800/80 to-slate-900/80 border-l-2 border-l-emerald-500/60 overflow-hidden">
-                          <div className="px-3 py-2 border-b border-slate-700/30 bg-emerald-500/5">
-                            <div className="text-[11px] font-semibold text-emerald-300 flex items-center gap-2">
-                              <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
-                              Leonardo SoT-DB
-                            </div>
-                          </div>
-                          <div className="divide-y divide-slate-700/30 text-[11px]">
-                            <div className="px-3 py-1.5 flex justify-between items-center">
-                              <span className="text-slate-500">Site</span>
-                              <span className="text-slate-100">{(dev as any).sotDbMeta.site?.name || "—"}</span>
-                            </div>
-                            <div className="px-3 py-1.5 flex justify-between items-center">
-                              <span className="text-slate-500">Location</span>
-                              <span className="text-slate-100">{(dev as any).sotDbMeta.location?.name || "—"}</span>
-                            </div>
-                            <div className="px-3 py-1.5 flex justify-between items-center">
-                              <span className="text-slate-500">Role</span>
-                              <span className="text-slate-100">{(dev as any).sotDbMeta.role?.name || "—"}</span>
-                            </div>
-                            <div className="px-3 py-1.5 flex justify-between items-center">
-                              <span className="text-slate-500">Manufacturer</span>
-                              <span className="text-slate-100">{(dev as any).sotDbMeta.deviceType?.manufacturer?.name || "—"}</span>
-                            </div>
-                            <div className="px-3 py-1.5 flex justify-between items-center">
-                              <span className="text-slate-500">Device Type</span>
-                              <span className="text-slate-100">{(dev as any).sotDbMeta.deviceType?.model || "—"}</span>
-                            </div>
-                            <div className="px-3 py-1.5 flex justify-between items-center">
-                              <span className="text-slate-500">Rack</span>
-                              <span className="text-slate-100">
-                                {(() => {
-                                  const directRack = (dev as any).sotDbMeta.rack?.name;
-                                  if (directRack) return directRack;
-                                  const parentSotId = (dev as any).sotDbMeta?.parentDeviceId;
-                                  if (parentSotId) {
-                                    const parentDev = graph.devices.find((d) => (d as any).sotDbDeviceId === parentSotId);
-                                    const parentRack = (parentDev as any)?.sotDbMeta?.rack?.name;
-                                    if (parentRack) return <>{parentRack} <span className="text-emerald-400/50 text-[9px]">(via frame)</span></>;
-                                  }
-                                  return "—";
-                                })()}
-                              </span>
-                            </div>
-                            <div className="px-3 py-1.5 flex justify-between items-center">
-                              <span className="text-slate-500">Position</span>
-                              <span className="text-slate-100">
-                                {(() => {
-                                  const pos = (dev as any).sotDbMeta.position;
-                                  const face = (dev as any).sotDbMeta.face;
-                                  if (pos == null && !face) {
-                                    const parentSotId = (dev as any).sotDbMeta?.parentDeviceId;
-                                    if (parentSotId) {
-                                      const parentDev = graph.devices.find((d) => (d as any).sotDbDeviceId === parentSotId);
-                                      const pPos = (parentDev as any)?.sotDbMeta?.position;
-                                      const pFace = (parentDev as any)?.sotDbMeta?.face;
-                                      if (pPos != null || pFace) return <>{`${pFace || ""} U${pPos ?? "?"}`.trim()} <span className="text-emerald-400/50 text-[9px]">(frame)</span></>;
-                                    }
-                                    return "—";
-                                  }
-                                  return `${face || ""} U${pos ?? "?"}`.trim();
-                                })()}
-                              </span>
-                            </div>
+                      {/* Leonardo SoT-DB – Editable Fields */}
+                      <div className="rounded-lg border border-slate-700/60 bg-gradient-to-br from-slate-800/80 to-slate-900/80 border-l-2 border-l-emerald-500/60 overflow-hidden">
+                        <div className="px-3 py-2 border-b border-slate-700/30 bg-emerald-500/5">
+                          <div className="text-[11px] font-semibold text-emerald-300 flex items-center gap-2">
+                            <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
+                            Leonardo SoT-DB
                           </div>
                         </div>
-                      )}
+                        <div className="p-3 space-y-2.5">
+                          <div>
+                            <div className="text-[10px] text-emerald-300/60 uppercase tracking-wider font-medium mb-1">Site</div>
+                            <SearchableCreatableSelect
+                              options={ctrlSotSites.map((s) => ({ value: String(s.id), label: s.name }))}
+                              value={ctrlSelSite}
+                              onChange={(v, isNew) => commitCtrlSotField("site", v, isNew)}
+                              placeholder="Select or create site..."
+                            />
+                          </div>
+                          <div>
+                            <div className="text-[10px] text-emerald-300/60 uppercase tracking-wider font-medium mb-1">Location</div>
+                            <SearchableCreatableSelect
+                              options={ctrlFilteredLocations.map((l) => ({ value: String(l.id), label: `${l.name}${l.site?.name ? ` (${l.site.name})` : ""}` }))}
+                              value={ctrlSelLocation}
+                              onChange={(v, isNew) => commitCtrlSotField("location", v, isNew)}
+                              placeholder="Select or create location..."
+                            />
+                          </div>
+                          <div>
+                            <div className="text-[10px] text-emerald-300/60 uppercase tracking-wider font-medium mb-1">Manufacturer</div>
+                            <SearchableCreatableSelect
+                              options={ctrlSotManufacturers.map((m) => ({ value: String(m.id), label: m.name }))}
+                              value={ctrlSelManufacturer}
+                              onChange={(v, isNew) => commitCtrlSotField("manufacturer", v, isNew)}
+                              placeholder="Select or create manufacturer..."
+                            />
+                          </div>
+                          <div>
+                            <div className="text-[10px] text-emerald-300/60 uppercase tracking-wider font-medium mb-1">Device Role</div>
+                            <SearchableCreatableSelect
+                              options={ctrlSotRoles.map((r) => ({ value: String(r.id), label: r.name }))}
+                              value={ctrlSelRole}
+                              onChange={(v, isNew) => commitCtrlSotField("role", v, isNew)}
+                              placeholder="Select or create role..."
+                            />
+                          </div>
+                          <div>
+                            <div className="text-[10px] text-emerald-300/60 uppercase tracking-wider font-medium mb-1">Device Type</div>
+                            <SearchableCreatableSelect
+                              options={ctrlFilteredDeviceTypes.map((dt) => ({ value: String(dt.id), label: `${dt.manufacturer?.name ? dt.manufacturer.name + " " : ""}${dt.model}` }))}
+                              value={ctrlSelDeviceType}
+                              onChange={(v, isNew) => commitCtrlSotField("deviceType", v, isNew)}
+                              placeholder="Select or create device type..."
+                            />
+                          </div>
+                        </div>
+                      </div>
 
                       {/* Sync with database button - shown for SoT-DB devices */}
                       {(dev as any).source === "sotdb" && (dev as any).sotDbDeviceId && (
