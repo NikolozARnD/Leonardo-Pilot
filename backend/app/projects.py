@@ -1137,6 +1137,40 @@ def _parse_manual_label(label: str) -> tuple[str, int]:
     return prefix, num
 
 
+def _resolve_sot_interface(
+    repo, session, project_id: str, endpoint, all_devices: list
+) -> int:
+    """Resolve a canvas PortEndpoint to a SoT-DB interface ID.
+
+    Walks canvas devices to find sotDbDeviceId, then looks up matching
+    interface by port name.  Returns 0 if unresolvable.
+    """
+    if not endpoint:
+        return 0
+    device_id = endpoint.deviceId
+    port_name = endpoint.portName or endpoint.portId
+    if not device_id:
+        return 0
+
+    # Find the canvas device and its SoT-DB id
+    sot_device_id = None
+    for d in all_devices:
+        if isinstance(d, dict) and d.get("id") == device_id:
+            sot_device_id = d.get("sotDbDeviceId")
+            break
+    if not sot_device_id:
+        return 0
+
+    # Look up the SoT-DB interfaces for this device
+    interfaces = repo.list_interfaces(session, device_id=int(sot_device_id))
+    if not port_name:
+        return interfaces[0]["id"] if interfaces else 0
+    for iface in interfaces:
+        if iface.get("name") == port_name or iface.get("label") == port_name:
+            return iface["id"]
+    return 0
+
+
 def _sync_cables_to_sotdb(project_id: str, cables: List[CableRecord]):
     """Best-effort sync of cable records into SoT DB (if enabled)."""
     if not USE_DB or not SessionLocal:
@@ -1144,6 +1178,16 @@ def _sync_cables_to_sotdb(project_id: str, cables: List[CableRecord]):
     try:
         from .sotdb.repository import SotDbRepository
         repo = SotDbRepository()
+
+        # Load canvas devices so we can map deviceId → sotDbDeviceId
+        project = load_project(project_id)
+        state = project.get("state", {}) if project else {}
+        all_devices: list = state.get("devices", [])
+        # Also check graphsByCanvas.master.devices
+        master_devs = state.get("graphsByCanvas", {}).get("master", {}).get("devices", [])
+        if master_devs and not all_devices:
+            all_devices = master_devs
+
         with SessionLocal() as session:
             for cable in cables:
                 # Check if this cable already exists in SoT DB
@@ -1152,17 +1196,34 @@ def _sync_cables_to_sotdb(project_id: str, cables: List[CableRecord]):
                 )
                 if existing:
                     continue
+
+                # Resolve SoT-DB interface IDs from canvas endpoints
+                term_a_id = _resolve_sot_interface(repo, session, project_id, cable.a, all_devices)
+                term_b_id = _resolve_sot_interface(repo, session, project_id, cable.b, all_devices)
+
+                # Build description with device/port info for display
+                desc_parts = []
+                if cable.a and (cable.a.portName or cable.a.portId):
+                    a_dev = next((d for d in all_devices if isinstance(d, dict) and d.get("id") == cable.a.deviceId), None)
+                    a_name = (a_dev.get("customName") or a_dev.get("name") or cable.a.deviceId) if a_dev else cable.a.deviceId
+                    desc_parts.append(f"{a_name} > {cable.a.portName or cable.a.portId}")
+                if cable.b and (cable.b.portName or cable.b.portId):
+                    b_dev = next((d for d in all_devices if isinstance(d, dict) and d.get("id") == cable.b.deviceId), None)
+                    b_name = (b_dev.get("customName") or b_dev.get("name") or cable.b.deviceId) if b_dev else cable.b.deviceId
+                    desc_parts.append(f"{b_name} > {cable.b.portName or cable.b.portId}")
+                description = cable.notes or " — ".join(desc_parts) if desc_parts else cable.notes
+
                 repo.create_cable(
                     session,
                     termination_a_type="interface",
-                    termination_a_id=0,   # placeholder — we don't have SoT port IDs here
+                    termination_a_id=term_a_id,
                     termination_b_type="interface",
-                    termination_b_id=0,
+                    termination_b_id=term_b_id,
                     project_id=project_id,
                     label=cable.label,
                     type=cable.connectionType.lower() if cable.connectionType else None,
                     status="connected",
-                    description=cable.notes,
+                    description=description,
                 )
             session.commit()
     except Exception as exc:

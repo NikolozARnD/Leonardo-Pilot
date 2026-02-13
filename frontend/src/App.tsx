@@ -5833,9 +5833,10 @@ function LeonardoApp({
           if ((device as any).sotDbDeviceId) continue; // already registered
 
           const meta = (device as any).sotDbMeta;
-          const site_id = meta?.site?.id;
-          const role_id = meta?.role?.id;
-          const device_type_id = meta?.deviceType?.id;
+          // Resolve IDs from sotDbMeta first, fallback to current Control Tab selections
+          const site_id = meta?.site?.id || (ctrlSelSite && !ctrlSelSite.startsWith("__new__:") ? parseInt(ctrlSelSite, 10) : null) || null;
+          const role_id = meta?.role?.id || (ctrlSelRole && !ctrlSelRole.startsWith("__new__:") ? parseInt(ctrlSelRole, 10) : null) || null;
+          const device_type_id = meta?.deviceType?.id || (ctrlSelDeviceType && !ctrlSelDeviceType.startsWith("__new__:") ? parseInt(ctrlSelDeviceType, 10) : null) || null;
           if (!site_id || !role_id || !device_type_id) {
             setRegisterResult({ ok: false, message: `Device "${device.customName || device.id}" is missing site, role, or device type metadata.` });
             continue;
@@ -5947,7 +5948,7 @@ function LeonardoApp({
         setRegisteringToDb(false);
       }
     },
-    [graph.devices, updateGraphsWithHistory],
+    [graph.devices, updateGraphsWithHistory, ctrlSelSite, ctrlSelRole, ctrlSelDeviceType],
   );
 
   const handleUpdateDevice = useCallback(
@@ -8989,6 +8990,35 @@ function LeonardoApp({
                       </div>
                       {(dev as any).sotDbDeviceId && (
                         <div className="space-y-2">
+                          <button
+                            type="button"
+                            disabled={syncingWithDb}
+                            className="w-full rounded-lg bg-gradient-to-r from-emerald-600 to-emerald-500 hover:from-emerald-500 hover:to-emerald-400 disabled:from-emerald-800 disabled:to-emerald-800 disabled:cursor-wait px-3 py-2.5 text-sm font-semibold text-white transition-all shadow-lg shadow-emerald-500/10"
+                            onClick={() => handleSyncWithSotDb(dev, selectedDevicePlacement)}
+                          >
+                            {syncingWithDb ? (
+                              <span className="flex items-center justify-center gap-2">
+                                <svg className="animate-spin h-4 w-4" viewBox="0 0 24 24" fill="none">
+                                  <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
+                                  <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" />
+                                </svg>
+                                Syncing…
+                              </span>
+                            ) : (
+                              "Sync to SoT-DB"
+                            )}
+                          </button>
+                          {syncResult && (
+                            <div
+                              className={`mt-1 text-xs px-2 py-1 rounded ${
+                                syncResult.ok
+                                  ? "text-emerald-300 bg-emerald-900/40"
+                                  : "text-red-300 bg-red-900/40"
+                              }`}
+                            >
+                              {syncResult.message}
+                            </div>
+                          )}
                           <button
                             type="button"
                             className="w-full rounded-lg bg-gradient-to-r from-blue-600 to-blue-500 hover:from-blue-500 hover:to-blue-400 px-3 py-2.5 text-sm font-semibold text-white transition-all shadow-lg shadow-blue-500/10"

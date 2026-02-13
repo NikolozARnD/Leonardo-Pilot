@@ -385,8 +385,14 @@ class CommandRouter:
         connection = payload.get("connection")
         if not connection:
             return {"ok": False, "reason": "missing connection data"}
-        required = ["fromDevice", "fromPort", "toDevice", "toPort"]
-        if not all(connection.get(k) for k in required):
+        # Support both flat (fromDevice/fromPort) and nested (from.deviceId/from.portId) formats
+        from_obj = connection.get("from") or {}
+        to_obj = connection.get("to") or {}
+        from_device = connection.get("fromDevice") or from_obj.get("deviceId")
+        from_port = connection.get("fromPort") or from_obj.get("portId") or from_obj.get("portName")
+        to_device = connection.get("toDevice") or to_obj.get("deviceId")
+        to_port = connection.get("toPort") or to_obj.get("portId") or to_obj.get("portName")
+        if not all([from_device, from_port, to_device, to_port]):
             return {"ok": False, "reason": "connection missing required fields"}
 
         # Add to flat connections list
@@ -415,12 +421,30 @@ class CommandRouter:
         to_device = payload.get("toDevice")
         to_port = payload.get("toPort")
 
+        def _conn_from_device(c):
+            """Extract from-device from flat or nested format."""
+            return c.get("fromDevice") or (c.get("from") or {}).get("deviceId")
+
+        def _conn_from_port(c):
+            """Extract from-port from flat or nested format."""
+            f = c.get("from") or {}
+            return c.get("fromPort") or f.get("portId") or f.get("portName")
+
+        def _conn_to_device(c):
+            """Extract to-device from flat or nested format."""
+            return c.get("toDevice") or (c.get("to") or {}).get("deviceId")
+
+        def _conn_to_port(c):
+            """Extract to-port from flat or nested format."""
+            t = c.get("to") or {}
+            return c.get("toPort") or t.get("portId") or t.get("portName")
+
         def matches(c):
             if conn_id and c.get("id") == conn_id:
                 return True
             if (from_device and from_port and to_device and to_port and
-                c.get("fromDevice") == from_device and c.get("fromPort") == from_port and
-                c.get("toDevice") == to_device and c.get("toPort") == to_port):
+                _conn_from_device(c) == from_device and _conn_from_port(c) == from_port and
+                _conn_to_device(c) == to_device and _conn_to_port(c) == to_port):
                 return True
             return False
 
