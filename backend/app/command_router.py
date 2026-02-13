@@ -245,16 +245,30 @@ class CommandRouter:
         device = payload.get("device")
         if not device or not device.get("id"):
             return {"ok": False, "reason": "missing device data"}
+        canvas_id = payload.get("canvasId", "master")
+        device_id = device["id"]
+
         devices = state.get("devices", [])
         # Check for duplicate
-        if any(d.get("id") == device["id"] for d in devices):
-            return {"ok": False, "reason": f"device {device['id']} already exists"}
+        if any(d.get("id") == device_id for d in devices):
+            return {"ok": False, "reason": f"device {device_id} already exists"}
         devices.append(device)
         state["devices"] = devices
-        # Also add to graphsByCanvas.master if it exists
+
+        # Always add to graphsByCanvas.master (devices are always synced to master)
         master = state.get("graphsByCanvas", {}).get("master", {})
         if "devices" in master:
-            master["devices"].append(device)
+            if not any(d.get("id") == device_id for d in master["devices"]):
+                master["devices"].append(device)
+
+        # If added on a layer canvas, also add to that specific layer
+        if canvas_id != "master":
+            layers = state.get("graphsByCanvas", {}).get("layers", {})
+            layer_graph = layers.get(canvas_id)
+            if isinstance(layer_graph, dict) and "devices" in layer_graph:
+                if not any(d.get("id") == device_id for d in layer_graph["devices"]):
+                    layer_graph["devices"].append(device)
+
         return {"ok": True}
 
     async def _handle_device_delete(self, state: dict, payload: dict) -> dict:

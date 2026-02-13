@@ -3351,7 +3351,8 @@ function LeonardoApp({
   const serverAwareUpdateGraph = useServerModeGraph(
     isServerMode,
     updateGraph,
-    getCurrentGraphRef
+    getCurrentGraphRef,
+    activeCanvasKey
   );
 
   // ---- Phase 4B: Server-mode multi-canvas sync helper ----
