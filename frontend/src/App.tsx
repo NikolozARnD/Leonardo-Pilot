@@ -4068,8 +4068,18 @@ function LeonardoApp({
         }
         if (selectedIds.size) {
           e.preventDefault();
+          // Collect cable labels from connections that will be removed (for SoT DB cleanup)
+          const deletedCableLabels = graph.connections
+            .filter((c) => (selectedIds.has(c.from.deviceId) || selectedIds.has(c.to.deviceId)) && c.label)
+            .map((c) => c.label!);
           serverAwareUpdateGraph(deleteSelectedDevices(graph, selectedIds));
           setSelectedIds(new Set());
+          // Clean up cables from SoT DB
+          if (deletedCableLabels.length > 0 && currentProjectId) {
+            bulkDeleteCables(currentProjectId, deletedCableLabels).catch((err) =>
+              console.warn("[cable-delete] SoT DB cleanup on device delete failed:", err)
+            );
+          }
         }
       }
     };

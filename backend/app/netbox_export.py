@@ -38,6 +38,7 @@ class PlannedPort(BaseModel):
     device_name: str
     name: str
     family: Optional[str] = None
+    kind: Optional[str] = None  # Leonardo signal kind (video/audio/sync/etc.)
     type: Optional[str] = None
     direction: Optional[str] = None
     netbox_object_type: Optional[str] = None
@@ -194,6 +195,9 @@ def _normalize_cable_family(value: Optional[str]) -> Optional[str]:
     return None
 
 
+LEONARDO_SIGNAL_KINDS = {"video", "audio", "sync", "communication", "ip", "fiber", "control", "power"}
+
+
 def _normalize_netbox_port_family(value: Optional[str]) -> Optional[str]:
     if value is None:
         return None
@@ -205,6 +209,9 @@ def _normalize_netbox_port_family(value: Optional[str]) -> Optional[str]:
     if text in ("front", "front_port", "front-port", "frontport"):
         return "front_port"
     if text in ("interface", "iface", "if"):
+        return "interface"
+    # Leonardo signal kinds are all stored as interfaces
+    if text in LEONARDO_SIGNAL_KINDS:
         return "interface"
     return None
 
@@ -674,10 +681,15 @@ async def build_export_plan(graph: Dict[str, Any], config: Dict[str, Any], nb_cl
                     else port_type
                 )
 
+                # Resolve Leonardo signal kind from raw port data
+                raw_signal_kind = _normalize_str(raw_port.get("kind") or raw_port.get("signalKind"))
+                signal_kind = raw_signal_kind if raw_signal_kind in LEONARDO_SIGNAL_KINDS else None
+
                 planned_port = PlannedPort(
                     device_name=device_name,
                     name=name,
                     family=resolved_family,
+                    kind=signal_kind,
                     type=resolved_type,
                     direction=direction,
                     netbox_object_type=resolved_family,
