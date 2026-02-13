@@ -228,16 +228,27 @@ class DeviceTypeCreate(BaseModel):
     is_full_depth: bool = True
     subdevice_role: Optional[str] = None
     description: Optional[str] = None
+    physical_width: Optional[float] = None
+    physical_height: Optional[float] = None
+    canvas_width: Optional[float] = None
+    canvas_height: Optional[float] = None
+    weight: Optional[float] = None
 
 
 class DeviceTypeUpdate(BaseModel):
     model: Optional[str] = None
     slug: Optional[str] = None
+    manufacturer_id: Optional[int] = None
     part_number: Optional[str] = None
     u_height: Optional[int] = None
     is_full_depth: Optional[bool] = None
     subdevice_role: Optional[str] = None
     description: Optional[str] = None
+    physical_width: Optional[float] = None
+    physical_height: Optional[float] = None
+    canvas_width: Optional[float] = None
+    canvas_height: Optional[float] = None
+    weight: Optional[float] = None
 
 
 class DeviceCreate(BaseModel):

@@ -114,6 +114,11 @@ export default function DeviceTypeManagerModal({ open, onClose, onRefreshTypes }
       moduleBays: (selectedDeviceType as any).moduleBays || [],
       id: (selectedDeviceType as any).id ?? (selectedDeviceType as any).deviceTypeId,
       deviceTypeId: (selectedDeviceType as any).id ?? (selectedDeviceType as any).deviceTypeId,
+      physical_width: (selectedDeviceType as any).physical_width ?? null,
+      physical_height: (selectedDeviceType as any).physical_height ?? null,
+      canvas_width: (selectedDeviceType as any).canvas_width ?? null,
+      canvas_height: (selectedDeviceType as any).canvas_height ?? null,
+      weight: (selectedDeviceType as any).weight ?? null,
     });
   }, [selectedDeviceTypeId]);
 
@@ -276,6 +281,78 @@ export default function DeviceTypeManagerModal({ open, onClose, onRefreshTypes }
                       rows={2}
                     />
                   </label>
+                </div>
+
+                {/* Physical Size & Weight Parameters */}
+                <div className="mt-2">
+                  <div className="text-xs text-slate-500 mb-1">Physical Dimensions</div>
+                  <div className="grid grid-cols-3 gap-3">
+                    <label className="flex flex-col">
+                      <span className="text-xs text-slate-400">Width (mm)</span>
+                      <input
+                        type="number"
+                        min={0}
+                        step="0.1"
+                        value={(draft as any)?.physical_width ?? ""}
+                        onChange={(e) => setDraft((prev) => ({ ...(prev || {}), physical_width: e.target.value ? Number(e.target.value) : null }))}
+                        className="bg-slate-800 border border-slate-700 rounded px-2 py-1"
+                        placeholder="—"
+                      />
+                    </label>
+                    <label className="flex flex-col">
+                      <span className="text-xs text-slate-400">Height (mm)</span>
+                      <input
+                        type="number"
+                        min={0}
+                        step="0.1"
+                        value={(draft as any)?.physical_height ?? ""}
+                        onChange={(e) => setDraft((prev) => ({ ...(prev || {}), physical_height: e.target.value ? Number(e.target.value) : null }))}
+                        className="bg-slate-800 border border-slate-700 rounded px-2 py-1"
+                        placeholder="—"
+                      />
+                    </label>
+                    <label className="flex flex-col">
+                      <span className="text-xs text-slate-400">Weight (kg)</span>
+                      <input
+                        type="number"
+                        min={0}
+                        step="0.01"
+                        value={(draft as any)?.weight ?? ""}
+                        onChange={(e) => setDraft((prev) => ({ ...(prev || {}), weight: e.target.value ? Number(e.target.value) : null }))}
+                        className="bg-slate-800 border border-slate-700 rounded px-2 py-1"
+                        placeholder="—"
+                      />
+                    </label>
+                  </div>
+                </div>
+
+                {/* Canvas Size Parameters */}
+                <div className="mt-2">
+                  <div className="text-xs text-slate-500 mb-1">Leonardo Canvas Default Size</div>
+                  <div className="grid grid-cols-2 gap-3">
+                    <label className="flex flex-col">
+                      <span className="text-xs text-slate-400">Canvas Width</span>
+                      <input
+                        type="number"
+                        min={0}
+                        value={(draft as any)?.canvas_width ?? ""}
+                        onChange={(e) => setDraft((prev) => ({ ...(prev || {}), canvas_width: e.target.value ? Number(e.target.value) : null }))}
+                        className="bg-slate-800 border border-slate-700 rounded px-2 py-1"
+                        placeholder="—"
+                      />
+                    </label>
+                    <label className="flex flex-col">
+                      <span className="text-xs text-slate-400">Canvas Height</span>
+                      <input
+                        type="number"
+                        min={0}
+                        value={(draft as any)?.canvas_height ?? ""}
+                        onChange={(e) => setDraft((prev) => ({ ...(prev || {}), canvas_height: e.target.value ? Number(e.target.value) : null }))}
+                        className="bg-slate-800 border border-slate-700 rounded px-2 py-1"
+                        placeholder="—"
+                      />
+                    </label>
+                  </div>
                 </div>
 
                 <div className="flex gap-2">
