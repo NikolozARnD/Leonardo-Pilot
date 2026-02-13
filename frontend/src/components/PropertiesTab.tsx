@@ -4,7 +4,28 @@ import type { GraphState } from "../lib/editor";
 import { getDeviceUiName } from "../lib/deviceDisplay";
 import { useNetboxRegistry } from "../hooks/useNetboxRegistry";
 import { useStore } from "../store/useStore";
-import { fetchSotDevice, fetchSotDevices, type SotDevice, type SotDeviceLicense } from "../lib/sotdb";
+import {
+  fetchSotDevice,
+  fetchSotDevices,
+  fetchSotSites,
+  fetchSotLocations,
+  fetchSotManufacturers,
+  fetchSotRoles,
+  fetchSotDeviceTypes,
+  createSotSite,
+  createSotLocation,
+  createSotManufacturer,
+  createSotRole,
+  createSotDeviceType,
+  type SotDevice,
+  type SotDeviceLicense,
+  type SotSite,
+  type SotLocation,
+  type SotManufacturer,
+  type SotDeviceRole,
+  type SotDeviceType,
+} from "../lib/sotdb";
+import { SearchableCreatableSelect } from "./modals/DummyDeviceModal";
 
 interface PropertiesTabProps {
   graph: GraphState;
@@ -335,10 +356,164 @@ export default function PropertiesTab({
   const bayInstall = netboxDeviceId != null ? bayInstallationsByChildId[Number(netboxDeviceId)] : null;
   const unitHeight = getDisplayUnitHeight(selectedDevice);
 
-  const [customManufacturer, setCustomManufacturer] = React.useState("");
-  const [customDeviceType, setCustomDeviceType] = React.useState("");
-  const [customRole, setCustomRole] = React.useState("");
+  // Leonardo SoT DB fields state
+  const [sotSites, setSotSites] = React.useState<SotSite[]>([]);
+  const [sotLocations, setSotLocations] = React.useState<SotLocation[]>([]);
+  const [sotManufacturers, setSotManufacturers] = React.useState<SotManufacturer[]>([]);
+  const [sotRoles, setSotRoles] = React.useState<SotDeviceRole[]>([]);
+  const [sotDeviceTypes, setSotDeviceTypes] = React.useState<SotDeviceType[]>([]);
+  const [sotFieldsLoaded, setSotFieldsLoaded] = React.useState(false);
 
+  const [selSite, setSelSite] = React.useState("");
+  const [selLocation, setSelLocation] = React.useState("");
+  const [selManufacturer, setSelManufacturer] = React.useState("");
+  const [selRole, setSelRole] = React.useState("");
+  const [selDeviceType, setSelDeviceType] = React.useState("");
+
+  // Load SoT-DB reference data once
+  React.useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const [s, l, m, r, dt] = await Promise.all([
+          fetchSotSites(), fetchSotLocations(), fetchSotManufacturers(), fetchSotRoles(), fetchSotDeviceTypes(),
+        ]);
+        if (cancelled) return;
+        setSotSites(s); setSotLocations(l); setSotManufacturers(m); setSotRoles(r); setSotDeviceTypes(dt);
+        setSotFieldsLoaded(true);
+      } catch { /* ignore load failure */ }
+    })();
+    return () => { cancelled = true; };
+  }, []);
+
+  // Sync selected SoT-DB values from device metadata when device selection changes
+  React.useEffect(() => {
+    if (!selectedDevice) {
+      setSelSite(""); setSelLocation(""); setSelManufacturer(""); setSelRole(""); setSelDeviceType("");
+      return;
+    }
+    const meta = (selectedDevice as any).sotDbMeta;
+    if (meta) {
+      setSelSite(meta.site?.id ? String(meta.site.id) : meta.site?.name ? `__new__:${meta.site.name}` : "");
+      setSelLocation(meta.location?.id ? String(meta.location.id) : meta.location?.name ? `__new__:${meta.location.name}` : "");
+      setSelManufacturer(meta.manufacturer?.id ? String(meta.manufacturer.id) : meta.manufacturer?.name ? `__new__:${meta.manufacturer.name}` : "");
+      setSelRole(meta.role?.id ? String(meta.role.id) : meta.role?.name ? `__new__:${meta.role.name}` : "");
+      setSelDeviceType(meta.deviceType?.id ? String(meta.deviceType.id) : meta.deviceType?.model ? `__new__:${meta.deviceType.model}` : "");
+    } else {
+      const asAny = selectedDevice as any;
+      setSelManufacturer(asAny.manufacturer ? `__new__:${asAny.manufacturer}` : "");
+      setSelDeviceType(asAny.model ? `__new__:${asAny.model}` : "");
+      setSelRole(asAny.role ? `__new__:${asAny.role}` : "");
+      setSelSite(""); setSelLocation("");
+    }
+  }, [selectedDeviceId, selectedDevice]);
+
+  // Helper to parse __new__ values
+  const parseVal = (val: string): { id: number | null; name: string; isNew: boolean } => {
+    if (val.startsWith("__new__:")) return { id: null, name: val.slice(8), isNew: true };
+    const numId = parseInt(val, 10);
+    return { id: isNaN(numId) ? null : numId, name: "", isNew: false };
+  };
+
+  // Filtered lists
+  const filteredSotLocations = React.useMemo(() => {
+    const { id: siteId } = parseVal(selSite);
+    if (!siteId) return sotLocations;
+    return sotLocations.filter((l) => l.site_id === siteId);
+  }, [sotLocations, selSite]);
+
+  const filteredSotDeviceTypes = React.useMemo(() => {
+    const { id: mfgId } = parseVal(selManufacturer);
+    if (!mfgId) return sotDeviceTypes;
+    return sotDeviceTypes.filter((dt) => dt.manufacturer_id === mfgId);
+  }, [sotDeviceTypes, selManufacturer]);
+
+  // Commit SoT-DB field changes to device
+  const commitSotField = React.useCallback(async (field: string, val: string, isNew: boolean) => {
+    if (!selectedDevice) return;
+
+    // Update local state
+    switch (field) {
+      case "site": setSelSite(val); setSelLocation(""); break;
+      case "location": setSelLocation(val); break;
+      case "manufacturer": setSelManufacturer(val); setSelDeviceType(""); break;
+      case "role": setSelRole(val); break;
+      case "deviceType": setSelDeviceType(val); break;
+    }
+
+    // Build updated sotDbMeta
+    const currentMeta = (selectedDevice as any).sotDbMeta || {};
+    const updates: Record<string, unknown> = {};
+
+    // Resolve the value
+    const parsed = parseVal(val);
+    if (isNew) {
+      const customName = val.startsWith("__new__:") ? val.slice(8) : val;
+      // Create in SoT-DB immediately
+      try {
+        if (field === "site") {
+          const created = await createSotSite({ name: customName, slug: customName.toLowerCase().replace(/\s+/g, "-") });
+          setSotSites((prev) => [...prev, created]);
+          setSelSite(String(created.id));
+          updates.sotDbMeta = { ...currentMeta, site: { id: created.id, name: created.name, slug: created.slug } };
+        } else if (field === "location") {
+          const siteId = parseVal(selSite).id;
+          if (siteId) {
+            const created = await createSotLocation({ name: customName, slug: customName.toLowerCase().replace(/\s+/g, "-"), site_id: siteId });
+            setSotLocations((prev) => [...prev, created]);
+            setSelLocation(String(created.id));
+            updates.sotDbMeta = { ...currentMeta, location: { id: created.id, name: created.name, slug: created.slug } };
+          }
+        } else if (field === "manufacturer") {
+          const created = await createSotManufacturer({ name: customName, slug: customName.toLowerCase().replace(/\s+/g, "-") });
+          setSotManufacturers((prev) => [...prev, created]);
+          setSelManufacturer(String(created.id));
+          updates.manufacturer = customName;
+          updates.sotDbMeta = { ...currentMeta, manufacturer: { id: created.id, name: created.name } };
+        } else if (field === "role") {
+          const created = await createSotRole({ name: customName, slug: customName.toLowerCase().replace(/\s+/g, "-") });
+          setSotRoles((prev) => [...prev, created]);
+          setSelRole(String(created.id));
+          updates.role = customName;
+          updates.sotDbMeta = { ...currentMeta, role: { id: created.id, name: created.name, slug: created.slug } };
+        } else if (field === "deviceType") {
+          const mfgId = parseVal(selManufacturer).id;
+          if (mfgId) {
+            const created = await createSotDeviceType({ model: customName, slug: customName.toLowerCase().replace(/\s+/g, "-"), manufacturer_id: mfgId });
+            setSotDeviceTypes((prev) => [...prev, created]);
+            setSelDeviceType(String(created.id));
+            updates.model = customName;
+            updates.sotDbMeta = { ...currentMeta, deviceType: { id: created.id, model: created.model, slug: created.slug, manufacturer: created.manufacturer } };
+          }
+        }
+      } catch { /* creation failed - keep custom value as-is */ }
+    } else {
+      // Existing SoT-DB entry selected
+      if (field === "site") {
+        const site = parsed.id ? sotSites.find((s) => s.id === parsed.id) : null;
+        updates.sotDbMeta = { ...currentMeta, site: site ? { id: site.id, name: site.name, slug: site.slug } : undefined };
+      } else if (field === "location") {
+        const loc = parsed.id ? sotLocations.find((l) => l.id === parsed.id) : null;
+        updates.sotDbMeta = { ...currentMeta, location: loc ? { id: loc.id, name: loc.name, slug: loc.slug } : undefined };
+      } else if (field === "manufacturer") {
+        const mfg = parsed.id ? sotManufacturers.find((m) => m.id === parsed.id) : null;
+        updates.manufacturer = mfg?.name || undefined;
+        updates.sotDbMeta = { ...currentMeta, manufacturer: mfg ? { id: mfg.id, name: mfg.name } : undefined };
+      } else if (field === "role") {
+        const role = parsed.id ? sotRoles.find((r) => r.id === parsed.id) : null;
+        updates.role = role?.name || undefined;
+        updates.sotDbMeta = { ...currentMeta, role: role ? { id: role.id, name: role.name, slug: role.slug, color: role.color } : undefined };
+      } else if (field === "deviceType") {
+        const dt = parsed.id ? sotDeviceTypes.find((d) => d.id === parsed.id) : null;
+        updates.model = dt?.model || undefined;
+        updates.sotDbMeta = { ...currentMeta, deviceType: dt ? { id: dt.id, model: dt.model, slug: dt.slug, u_height: dt.u_height, manufacturer: dt.manufacturer } : undefined };
+      }
+    }
+
+    if (Object.keys(updates).length > 0) {
+      onUpdateDevice(selectedDevice.id, updates);
+    }
+  }, [selectedDevice, selSite, selManufacturer, sotSites, sotLocations, sotManufacturers, sotRoles, sotDeviceTypes, onUpdateDevice]);
 
   const displayNameForDeviceId = React.useCallback(
     (id?: string | null) => {
@@ -347,27 +522,6 @@ export default function PropertiesTab({
     },
     [graph.devices]
   );
-
-  React.useEffect(() => {
-    if (!selectedDevice) { setCustomManufacturer(""); setCustomDeviceType(""); setCustomRole(""); return; }
-    const asAny = selectedDevice as any;
-    setCustomManufacturer(asAny.__custom_manufacturer || asAny.customManufacturerName || asAny.manufacturer || "");
-    setCustomDeviceType(asAny.__custom_device_type || asAny.__custom_model || asAny.customDeviceModel || asAny.model || "");
-    setCustomRole(asAny.__custom_role || asAny.role || "");
-  }, [selectedDeviceId, selectedDevice]);
-
-  const commitCustomManufacturer = () => {
-    if (!selectedDevice) return;
-    onUpdateDevice(selectedDevice.id, { __custom_manufacturer: customManufacturer || undefined, customManufacturerName: customManufacturer || undefined, manufacturer: customManufacturer || undefined });
-  };
-  const commitCustomDeviceType = () => {
-    if (!selectedDevice) return;
-    onUpdateDevice(selectedDevice.id, { __custom_device_type: customDeviceType || undefined, __custom_model: customDeviceType || undefined, customDeviceModel: customDeviceType || undefined, model: customDeviceType || undefined });
-  };
-  const commitCustomRole = () => {
-    if (!selectedDevice) return;
-    onUpdateDevice(selectedDevice.id, { __custom_role: customRole || undefined, role: customRole || undefined });
-  };
 
   if (!selectedDevice) {
     return (
@@ -397,44 +551,56 @@ export default function PropertiesTab({
         </div>
       </div>
 
-      {/* ── Custom Fields ── */}
+      {/* ── Leonardo SoT DB ── */}
       <div className="px-3">
-        <SectionHead label="Custom Fields" color="violet" />
-        <PanelCard accent="violet">
+        <SectionHead label="Leonardo SoT DB" color="emerald" />
+        <PanelCard accent="emerald">
           <div className="p-3 space-y-2.5">
-            <label className="flex flex-col gap-1">
-              <div className="text-[10px] text-violet-300/60 uppercase tracking-wider font-medium">Manufacturer</div>
-              <input
-                value={customManufacturer}
-                onChange={(e) => setCustomManufacturer(e.target.value)}
-                onBlur={commitCustomManufacturer}
-                onKeyDown={(e) => { if (e.key === "Enter") e.currentTarget.blur(); }}
-                placeholder="e.g. SONY"
-                className="w-full bg-slate-900/60 border border-slate-700/60 rounded-md px-2.5 py-1.5 text-xs text-slate-100 placeholder:text-slate-600 focus:border-violet-500/40 focus:ring-1 focus:ring-violet-500/20 transition-colors outline-none"
+            <div>
+              <div className="text-[10px] text-emerald-300/60 uppercase tracking-wider font-medium mb-1">Site</div>
+              <SearchableCreatableSelect
+                options={sotSites.map((s) => ({ value: String(s.id), label: s.name }))}
+                value={selSite}
+                onChange={(v, isNew) => commitSotField("site", v, isNew)}
+                placeholder="Select or create site..."
               />
-            </label>
-            <label className="flex flex-col gap-1">
-              <div className="text-[10px] text-violet-300/60 uppercase tracking-wider font-medium">Device Type</div>
-              <input
-                value={customDeviceType}
-                onChange={(e) => setCustomDeviceType(e.target.value)}
-                onBlur={commitCustomDeviceType}
-                onKeyDown={(e) => { if (e.key === "Enter") e.currentTarget.blur(); }}
-                placeholder="e.g. HDC3500"
-                className="w-full bg-slate-900/60 border border-slate-700/60 rounded-md px-2.5 py-1.5 text-xs text-slate-100 placeholder:text-slate-600 focus:border-violet-500/40 focus:ring-1 focus:ring-violet-500/20 transition-colors outline-none"
+            </div>
+            <div>
+              <div className="text-[10px] text-emerald-300/60 uppercase tracking-wider font-medium mb-1">Location</div>
+              <SearchableCreatableSelect
+                options={filteredSotLocations.map((l) => ({ value: String(l.id), label: `${l.name}${l.site?.name ? ` (${l.site.name})` : ""}` }))}
+                value={selLocation}
+                onChange={(v, isNew) => commitSotField("location", v, isNew)}
+                placeholder="Select or create location..."
               />
-            </label>
-            <label className="flex flex-col gap-1">
-              <div className="text-[10px] text-violet-300/60 uppercase tracking-wider font-medium">Role</div>
-              <input
-                value={customRole}
-                onChange={(e) => setCustomRole(e.target.value)}
-                onBlur={commitCustomRole}
-                onKeyDown={(e) => { if (e.key === "Enter") e.currentTarget.blur(); }}
-                placeholder="e.g. Studio Camera"
-                className="w-full bg-slate-900/60 border border-slate-700/60 rounded-md px-2.5 py-1.5 text-xs text-slate-100 placeholder:text-slate-600 focus:border-violet-500/40 focus:ring-1 focus:ring-violet-500/20 transition-colors outline-none"
+            </div>
+            <div>
+              <div className="text-[10px] text-emerald-300/60 uppercase tracking-wider font-medium mb-1">Manufacturer</div>
+              <SearchableCreatableSelect
+                options={sotManufacturers.map((m) => ({ value: String(m.id), label: m.name }))}
+                value={selManufacturer}
+                onChange={(v, isNew) => commitSotField("manufacturer", v, isNew)}
+                placeholder="Select or create manufacturer..."
               />
-            </label>
+            </div>
+            <div>
+              <div className="text-[10px] text-emerald-300/60 uppercase tracking-wider font-medium mb-1">Device Role</div>
+              <SearchableCreatableSelect
+                options={sotRoles.map((r) => ({ value: String(r.id), label: r.name }))}
+                value={selRole}
+                onChange={(v, isNew) => commitSotField("role", v, isNew)}
+                placeholder="Select or create role..."
+              />
+            </div>
+            <div>
+              <div className="text-[10px] text-emerald-300/60 uppercase tracking-wider font-medium mb-1">Device Type</div>
+              <SearchableCreatableSelect
+                options={filteredSotDeviceTypes.map((dt) => ({ value: String(dt.id), label: `${dt.manufacturer?.name ? dt.manufacturer.name + " " : ""}${dt.model}` }))}
+                value={selDeviceType}
+                onChange={(v, isNew) => commitSotField("deviceType", v, isNew)}
+                placeholder="Select or create device type..."
+              />
+            </div>
           </div>
         </PanelCard>
       </div>
