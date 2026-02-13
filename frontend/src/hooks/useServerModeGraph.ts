@@ -63,7 +63,8 @@ export function useServerModeGraph(
     update: GraphState | ((prev: GraphState) => GraphState),
     opts?: { skipHistory?: boolean; markDirty?: boolean }
   ) => void,
-  getCurrentGraph: () => GraphState
+  getCurrentGraph: () => GraphState,
+  activeCanvasKey: string
 ) {
   const wrappedUpdateGraph = useCallback(
     (
@@ -103,7 +104,7 @@ export function useServerModeGraph(
       // Detect ADDED devices
       const addedDevices = nextDevices.filter((d: Device) => !prevIds.has(d.id));
       for (const device of addedDevices) {
-        serverAddDevice(device as Record<string, any>);
+        serverAddDevice(device as Record<string, any>, activeCanvasKey);
       }
 
       // Detect DELETED devices
@@ -182,7 +183,7 @@ export function useServerModeGraph(
         }
       }
     },
-    [isServerMode, originalUpdateGraph, getCurrentGraph]
+    [isServerMode, originalUpdateGraph, getCurrentGraph, activeCanvasKey]
   );
 
   return wrappedUpdateGraph;

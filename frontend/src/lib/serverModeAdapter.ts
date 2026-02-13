@@ -60,11 +60,12 @@ export async function serverMoveDevice(
 }
 
 export async function serverAddDevice(
-  device: Record<string, any>
+  device: Record<string, any>,
+  canvasId?: string
 ): Promise<void> {
   lastCommandTimestamp = Date.now();
   try {
-    await commandBus.sendCommand(DEVICE_ADD, { device });
+    await commandBus.sendCommand(DEVICE_ADD, { device, canvasId: canvasId ?? "master" });
   } catch (e) {
     console.warn("[ServerMode] DEVICE_ADD failed:", e);
   }
