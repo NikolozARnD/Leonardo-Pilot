@@ -2672,11 +2672,24 @@ async def project_websocket(
                         **cmd_result,
                         "timestamp": datetime.now(timezone.utc).isoformat()
                     })
-                    # If command was accepted, push authoritative state to ALL clients
+                    # If command was accepted, push authoritative state to OTHER clients.
+                    # The sender already has the correct state via optimistic local
+                    # updates.  Echoing the push back to the sender caused canvas
+                    # flickering: intermediate pushes from rapid sequential commands
+                    # (e.g. multi-device drag) carried partially-updated state that
+                    # briefly overwrote the sender's newer local positions.
                     if cmd_result.get("status") == "accepted":
                         from .server_mode.state_cache import state_cache as _push_sc
                         full_state = await _push_sc.get_state(project_id)
                         current_version = await _push_sc.get_version(project_id)
+                        # Send version update to the sender (lightweight, no state)
+                        await websocket.send_json({
+                            "type": "server_state_push_ack",
+                            "version": current_version,
+                            "action": cmd_result.get("action"),
+                            "timestamp": datetime.now(timezone.utc).isoformat(),
+                        })
+                        # Broadcast full state to other clients for collaboration
                         await ws_manager.broadcast_to_project(
                             project_id,
                             {
@@ -2687,7 +2700,7 @@ async def project_websocket(
                                 "action": cmd_result.get("action"),
                                 "timestamp": datetime.now(timezone.utc).isoformat(),
                             },
-                            # Do NOT exclude sender — everyone gets authoritative state
+                            exclude=websocket,
                         )
 
             else:

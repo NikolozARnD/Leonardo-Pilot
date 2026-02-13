@@ -45,7 +45,8 @@ export type WebSocketMessage =
   | { type: "error"; code: number; message: string; timestamp: string }
   | { type: "command_result"; commandId: string; status: string; action?: string; reason?: string; version?: number; timestamp: string }
   | { type: "server_state_update"; action: string; payload: any; userId: string; version: number; timestamp: string }
-  | { type: "server_state_push"; state: any; version: number; triggeredBy: string; action: string; timestamp: string };
+  | { type: "server_state_push"; state: any; version: number; triggeredBy: string; action: string; timestamp: string }
+  | { type: "server_state_push_ack"; version: number; action: string; timestamp: string };
 
 export type MessageHandler = (message: WebSocketMessage) => void;
 
