@@ -520,6 +520,8 @@ export function normalizePorts(ports: Partial<Port>[]): Port[] {
     commentIn: p.commentIn ?? null,
     commentOut: p.commentOut ?? null,
     kind: (p as any).kind ?? (p as any).netboxObjectType ?? null,
+    nb_family: (p as any).nb_family ?? null,
+    signal_kind: (p as any).signal_kind ?? null,
     source: (p as any).source ?? "leonardo",
     netboxObjectType: (p as any).netboxObjectType ?? (p as any).kind ?? null,
     netboxObjectId: (p as any).netboxObjectId ?? null,

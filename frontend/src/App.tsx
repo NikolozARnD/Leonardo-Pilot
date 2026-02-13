@@ -5505,10 +5505,22 @@ function LeonardoApp({
 
         // Create new ports or update existing ones with correct signal kind
         const SYNC_SIGNAL_KINDS = new Set(["video", "audio", "sync", "communication", "ip", "fiber", "control", "power"]);
+        const syncResolveSignalKind = (port: any): string | undefined => {
+          const k = (port.kind || "").toString().toLowerCase();
+          if (SYNC_SIGNAL_KINDS.has(k)) return k;
+          if (port.signal_kind && SYNC_SIGNAL_KINDS.has(port.signal_kind)) return port.signal_kind;
+          if (port.tags?.includes("video")) return "video";
+          if (port.tags?.includes("audio")) return "audio";
+          if (port.tags?.includes("sync")) return "sync";
+          if (port.tags?.includes("network")) return "ip";
+          if (port.tags?.includes("fiber")) return "fiber";
+          if (port.tags?.includes("control")) return "control";
+          if (port.tags?.includes("power")) return "power";
+          return undefined;
+        };
         for (const port of canvasPorts) {
           const kind = port.kind || "video";
-          // Resolve signal kind: port.kind itself may be a signal kind, or check signal_kind/tags
-          const signalKind = (SYNC_SIGNAL_KINDS.has(kind) ? kind : undefined) || port.signal_kind || (port.tags?.includes("video") ? "video" : port.tags?.includes("audio") ? "audio" : port.tags?.includes("sync") ? "sync" : port.tags?.includes("network") ? "ip" : port.tags?.includes("fiber") ? "fiber" : port.tags?.includes("control") ? "control" : port.tags?.includes("power") ? "power" : undefined);
+          const signalKind = syncResolveSignalKind(port);
           if (kind === "rear_port" || kind === "rearport") {
             const existing = dbRearByName.get(port.name);
             if (!existing) {
@@ -5867,43 +5879,80 @@ function LeonardoApp({
             site_id,
           });
 
-          // Create only canvas ports that weren't already auto-instantiated from device type templates.
-          // The backend POST /api/sotdb/devices auto-creates ports from templates, so we must
-          // skip ports with names that already exist to avoid UniqueConstraint violations.
-          const existingPortNames = new Set<string>();
-          if (created.interfaces) for (const p of created.interfaces) existingPortNames.add(p.name);
-          if (created.rear_ports) for (const p of created.rear_ports) existingPortNames.add(p.name);
-          if (created.front_ports) for (const p of created.front_ports) existingPortNames.add(p.name);
+          // Build lookups for ports auto-created from device type templates
+          const REG_SIGNAL_KINDS = new Set(["video", "audio", "sync", "communication", "ip", "fiber", "control", "power"]);
+          const resolveSignalKind = (port: any): string | undefined => {
+            const kind = (port.kind || "").toString().toLowerCase();
+            if (REG_SIGNAL_KINDS.has(kind)) return kind;
+            if (port.signal_kind && REG_SIGNAL_KINDS.has(port.signal_kind)) return port.signal_kind;
+            if (port.tags?.includes("video")) return "video";
+            if (port.tags?.includes("audio")) return "audio";
+            if (port.tags?.includes("sync")) return "sync";
+            if (port.tags?.includes("network")) return "ip";
+            if (port.tags?.includes("fiber")) return "fiber";
+            if (port.tags?.includes("control")) return "control";
+            if (port.tags?.includes("power")) return "power";
+            return undefined;
+          };
+
+          const existingIfaceByName = new Map<string, { id: number; kind?: string | null }>();
+          const existingRearByName = new Map<string, { id: number; kind?: string | null }>();
+          const existingFrontByName = new Map<string, { id: number; kind?: string | null }>();
+          if (created.interfaces) for (const p of created.interfaces) existingIfaceByName.set(p.name, { id: p.id, kind: p.kind });
+          if (created.rear_ports) for (const p of created.rear_ports) existingRearByName.set(p.name, { id: p.id, kind: p.kind });
+          if (created.front_ports) for (const p of created.front_ports) existingFrontByName.set(p.name, { id: p.id, kind: p.kind });
 
           for (const port of device.ports || []) {
-            if (existingPortNames.has(port.name)) continue; // already created by template
-            const portKind = (port as any).kind || "interface";
-            const signalKind = (port as any).signal_kind || (port.tags?.includes("video") ? "video" : port.tags?.includes("audio") ? "audio" : port.tags?.includes("sync") ? "sync" : port.tags?.includes("network") ? "ip" : port.tags?.includes("fiber") ? "fiber" : port.tags?.includes("control") ? "control" : port.tags?.includes("power") ? "power" : undefined);
+            const portKind = (port as any).kind || "video";
+            const signalKind = resolveSignalKind(port);
             try {
               if (portKind === "rear_port" || portKind === "rearport") {
-                await createSotRearPort({
-                  device_id: created.id,
-                  name: port.name,
-                  type: (port.type || "other").toLowerCase(),
-                  kind: signalKind,
-                  description: port.description || undefined,
-                });
+                const existing = existingRearByName.get(port.name);
+                if (existing) {
+                  // Template port exists - update its kind if needed
+                  if (signalKind && existing.kind !== signalKind) {
+                    await updateSotRearPort(existing.id, { kind: signalKind });
+                  }
+                } else {
+                  await createSotRearPort({
+                    device_id: created.id,
+                    name: port.name,
+                    type: (port.type || "other").toLowerCase(),
+                    kind: signalKind,
+                    description: port.description || undefined,
+                  });
+                }
               } else if (portKind === "front_port" || portKind === "frontport") {
-                await createSotFrontPort({
-                  device_id: created.id,
-                  name: port.name,
-                  type: (port.type || "other").toLowerCase(),
-                  kind: signalKind,
-                  description: port.description || undefined,
-                });
+                const existing = existingFrontByName.get(port.name);
+                if (existing) {
+                  if (signalKind && existing.kind !== signalKind) {
+                    await updateSotFrontPort(existing.id, { kind: signalKind });
+                  }
+                } else {
+                  await createSotFrontPort({
+                    device_id: created.id,
+                    name: port.name,
+                    type: (port.type || "other").toLowerCase(),
+                    kind: signalKind,
+                    description: port.description || undefined,
+                  });
+                }
               } else {
-                await createSotInterface({
-                  device_id: created.id,
-                  name: port.name,
-                  type: (port.type || "other").toLowerCase(),
-                  kind: signalKind,
-                  description: port.description || undefined,
-                });
+                // Signal kinds and "interface" all stored as SotInterface
+                const existing = existingIfaceByName.get(port.name);
+                if (existing) {
+                  if (signalKind && existing.kind !== signalKind) {
+                    await updateSotInterface(existing.id, { kind: signalKind });
+                  }
+                } else {
+                  await createSotInterface({
+                    device_id: created.id,
+                    name: port.name,
+                    type: (port.type || "other").toLowerCase(),
+                    kind: signalKind,
+                    description: port.description || undefined,
+                  });
+                }
               }
             } catch {
               // Port may already exist (e.g. duplicate name) — skip silently
@@ -6043,6 +6092,7 @@ function LeonardoApp({
             : portDirectionFromText(vName, vDesc);
 
       const signalKind = (payload as any).signal_kind || undefined;
+      const signalTag = signalKind === "video" ? "video" : signalKind === "audio" ? "audio" : signalKind === "sync" ? "sync" : signalKind === "ip" ? "network" : signalKind === "fiber" ? "fiber" : signalKind === "control" ? "control" : signalKind === "power" ? "power" : undefined;
       copy.ports = [
         ...(copy.ports || []),
         {
@@ -6053,6 +6103,7 @@ function LeonardoApp({
           kind: signalKind || nbFamily || undefined,
           nb_family: nbFamily || undefined,
           signal_kind: signalKind,
+          tags: signalTag ? [signalTag] : undefined,
         },
       ];
 
@@ -6099,6 +6150,7 @@ function LeonardoApp({
         signalKind?: string
       ) => {
         const dir: "IN" | "OUT" = forcedDir || portDirectionFromText(name, description);
+        const tag = signalKind === "video" ? "video" : signalKind === "audio" ? "audio" : signalKind === "sync" ? "sync" : signalKind === "ip" ? "network" : signalKind === "fiber" ? "fiber" : signalKind === "control" ? "control" : signalKind === "power" ? "power" : undefined;
         copy.ports = [
           ...(copy.ports || []),
           {
@@ -6109,6 +6161,7 @@ function LeonardoApp({
             kind: signalKind || nbFamily || undefined,
             nb_family: nbFamily || undefined,
             signal_kind: signalKind || undefined,
+            tags: tag ? [tag] : undefined,
           },
         ];
       };
