@@ -2029,26 +2029,28 @@ function LeonardoApp({
             `[ServerMode] Authoritative state push: ${message.action} by ${message.triggeredBy} (v${message.version})`
           );
 
-          // Skip pushes while device moves are queued (user is actively dragging).
-          // Also skip other users' pushes briefly after our command fires to
-          // avoid overwriting local state with pre-command server state.
+          // Skip pushes while device moves are queued (user is actively dragging)
+          // or commands are in-flight (sent but response not yet received).
           const isFromSelf = message.triggeredBy === user?.id;
           if (hasPendingMoves()) {
             console.debug(
-              `[ServerMode] Skipping state push (pending device moves)`
+              `[ServerMode] Skipping state push (pending moves / in-flight commands)`
             );
             setCurrentProjectVersionSync(message.version);
             break;
           }
-          if (!isFromSelf) {
-            const msSinceLastCommand = Date.now() - getLastCommandTimestamp();
-            if (msSinceLastCommand < 500) {
-              console.debug(
-                `[ServerMode] Skipping state push from other user (${msSinceLastCommand}ms since last command)`
-              );
-              setCurrentProjectVersionSync(message.version);
-              break;
-            }
+
+          // Grace period: suppress pushes (from self OR others) shortly after
+          // we sent a command.  Intermediate pushes from rapid sequential
+          // commands (e.g. multi-device drag) carry partially-updated state
+          // that causes visible flickering when applied.
+          const msSinceLastCommand = Date.now() - getLastCommandTimestamp();
+          if (msSinceLastCommand < 300) {
+            console.debug(
+              `[ServerMode] Skipping state push (${msSinceLastCommand}ms since last command, from ${isFromSelf ? "self" : "other"})`
+            );
+            setCurrentProjectVersionSync(message.version);
+            break;
           }
 
           const serverState = message.state;
@@ -2069,6 +2071,18 @@ function LeonardoApp({
             }
             setIsDirty(false);
           }
+          break;
+        }
+
+        case "server_state_push_ack": {
+          // Lightweight ack from server after our own command was applied.
+          // The server no longer echoes the full state back to the sender
+          // (which caused flickering).  Just update the version so our
+          // local state stays in sync with the server's version counter.
+          console.debug(
+            `[ServerMode] Push ack: ${message.action} v${message.version}`
+          );
+          setCurrentProjectVersionSync(message.version);
           break;
         }
 

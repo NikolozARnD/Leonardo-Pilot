@@ -29,12 +29,22 @@ const moveThrottles = new Map<string, ReturnType<typeof setTimeout>>();
 const updateThrottles = new Map<string, ReturnType<typeof setTimeout>>();
 const vertexMoveThrottles = new Map<string, ReturnType<typeof setTimeout>>();
 
+// Track commands that have been sent but whose server_state_push hasn't
+// been received yet.  This closes the gap where debounce timers have fired
+// (so hasPendingMoves would return false) but the server push hasn't
+// arrived — applying the push in that window causes flickering.
+let inFlightCommandCount = 0;
+export function markCommandInFlight(): void { inFlightCommandCount++; }
+export function markCommandLanded(): void { inFlightCommandCount = Math.max(0, inFlightCommandCount - 1); }
+export function hasInFlightCommands(): boolean { return inFlightCommandCount > 0; }
+
 /**
- * Returns true while debounced commands are queued but not yet sent.
+ * Returns true while debounced commands are queued but not yet sent,
+ * OR while commands are in-flight (sent but push not yet received).
  * Used by App.tsx to skip server_state_push during active drag operations.
  */
 export function hasPendingMoves(): boolean {
-  return moveThrottles.size > 0 || updateThrottles.size > 0 || vertexMoveThrottles.size > 0;
+  return moveThrottles.size > 0 || updateThrottles.size > 0 || vertexMoveThrottles.size > 0 || inFlightCommandCount > 0;
 }
 
 export async function serverMoveDevice(
@@ -49,10 +59,13 @@ export async function serverMoveDevice(
   const timeout = setTimeout(async () => {
     moveThrottles.delete(deviceId);
     lastCommandTimestamp = Date.now();
+    inFlightCommandCount++;
     try {
       await commandBus.sendCommand(DEVICE_MOVE, { deviceId, position });
     } catch (e) {
       console.warn("[ServerMode] DEVICE_MOVE failed:", e);
+    } finally {
+      inFlightCommandCount = Math.max(0, inFlightCommandCount - 1);
     }
   }, 150);
 
@@ -98,10 +111,13 @@ export function serverUpdateDevice(
   const timeout = setTimeout(async () => {
     updateThrottles.delete(deviceId);
     lastCommandTimestamp = Date.now();
+    inFlightCommandCount++;
     try {
       await commandBus.sendCommand(DEVICE_UPDATE, { deviceId, updates });
     } catch (e) {
       console.warn("[ServerMode] DEVICE_UPDATE failed:", e);
+    } finally {
+      inFlightCommandCount = Math.max(0, inFlightCommandCount - 1);
     }
   }, 150);
 
@@ -136,10 +152,13 @@ export function serverMoveVertex(
   const timeout = setTimeout(async () => {
     vertexMoveThrottles.delete(vertexId);
     lastCommandTimestamp = Date.now();
+    inFlightCommandCount++;
     try {
       await commandBus.sendCommand(VERTEX_MOVE, { vertexId, position });
     } catch (e) {
       console.warn("[ServerMode] VERTEX_MOVE failed:", e);
+    } finally {
+      inFlightCommandCount = Math.max(0, inFlightCommandCount - 1);
     }
   }, 150);
 
