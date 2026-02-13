@@ -218,7 +218,7 @@ import {
 // Server mode hooks (Phase 3B)
 import { useServerModeGraph } from "./hooks/useServerModeGraph";
 import { useServerMode } from "./hooks/useServerMode";
-import { getLastCommandTimestamp, serverAddDevice, serverDeleteDevices } from "./lib/serverModeAdapter";
+import { getLastCommandTimestamp, hasPendingMoves, serverAddDevice, serverDeleteDevices } from "./lib/serverModeAdapter";
 
 // 3D Canvas imports
 import { ThreeCanvas } from "./components/ThreeCanvas";
@@ -1994,16 +1994,26 @@ function LeonardoApp({
             `[ServerMode] Authoritative state push: ${message.action} by ${message.triggeredBy} (v${message.version})`
           );
 
-          // Skip server state pushes that arrive within 500ms of our last command.
-          // Our command's effect will arrive in a subsequent push.
-          // This prevents snap-back during drag and other rapid interactions.
-          const msSinceLastCommand = Date.now() - getLastCommandTimestamp();
-          if (msSinceLastCommand < 500) {
+          // Skip pushes while device moves are queued (user is actively dragging).
+          // Also skip other users' pushes briefly after our command fires to
+          // avoid overwriting local state with pre-command server state.
+          const isFromSelf = message.triggeredBy === user?.id;
+          if (hasPendingMoves()) {
             console.debug(
-              `[ServerMode] Skipping state push (${msSinceLastCommand}ms since last command)`
+              `[ServerMode] Skipping state push (pending device moves)`
             );
             setCurrentProjectVersionSync(message.version);
             break;
+          }
+          if (!isFromSelf) {
+            const msSinceLastCommand = Date.now() - getLastCommandTimestamp();
+            if (msSinceLastCommand < 500) {
+              console.debug(
+                `[ServerMode] Skipping state push from other user (${msSinceLastCommand}ms since last command)`
+              );
+              setCurrentProjectVersionSync(message.version);
+              break;
+            }
           }
 
           const serverState = message.state;

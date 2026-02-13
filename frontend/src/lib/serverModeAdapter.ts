@@ -18,18 +18,24 @@ import {
  * so failed commands effectively "roll back" automatically.
  */
 
-// Timestamp of the last command sent (used by App.tsx to suppress snap-back)
+// Timestamp of the last command actually sent to the server
+// (used by App.tsx to suppress snap-back from stale state pushes)
 let lastCommandTimestamp = 0;
 export function getLastCommandTimestamp(): number { return lastCommandTimestamp; }
 
 // Throttle map: deviceId -> timeout handle
 const moveThrottles = new Map<string, ReturnType<typeof setTimeout>>();
 
+/**
+ * Returns true while device move commands are queued but not yet sent.
+ * Used by App.tsx to skip server_state_push during active drag operations.
+ */
+export function hasPendingMoves(): boolean { return moveThrottles.size > 0; }
+
 export async function serverMoveDevice(
   deviceId: string,
   position: { x: number; y: number }
 ): Promise<void> {
-  lastCommandTimestamp = Date.now();
   // Cancel any pending move for this device
   const existing = moveThrottles.get(deviceId);
   if (existing) clearTimeout(existing);
@@ -37,6 +43,7 @@ export async function serverMoveDevice(
   // Debounce: only send after 150ms of no new moves (drag end)
   const timeout = setTimeout(async () => {
     moveThrottles.delete(deviceId);
+    lastCommandTimestamp = Date.now();
     try {
       await commandBus.sendCommand(DEVICE_MOVE, { deviceId, position });
     } catch (e) {
