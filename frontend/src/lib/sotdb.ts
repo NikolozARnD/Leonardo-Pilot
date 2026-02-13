@@ -76,6 +76,11 @@ export type SotDeviceType = {
   is_full_depth?: boolean;
   subdevice_role?: string | null;
   description?: string | null;
+  physical_width?: number | null;
+  physical_height?: number | null;
+  canvas_width?: number | null;
+  canvas_height?: number | null;
+  weight?: number | null;
   interface_templates?: Array<{ id: number; name: string; label?: string | null; type: string; kind?: string | null }>;
   rear_port_templates?: Array<{ id: number; name: string; label?: string | null; type: string; kind?: string | null; positions: number }>;
   front_port_templates?: Array<{ id: number; name: string; label?: string | null; type: string; kind?: string | null }>;
@@ -668,11 +673,17 @@ export async function updateSotDeviceType(
   data: Partial<{
     model: string;
     slug: string;
+    manufacturer_id: number;
     part_number: string;
     u_height: number;
     is_full_depth: boolean;
     subdevice_role: string | null;
     description: string;
+    physical_width: number | null;
+    physical_height: number | null;
+    canvas_width: number | null;
+    canvas_height: number | null;
+    weight: number | null;
   }>
 ): Promise<SotDeviceType> {
   const result = await http<SotDeviceType>(`/sotdb/device-types/${deviceTypeId}`, {

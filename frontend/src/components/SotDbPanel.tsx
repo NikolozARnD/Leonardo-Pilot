@@ -1188,7 +1188,9 @@ export default function SotDbPanel({ open, onClose, navigateToDeviceId, onNaviga
   };
 
   const handleEditDeviceType = (dt: SotDeviceType) => {
+    const mfrOpts = manufacturers.map((m) => ({ label: m.name, value: m.id }));
     openEditModal("Edit Device Type", [
+      { key: "manufacturer_id", label: "Manufacturer", type: "select", options: mfrOpts, required: true },
       { key: "model", label: "Model", type: "text", required: true },
       { key: "slug", label: "Slug", type: "text" },
       { key: "part_number", label: "Part Number", type: "text" },
@@ -1199,6 +1201,11 @@ export default function SotDbPanel({ open, onClose, navigateToDeviceId, onNaviga
         { label: "Parent", value: "parent" },
         { label: "Child", value: "child" },
       ]},
+      { key: "physical_width", label: "Physical Width (mm)", type: "number" },
+      { key: "physical_height", label: "Physical Height (mm)", type: "number" },
+      { key: "weight", label: "Weight (kg)", type: "number" },
+      { key: "canvas_width", label: "Canvas Width (default)", type: "number" },
+      { key: "canvas_height", label: "Canvas Height (default)", type: "number" },
       { key: "description", label: "Description", type: "textarea" },
     ], dt, async (vals) => {
       await updateSotDeviceType(dt.id, vals);
@@ -3146,6 +3153,52 @@ export default function SotDbPanel({ open, onClose, navigateToDeviceId, onNaviga
                     }}
                   >
                     + Add Device Type
+                  </button>
+                  <button
+                    disabled={selectedIds.size === 0}
+                    onClick={async () => {
+                      const selectedDts = deviceTypes.filter((dt) => selectedIds.has(dt.id));
+                      if (selectedDts.length === 0) return;
+                      let created = 0;
+                      for (const dt of selectedDts) {
+                        const licenseName = `${dt.manufacturer?.name || "Unknown"} ${dt.model}`.trim();
+                        try {
+                          await createSotLicense({
+                            license_name: licenseName,
+                            product_code: dt.part_number || undefined,
+                            model: dt.model,
+                            description: `License for device type: ${dt.model}`,
+                          });
+                          created++;
+                        } catch (e: any) {
+                          if (e?.message?.includes("already exists") || e?.message?.includes("UNIQUE")) {
+                            // Skip duplicates silently
+                          } else {
+                            console.warn("Failed to create license for", dt.model, e);
+                          }
+                        }
+                      }
+                      await loadLicenseCatalog();
+                      clearSelection();
+                      if (created > 0) {
+                        showAlert("Licenses Created", `Created ${created} license(s) from selected device types.`);
+                      } else {
+                        showAlert("No New Licenses", "No new licenses created (they may already exist).");
+                      }
+                      setActiveTab("licenses");
+                    }}
+                    style={{
+                      padding: "6px 12px",
+                      borderRadius: 6,
+                      border: "none",
+                      background: selectedIds.size > 0 ? "#7c3aed" : "#475569",
+                      color: "#fff",
+                      cursor: selectedIds.size > 0 ? "pointer" : "not-allowed",
+                      fontSize: 13,
+                      opacity: selectedIds.size > 0 ? 1 : 0.5,
+                    }}
+                  >
+                    License{selectedIds.size > 0 ? ` (${selectedIds.size})` : ""}
                   </button>
                 </div>
               </div>

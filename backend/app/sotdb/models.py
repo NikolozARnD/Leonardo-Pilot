@@ -18,6 +18,7 @@ from typing import Any, Optional
 from sqlalchemy import (
     TIMESTAMP,
     Boolean,
+    Float,
     ForeignKey,
     Index,
     Integer,
@@ -246,6 +247,11 @@ class SotDeviceType(SotBase):
     subdevice_role: Mapped[str | None] = mapped_column(String(50), nullable=True)  # "parent", "child", or null
     description: Mapped[str | None] = mapped_column(Text, nullable=True)
     comments: Mapped[str | None] = mapped_column(Text, nullable=True)
+    physical_width: Mapped[float | None] = mapped_column(Float, nullable=True)
+    physical_height: Mapped[float | None] = mapped_column(Float, nullable=True)
+    canvas_width: Mapped[float | None] = mapped_column(Float, nullable=True)
+    canvas_height: Mapped[float | None] = mapped_column(Float, nullable=True)
+    weight: Mapped[float | None] = mapped_column(Float, nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         TIMESTAMP(timezone=True), server_default=func.now(), nullable=False
     )
