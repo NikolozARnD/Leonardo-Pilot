@@ -81,7 +81,7 @@ export interface Port {
   nb_family?: "interface" | "rear_port" | "front_port" | null;
   commentIn?: string | null;
   commentOut?: string | null;
-  kind?: "interface" | "rear_port" | "front_port" | "power_port" | null;
+  kind?: "interface" | "rear_port" | "front_port" | "power_port" | "video" | "audio" | "sync" | "communication" | "ip" | "fiber" | "control" | "power" | null;
   source?: "netbox" | "leonardo" | null;
   netboxObjectType?: string | null;
   netboxObjectId?: number | null;
@@ -867,6 +867,8 @@ function resolvePort(
   return undefined;
 }
 
+const SIGNAL_KINDS = new Set(["video", "audio", "sync", "communication", "ip", "fiber", "control", "power"]);
+
 function inferNetboxFamily(port: Port | undefined): ConnectionEnd["nbFamily"] {
   if (!port) return null;
   const explicit = (port.nb_family || (port as any).nbFamily || "").toString().toLowerCase();
@@ -877,6 +879,8 @@ function inferNetboxFamily(port: Port | undefined): ConnectionEnd["nbFamily"] {
   if (kind.includes("rear")) return "rear";
   if (kind.includes("front")) return "front";
   if (kind.includes("interface")) return "interface";
+  // Leonardo signal kinds (video, audio, etc.) are stored as interfaces in SoT DB
+  if (SIGNAL_KINDS.has(kind)) return "interface";
   const family = (port.family || "").toString().toUpperCase();
   if (family === "SDI") return "rear";
   if (family) return "interface";

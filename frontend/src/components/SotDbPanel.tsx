@@ -583,6 +583,10 @@ export default function SotDbPanel({ open, onClose, navigateToDeviceId, onNaviga
   const [rearPorts, setRearPorts] = useState<SotRearPortType[]>([]);
   const [frontPorts, setFrontPorts] = useState<SotFrontPortType[]>([]);
   const [cables, setCables] = useState<SotCable[]>([]);
+  // All ports (unfiltered) for cable termination resolution
+  const [allInterfaces, setAllInterfaces] = useState<SotInterfaceType[]>([]);
+  const [allRearPorts, setAllRearPorts] = useState<SotRearPortType[]>([]);
+  const [allFrontPorts, setAllFrontPorts] = useState<SotFrontPortType[]>([]);
   const [bulkCableLength, setBulkCableLength] = useState<string>("");
   const [bulkCableLengthUnit, setBulkCableLengthUnit] = useState<string>("m");
   const [selectedDeviceFilter, setSelectedDeviceFilter] = useState<number | null>(null);
@@ -1580,8 +1584,16 @@ export default function SotDbPanel({ open, onClose, navigateToDeviceId, onNaviga
     setLoading(true);
     try {
       const pid = getSessionProjectId() || undefined;
-      const data = await fetchSotCables(pid ? { project_id: pid } : undefined);
-      setCables(data);
+      const [cablesData, allIfaces, allRear, allFront] = await Promise.all([
+        fetchSotCables(pid ? { project_id: pid } : undefined),
+        fetchSotInterfaces(),
+        fetchSotRearPorts(),
+        fetchSotFrontPorts(),
+      ]);
+      setCables(cablesData);
+      setAllInterfaces(allIfaces);
+      setAllRearPorts(allRear);
+      setAllFrontPorts(allFront);
       setError(null);
     } catch (e: any) {
       setError(e.message);
@@ -5829,7 +5841,7 @@ export default function SotDbPanel({ open, onClose, navigateToDeviceId, onNaviga
                         onChange={(e) => setCreateFormData({ ...createFormData, termination_a_type: e.target.value, termination_a_id: "" })}
                         style={{ width: "100%", padding: "8px 12px", background: "#0f172a", border: "1px solid #334155", borderRadius: 6, color: "#e2e8f0" }}
                       >
-                        <option value="interface">Interface</option>
+                        <option value="interface">Signal Port</option>
                         <option value="rear_port">Rear Port</option>
                         <option value="front_port">Front Port</option>
                       </select>
@@ -5842,8 +5854,8 @@ export default function SotDbPanel({ open, onClose, navigateToDeviceId, onNaviga
                         style={{ width: "100%", padding: "8px 12px", background: "#0f172a", border: "1px solid #334155", borderRadius: 6, color: "#e2e8f0" }}
                       >
                         <option value="">Select endpoint</option>
-                        {(createFormData.termination_a_type === "rear_port" ? rearPorts : createFormData.termination_a_type === "front_port" ? frontPorts : interfaces).map((ep: any) => (
-                          <option key={ep.id} value={ep.id}>{ep.device?.name ? `${ep.device.name} / ` : ""}{ep.name}</option>
+                        {(createFormData.termination_a_type === "rear_port" ? allRearPorts : createFormData.termination_a_type === "front_port" ? allFrontPorts : allInterfaces).map((ep: any) => (
+                          <option key={ep.id} value={ep.id}>{ep.device?.name ? `${ep.device.name} / ` : ""}{ep.name}{ep.kind ? ` (${PORT_KIND_LABELS[ep.kind as PortKind] || ep.kind})` : ""}</option>
                         ))}
                       </select>
                     </div>
@@ -5855,7 +5867,7 @@ export default function SotDbPanel({ open, onClose, navigateToDeviceId, onNaviga
                         onChange={(e) => setCreateFormData({ ...createFormData, termination_b_type: e.target.value, termination_b_id: "" })}
                         style={{ width: "100%", padding: "8px 12px", background: "#0f172a", border: "1px solid #334155", borderRadius: 6, color: "#e2e8f0" }}
                       >
-                        <option value="interface">Interface</option>
+                        <option value="interface">Signal Port</option>
                         <option value="rear_port">Rear Port</option>
                         <option value="front_port">Front Port</option>
                       </select>
@@ -5868,8 +5880,8 @@ export default function SotDbPanel({ open, onClose, navigateToDeviceId, onNaviga
                         style={{ width: "100%", padding: "8px 12px", background: "#0f172a", border: "1px solid #334155", borderRadius: 6, color: "#e2e8f0" }}
                       >
                         <option value="">Select endpoint</option>
-                        {(createFormData.termination_b_type === "rear_port" ? rearPorts : createFormData.termination_b_type === "front_port" ? frontPorts : interfaces).map((ep: any) => (
-                          <option key={ep.id} value={ep.id}>{ep.device?.name ? `${ep.device.name} / ` : ""}{ep.name}</option>
+                        {(createFormData.termination_b_type === "rear_port" ? allRearPorts : createFormData.termination_b_type === "front_port" ? allFrontPorts : allInterfaces).map((ep: any) => (
+                          <option key={ep.id} value={ep.id}>{ep.device?.name ? `${ep.device.name} / ` : ""}{ep.name}{ep.kind ? ` (${PORT_KIND_LABELS[ep.kind as PortKind] || ep.kind})` : ""}</option>
                         ))}
                       </select>
                     </div>
@@ -5982,22 +5994,23 @@ export default function SotDbPanel({ open, onClose, navigateToDeviceId, onNaviga
               {/* Cables Table */}
               {filteredCables.length > 0 && (() => {
                 // Build lookup maps for resolving cable terminations to device/port names
+                // Use ALL ports (unfiltered) so cables across devices resolve correctly
                 const portLookup = new Map<string, { deviceName: string; portName: string; portKind: string }>();
-                for (const iface of interfaces) {
+                for (const iface of allInterfaces) {
                   portLookup.set(`interface:${iface.id}`, {
                     deviceName: iface.device?.name || "?",
                     portName: iface.name,
                     portKind: PORT_KIND_LABELS[(iface.kind || "video") as PortKind] || iface.kind || "Port",
                   });
                 }
-                for (const rp of rearPorts) {
+                for (const rp of allRearPorts) {
                   portLookup.set(`rear_port:${rp.id}`, {
                     deviceName: rp.device?.name || "?",
                     portName: rp.name,
                     portKind: PORT_KIND_LABELS[(rp.kind || "video") as PortKind] || rp.kind || "Port",
                   });
                 }
-                for (const fp of frontPorts) {
+                for (const fp of allFrontPorts) {
                   portLookup.set(`front_port:${fp.id}`, {
                     deviceName: fp.device?.name || "?",
                     portName: fp.name,
