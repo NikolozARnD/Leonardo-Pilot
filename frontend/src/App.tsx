@@ -2253,11 +2253,6 @@ function LeonardoApp({
   function applyGraphsState(next: MultiCanvasState, opts?: { source?: "remote" | "local"; preserveDirty?: boolean }) {
     const source = opts?.source ?? "local";
     const preserveDirty = opts?.preserveDirty ?? false;
-    const prevSelectedIds = new Set(selectedIds);
-    const prevSelectedCableIds = new Set(selectedCableIds);
-    const prevSelectedVertexIds = new Set(selectedVertexIds);
-    const prevSelectedRouteId = selectedRouteId;
-    const prevSelectedAnchor = selectedAnchor;
 
     const nextCurrent = getGraphForCanvas(next, canvasKind, normalizedActiveLayer);
     const nextDevices = Array.isArray(nextCurrent.devices) ? nextCurrent.devices : [];
@@ -2284,12 +2279,26 @@ function LeonardoApp({
     }
 
     if (source === "remote") {
-      setSelectedIds(() => new Set(Array.from(prevSelectedIds).filter((id) => nextDeviceIds.has(id))));
-      setSelectedCableIds(() => new Set(Array.from(prevSelectedCableIds).filter((id) => nextCableIds.has(id))));
-      setSelectedVertexIds(() => new Set(Array.from(prevSelectedVertexIds).filter((id) => nextVertexIds.has(id))));
-      setSelectedRouteId(prevSelectedRouteId && nextRouteIds.has(prevSelectedRouteId) ? prevSelectedRouteId : null);
-      setSelectedAnchor(() =>
-        prevSelectedAnchor && nextRouteIds.has(prevSelectedAnchor.routeId) ? prevSelectedAnchor : null,
+      // Use functional updaters to read the CURRENT selection state.
+      // applyGraphsState may be called from WebSocket handlers whose
+      // closure captured a stale selectedIds / selectedCableIds / etc.
+      // Reading from the previous state via the updater function
+      // guarantees we preserve the user's actual selection.
+      setSelectedIds((prev: Set<string>) => {
+        const filtered = new Set(Array.from(prev).filter((id: string) => nextDeviceIds.has(id)));
+        return filtered.size === prev.size ? prev : filtered;
+      });
+      setSelectedCableIds((prev: Set<string>) => {
+        const filtered = new Set(Array.from(prev).filter((id: string) => nextCableIds.has(id)));
+        return filtered.size === prev.size ? prev : filtered;
+      });
+      setSelectedVertexIds((prev: Set<string>) => {
+        const filtered = new Set(Array.from(prev).filter((id: string) => nextVertexIds.has(id)));
+        return filtered.size === prev.size ? prev : filtered;
+      });
+      setSelectedRouteId((prev: string | null) => prev && nextRouteIds.has(prev) ? prev : null);
+      setSelectedAnchor((prev: { routeId: string; anchorId: string } | null) =>
+        prev && nextRouteIds.has(prev.routeId) ? prev : null,
       );
       // Only clear isDirty if we're NOT preserving local dirty changes
       if (!preserveDirty) {
