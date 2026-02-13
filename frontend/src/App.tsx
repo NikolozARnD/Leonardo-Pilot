@@ -55,6 +55,7 @@ import RiverConnectionsModal from "./components/modals/RiverConnectionsModal";
 import CrossPointsModal from "./components/modals/CrossPointsModal";
 import NetworkConfigModal from "./components/modals/NetworkConfigModal";
 import HelpModal from "./components/modals/HelpModal";
+import DummyDeviceModal from "./components/modals/DummyDeviceModal";
 import PortCableBibleModal from "./components/modals/PortCableBibleModal";
 import ExportCanvasPdfModal from "./components/modals/ExportCanvasPdfModal";
 import DrawingToolbar, { type DrawingTool } from "./components/DrawingToolbar";
@@ -129,7 +130,25 @@ import {
   fetchSotRearPorts,
   fetchSotFrontPorts,
   fetchSotChoices,
+  fetchSotSites,
+  fetchSotLocations,
+  fetchSotManufacturers,
+  fetchSotRoles,
+  fetchSotDeviceTypes,
+  createSotSite,
+  createSotLocation,
+  createSotManufacturer,
+  createSotRole,
+  createSotDeviceType,
+  createSotInterfaceTemplate,
+  createSotRearPortTemplate,
+  createSotFrontPortTemplate,
   type SotDevice,
+  type SotSite,
+  type SotLocation,
+  type SotManufacturer,
+  type SotDeviceRole,
+  type SotDeviceType,
 } from "./lib/sotdb";
 import { DEFAULT_ROUTE_STYLE, RouteAnchor, RoutePoint, RouteShape, RouteStyle } from "./lib/routes";
 import { createEmptyRackLayout, type Rack, type RackLayoutState } from "./lib/racks";
@@ -1007,6 +1026,7 @@ function LeonardoApp({
   const pendingUndoRedoSync = useRef<{ before: MultiCanvasState; after: MultiCanvasState } | null>(null);
 
   const [addOpen, setAddOpen] = useState(false);
+  const [dummyDeviceOpen, setDummyDeviceOpen] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
   const [isExportOpen, setIsExportOpen] = useState(false);
   const [exportSessionKey, setExportSessionKey] = useState(0);
@@ -2328,9 +2348,19 @@ function LeonardoApp({
       const entityMap = new Map(list.map((e) => [e.id, e]));
 
       for (const change of entityChanges) {
-        if (change.op === "add" || change.op === "update") {
+        if (change.op === "add") {
           if (change.entity) {
             entityMap.set(change.entityId, change.entity as T);
+          }
+        } else if (change.op === "update") {
+          if (change.entity) {
+            // Merge with existing entity to avoid losing fields from partial updates
+            const existing = entityMap.get(change.entityId);
+            if (existing) {
+              entityMap.set(change.entityId, { ...existing, ...(change.entity as T) });
+            } else {
+              entityMap.set(change.entityId, change.entity as T);
+            }
           }
         } else if (change.op === "delete") {
           entityMap.delete(change.entityId);
@@ -4706,6 +4736,60 @@ function LeonardoApp({
     };
   }
 
+  // Handler for Dummy Device modal - adds a configurable device to canvas
+  function handleDummyDeviceSubmit(payload: {
+    name: string;
+    manufacturer?: string;
+    model?: string;
+    role?: string;
+    uHeight?: number;
+    color?: string;
+    ports: Array<{ name: string; type: string; direction: "IN" | "OUT"; kind: string; family?: string }>;
+    sotDbMeta?: any;
+    sotDbDeviceId?: number;
+  }) {
+    const defaultPorts = payload.ports.map((p) => ({
+      name: p.name,
+      type: p.type,
+      direction: p.direction as "IN" | "OUT",
+      kind: (p.kind === "interface" || p.kind === "rear_port" || p.kind === "front_port") ? p.kind : "interface" as const,
+      family: p.family || null,
+      tags: (p.kind === "video" ? ["video"] : p.kind === "audio" ? ["audio"] : p.kind === "sync" ? ["sync"] : p.kind === "ip" ? ["network"] : p.kind === "fiber" ? ["fiber"] : p.kind === "control" ? ["control"] : p.kind === "power" ? ["power"] : []) as any[],
+    }));
+
+    const newGraph = addDevice(graph, {
+      type: payload.role || "device",
+      customNameBase: payload.name,
+      count: 1,
+      color: payload.color || "#475569",
+      manufacturer: payload.manufacturer,
+      model: payload.model,
+      role: payload.role,
+      uHeight: payload.uHeight || 1,
+      defaultPorts,
+      netbox: {
+        manufacturer: payload.sotDbMeta?.manufacturer || undefined,
+        deviceType: payload.sotDbMeta?.deviceType || undefined,
+        role: payload.sotDbMeta?.role || undefined,
+        site: payload.sotDbMeta?.site || undefined,
+      } as any,
+    });
+
+    // Find the newly added device and attach sotDbMeta & sotDbDeviceId
+    const addedDevice = newGraph.devices[newGraph.devices.length - 1];
+    if (addedDevice) {
+      (addedDevice as any).sotDbMeta = payload.sotDbMeta || {};
+      if (payload.sotDbDeviceId) {
+        (addedDevice as any).sotDbDeviceId = payload.sotDbDeviceId;
+      }
+      // Set customName directly (addDevice may append a number)
+      addedDevice.customName = payload.name;
+    }
+
+    serverAwareUpdateGraph(newGraph);
+    setDummyDeviceOpen(false);
+  }
+
   // Accepts both the old modal payload and the new AddEquipmentModal payload
   function handleAddSubmit(p: {
     // old fields (backwards-compat)
@@ -5463,6 +5547,95 @@ function LeonardoApp({
     };
     window.addEventListener("sotdb-devices-deleted", handler);
     return () => window.removeEventListener("sotdb-devices-deleted", handler);
+  }, [serverSyncAfterMultiCanvasUpdate, updateGraphsWithHistory]);
+
+  // When cables are deleted from SoT-DB, remove matching connections from all canvases
+  useEffect(() => {
+    const handler = (e: Event) => {
+      const deletedCables: Array<{ id: number; label?: string | null; termination_a_type: string; termination_a_id: number; termination_b_type: string; termination_b_id: number }> = (e as CustomEvent).detail?.cables;
+      if (!deletedCables || deletedCables.length === 0) return;
+
+      // Build a set of cable labels for matching
+      const labelSet = new Set<string>();
+      for (const cable of deletedCables) {
+        if (cable.label) labelSet.add(cable.label);
+      }
+
+      if (labelSet.size === 0) return;
+
+      updateGraphsWithHistory((mc) => {
+        const pruneConnections = (g: GraphState): GraphState => ({
+          ...g,
+          connections: g.connections.filter((c) => !c.label || !labelSet.has(c.label)),
+        });
+        return {
+          master: pruneConnections(mc.master),
+          layers: Object.fromEntries(
+            Object.entries(mc.layers).map(([k, g]) => [k, pruneConnections(g as GraphState)]),
+          ) as MultiCanvasState["layers"],
+        };
+      });
+      serverSyncAfterMultiCanvasUpdate();
+    };
+    window.addEventListener("sotdb-cables-deleted", handler);
+    return () => window.removeEventListener("sotdb-cables-deleted", handler);
+  }, [serverSyncAfterMultiCanvasUpdate, updateGraphsWithHistory]);
+
+  // When ports are deleted from SoT-DB, remove matching ports from canvas devices and prune connections
+  useEffect(() => {
+    const handler = (e: Event) => {
+      const deletedPorts: Array<{ id: number; name: string; device_id: number; portType: string }> = (e as CustomEvent).detail?.ports;
+      if (!deletedPorts || deletedPorts.length === 0) return;
+
+      // Group deleted ports by SoT-DB device_id → port names
+      const portNamesByDeviceId = new Map<number, Set<string>>();
+      for (const p of deletedPorts) {
+        if (!portNamesByDeviceId.has(p.device_id)) portNamesByDeviceId.set(p.device_id, new Set());
+        portNamesByDeviceId.get(p.device_id)!.add(p.name);
+      }
+
+      updateGraphsWithHistory((mc) => {
+        const patchGraph = (g: GraphState): GraphState => {
+          // Find canvas devices linked to the SoT-DB devices that had ports deleted
+          const affectedDeviceIds = new Set<string>();
+          const devicePortNames = new Map<string, Set<string>>();
+          for (const d of g.devices) {
+            const sotId = (d as any).sotDbDeviceId as number | undefined;
+            if (sotId && portNamesByDeviceId.has(sotId)) {
+              affectedDeviceIds.add(d.id);
+              devicePortNames.set(d.id, portNamesByDeviceId.get(sotId)!);
+            }
+          }
+          if (affectedDeviceIds.size === 0) return g;
+
+          return {
+            ...g,
+            devices: g.devices.map((d) => {
+              const portNames = devicePortNames.get(d.id);
+              if (!portNames) return d;
+              return { ...d, ports: d.ports.filter((p) => !portNames.has(p.name)) };
+            }),
+            connections: g.connections.filter((c) => {
+              const fromPorts = devicePortNames.get(c.from.deviceId);
+              if (fromPorts && c.from.portName && fromPorts.has(c.from.portName)) return false;
+              const toPorts = devicePortNames.get(c.to.deviceId);
+              if (toPorts && c.to.portName && toPorts.has(c.to.portName)) return false;
+              return true;
+            }),
+          };
+        };
+
+        return {
+          master: patchGraph(mc.master),
+          layers: Object.fromEntries(
+            Object.entries(mc.layers).map(([k, g]) => [k, patchGraph(g as GraphState)]),
+          ) as MultiCanvasState["layers"],
+        };
+      });
+      serverSyncAfterMultiCanvasUpdate();
+    };
+    window.addEventListener("sotdb-ports-deleted", handler);
+    return () => window.removeEventListener("sotdb-ports-deleted", handler);
   }, [serverSyncAfterMultiCanvasUpdate, updateGraphsWithHistory]);
 
   /** Open the SoT-DB panel and navigate to the device's entry in the Devices tab */
@@ -6288,6 +6461,19 @@ function LeonardoApp({
                 </button>
               );
             })}
+          </div>
+
+          {/* Dummy Device - create a configurable placeholder device */}
+          <div className="mt-4 rounded-xl border border-emerald-700/40 bg-emerald-900/10 p-2.5">
+            <div className="text-[10px] font-semibold text-emerald-500 uppercase tracking-wider mb-2">Dummy Device</div>
+            <button
+              type="button"
+              className="w-full px-3 py-2 rounded-lg bg-emerald-600/80 hover:bg-emerald-500/80 text-xs font-medium transition-all duration-150 hover:shadow-[0_0_8px_rgba(16,185,129,0.2)]"
+              onClick={() => setDummyDeviceOpen(true)}
+              title="Create a configurable dummy device on the canvas"
+            >
+              + Dummy Device
+            </button>
           </div>
 
           {/* Signal-kind port buttons (Video/Audio/Sync/Communication/IP/Fiber/Control/Power) - always visible */}
@@ -9349,6 +9535,14 @@ function LeonardoApp({
           open={addOpen}
           onClose={() => setAddOpen(false)}
           onSubmit={handleAddSubmit}
+        />
+      )}
+
+      {dummyDeviceOpen && (
+        <DummyDeviceModal
+          open={dummyDeviceOpen}
+          onClose={() => setDummyDeviceOpen(false)}
+          onAddToCanvas={handleDummyDeviceSubmit}
         />
       )}
 

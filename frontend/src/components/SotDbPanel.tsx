@@ -1000,6 +1000,43 @@ export default function SotDbPanel({ open, onClose, navigateToDeviceId, onNaviga
         );
       }
 
+      // Notify canvas to remove deleted cables visually
+      if (type === "cable") {
+        const deletedCables = cables.filter((c) => ids.has(c.id));
+        if (deletedCables.length > 0) {
+          window.dispatchEvent(
+            new CustomEvent("sotdb-cables-deleted", {
+              detail: { cables: deletedCables },
+            })
+          );
+        }
+      }
+
+      // Notify canvas to remove deleted ports visually
+      if (type === "interface" || type === "rear-port" || type === "front-port") {
+        const deletedPortInfos: { id: number; name: string; device_id: number; portType: string }[] = [];
+        if (type === "interface") {
+          for (const iface of interfaces) {
+            if (ids.has(iface.id)) deletedPortInfos.push({ id: iface.id, name: iface.name, device_id: iface.device_id, portType: "interface" });
+          }
+        } else if (type === "rear-port") {
+          for (const rp of rearPorts) {
+            if (ids.has(rp.id)) deletedPortInfos.push({ id: rp.id, name: rp.name, device_id: rp.device_id, portType: "rear_port" });
+          }
+        } else {
+          for (const fp of frontPorts) {
+            if (ids.has(fp.id)) deletedPortInfos.push({ id: fp.id, name: fp.name, device_id: fp.device_id, portType: "front_port" });
+          }
+        }
+        if (deletedPortInfos.length > 0) {
+          window.dispatchEvent(
+            new CustomEvent("sotdb-ports-deleted", {
+              detail: { ports: deletedPortInfos },
+            })
+          );
+        }
+      }
+
       clearSelection();
       await reloadFn();
       setError(null);
@@ -1022,9 +1059,31 @@ export default function SotDbPanel({ open, onClose, navigateToDeviceId, onNaviga
     if (!ok) return;
     setLoading(true);
     try {
+      // Collect port info before deletion for canvas sync
+      const deletedPortInfos: { id: number; name: string; device_id: number; portType: string }[] = [];
+      for (const iface of interfaces) {
+        if (ifaceIds.has(iface.id)) deletedPortInfos.push({ id: iface.id, name: iface.name, device_id: iface.device_id, portType: "interface" });
+      }
+      for (const rp of rearPorts) {
+        if (rpIds.has(rp.id)) deletedPortInfos.push({ id: rp.id, name: rp.name, device_id: rp.device_id, portType: "rear_port" });
+      }
+      for (const fp of frontPorts) {
+        if (fpIds.has(fp.id)) deletedPortInfos.push({ id: fp.id, name: fp.name, device_id: fp.device_id, portType: "front_port" });
+      }
+
       for (const id of ifaceIds) await deleteSotInterface(id);
       for (const id of rpIds) await deleteSotRearPort(id);
       for (const id of fpIds) await deleteSotFrontPort(id);
+
+      // Notify canvas to remove deleted ports
+      if (deletedPortInfos.length > 0) {
+        window.dispatchEvent(
+          new CustomEvent("sotdb-ports-deleted", {
+            detail: { ports: deletedPortInfos },
+          })
+        );
+      }
+
       clearSelection();
       await loadInterfaces();
       await loadRearPorts();
@@ -2063,22 +2122,58 @@ export default function SotDbPanel({ open, onClose, navigateToDeviceId, onNaviga
           );
           await loadDevices();
           break;
-        case "interface":
+        case "interface": {
+          const iface = interfaces.find((i) => i.id === id);
           await deleteSotInterface(id);
+          if (iface) {
+            window.dispatchEvent(
+              new CustomEvent("sotdb-ports-deleted", {
+                detail: { ports: [{ id: iface.id, name: iface.name, device_id: iface.device_id, portType: "interface" }] },
+              })
+            );
+          }
           await loadInterfaces();
           break;
-        case "rear-port":
+        }
+        case "rear-port": {
+          const rp = rearPorts.find((r) => r.id === id);
           await deleteSotRearPort(id);
+          if (rp) {
+            window.dispatchEvent(
+              new CustomEvent("sotdb-ports-deleted", {
+                detail: { ports: [{ id: rp.id, name: rp.name, device_id: rp.device_id, portType: "rear_port" }] },
+              })
+            );
+          }
           await loadRearPorts();
           break;
-        case "front-port":
+        }
+        case "front-port": {
+          const fp = frontPorts.find((f) => f.id === id);
           await deleteSotFrontPort(id);
+          if (fp) {
+            window.dispatchEvent(
+              new CustomEvent("sotdb-ports-deleted", {
+                detail: { ports: [{ id: fp.id, name: fp.name, device_id: fp.device_id, portType: "front_port" }] },
+              })
+            );
+          }
           await loadFrontPorts();
           break;
-        case "cable":
+        }
+        case "cable": {
+          const cable = cables.find((c) => c.id === id);
           await deleteSotCable(id);
+          if (cable) {
+            window.dispatchEvent(
+              new CustomEvent("sotdb-cables-deleted", {
+                detail: { cables: [cable] },
+              })
+            );
+          }
           await loadCables();
           break;
+        }
       }
       setError(null);
     } catch (e: any) {
@@ -4199,51 +4294,6 @@ export default function SotDbPanel({ open, onClose, navigateToDeviceId, onNaviga
                                 </select>
                                 <button
                                   onClick={() => addPortRow(kind, dir)}
-                                  style={{ padding: "4px 6px", background: dir === "IN" ? "#3b82f6" : "#22c55e", border: "none", borderRadius: 4, color: "#fff", cursor: "pointer", fontSize: 10 }}
-                                >
-                                  +{dir}
-                                </button>
-                              </div>
-                            );
-                          })}
-                        </div>
-                      ))}
-                    </div>
-                    {/* Signal-Kind Port Seeds */}
-                    <div style={{ display: "grid", gridTemplateColumns: "repeat(4, 1fr)", gap: 12, marginBottom: 16 }}>
-                      {SIGNAL_PORT_KINDS.map((sk) => (
-                        <div key={sk} style={{ padding: 8, background: "#0f172a", borderRadius: 6, border: `1px solid ${PORT_KIND_COLORS[sk]}33` }}>
-                          <div style={{ color: PORT_KIND_COLORS[sk], fontSize: 11, marginBottom: 8, fontWeight: 500 }}>{PORT_KIND_LABELS[sk]}</div>
-                          {(["IN", "OUT"] as const).map((dir) => {
-                            const seed = getSeed(sk, dir);
-                            return (
-                              <div key={dir} style={{ display: "flex", gap: 4, marginBottom: 4 }}>
-                                <input
-                                  placeholder="Base"
-                                  value={seed.base}
-                                  onChange={(e) => updateSeed(sk, dir, { base: e.target.value })}
-                                  style={{ width: 50, padding: 4, background: "#1e293b", border: "1px solid #334155", borderRadius: 4, color: "#e2e8f0", fontSize: 11 }}
-                                />
-                                <input
-                                  type="number"
-                                  min={1}
-                                  placeholder="#"
-                                  value={seed.qty}
-                                  onChange={(e) => updateSeed(sk, dir, { qty: parseInt(e.target.value, 10) || 1 })}
-                                  style={{ width: 32, padding: 4, background: "#1e293b", border: "1px solid #334155", borderRadius: 4, color: "#e2e8f0", fontSize: 11 }}
-                                />
-                                <select
-                                  value={seed.type}
-                                  onChange={(e) => updateSeed(sk, dir, { type: e.target.value })}
-                                  style={{ flex: 1, padding: 4, background: "#1e293b", border: "1px solid #334155", borderRadius: 4, color: "#e2e8f0", fontSize: 10 }}
-                                >
-                                  <option value="">Type</option>
-                                  {getPortTypeOptions(sk).map((t) => (
-                                    <option key={t.value} value={t.value}>{t.label}</option>
-                                  ))}
-                                </select>
-                                <button
-                                  onClick={() => addPortRow(sk, dir)}
                                   style={{ padding: "4px 6px", background: dir === "IN" ? "#3b82f6" : "#22c55e", border: "none", borderRadius: 4, color: "#fff", cursor: "pointer", fontSize: 10 }}
                                 >
                                   +{dir}
