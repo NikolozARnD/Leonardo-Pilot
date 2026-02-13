@@ -1137,20 +1137,22 @@ def _parse_manual_label(label: str) -> tuple[str, int]:
     return prefix, num
 
 
-def _resolve_sot_interface(
+def _resolve_sot_port(
     repo, session, project_id: str, endpoint, all_devices: list
-) -> int:
-    """Resolve a canvas PortEndpoint to a SoT-DB interface ID.
+) -> tuple:
+    """Resolve a canvas PortEndpoint to a SoT-DB port type and ID.
 
     Walks canvas devices to find sotDbDeviceId, then looks up matching
-    interface by port name.  Returns 0 if unresolvable.
+    interface, rear port, or front port by name.
+    Returns (termination_type, port_id) — e.g. ("interface", 42).
+    Returns ("interface", 0) if unresolvable.
     """
     if not endpoint:
-        return 0
+        return ("interface", 0)
     device_id = endpoint.deviceId
     port_name = endpoint.portName or endpoint.portId
     if not device_id:
-        return 0
+        return ("interface", 0)
 
     # Find the canvas device and its SoT-DB id
     sot_device_id = None
@@ -1159,16 +1161,44 @@ def _resolve_sot_interface(
             sot_device_id = d.get("sotDbDeviceId")
             break
     if not sot_device_id:
-        return 0
+        return ("interface", 0)
+
+    dev_id = int(sot_device_id)
 
     # Look up the SoT-DB interfaces for this device
-    interfaces = repo.list_interfaces(session, device_id=int(sot_device_id))
+    interfaces = repo.list_interfaces(session, device_id=dev_id)
     if not port_name:
-        return interfaces[0]["id"] if interfaces else 0
+        return ("interface", interfaces[0]["id"]) if interfaces else ("interface", 0)
     for iface in interfaces:
         if iface.get("name") == port_name or iface.get("label") == port_name:
-            return iface["id"]
-    return 0
+            return ("interface", iface["id"])
+
+    # Also search rear ports and front ports
+    try:
+        rear_ports = repo.list_rear_ports(session, device_id=dev_id)
+        for rp in rear_ports:
+            if rp.get("name") == port_name or rp.get("label") == port_name:
+                return ("rear_port", rp["id"])
+    except Exception:
+        pass
+
+    try:
+        front_ports = repo.list_front_ports(session, device_id=dev_id)
+        for fp in front_ports:
+            if fp.get("name") == port_name or fp.get("label") == port_name:
+                return ("front_port", fp["id"])
+    except Exception:
+        pass
+
+    return ("interface", 0)
+
+
+def _resolve_sot_interface(
+    repo, session, project_id: str, endpoint, all_devices: list
+) -> int:
+    """Backwards-compatible wrapper that returns just the port ID."""
+    _, port_id = _resolve_sot_port(repo, session, project_id, endpoint, all_devices)
+    return port_id
 
 
 def _sync_cables_to_sotdb(project_id: str, cables: List[CableRecord]):
@@ -1197,9 +1227,9 @@ def _sync_cables_to_sotdb(project_id: str, cables: List[CableRecord]):
                 if existing:
                     continue
 
-                # Resolve SoT-DB interface IDs from canvas endpoints
-                term_a_id = _resolve_sot_interface(repo, session, project_id, cable.a, all_devices)
-                term_b_id = _resolve_sot_interface(repo, session, project_id, cable.b, all_devices)
+                # Resolve SoT-DB port type and IDs from canvas endpoints
+                term_a_type, term_a_id = _resolve_sot_port(repo, session, project_id, cable.a, all_devices)
+                term_b_type, term_b_id = _resolve_sot_port(repo, session, project_id, cable.b, all_devices)
 
                 # Build description with device/port info for display
                 desc_parts = []
@@ -1215,9 +1245,9 @@ def _sync_cables_to_sotdb(project_id: str, cables: List[CableRecord]):
 
                 repo.create_cable(
                     session,
-                    termination_a_type="interface",
+                    termination_a_type=term_a_type,
                     termination_a_id=term_a_id,
-                    termination_b_type="interface",
+                    termination_b_type=term_b_type,
                     termination_b_id=term_b_id,
                     project_id=project_id,
                     label=cable.label,
