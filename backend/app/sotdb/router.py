@@ -337,6 +337,7 @@ class InterfaceCreate(BaseModel):
     name: str
     type: str
     kind: Optional[str] = None  # signal kind: video, audio, sync, communication, ip, fiber, control, power
+    direction: Optional[str] = None  # IN, OUT, BIDI
     label: Optional[str] = None
     enabled: bool = True
     description: Optional[str] = None
@@ -347,6 +348,7 @@ class InterfaceUpdate(BaseModel):
     label: Optional[str] = None
     type: Optional[str] = None
     kind: Optional[str] = None
+    direction: Optional[str] = None
     enabled: Optional[bool] = None
     description: Optional[str] = None
 
@@ -356,6 +358,7 @@ class RearPortCreate(BaseModel):
     name: str
     type: str
     kind: Optional[str] = None  # signal kind
+    direction: Optional[str] = None  # IN, OUT, BIDI
     positions: int = 1
     label: Optional[str] = None
     description: Optional[str] = None
@@ -366,6 +369,7 @@ class RearPortUpdate(BaseModel):
     label: Optional[str] = None
     type: Optional[str] = None
     kind: Optional[str] = None
+    direction: Optional[str] = None
     positions: Optional[int] = None
     description: Optional[str] = None
 
@@ -375,6 +379,7 @@ class FrontPortCreate(BaseModel):
     name: str
     type: str
     kind: Optional[str] = None  # signal kind
+    direction: Optional[str] = None  # IN, OUT, BIDI
     rear_port_id: Optional[int] = None
     rear_port_position: int = 1
     label: Optional[str] = None
@@ -386,6 +391,7 @@ class FrontPortUpdate(BaseModel):
     label: Optional[str] = None
     type: Optional[str] = None
     kind: Optional[str] = None
+    direction: Optional[str] = None
     rear_port_id: Optional[int] = None
     rear_port_position: Optional[int] = None
     description: Optional[str] = None

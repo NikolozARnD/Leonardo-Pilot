@@ -131,6 +131,34 @@ def _seed_default_roles(engine):
         session.commit()
 
 
+def _migrate_port_unique_constraints(engine):
+    """Migrate port unique constraints to include direction column.
+
+    Old constraints: (device_id, name) — prevented same-name IN + OUT ports.
+    New constraints: (device_id, name, direction) — allows same name with
+    different directions on the same device.
+    """
+    migrations = [
+        ("sot_interfaces", "uq_sot_interfaces_device_name", "uq_sot_interfaces_device_name_dir", ["device_id", "name", "direction"]),
+        ("sot_rear_ports", "uq_sot_rear_ports_device_name", "uq_sot_rear_ports_device_name_dir", ["device_id", "name", "direction"]),
+        ("sot_front_ports", "uq_sot_front_ports_device_name", "uq_sot_front_ports_device_name_dir", ["device_id", "name", "direction"]),
+    ]
+    inspector = sa_inspect(engine)
+    for table, old_name, new_name, cols in migrations:
+        if table not in inspector.get_table_names():
+            continue
+        existing = {c["name"] for c in inspector.get_unique_constraints(table)}
+        if new_name in existing:
+            continue  # already migrated
+        with engine.begin() as conn:
+            if old_name in existing:
+                conn.execute(text(f'ALTER TABLE "{table}" DROP CONSTRAINT "{old_name}"'))
+                logger.info("Dropped old constraint %s on %s", old_name, table)
+            col_list = ", ".join(f'"{c}"' for c in cols)
+            conn.execute(text(f'ALTER TABLE "{table}" ADD CONSTRAINT "{new_name}" UNIQUE ({col_list})'))
+            logger.info("Added new constraint %s on %s", new_name, table)
+
+
 def init_sotdb():
     """Initialize SoT-DB tables in the database."""
     USE_DB = os.getenv("USE_DB", "0") == "1"
@@ -153,6 +181,13 @@ def init_sotdb():
     logger.info("Creating SoT-DB tables...")
     SotBase.metadata.create_all(engine)
     logger.info("SoT-DB tables created successfully")
+
+    # Migrate port unique constraints to include direction
+    logger.info("Checking port unique constraints...")
+    try:
+        _migrate_port_unique_constraints(engine)
+    except Exception as exc:
+        logger.warning("Port constraint migration failed (non-fatal): %s", exc)
 
     # Fix dangerous CASCADE foreign keys on sot_devices → RESTRICT
     logger.info("Checking device FK cascade rules...")

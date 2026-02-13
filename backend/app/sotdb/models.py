@@ -519,6 +519,7 @@ class SotInterface(SotBase):
     label: Mapped[str | None] = mapped_column(String(255), nullable=True)
     type: Mapped[str] = mapped_column(String(50), nullable=False)
     kind: Mapped[str | None] = mapped_column(String(50), nullable=True)  # signal kind: video, audio, sync, communication, ip, fiber, control, power
+    direction: Mapped[str | None] = mapped_column(String(10), nullable=True)  # IN, OUT, BIDI
     enabled: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     description: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(
@@ -528,7 +529,7 @@ class SotInterface(SotBase):
     device: Mapped["SotDevice"] = relationship(back_populates="interfaces")
 
     __table_args__ = (
-        UniqueConstraint("device_id", "name", name="uq_sot_interfaces_device_name"),
+        UniqueConstraint("device_id", "name", "direction", name="uq_sot_interfaces_device_name_dir"),
     )
 
 
@@ -547,6 +548,7 @@ class SotRearPort(SotBase):
     label: Mapped[str | None] = mapped_column(String(255), nullable=True)
     type: Mapped[str] = mapped_column(String(50), nullable=False)
     kind: Mapped[str | None] = mapped_column(String(50), nullable=True)  # signal kind: video, audio, sync, communication, ip, fiber, control, power
+    direction: Mapped[str | None] = mapped_column(String(10), nullable=True)  # IN, OUT, BIDI
     positions: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
     description: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(
@@ -556,7 +558,7 @@ class SotRearPort(SotBase):
     device: Mapped["SotDevice"] = relationship(back_populates="rear_ports")
 
     __table_args__ = (
-        UniqueConstraint("device_id", "name", name="uq_sot_rear_ports_device_name"),
+        UniqueConstraint("device_id", "name", "direction", name="uq_sot_rear_ports_device_name_dir"),
     )
 
 
@@ -575,6 +577,7 @@ class SotFrontPort(SotBase):
     label: Mapped[str | None] = mapped_column(String(255), nullable=True)
     type: Mapped[str] = mapped_column(String(50), nullable=False)
     kind: Mapped[str | None] = mapped_column(String(50), nullable=True)  # signal kind: video, audio, sync, communication, ip, fiber, control, power
+    direction: Mapped[str | None] = mapped_column(String(10), nullable=True)  # IN, OUT, BIDI
     rear_port_id: Mapped[int | None] = mapped_column(
         Integer, ForeignKey("sot_rear_ports.id", ondelete="SET NULL"), nullable=True
     )
@@ -587,7 +590,7 @@ class SotFrontPort(SotBase):
     device: Mapped["SotDevice"] = relationship(back_populates="front_ports")
 
     __table_args__ = (
-        UniqueConstraint("device_id", "name", name="uq_sot_front_ports_device_name"),
+        UniqueConstraint("device_id", "name", "direction", name="uq_sot_front_ports_device_name_dir"),
     )
 
 
