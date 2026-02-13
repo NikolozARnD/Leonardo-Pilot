@@ -4,28 +4,7 @@ import type { GraphState } from "../lib/editor";
 import { getDeviceUiName } from "../lib/deviceDisplay";
 import { useNetboxRegistry } from "../hooks/useNetboxRegistry";
 import { useStore } from "../store/useStore";
-import {
-  fetchSotDevice,
-  fetchSotDevices,
-  fetchSotSites,
-  fetchSotLocations,
-  fetchSotManufacturers,
-  fetchSotRoles,
-  fetchSotDeviceTypes,
-  createSotSite,
-  createSotLocation,
-  createSotManufacturer,
-  createSotRole,
-  createSotDeviceType,
-  type SotDevice,
-  type SotDeviceLicense,
-  type SotSite,
-  type SotLocation,
-  type SotManufacturer,
-  type SotDeviceRole,
-  type SotDeviceType,
-} from "../lib/sotdb";
-import { SearchableCreatableSelect } from "./modals/DummyDeviceModal";
+import { fetchSotDevice, fetchSotDevices, type SotDevice, type SotDeviceLicense } from "../lib/sotdb";
 
 interface PropertiesTabProps {
   graph: GraphState;
@@ -36,8 +15,21 @@ interface PropertiesTabProps {
 
 /* ── tiny reusable pieces ─────────────────────────────────── */
 
-/** Section heading with optional count badge */
-function SectionHead({ label, count, color = "sky" }: { label: string; count?: number; color?: "sky" | "emerald" | "amber" | "violet" | "slate" }) {
+/** Collapsible section wrapper */
+function CollapsibleSection({
+  label,
+  count,
+  color = "sky",
+  defaultOpen = true,
+  children,
+}: {
+  label: string;
+  count?: number;
+  color?: "sky" | "emerald" | "amber" | "violet" | "slate";
+  defaultOpen?: boolean;
+  children: React.ReactNode;
+}) {
+  const [open, setOpen] = React.useState(defaultOpen);
   const colorMap: Record<string, string> = {
     sky:     "text-sky-400     border-sky-500/30",
     emerald: "text-emerald-400 border-emerald-500/30",
@@ -47,13 +39,20 @@ function SectionHead({ label, count, color = "sky" }: { label: string; count?: n
   };
   const cls = colorMap[color] ?? colorMap.slate;
   return (
-    <div className={`flex items-center gap-2 mb-1.5 pb-1 border-b ${cls}`}>
-      <span className="text-[11px] uppercase tracking-wider font-semibold">{label}</span>
-      {count != null && (
-        <span className="ml-auto text-[10px] rounded-full bg-slate-800 px-1.5 py-0.5 tabular-nums text-slate-300 border border-slate-700">
-          {count}
-        </span>
-      )}
+    <div className="px-3">
+      <div
+        className={`flex items-center gap-2 mb-1.5 pb-1 border-b ${cls} cursor-pointer select-none`}
+        onClick={() => setOpen((v) => !v)}
+      >
+        <span className={`text-[10px] transition-transform duration-150 ${open ? "rotate-90" : ""}`} style={{ display: "inline-block", width: 10 }}>▶</span>
+        <span className="text-[11px] uppercase tracking-wider font-semibold">{label}</span>
+        {count != null && (
+          <span className="ml-auto text-[10px] rounded-full bg-slate-800 px-1.5 py-0.5 tabular-nums text-slate-300 border border-slate-700">
+            {count}
+          </span>
+        )}
+      </div>
+      {open && children}
     </div>
   );
 }
@@ -195,8 +194,7 @@ function InstalledCardsInfo({
   return (
     <>
     {mergedChildren.length > 0 && (
-    <div className="px-3 pb-2">
-      <SectionHead label="Cards / Modules" count={loading ? undefined : mergedChildren.length} color="emerald" />
+      <CollapsibleSection label="Cards / Modules" count={loading ? undefined : mergedChildren.length} color="emerald">
       {loading ? (
         <div className="text-[11px] text-slate-500 py-2 animate-pulse">Loading installed cards...</div>
       ) : (
@@ -309,13 +307,12 @@ function InstalledCardsInfo({
           </div>
         </PanelCard>
       )}
-    </div>
+      </CollapsibleSection>
     )}
 
     {/* ── Licenses ── */}
     {deviceLicenses.length > 0 && (
-      <div className="px-3">
-        <SectionHead label="Licenses" count={deviceLicenses.length} color="violet" />
+      <CollapsibleSection label="Licenses" count={deviceLicenses.length} color="violet">
         <PanelCard accent="violet">
           <div className="max-h-52 overflow-y-auto">
             <div className="divide-y divide-slate-700/30">
@@ -330,7 +327,7 @@ function InstalledCardsInfo({
             </div>
           </div>
         </PanelCard>
-      </div>
+      </CollapsibleSection>
     )}
     </>
   );
@@ -356,165 +353,6 @@ export default function PropertiesTab({
   const bayInstall = netboxDeviceId != null ? bayInstallationsByChildId[Number(netboxDeviceId)] : null;
   const unitHeight = getDisplayUnitHeight(selectedDevice);
 
-  // Leonardo SoT DB fields state
-  const [sotSites, setSotSites] = React.useState<SotSite[]>([]);
-  const [sotLocations, setSotLocations] = React.useState<SotLocation[]>([]);
-  const [sotManufacturers, setSotManufacturers] = React.useState<SotManufacturer[]>([]);
-  const [sotRoles, setSotRoles] = React.useState<SotDeviceRole[]>([]);
-  const [sotDeviceTypes, setSotDeviceTypes] = React.useState<SotDeviceType[]>([]);
-  const [sotFieldsLoaded, setSotFieldsLoaded] = React.useState(false);
-
-  const [selSite, setSelSite] = React.useState("");
-  const [selLocation, setSelLocation] = React.useState("");
-  const [selManufacturer, setSelManufacturer] = React.useState("");
-  const [selRole, setSelRole] = React.useState("");
-  const [selDeviceType, setSelDeviceType] = React.useState("");
-
-  // Load SoT-DB reference data once
-  React.useEffect(() => {
-    let cancelled = false;
-    (async () => {
-      try {
-        const [s, l, m, r, dt] = await Promise.all([
-          fetchSotSites(), fetchSotLocations(), fetchSotManufacturers(), fetchSotRoles(), fetchSotDeviceTypes(),
-        ]);
-        if (cancelled) return;
-        setSotSites(s); setSotLocations(l); setSotManufacturers(m); setSotRoles(r); setSotDeviceTypes(dt);
-        setSotFieldsLoaded(true);
-      } catch { /* ignore load failure */ }
-    })();
-    return () => { cancelled = true; };
-  }, []);
-
-  // Sync selected SoT-DB values from device metadata when device selection changes
-  React.useEffect(() => {
-    if (!selectedDevice) {
-      setSelSite(""); setSelLocation(""); setSelManufacturer(""); setSelRole(""); setSelDeviceType("");
-      return;
-    }
-    const meta = (selectedDevice as any).sotDbMeta;
-    if (meta) {
-      setSelSite(meta.site?.id ? String(meta.site.id) : meta.site?.name ? `__new__:${meta.site.name}` : "");
-      setSelLocation(meta.location?.id ? String(meta.location.id) : meta.location?.name ? `__new__:${meta.location.name}` : "");
-      setSelManufacturer(meta.manufacturer?.id ? String(meta.manufacturer.id) : meta.manufacturer?.name ? `__new__:${meta.manufacturer.name}` : "");
-      setSelRole(meta.role?.id ? String(meta.role.id) : meta.role?.name ? `__new__:${meta.role.name}` : "");
-      setSelDeviceType(meta.deviceType?.id ? String(meta.deviceType.id) : meta.deviceType?.model ? `__new__:${meta.deviceType.model}` : "");
-    } else {
-      const asAny = selectedDevice as any;
-      setSelManufacturer(asAny.manufacturer ? `__new__:${asAny.manufacturer}` : "");
-      setSelDeviceType(asAny.model ? `__new__:${asAny.model}` : "");
-      setSelRole(asAny.role ? `__new__:${asAny.role}` : "");
-      setSelSite(""); setSelLocation("");
-    }
-  }, [selectedDeviceId, selectedDevice]);
-
-  // Helper to parse __new__ values
-  const parseVal = (val: string): { id: number | null; name: string; isNew: boolean } => {
-    if (val.startsWith("__new__:")) return { id: null, name: val.slice(8), isNew: true };
-    const numId = parseInt(val, 10);
-    return { id: isNaN(numId) ? null : numId, name: "", isNew: false };
-  };
-
-  // Filtered lists
-  const filteredSotLocations = React.useMemo(() => {
-    const { id: siteId } = parseVal(selSite);
-    if (!siteId) return sotLocations;
-    return sotLocations.filter((l) => l.site_id === siteId);
-  }, [sotLocations, selSite]);
-
-  const filteredSotDeviceTypes = React.useMemo(() => {
-    const { id: mfgId } = parseVal(selManufacturer);
-    if (!mfgId) return sotDeviceTypes;
-    return sotDeviceTypes.filter((dt) => dt.manufacturer_id === mfgId);
-  }, [sotDeviceTypes, selManufacturer]);
-
-  // Commit SoT-DB field changes to device
-  const commitSotField = React.useCallback(async (field: string, val: string, isNew: boolean) => {
-    if (!selectedDevice) return;
-
-    // Update local state
-    switch (field) {
-      case "site": setSelSite(val); setSelLocation(""); break;
-      case "location": setSelLocation(val); break;
-      case "manufacturer": setSelManufacturer(val); setSelDeviceType(""); break;
-      case "role": setSelRole(val); break;
-      case "deviceType": setSelDeviceType(val); break;
-    }
-
-    // Build updated sotDbMeta
-    const currentMeta = (selectedDevice as any).sotDbMeta || {};
-    const updates: Record<string, unknown> = {};
-
-    // Resolve the value
-    const parsed = parseVal(val);
-    if (isNew) {
-      const customName = val.startsWith("__new__:") ? val.slice(8) : val;
-      // Create in SoT-DB immediately
-      try {
-        if (field === "site") {
-          const created = await createSotSite({ name: customName, slug: customName.toLowerCase().replace(/\s+/g, "-") });
-          setSotSites((prev) => [...prev, created]);
-          setSelSite(String(created.id));
-          updates.sotDbMeta = { ...currentMeta, site: { id: created.id, name: created.name, slug: created.slug } };
-        } else if (field === "location") {
-          const siteId = parseVal(selSite).id;
-          if (siteId) {
-            const created = await createSotLocation({ name: customName, slug: customName.toLowerCase().replace(/\s+/g, "-"), site_id: siteId });
-            setSotLocations((prev) => [...prev, created]);
-            setSelLocation(String(created.id));
-            updates.sotDbMeta = { ...currentMeta, location: { id: created.id, name: created.name, slug: created.slug } };
-          }
-        } else if (field === "manufacturer") {
-          const created = await createSotManufacturer({ name: customName, slug: customName.toLowerCase().replace(/\s+/g, "-") });
-          setSotManufacturers((prev) => [...prev, created]);
-          setSelManufacturer(String(created.id));
-          updates.manufacturer = customName;
-          updates.sotDbMeta = { ...currentMeta, manufacturer: { id: created.id, name: created.name } };
-        } else if (field === "role") {
-          const created = await createSotRole({ name: customName, slug: customName.toLowerCase().replace(/\s+/g, "-") });
-          setSotRoles((prev) => [...prev, created]);
-          setSelRole(String(created.id));
-          updates.role = customName;
-          updates.sotDbMeta = { ...currentMeta, role: { id: created.id, name: created.name, slug: created.slug } };
-        } else if (field === "deviceType") {
-          const mfgId = parseVal(selManufacturer).id;
-          if (mfgId) {
-            const created = await createSotDeviceType({ model: customName, slug: customName.toLowerCase().replace(/\s+/g, "-"), manufacturer_id: mfgId });
-            setSotDeviceTypes((prev) => [...prev, created]);
-            setSelDeviceType(String(created.id));
-            updates.model = customName;
-            updates.sotDbMeta = { ...currentMeta, deviceType: { id: created.id, model: created.model, slug: created.slug, manufacturer: created.manufacturer } };
-          }
-        }
-      } catch { /* creation failed - keep custom value as-is */ }
-    } else {
-      // Existing SoT-DB entry selected
-      if (field === "site") {
-        const site = parsed.id ? sotSites.find((s) => s.id === parsed.id) : null;
-        updates.sotDbMeta = { ...currentMeta, site: site ? { id: site.id, name: site.name, slug: site.slug } : undefined };
-      } else if (field === "location") {
-        const loc = parsed.id ? sotLocations.find((l) => l.id === parsed.id) : null;
-        updates.sotDbMeta = { ...currentMeta, location: loc ? { id: loc.id, name: loc.name, slug: loc.slug } : undefined };
-      } else if (field === "manufacturer") {
-        const mfg = parsed.id ? sotManufacturers.find((m) => m.id === parsed.id) : null;
-        updates.manufacturer = mfg?.name || undefined;
-        updates.sotDbMeta = { ...currentMeta, manufacturer: mfg ? { id: mfg.id, name: mfg.name } : undefined };
-      } else if (field === "role") {
-        const role = parsed.id ? sotRoles.find((r) => r.id === parsed.id) : null;
-        updates.role = role?.name || undefined;
-        updates.sotDbMeta = { ...currentMeta, role: role ? { id: role.id, name: role.name, slug: role.slug, color: role.color } : undefined };
-      } else if (field === "deviceType") {
-        const dt = parsed.id ? sotDeviceTypes.find((d) => d.id === parsed.id) : null;
-        updates.model = dt?.model || undefined;
-        updates.sotDbMeta = { ...currentMeta, deviceType: dt ? { id: dt.id, model: dt.model, slug: dt.slug, u_height: dt.u_height, manufacturer: dt.manufacturer } : undefined };
-      }
-    }
-
-    if (Object.keys(updates).length > 0) {
-      onUpdateDevice(selectedDevice.id, updates);
-    }
-  }, [selectedDevice, selSite, selManufacturer, sotSites, sotLocations, sotManufacturers, sotRoles, sotDeviceTypes, onUpdateDevice]);
-
   const displayNameForDeviceId = React.useCallback(
     (id?: string | null) => {
       const device = graph.devices.find((d) => d.id === id);
@@ -522,6 +360,9 @@ export default function PropertiesTab({
     },
     [graph.devices]
   );
+
+  // Resolve SoT-DB details from device metadata (read-only)
+  const sotMeta = (selectedDevice as any)?.sotDbMeta;
 
   if (!selectedDevice) {
     return (
@@ -551,105 +392,44 @@ export default function PropertiesTab({
         </div>
       </div>
 
-      {/* ── Leonardo SoT DB ── */}
-      <div className="px-3">
-        <SectionHead label="Leonardo SoT DB" color="emerald" />
-        <PanelCard accent="emerald">
-          <div className="p-3 space-y-2.5">
-            <div>
-              <div className="text-[10px] text-emerald-300/60 uppercase tracking-wider font-medium mb-1">Site</div>
-              <SearchableCreatableSelect
-                options={sotSites.map((s) => ({ value: String(s.id), label: s.name }))}
-                value={selSite}
-                onChange={(v, isNew) => commitSotField("site", v, isNew)}
-                placeholder="Select or create site..."
-              />
-            </div>
-            <div>
-              <div className="text-[10px] text-emerald-300/60 uppercase tracking-wider font-medium mb-1">Location</div>
-              <SearchableCreatableSelect
-                options={filteredSotLocations.map((l) => ({ value: String(l.id), label: `${l.name}${l.site?.name ? ` (${l.site.name})` : ""}` }))}
-                value={selLocation}
-                onChange={(v, isNew) => commitSotField("location", v, isNew)}
-                placeholder="Select or create location..."
-              />
-            </div>
-            <div>
-              <div className="text-[10px] text-emerald-300/60 uppercase tracking-wider font-medium mb-1">Manufacturer</div>
-              <SearchableCreatableSelect
-                options={sotManufacturers.map((m) => ({ value: String(m.id), label: m.name }))}
-                value={selManufacturer}
-                onChange={(v, isNew) => commitSotField("manufacturer", v, isNew)}
-                placeholder="Select or create manufacturer..."
-              />
-            </div>
-            <div>
-              <div className="text-[10px] text-emerald-300/60 uppercase tracking-wider font-medium mb-1">Device Role</div>
-              <SearchableCreatableSelect
-                options={sotRoles.map((r) => ({ value: String(r.id), label: r.name }))}
-                value={selRole}
-                onChange={(v, isNew) => commitSotField("role", v, isNew)}
-                placeholder="Select or create role..."
-              />
-            </div>
-            <div>
-              <div className="text-[10px] text-emerald-300/60 uppercase tracking-wider font-medium mb-1">Device Type</div>
-              <SearchableCreatableSelect
-                options={filteredSotDeviceTypes.map((dt) => ({ value: String(dt.id), label: `${dt.manufacturer?.name ? dt.manufacturer.name + " " : ""}${dt.model}` }))}
-                value={selDeviceType}
-                onChange={(v, isNew) => commitSotField("deviceType", v, isNew)}
-                placeholder="Select or create device type..."
-              />
-            </div>
-          </div>
-        </PanelCard>
-      </div>
-
-      {/* ── NetBox Details ── */}
-      {netboxActivated && netboxMeta ? (
-        <div className="px-3">
-          <SectionHead label="NetBox Details" color="sky" />
-          <PanelCard accent="sky">
+      {/* ── Leonardo SoT DB Details (read-only) ── */}
+      {sotMeta && (
+        <CollapsibleSection label="Leonardo SoT DB" color="emerald">
+          <PanelCard accent="emerald">
             <div className="divide-y divide-slate-700/30">
-              <KV label="Site">{netboxMeta.site?.name || netboxMeta.site?.slug || netboxMeta.siteSlug || "—"}</KV>
-              <KV label="Role">{netboxMeta.role?.name || netboxMeta.role?.slug || "—"}</KV>
-              <KV label="Manufacturer">{netboxMeta.manufacturer?.name || "—"}</KV>
-              <KV label="Device type">{netboxMeta.deviceType?.model || netboxMeta.deviceType?.name || netboxMeta.deviceType?.slug || "—"}</KV>
-              <KV label="Rack">{netboxMeta.rackName || netboxMeta.rack?.name || netboxMeta.placement?.rackName || netboxMeta.placement?.rackId || netboxMeta.rackId || "—"}</KV>
+              <KV label="Site">{sotMeta.site?.name || "—"}</KV>
+              <KV label="Location">{sotMeta.location?.name || "—"}</KV>
+              <KV label="Manufacturer">{sotMeta.manufacturer?.name || sotMeta.deviceType?.manufacturer?.name || (selectedDevice as any).manufacturer || "—"}</KV>
+              <KV label="Role">{sotMeta.role?.name || (selectedDevice as any).role || "—"}</KV>
+              <KV label="Device Type">{sotMeta.deviceType?.model || (selectedDevice as any).model || "—"}</KV>
+              <KV label="Rack">
+                {(() => {
+                  const directRack = sotMeta.rack?.name;
+                  if (directRack) return directRack;
+                  const parentSotId = sotMeta.parentDeviceId;
+                  if (parentSotId) {
+                    const parentDev = graph.devices.find((d) => (d as any).sotDbDeviceId === parentSotId);
+                    const parentRack = (parentDev as any)?.sotDbMeta?.rack?.name;
+                    if (parentRack) return <>{parentRack} <span className="text-emerald-400/50 text-[9px]">(via frame)</span></>;
+                  }
+                  return "—";
+                })()}
+              </KV>
               <KV label="Position">
                 {(() => {
-                  const posValue = typeof netboxMeta.position === "number" ? netboxMeta.position : netboxMeta.position?.uStart ?? netboxMeta.placement?.uStart;
-                  const endValue = (typeof netboxMeta.position === "object" && netboxMeta.position ? netboxMeta.position.uEnd : undefined) ?? netboxMeta.placement?.uEnd;
-                  const faceValue = netboxMeta.face ?? (typeof netboxMeta.position === "object" && netboxMeta.position ? netboxMeta.position.face : undefined) ?? netboxMeta.placement?.face;
-                  if (posValue == null && !faceValue) return "—";
-                  const rangeText = endValue ? `${posValue ?? "?"}-${endValue}` : posValue ?? "?";
-                  return `${faceValue ?? ""} U${rangeText}`.trim();
+                  const pos = sotMeta.position;
+                  const face = sotMeta.face;
+                  if (pos == null && !face) return "—";
+                  return `${face || ""} U${pos ?? "?"}`.trim();
                 })()}
               </KV>
             </div>
           </PanelCard>
-        </div>
-      ) : null}
-
-      {/* ── Bay Installation ── */}
-      {netboxActivated && bayInstall ? (
-        <div className="px-3">
-          <SectionHead label="Bay Installation" color="amber" />
-          <PanelCard accent="amber">
-            <div className="divide-y divide-slate-700/30">
-              <KV label="Parent device">{bayInstall.parentName || "—"}</KV>
-              <KV label="Bay">
-                {bayInstall.bayName || "—"}
-                {bayInstall.bayPosition != null ? ` (pos ${bayInstall.bayPosition})` : ""}
-              </KV>
-            </div>
-          </PanelCard>
-        </div>
-      ) : null}
+        </CollapsibleSection>
+      )}
 
       {/* ── Ports ── */}
-      <div className="px-3">
-        <SectionHead label="Ports" count={devicePorts.length} color="sky" />
+      <CollapsibleSection label="Ports" count={devicePorts.length} color="sky">
         <PanelCard accent="sky">
           <div className="max-h-52 overflow-y-auto">
             {devicePorts.length === 0 ? (
@@ -669,11 +449,10 @@ export default function PropertiesTab({
             )}
           </div>
         </PanelCard>
-      </div>
+      </CollapsibleSection>
 
       {/* ── Connections ── */}
-      <div className="px-3">
-        <SectionHead label="Connections" count={deviceConnections.length} color="amber" />
+      <CollapsibleSection label="Connections" count={deviceConnections.length} color="amber">
         <PanelCard accent="amber">
           <div className="max-h-52 overflow-y-auto">
             {deviceConnections.length === 0 ? (
@@ -696,10 +475,50 @@ export default function PropertiesTab({
             )}
           </div>
         </PanelCard>
-      </div>
+      </CollapsibleSection>
 
       {/* ── Cards / Modules ── */}
       <InstalledCardsInfo graph={graph} selectedDevice={selectedDevice} displayNameForDeviceId={displayNameForDeviceId} />
+
+      {/* ── NetBox Details (at the bottom) ── */}
+      {netboxActivated && netboxMeta ? (
+        <CollapsibleSection label="NetBox Details" color="sky">
+          <PanelCard accent="sky">
+            <div className="divide-y divide-slate-700/30">
+              <KV label="Site">{netboxMeta.site?.name || netboxMeta.site?.slug || netboxMeta.siteSlug || "—"}</KV>
+              <KV label="Role">{netboxMeta.role?.name || netboxMeta.role?.slug || "—"}</KV>
+              <KV label="Manufacturer">{netboxMeta.manufacturer?.name || "—"}</KV>
+              <KV label="Device type">{netboxMeta.deviceType?.model || netboxMeta.deviceType?.name || netboxMeta.deviceType?.slug || "—"}</KV>
+              <KV label="Rack">{netboxMeta.rackName || netboxMeta.rack?.name || netboxMeta.placement?.rackName || netboxMeta.placement?.rackId || netboxMeta.rackId || "—"}</KV>
+              <KV label="Position">
+                {(() => {
+                  const posValue = typeof netboxMeta.position === "number" ? netboxMeta.position : netboxMeta.position?.uStart ?? netboxMeta.placement?.uStart;
+                  const endValue = (typeof netboxMeta.position === "object" && netboxMeta.position ? netboxMeta.position.uEnd : undefined) ?? netboxMeta.placement?.uEnd;
+                  const faceValue = netboxMeta.face ?? (typeof netboxMeta.position === "object" && netboxMeta.position ? netboxMeta.position.face : undefined) ?? netboxMeta.placement?.face;
+                  if (posValue == null && !faceValue) return "—";
+                  const rangeText = endValue ? `${posValue ?? "?"}-${endValue}` : posValue ?? "?";
+                  return `${faceValue ?? ""} U${rangeText}`.trim();
+                })()}
+              </KV>
+            </div>
+          </PanelCard>
+        </CollapsibleSection>
+      ) : null}
+
+      {/* ── Bay Installation ── */}
+      {netboxActivated && bayInstall ? (
+        <CollapsibleSection label="Bay Installation" color="amber">
+          <PanelCard accent="amber">
+            <div className="divide-y divide-slate-700/30">
+              <KV label="Parent device">{bayInstall.parentName || "—"}</KV>
+              <KV label="Bay">
+                {bayInstall.bayName || "—"}
+                {bayInstall.bayPosition != null ? ` (pos ${bayInstall.bayPosition})` : ""}
+              </KV>
+            </div>
+          </PanelCard>
+        </CollapsibleSection>
+      ) : null}
 
       {/* ── Status dot ── */}
       <div className="mt-auto flex items-center justify-center pb-3">
