@@ -408,12 +408,40 @@ const MasterCanvasInner: React.FC<Props> = ({
     }
 
     if (missingIds.length > 0) {
-      // Find these devices in layer canvases and restore them to master
+      // Find these devices in layer canvases or rebuild from snapshot
       const toRestore: Device[] = [];
       for (const id of missingIds) {
         const found = allDevicesById.get(id);
         if (found) {
           toRestore.push(found);
+        } else {
+          // Rebuild a minimal device from the rack snapshot so the rack
+          // always has a Device object to display metadata from.
+          const slot = rackLayout.racks
+            .flatMap((r) => r.devices)
+            .find((s) => s.deviceId === id && !(s as any).isGhost);
+          const snap = slot?.deviceSnapshot;
+          if (snap) {
+            toRestore.push({
+              id,
+              type: snap.deviceType || "Device",
+              x: -9999,
+              y: -9999,
+              w: 0,
+              h: 0,
+              ports: snap.ports || [],
+              name: snap.name,
+              customName: snap.customName,
+              manufacturer: snap.manufacturer,
+              model: snap.model,
+              role: snap.role,
+              uHeight: snap.uHeight,
+              sotDbDeviceId: snap.sotDbDeviceId,
+              color: snap.color,
+              source: "sotdb",
+              _restoredFromSnapshot: true,
+            } as Device);
+          }
         }
       }
       if (toRestore.length > 0) {
@@ -1684,8 +1712,8 @@ const MasterCanvasInner: React.FC<Props> = ({
 
   const selectedDeviceId = focusedDeviceId || selectedAssignment?.deviceId || null;
   const selectedDevice = useMemo(
-    () => devices.find((device) => device.id === selectedDeviceId) ?? null,
-    [devices, selectedDeviceId],
+    () => devices.find((device) => device.id === selectedDeviceId) ?? allDevicesById.get(selectedDeviceId!) ?? null,
+    [devices, selectedDeviceId, allDevicesById],
   );
   const selectedBayParentDevice = useMemo(() => {
     if (!selectedBayParentDeviceId) return null;
@@ -1725,8 +1753,8 @@ const MasterCanvasInner: React.FC<Props> = ({
   const activeDeviceId = selectedBayChildDeviceId || selectedDeviceId;
   const activeDevice = useMemo(() => {
     if (!activeDeviceId) return null;
-    return devices.find((d) => d.id === activeDeviceId) ?? selectedDevice;
-  }, [devices, activeDeviceId, selectedDevice]);
+    return devices.find((d) => d.id === activeDeviceId) ?? allDevicesById.get(activeDeviceId) ?? selectedDevice;
+  }, [devices, activeDeviceId, allDevicesById, selectedDevice]);
 
   useEffect(() => {
     onDeviceSelected?.(activeDeviceId);
@@ -3408,6 +3436,50 @@ const MasterCanvasInner: React.FC<Props> = ({
         if (overlaps) return r;
 
         const placedDev = createdDevice ?? devices.find((d) => d.id === resolvedDeviceId);
+        // Build a full device snapshot so the rack can display metadata
+        // independently of whether the device exists in any canvas.
+        const snap = placedDev
+          ? {
+              name: (placedDev as any).name || (placedDev as any).customName || undefined,
+              customName: (placedDev as any).customName || undefined,
+              manufacturer:
+                (typeof (placedDev as any).manufacturer === "string"
+                  ? (placedDev as any).manufacturer
+                  : (placedDev as any).manufacturer?.name) ||
+                (placedDev as any).sotDbMeta?.deviceType?.manufacturer?.name ||
+                (placedDev as any).device_type?.manufacturer?.name ||
+                (placedDev as any).__nb_manufacturer ||
+                undefined,
+              model:
+                (placedDev as any).model ||
+                (placedDev as any).sotDbMeta?.deviceType?.model ||
+                (placedDev as any).device_type?.model ||
+                undefined,
+              role:
+                (typeof (placedDev as any).role === "string"
+                  ? (placedDev as any).role
+                  : (placedDev as any).role?.slug || (placedDev as any).role?.name) ||
+                (placedDev as any).sotDbMeta?.role?.name ||
+                (placedDev as any).sotDbMeta?.role?.slug ||
+                undefined,
+              deviceType:
+                (placedDev as any).type ||
+                (placedDev as any).sotDbMeta?.deviceType?.model ||
+                (placedDev as any).device_type?.model ||
+                undefined,
+              uHeight: (placedDev as any).uHeight || unitHeight,
+              sotDbDeviceId: (placedDev as any).sotDbDeviceId || undefined,
+              color: (placedDev as any).color || slotColor || undefined,
+              netboxDeviceId: netboxDeviceId || undefined,
+              ports: (placedDev as any).ports || undefined,
+            }
+          : sotDbDeviceData
+            ? {
+                name: sotDbDeviceData.name,
+                uHeight: sotDbDeviceData.uHeight,
+                color: sotDbDeviceData.roleColor || undefined,
+              }
+            : undefined;
         const assignment: RackSlotDevice = {
           deviceId: resolvedDeviceId,
           uStart,
@@ -3416,6 +3488,7 @@ const MasterCanvasInner: React.FC<Props> = ({
           color: slotColor,
           netboxDeviceId,
           label: placedDev ? getDeviceUiName(placedDev) : sotDbDeviceData?.name || resolvedDeviceId,
+          deviceSnapshot: snap,
         };
         return {
           ...r,
@@ -3678,7 +3751,22 @@ const MasterCanvasInner: React.FC<Props> = ({
           )}
           {assignments.map((slot, idx) => {
             const device = allDevicesById.get(slot.deviceId) || devices.find((d) => d.id === slot.deviceId);
-            const { manufacturerName, modelName, deviceTypeName, roleName } = getDeviceDisplayMeta(device || undefined);
+            // When device is missing (removed from all canvases), fall back to snapshot
+            const snap = slot.deviceSnapshot;
+            let manufacturerName: string | null;
+            let modelName: string | null;
+            let deviceTypeName: string | null;
+            let roleName: string | null;
+            if (device) {
+              ({ manufacturerName, modelName, deviceTypeName, roleName } = getDeviceDisplayMeta(device));
+            } else if (snap) {
+              manufacturerName = snap.manufacturer || null;
+              modelName = snap.model || null;
+              deviceTypeName = snap.deviceType || null;
+              roleName = snap.role || null;
+            } else {
+              manufacturerName = null; modelName = null; deviceTypeName = null; roleName = null;
+            }
             const roleDisplay = roleName ? safeUpper(roleName) : null;
             const displayDeviceTypeLabel =
               typeof deviceTypeName === "string" && deviceTypeName.trim().toLowerCase() === "device"
@@ -3747,9 +3835,9 @@ const MasterCanvasInner: React.FC<Props> = ({
                   <div className="flex items-start justify-between gap-2 text-[11px] font-semibold">
                     <div
                       className="truncate"
-                      title={device ? getDeviceLabel(devices, device.id, bayOccupancyByDeviceId, sotBayParentDevice ? { parentDeviceId: selectedDeviceId, childCount: sotBayChildren.length, slotCount: sotBaySlotCount } : null) : (slot.label || "Device")}
+                      title={device ? getDeviceLabel(devices, device.id, bayOccupancyByDeviceId, sotBayParentDevice ? { parentDeviceId: selectedDeviceId, childCount: sotBayChildren.length, slotCount: sotBaySlotCount } : null) : (slot.label || snap?.name || snap?.customName || "Device")}
                     >
-                      {device ? getDeviceLabel(devices, device.id, bayOccupancyByDeviceId, sotBayParentDevice ? { parentDeviceId: selectedDeviceId, childCount: sotBayChildren.length, slotCount: sotBaySlotCount } : null) : (slot.label || "Device")}
+                      {device ? getDeviceLabel(devices, device.id, bayOccupancyByDeviceId, sotBayParentDevice ? { parentDeviceId: selectedDeviceId, childCount: sotBayChildren.length, slotCount: sotBaySlotCount } : null) : (slot.label || snap?.name || snap?.customName || "Device")}
                     </div>
                     <div className="flex-none text-[10px] text-slate-50/90">
                       U{slot.uStart}–U{slot.uStart + slot.height - 1}
@@ -3921,7 +4009,7 @@ const MasterCanvasInner: React.FC<Props> = ({
               <>
                 Selected device:{" "}
                 <span className="font-semibold">
-                  {getDeviceUiName(devices.find((device) => device.id === activeDeviceId))}
+                  {getDeviceUiName(devices.find((device) => device.id === activeDeviceId) || allDevicesById.get(activeDeviceId))}
                 </span>
               </>
             )}

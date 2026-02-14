@@ -12,6 +12,22 @@ export interface RackSlotDevice {
   isGhost?: boolean;
   /** Persisted device label so rack shows name even when device is removed from canvas */
   label?: string;
+  /** Full device snapshot captured at placement time – makes rack display
+   *  independent of canvas state so removing a device from any canvas
+   *  does not affect the rack. */
+  deviceSnapshot?: {
+    name?: string;
+    customName?: string;
+    manufacturer?: string;
+    model?: string;
+    role?: string;
+    deviceType?: string;
+    uHeight?: number;
+    sotDbDeviceId?: number;
+    color?: string;
+    netboxDeviceId?: number | string | null;
+    ports?: any[];
+  };
 }
 
 export interface Rack {
