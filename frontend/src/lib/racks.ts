@@ -23,6 +23,7 @@ export interface RackSlotDevice {
     role?: string;
     deviceType?: string;
     uHeight?: number;
+    isFullDepth?: boolean;
     sotDbDeviceId?: number;
     color?: string;
     netboxDeviceId?: number | string | null;
