@@ -79,11 +79,13 @@ async function syncDeviceWithSotDb(
     await updateSotDeviceType(deviceTypeId, { u_height: uHeight });
   }
 
-  // 3. Sync rack position - prefer live placement from rack layout
+  // 3. Sync location and rack position - prefer live placement from rack layout
+  const locationId = device.sotDbMeta?.location?.id ?? device.netbox?.locationId ?? device.netbox?.location?.id ?? null;
   const placementRackId = placement?.rackId ?? device.netbox?.rackId ?? device.sotDbMeta?.rack?.id ?? null;
   const placementPosition = placement?.uStart ?? (typeof device.netbox?.position === "number" ? device.netbox.position : null) ?? device.sotDbMeta?.position ?? null;
   const placementFace = placement?.face ?? device.netbox?.face ?? device.sotDbMeta?.face ?? null;
   const positionPatch: Record<string, any> = {};
+  if (locationId != null) positionPatch.location_id = Number(locationId);
   if (placementRackId != null) positionPatch.rack_id = Number(placementRackId);
   if (typeof placementPosition === "number") positionPatch.position = placementPosition;
   if (placementFace) positionPatch.face = placementFace;
@@ -160,6 +162,8 @@ function patchGraphAfterSync(
         customName: deviceName || d.customName,
         netbox: {
           ...prevNetbox,
+          locationId: refreshed.location_id ?? refreshed.location?.id ?? prevNetbox.locationId,
+          location: refreshed.location ?? prevNetbox.location,
           rackId: refreshed.rack_id ?? refreshed.rack?.id ?? prevNetbox.rackId,
           rackName: refreshed.rack?.name ?? prevNetbox.rackName,
           position: refreshed.position ?? prevNetbox.position,
@@ -249,6 +253,33 @@ describe("syncDeviceWithSotDb", () => {
     const dev = { ...baseDevice, uHeight: 0 };
     await syncDeviceWithSotDb(dev);
     expect(updateSotDeviceType).not.toHaveBeenCalled();
+  });
+
+  it("syncs location_id from sotDbMeta", async () => {
+    const dev = {
+      ...baseDevice,
+      sotDbMeta: { ...baseDevice.sotDbMeta, location: { id: 5, name: "Room A", slug: "room-a" } },
+    };
+    await syncDeviceWithSotDb(dev, null);
+    expect(updateSotDevice).toHaveBeenCalledWith(42, expect.objectContaining({ location_id: 5 }));
+  });
+
+  it("syncs location_id from netbox.locationId when sotDbMeta has no location", async () => {
+    const dev = {
+      ...baseDevice,
+      netbox: { locationId: 8 },
+    };
+    await syncDeviceWithSotDb(dev, null);
+    expect(updateSotDevice).toHaveBeenCalledWith(42, expect.objectContaining({ location_id: 8 }));
+  });
+
+  it("syncs location_id from netbox.location.id as fallback", async () => {
+    const dev = {
+      ...baseDevice,
+      netbox: { location: { id: 12, name: "Floor 2", slug: "floor-2" } },
+    };
+    await syncDeviceWithSotDb(dev, null);
+    expect(updateSotDevice).toHaveBeenCalledWith(42, expect.objectContaining({ location_id: 12 }));
   });
 
   it("syncs rack position from placement parameter", async () => {
@@ -492,6 +523,19 @@ describe("patchGraphAfterSync", () => {
     const graph = { devices: [masterDevice] };
     const patched = patchGraphAfterSync(graph, "dev-rec-01", "", refreshedDevice);
     expect(patched.devices[0].customName).toBe("OLD-NAME");
+  });
+
+  it("updates netbox location metadata from refreshed data", () => {
+    const refreshedWithLocation = {
+      ...refreshedDevice,
+      location_id: 5,
+      location: { id: 5, name: "Room A", slug: "room-a" },
+    };
+    const graph = { devices: [masterDevice] };
+    const patched = patchGraphAfterSync(graph, "dev-rec-01", "REC.01", refreshedWithLocation);
+    expect(patched.devices[0].netbox.locationId).toBe(5);
+    expect(patched.devices[0].netbox.location).toEqual({ id: 5, name: "Room A", slug: "room-a" });
+    expect(patched.devices[0].sotDbMeta.location).toEqual({ id: 5, name: "Room A", slug: "room-a" });
   });
 
   it("preserves existing sotDbMeta fields when refreshed data is missing", () => {
