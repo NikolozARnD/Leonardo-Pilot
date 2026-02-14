@@ -3418,11 +3418,14 @@ function LeonardoApp({
     return getGraphForCanvas(graphsRef.current, canvasKind, normalizedActiveLayer);
   }, [canvasKind, normalizedActiveLayer]);
 
+  const getMultiCanvasState = useCallback(() => graphsRef.current, []);
+
   const serverAwareUpdateGraph = useServerModeGraph(
     isServerMode,
     updateGraph,
     getCurrentGraphRef,
-    activeCanvasKey
+    activeCanvasKey,
+    getMultiCanvasState
   );
 
   // ---- Phase 4B: Server-mode multi-canvas sync helper ----
