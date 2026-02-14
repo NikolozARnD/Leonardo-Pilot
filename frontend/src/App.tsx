@@ -4726,7 +4726,13 @@ function LeonardoApp({
     if (meta) {
       setCtrlSelSite(meta.site?.id ? String(meta.site.id) : meta.site?.name ? `__new__:${meta.site.name}` : "");
       setCtrlSelLocation(meta.location?.id ? String(meta.location.id) : meta.location?.name ? `__new__:${meta.location.name}` : "");
-      setCtrlSelManufacturer(meta.manufacturer?.id ? String(meta.manufacturer.id) : meta.manufacturer?.name ? `__new__:${meta.manufacturer.name}` : "");
+      setCtrlSelManufacturer(
+        meta.manufacturer?.id ? String(meta.manufacturer.id)
+        : meta.manufacturer?.name ? `__new__:${meta.manufacturer.name}`
+        : meta.deviceType?.manufacturer?.id ? String(meta.deviceType.manufacturer.id)
+        : meta.deviceType?.manufacturer?.name ? `__new__:${meta.deviceType.manufacturer.name}`
+        : ""
+      );
       setCtrlSelRole(meta.role?.id ? String(meta.role.id) : meta.role?.name ? `__new__:${meta.role.name}` : "");
       setCtrlSelDeviceType(meta.deviceType?.id ? String(meta.deviceType.id) : meta.deviceType?.model ? `__new__:${meta.deviceType.model}` : "");
     } else {
