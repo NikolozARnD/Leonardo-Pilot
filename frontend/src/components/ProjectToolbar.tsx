@@ -204,25 +204,37 @@ export default function ProjectToolbar({
         SoT-DB
       </button>
 
-      <button
-        onClick={() => {
-          if (!netboxActivated) {
-            setNetboxActivated(true);
-            return;
-          }
-          setSyncModalOpen(true);
-        }}
-        className={`px-2.5 py-1 rounded-lg text-xs disabled:opacity-40 transition-all duration-150 ${
-          netboxActivated
-            ? "bg-red-400/90 hover:bg-red-300/90 text-slate-900 hover:shadow-[0_0_8px_rgba(239,68,68,0.2)]"
-            : "bg-red-400/40 hover:bg-red-400/60 text-slate-200"
-        }`}
-        type="button"
-        disabled={syncingNetbox}
-        title={netboxActivated ? "Sync from NetBox" : "Click to activate NetBox features"}
-      >
-        {syncingNetbox ? "Syncing…" : netboxActivated ? "Sync NetBox" : "🔒 Sync NetBox"}
-      </button>
+      <div className="inline-flex items-center gap-0.5">
+        <button
+          onClick={() => {
+            if (!netboxActivated) {
+              setNetboxActivated(true);
+              return;
+            }
+            setSyncModalOpen(true);
+          }}
+          className={`px-2.5 py-1 rounded-l-lg text-xs disabled:opacity-40 transition-all duration-150 ${
+            netboxActivated
+              ? "bg-red-400/90 hover:bg-red-300/90 text-slate-900 hover:shadow-[0_0_8px_rgba(239,68,68,0.2)]"
+              : "bg-red-400/40 hover:bg-red-400/60 text-slate-200"
+          }`}
+          type="button"
+          disabled={syncingNetbox}
+          title={netboxActivated ? "Sync from NetBox" : "Click to activate NetBox features"}
+        >
+          {syncingNetbox ? "Syncing…" : netboxActivated ? "Sync NetBox" : "🔒 Sync NetBox"}
+        </button>
+        {netboxActivated && (
+          <button
+            onClick={() => setNetboxActivated(false)}
+            className="px-1.5 py-1 rounded-r-lg text-xs bg-red-400/90 hover:bg-red-300/90 text-slate-900 transition-all duration-150 border-l border-red-500/30"
+            type="button"
+            title="Lock NetBox features"
+          >
+            🔒
+          </button>
+        )}
+      </div>
 
       <LocalProjectsModal
         open={libraryOpen}

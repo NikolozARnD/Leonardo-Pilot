@@ -27,6 +27,7 @@ import {
   fetchSotRoles,
   fetchSotDevice,
   updateSotDevice,
+  updateSotRack,
   type SotSite,
   type SotLocation,
   type SotRack,
@@ -41,6 +42,7 @@ import {
 import { SearchableSelect } from "./common/SearchableSelect";
 import { portDirectionFromText } from "../lib/portDirection";
 import RegistryRackModal from "./modals/RegistryRackModal";
+import { useStore } from "../store/useStore";
 
 type DataSource = "netbox" | "sotdb";
 
@@ -361,6 +363,8 @@ const MasterCanvasInner: React.FC<Props> = ({
     refreshAllAfterSync,
     racksLoadedForKey,
   } = useNetboxRegistry();
+
+  const netboxActivated = useStore((s) => s.ui.netboxActivated);
 
   useEffect(() => {
     if (!projectId) return;
@@ -694,6 +698,7 @@ const MasterCanvasInner: React.FC<Props> = ({
   const [refreshingRackId, setRefreshingRackId] = useState<string | null>(null);
   const [rackConflict, setRackConflict] = useState<{ rackId: string; currentVersion?: string | null; lastSeen?: string | null } | null>(null);
   const [showRegisterRackModal, setShowRegisterRackModal] = useState(false);
+  const [dragHover, setDragHover] = useState<{ rackId: string; face: RackFace; targetU: number; height: number } | null>(null);
 
   const selectedSite = useMemo(
     () => netboxSites.find((s) => String(s.id) === selectedSiteId) ?? null,
@@ -3042,6 +3047,13 @@ const MasterCanvasInner: React.FC<Props> = ({
 
     setSyncingSotDbRackId(activeRackId);
     try {
+      // Sync rack u_height to SoT-DB
+      try {
+        await updateSotRack(sotDbRackId, { u_height: rack.uHeight });
+      } catch (err: any) {
+        console.warn("[SoT-DB] Failed to sync rack u_height:", err?.message);
+      }
+
       const realSlots = getRealSlotsForRack(rack);
       let updatedCount = 0;
       let failedCount = 0;
@@ -3065,11 +3077,11 @@ const MasterCanvasInner: React.FC<Props> = ({
       }
 
       if (failedCount > 0) {
-        showRackNotice(`SoT-DB sync: ${updatedCount} updated, ${failedCount} failed`, "error");
+        showRackNotice(`SoT-DB sync: rack size + ${updatedCount} devices updated, ${failedCount} failed`, "error");
       } else if (updatedCount > 0) {
-        showRackNotice(`SoT-DB sync: ${updatedCount} device(s) updated with rack info`);
+        showRackNotice(`SoT-DB sync: rack size + ${updatedCount} device(s) updated`);
       } else {
-        showRackNotice("No SoT-DB devices in this rack to sync");
+        showRackNotice("SoT-DB sync: rack size updated");
       }
     } catch (err: any) {
       showRackNotice(err?.message || "Failed to sync rack to SoT-DB", "error");
@@ -3332,6 +3344,7 @@ const MasterCanvasInner: React.FC<Props> = ({
         });
         if (overlaps) return r;
 
+        const placedDev = createdDevice ?? devices.find((d) => d.id === resolvedDeviceId);
         const assignment: RackSlotDevice = {
           deviceId: resolvedDeviceId,
           uStart,
@@ -3339,6 +3352,7 @@ const MasterCanvasInner: React.FC<Props> = ({
           face,
           color: slotColor,
           netboxDeviceId,
+          label: placedDev ? getDeviceUiName(placedDev) : sotDbDeviceData?.name || resolvedDeviceId,
         };
         return {
           ...r,
@@ -3520,42 +3534,85 @@ const MasterCanvasInner: React.FC<Props> = ({
       handleDropDeviceOnRack(rack.id, face, targetU, deviceId, netboxDeviceId);
     };
 
+    const computeTargetU = (e: React.DragEvent<HTMLDivElement>) => {
+      const rect = (e.currentTarget as HTMLDivElement).getBoundingClientRect();
+      const offset = Math.min(Math.max(0, e.clientY - rect.top), rect.height);
+      const unitsFromTop = Math.floor(offset / unitHeightPx);
+      return Math.max(1, Math.min(rack.uHeight, rack.uHeight - unitsFromTop));
+    };
+
+    const isDragHovering = dragHover && dragHover.rackId === rack.id && dragHover.face === face;
+
     return (
       <div
         className="relative border border-slate-800 rounded-lg bg-slate-950 overflow-hidden"
         style={{ height: totalHeight }}
         onDragOver={(e) => {
-          if (
+          const hasDraggable =
             e.dataTransfer.types.includes("application/x-device-id") ||
             e.dataTransfer.types.includes("application/x-rack-assignment") ||
-            e.dataTransfer.types.includes("application/x-sotdb-device-id")
-          ) {
-            e.preventDefault();
+            e.dataTransfer.types.includes("application/x-sotdb-device-id");
+          if (!hasDraggable) return;
+          e.preventDefault();
+          const targetU = computeTargetU(e);
+          // Preserve known height from ongoing drag, or default to 1U for new drops
+          let dragHeight = dragHover?.height ?? 1;
+          // Try to get height from drag data for device drags
+          if (dragHeight === 1 && e.dataTransfer.types.includes("application/x-device-id")) {
+            // Can't read data during dragover (browser restriction), use 1U default
+          }
+          if (!isDragHovering || dragHover.targetU !== targetU) {
+            setDragHover({ rackId: rack.id, face, targetU, height: dragHeight });
           }
         }}
-        onDrop={handleFaceDrop}
+        onDragLeave={(e) => {
+          // Only clear if we're actually leaving the container (not entering a child)
+          if (!e.currentTarget.contains(e.relatedTarget as Node)) {
+            setDragHover(null);
+          }
+        }}
+        onDrop={(e) => {
+          setDragHover(null);
+          handleFaceDrop(e);
+        }}
       >
         <div className="absolute inset-y-0 left-0 w-12 bg-slate-900/60 border-r border-slate-800 pointer-events-none">
-          {units.map((u, idx) => (
+          {units.map((u, idx) => {
+            const isHighlighted = isDragHovering && u <= dragHover.targetU && u >= dragHover.targetU - dragHover.height + 1;
+            return (
             <div
               key={`label-${u}`}
-              className={`flex items-center justify-center text-[11px] text-slate-400 ${idx > 0 ? "border-t border-slate-800" : ""}`}
+              className={`flex items-center justify-center text-[11px] ${isHighlighted ? "text-emerald-300 font-semibold" : "text-slate-400"} ${idx > 0 ? "border-t border-slate-800" : ""}`}
               style={{ height: unitHeightPx }}
             >
               U{u}
             </div>
-          ))}
+            );
+          })}
         </div>
         <div className="absolute inset-0" style={{ marginLeft: 48 }}>
           <div className="absolute inset-0 pointer-events-none flex flex-col">
-            {units.map((u, idx) => (
+            {units.map((u, idx) => {
+              const isHighlighted = isDragHovering && u <= dragHover.targetU && u >= dragHover.targetU - dragHover.height + 1;
+              return (
               <div
                 key={`grid-${u}`}
-                className={`${idx > 0 ? "border-t border-slate-800" : ""}`}
+                className={`${idx > 0 ? "border-t border-slate-800" : ""} ${isHighlighted ? "bg-emerald-500/20" : ""} transition-colors duration-75`}
                 style={{ height: unitHeightPx }}
               />
-            ))}
+              );
+            })}
           </div>
+          {/* Drop zone indicator */}
+          {isDragHovering && (
+            <div
+              className="absolute inset-x-0 pointer-events-none rounded border-2 border-dashed border-emerald-400/70 bg-emerald-400/10 z-10"
+              style={{
+                top: (rack.uHeight - dragHover.targetU) * unitHeightPx,
+                height: dragHover.height * unitHeightPx,
+              }}
+            />
+          )}
           {assignments.map((slot, idx) => {
             const device = devices.find((d) => d.id === slot.deviceId);
             const { manufacturerName, modelName, deviceTypeName, roleName } = getDeviceDisplayMeta(device || undefined);
@@ -3606,7 +3663,9 @@ const MasterCanvasInner: React.FC<Props> = ({
                       uStart: slot.uStart,
                     }),
                   );
+                  setDragHover({ rackId: rack.id, face, targetU: slot.uStart + slot.height - 1, height: slot.height });
                 }}
+                onDragEnd={() => setDragHover(null)}
                 onClick={() => {
                   const target = primarySlot;
                   if (!target) return;
@@ -3625,9 +3684,9 @@ const MasterCanvasInner: React.FC<Props> = ({
                   <div className="flex items-start justify-between gap-2 text-[11px] font-semibold">
                     <div
                       className="truncate"
-                      title={device ? getDeviceLabel(devices, device.id, bayOccupancyByDeviceId, sotBayParentDevice ? { parentDeviceId: selectedDeviceId, childCount: sotBayChildren.length, slotCount: sotBaySlotCount } : null) : "Device"}
+                      title={device ? getDeviceLabel(devices, device.id, bayOccupancyByDeviceId, sotBayParentDevice ? { parentDeviceId: selectedDeviceId, childCount: sotBayChildren.length, slotCount: sotBaySlotCount } : null) : (slot.label || "Device")}
                     >
-                      {device ? getDeviceLabel(devices, device.id, bayOccupancyByDeviceId, sotBayParentDevice ? { parentDeviceId: selectedDeviceId, childCount: sotBayChildren.length, slotCount: sotBaySlotCount } : null) : "Device"}
+                      {device ? getDeviceLabel(devices, device.id, bayOccupancyByDeviceId, sotBayParentDevice ? { parentDeviceId: selectedDeviceId, childCount: sotBayChildren.length, slotCount: sotBaySlotCount } : null) : (slot.label || "Device")}
                     </div>
                     <div className="flex-none text-[10px] text-slate-50/90">
                       U{slot.uStart}–U{slot.uStart + slot.height - 1}
@@ -3762,7 +3821,7 @@ const MasterCanvasInner: React.FC<Props> = ({
         </div>
       ) : null}
 
-      {rackConflict && activeRack && rackConflict.rackId === activeRack.id && (
+      {netboxActivated && rackConflict && activeRack && rackConflict.rackId === activeRack.id && (
         <div className="mb-2 rounded border border-amber-500 bg-amber-900/40 p-3 text-sm text-amber-100">
           <div className="font-semibold">NetBox rack changed since last import.</div>
           <div className="mt-2 flex flex-wrap gap-2">
@@ -4631,27 +4690,31 @@ const MasterCanvasInner: React.FC<Props> = ({
                       title="Rack height (U)"
                     />
                   )}
-                  <button
-                    type="button"
-                    className="rounded bg-slate-700 px-2 py-1 text-white hover:bg-slate-600 disabled:opacity-60"
-                    onClick={() => activeRack && void refreshRackFromNetbox(activeRack)}
-                    disabled={
-                      !activeRackId ||
-                      !activeRack?.netboxRackId ||
-                      refreshingRackId === activeRackId ||
-                      syncingRackId === activeRackId
-                    }
-                  >
-                    {refreshingRackId === activeRackId ? "Refreshing…" : "Refresh from NetBox"}
-                  </button>
-                  <button
-                    type="button"
-                    className="rounded bg-amber-600 px-2 py-1 text-white hover:bg-amber-500 disabled:opacity-60"
-                    onClick={() => void handleSyncActiveRack(false)}
-                    disabled={!activeRackId || syncingRackId === activeRackId}
-                  >
-                    {syncingRackId === activeRackId ? "Syncing…" : "Update Rack"}
-                  </button>
+                  {netboxActivated && (
+                    <button
+                      type="button"
+                      className="rounded bg-slate-700 px-2 py-1 text-white hover:bg-slate-600 disabled:opacity-60"
+                      onClick={() => activeRack && void refreshRackFromNetbox(activeRack)}
+                      disabled={
+                        !activeRackId ||
+                        !activeRack?.netboxRackId ||
+                        refreshingRackId === activeRackId ||
+                        syncingRackId === activeRackId
+                      }
+                    >
+                      {refreshingRackId === activeRackId ? "Refreshing…" : "Refresh from NetBox"}
+                    </button>
+                  )}
+                  {netboxActivated && (
+                    <button
+                      type="button"
+                      className="rounded bg-amber-600 px-2 py-1 text-white hover:bg-amber-500 disabled:opacity-60"
+                      onClick={() => void handleSyncActiveRack(false)}
+                      disabled={!activeRackId || syncingRackId === activeRackId}
+                    >
+                      {syncingRackId === activeRackId ? "Syncing…" : "Update Rack"}
+                    </button>
+                  )}
                   <button
                     type="button"
                     className="rounded bg-rose-700 px-2 py-1 text-white hover:bg-rose-600 disabled:opacity-60"
