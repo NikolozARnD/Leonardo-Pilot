@@ -3520,8 +3520,8 @@ export function Canvas({
 
     // Bay unified: compute section-based Y positions for ports
     const bayUnified = (d as any).bayUnified as Device["bayUnified"] | undefined;
-    const SECTION_LABEL_H = 20; // Height for section name label
-    const SECTION_DIVIDER_H = 1; // Divider line height
+    const SECTION_LABEL_H = 22; // Height for section name label
+    const SECTION_DIVIDER_H = 6; // Divider gap between sections
 
     // Build a map of portId → sectionIndex for bay unified devices
     const portSectionMap = new Map<string, number>();

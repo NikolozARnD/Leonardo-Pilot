@@ -1997,17 +1997,24 @@ const MasterCanvasInner: React.FC<Props> = ({
       const meta = LAYER_META.find((m) => m.key === e.key);
       if (!meta) return;
       e.preventDefault();
-      // Bay unified: when parent is a Bay and multiple children are selected, create one merged device
-      if (sotBayParentDevice?.bay_role === "bay" && selectedBayChildIds.size > 0) {
-        const selectedChildSotDevices = sotBayChildren.filter((child) => {
-          const leonardoDev = devices.find((d) => (d as any).sotDbDeviceId === child.id);
-          return leonardoDev && selectedBayChildIds.has(leonardoDev.id);
-        });
-        if (selectedChildSotDevices.length > 0 && meta.id) {
-          const unified = createBayUnifiedDevice(sotBayParentDevice, selectedChildSotDevices);
+      // Bay unified: when parent is a Bay/Frame/Holder and has children, create one merged device
+      // Use explicitly selected children if any, otherwise use ALL children
+      if (sotBayParentDevice && (sotBayParentDevice.bay_role === "bay" || sotBayParentDevice.bay_role === "frame" || sotBayParentDevice.bay_role === "holder") && sotBayChildren.length > 0) {
+        let childSotDevices: SotDevice[];
+        if (selectedBayChildIds.size > 0) {
+          childSotDevices = sotBayChildren.filter((child) => {
+            const leonardoDev = devices.find((d) => (d as any).sotDbDeviceId === child.id);
+            return leonardoDev && selectedBayChildIds.has(leonardoDev.id);
+          });
+        } else {
+          // No children explicitly selected — include ALL installed children
+          childSotDevices = sotBayChildren;
+        }
+        if (childSotDevices.length > 0 && meta.id) {
+          const unified = createBayUnifiedDevice(sotBayParentDevice, childSotDevices);
           if (unified) {
             onAssignDeviceToLayer?.(unified.id, meta.id);
-            showRackNotice(`Added Bay "${sotBayParentDevice.name}" with ${selectedChildSotDevices.length} cards/modules`, "success");
+            showRackNotice(`Added Bay "${sotBayParentDevice.name}" with ${childSotDevices.length} cards/modules`, "success");
           }
         }
         return;
@@ -4230,18 +4237,24 @@ const MasterCanvasInner: React.FC<Props> = ({
               key={id}
               className="rounded bg-slate-700 px-2 py-1 hover:bg-slate-600"
               onClick={() => {
-                // Bay unified: when parent is a Bay and multiple children are selected, create one merged device
-                if (sotBayParentDevice?.bay_role === "bay" && selectedBayChildIds.size > 0) {
-                  // Gather the SoT child devices for the selected Leonardo device IDs
-                  const selectedChildSotDevices = sotBayChildren.filter((child) => {
-                    const leonardoDev = devices.find((d) => (d as any).sotDbDeviceId === child.id);
-                    return leonardoDev && selectedBayChildIds.has(leonardoDev.id);
-                  });
-                  if (selectedChildSotDevices.length > 0) {
-                    const unified = createBayUnifiedDevice(sotBayParentDevice, selectedChildSotDevices);
+                // Bay unified: when parent is a Bay/Frame/Holder and has children, create one merged device
+                // Use explicitly selected children if any, otherwise use ALL children
+                if (sotBayParentDevice && (sotBayParentDevice.bay_role === "bay" || sotBayParentDevice.bay_role === "frame" || sotBayParentDevice.bay_role === "holder") && sotBayChildren.length > 0) {
+                  let childSotDevices: SotDevice[];
+                  if (selectedBayChildIds.size > 0) {
+                    childSotDevices = sotBayChildren.filter((child) => {
+                      const leonardoDev = devices.find((d) => (d as any).sotDbDeviceId === child.id);
+                      return leonardoDev && selectedBayChildIds.has(leonardoDev.id);
+                    });
+                  } else {
+                    // No children explicitly selected — include ALL installed children
+                    childSotDevices = sotBayChildren;
+                  }
+                  if (childSotDevices.length > 0) {
+                    const unified = createBayUnifiedDevice(sotBayParentDevice, childSotDevices);
                     if (unified) {
                       onAssignDeviceToLayer?.(unified.id, id);
-                      showRackNotice(`Added Bay "${sotBayParentDevice.name}" with ${selectedChildSotDevices.length} cards/modules`, "success");
+                      showRackNotice(`Added Bay "${sotBayParentDevice.name}" with ${childSotDevices.length} cards/modules`, "success");
                     }
                   }
                   return;
