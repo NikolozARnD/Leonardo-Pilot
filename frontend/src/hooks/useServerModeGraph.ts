@@ -10,6 +10,7 @@ import {
   serverAddVertex,
   serverDeleteVertex,
   serverMoveVertex,
+  serverScheduleBatchMove,
 } from "../lib/serverModeAdapter";
 
 /**
@@ -72,7 +73,8 @@ export function useServerModeGraph(
     opts?: { skipHistory?: boolean; markDirty?: boolean }
   ) => void,
   getCurrentGraph: () => GraphState,
-  activeCanvasKey: string
+  activeCanvasKey: string,
+  getMultiCanvasState?: () => any
 ) {
   const wrappedUpdateGraph = useCallback(
     (
@@ -122,6 +124,7 @@ export function useServerModeGraph(
       }
 
       // Detect MOVED and UPDATED devices
+      const movedDevices: { id: string; x: number; y: number }[] = [];
       for (const nextDev of nextDevices) {
         if (!prevIds.has(nextDev.id)) continue; // Already handled as add
         const prevDev = prevDevices.find((d: Device) => d.id === nextDev.id);
@@ -132,9 +135,9 @@ export function useServerModeGraph(
         const nextX = nextDev.x ?? 0;
         const nextY = nextDev.y ?? 0;
 
-        // Send move if position changed
+        // Collect moved devices for potential batching
         if (Math.abs(prevX - nextX) > 0.5 || Math.abs(prevY - nextY) > 0.5) {
-          serverMoveDevice(nextDev.id, { x: nextX, y: nextY });
+          movedDevices.push({ id: nextDev.id, x: nextX, y: nextY });
         }
 
         // Send update if any non-position property changed (size, ports, name, etc.)
@@ -149,8 +152,18 @@ export function useServerModeGraph(
         serverAddConnection(conn as Record<string, any>);
       }
 
-      // Detect DELETED connections
-      const deletedConnIds = [...prevConnIds].filter((id) => !nextConnIds.has(id));
+      // Detect DELETED connections — skip connections whose endpoints are
+      // deleted devices, since DEVICE_DELETE on the server already cascades
+      // and removes those connections automatically.
+      const deletedDeviceIdSet = new Set(deletedIds);
+      const deletedConnIds = [...prevConnIds].filter((id) => {
+        if (nextConnIds.has(id)) return false;
+        const conn = prevConnections.find((c) => c.id === id);
+        if (conn && (deletedDeviceIdSet.has(conn.from?.deviceId) || deletedDeviceIdSet.has(conn.to?.deviceId))) {
+          return false; // cascade-deleted by DEVICE_DELETE on server
+        }
+        return true;
+      });
       for (const connId of deletedConnIds) {
         const prevConn = prevConnections.find((c) => c.id === connId);
         serverDeleteConnection(
@@ -168,13 +181,22 @@ export function useServerModeGraph(
         serverAddVertex(vertex as Record<string, any>);
       }
 
-      // Detect DELETED vertices
-      const deletedVertexIds = [...prevVertexIds].filter((id) => !nextVertexIds.has(id));
+      // Detect DELETED vertices — skip vertices owned by deleted devices,
+      // since DEVICE_DELETE on the server already cascades and removes them.
+      const deletedVertexIds = [...prevVertexIds].filter((id) => {
+        if (nextVertexIds.has(id)) return false;
+        const vertex = prevVertices.find((v) => v.id === id);
+        if (vertex && deletedDeviceIdSet.has((vertex as any).deviceId)) {
+          return false; // cascade-deleted by DEVICE_DELETE on server
+        }
+        return true;
+      });
       for (const vertexId of deletedVertexIds) {
         serverDeleteVertex(vertexId);
       }
 
       // Detect MOVED vertices (position changed for existing vertex)
+      const movedVertices: { id: string; x: number; yTop: number; yBottom: number }[] = [];
       for (const nextV of nextVertices) {
         if (!prevVertexIds.has(nextV.id)) continue;
         const prevV = prevVertices.find((v) => v.id === nextV.id);
@@ -183,15 +205,41 @@ export function useServerModeGraph(
         const yTopChanged = Math.abs((prevV.yTop ?? 0) - (nextV.yTop ?? 0)) > 0.5;
         const yBottomChanged = Math.abs((prevV.yBottom ?? 0) - (nextV.yBottom ?? 0)) > 0.5;
         if (xChanged || yTopChanged || yBottomChanged) {
-          serverMoveVertex(nextV.id, {
+          movedVertices.push({
+            id: nextV.id,
             x: nextV.x ?? 0,
             yTop: nextV.yTop ?? 0,
             yBottom: nextV.yBottom ?? 0,
           });
         }
       }
+
+      // Flush move commands: batch multi-entity moves into a single
+      // GRAPH_REPLACE to avoid intermediate-state flickering on other
+      // clients; single-entity moves use individual commands.
+      const totalMoved = movedDevices.length + movedVertices.length;
+      if (totalMoved > 1 && getMultiCanvasState) {
+        // Multi-entity move → debounced GRAPH_REPLACE (single broadcast)
+        serverScheduleBatchMove(() => {
+          const graphs = getMultiCanvasState();
+          const currentGraph = getCurrentGraph();
+          return {
+            devices: currentGraph.devices,
+            connections: currentGraph.connections,
+            graphsByCanvas: graphs,
+          };
+        });
+      } else {
+        // Single entity → individual commands (current behavior)
+        for (const dev of movedDevices) {
+          serverMoveDevice(dev.id, { x: dev.x, y: dev.y });
+        }
+        for (const v of movedVertices) {
+          serverMoveVertex(v.id, { x: v.x, yTop: v.yTop, yBottom: v.yBottom });
+        }
+      }
     },
-    [isServerMode, originalUpdateGraph, getCurrentGraph, activeCanvasKey]
+    [isServerMode, originalUpdateGraph, getCurrentGraph, activeCanvasKey, getMultiCanvasState]
   );
 
   return wrappedUpdateGraph;

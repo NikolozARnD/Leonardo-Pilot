@@ -29,6 +29,12 @@ const moveThrottles = new Map<string, ReturnType<typeof setTimeout>>();
 const updateThrottles = new Map<string, ReturnType<typeof setTimeout>>();
 const vertexMoveThrottles = new Map<string, ReturnType<typeof setTimeout>>();
 
+// Batch move: when multiple devices/vertices move in the same update,
+// collect them and flush as a single GRAPH_REPLACE to avoid intermediate
+// state broadcasts that cause flickering on other clients.
+let batchMoveTimer: ReturnType<typeof setTimeout> | null = null;
+let batchMoveGraphGetter: (() => Record<string, any> | null) | null = null;
+
 // Track commands that have been sent but whose server_state_push hasn't
 // been received yet.  This closes the gap where debounce timers have fired
 // (so hasPendingMoves would return false) but the server push hasn't
@@ -44,7 +50,46 @@ export function hasInFlightCommands(): boolean { return inFlightCommandCount > 0
  * Used by App.tsx to skip server_state_push during active drag operations.
  */
 export function hasPendingMoves(): boolean {
-  return moveThrottles.size > 0 || updateThrottles.size > 0 || vertexMoveThrottles.size > 0 || inFlightCommandCount > 0;
+  return moveThrottles.size > 0 || updateThrottles.size > 0 || vertexMoveThrottles.size > 0 || inFlightCommandCount > 0 || batchMoveTimer !== null;
+}
+
+/**
+ * Schedule a debounced GRAPH_REPLACE for multi-entity moves.
+ * When multiple devices/vertices move simultaneously (group drag),
+ * this sends a single atomic state update instead of individual
+ * DEVICE_MOVE/VERTEX_MOVE commands, eliminating intermediate-state
+ * flickering on other clients.
+ *
+ * @param getFullState - callback returning { devices, connections, graphsByCanvas }
+ */
+export function serverScheduleBatchMove(
+  getFullState: () => Record<string, any> | null
+): void {
+  // Cancel any pending per-entity move timers — the batch replaces them
+  for (const t of moveThrottles.values()) clearTimeout(t);
+  moveThrottles.clear();
+  for (const t of vertexMoveThrottles.values()) clearTimeout(t);
+  vertexMoveThrottles.clear();
+
+  batchMoveGraphGetter = getFullState;
+  if (batchMoveTimer) clearTimeout(batchMoveTimer);
+  batchMoveTimer = setTimeout(async () => {
+    batchMoveTimer = null;
+    const getter = batchMoveGraphGetter;
+    batchMoveGraphGetter = null;
+    if (!getter) return;
+    const graph = getter();
+    if (!graph) return;
+    lastCommandTimestamp = Date.now();
+    inFlightCommandCount++;
+    try {
+      await commandBus.sendCommand(GRAPH_REPLACE, { graph });
+    } catch (e) {
+      console.warn("[ServerMode] batch GRAPH_REPLACE failed:", e);
+    } finally {
+      inFlightCommandCount = Math.max(0, inFlightCommandCount - 1);
+    }
+  }, 150);
 }
 
 export async function serverMoveDevice(
