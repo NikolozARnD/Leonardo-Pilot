@@ -11,6 +11,7 @@ Provides REST API endpoints that mirror NetBox functionality:
 from __future__ import annotations
 
 import logging
+import mimetypes
 import os
 from typing import List, Optional
 
@@ -1138,6 +1139,99 @@ def delete_device(
     """Delete a device."""
     if not repo.delete_device(session, device_id):
         raise HTTPException(status_code=404, detail="Device not found")
+    return {"ok": True}
+
+
+# ====================
+# Device Config Files
+# ====================
+
+MAX_CONFIG_SIZE = 10 * 1024 * 1024  # 10 MB
+
+
+def _device_config_dir(device_id: int) -> Path:
+    return CONFIG_DIR / "device-configs" / str(device_id)
+
+
+@router.post("/devices/{device_id}/config")
+async def upload_device_config(
+    device_id: int,
+    file: UploadFile = File(...),
+    session: Session = Depends(get_session),
+    repo: SotDbRepository = Depends(get_repo),
+    user: User = Depends(get_current_user),
+):
+    """Upload a configuration file for a device."""
+    device = repo.get_device(session, device_id)
+    if not device:
+        raise HTTPException(status_code=404, detail="Device not found")
+
+    if not file.filename:
+        raise HTTPException(status_code=400, detail="No filename provided")
+
+    content = await file.read()
+    if len(content) > MAX_CONFIG_SIZE:
+        raise HTTPException(status_code=400, detail="Config file too large (max 10 MB)")
+
+    cfg_dir = _device_config_dir(device_id)
+    cfg_dir.mkdir(parents=True, exist_ok=True)
+
+    # Remove any previously uploaded config files
+    for old in cfg_dir.iterdir():
+        old.unlink(missing_ok=True)
+
+    # Preserve the original filename
+    safe_name = Path(file.filename).name  # strip any directory components
+    filepath = cfg_dir / safe_name
+    filepath.write_bytes(content)
+
+    rel_path = f"device-configs/{device_id}/{safe_name}"
+    repo.update_device(session, device_id, config_file=rel_path)
+
+    return {"ok": True, "path": rel_path, "filename": safe_name}
+
+
+@router.get("/devices/{device_id}/config")
+def get_device_config(
+    device_id: int,
+    session: Session = Depends(get_session),
+    repo: SotDbRepository = Depends(get_repo),
+):
+    """Download the configuration file for a device (no auth — used by download links)."""
+    device = repo.get_device(session, device_id)
+    if not device:
+        raise HTTPException(status_code=404, detail="Device not found")
+
+    rel_path = device.get("config_file")
+    if not rel_path:
+        raise HTTPException(status_code=404, detail="No config file uploaded")
+
+    filepath = CONFIG_DIR / rel_path
+    if not filepath.is_file():
+        raise HTTPException(status_code=404, detail="Config file not found on disk")
+
+    media_type = mimetypes.guess_type(filepath.name)[0] or "application/octet-stream"
+    return FileResponse(filepath, media_type=media_type, filename=filepath.name)
+
+
+@router.delete("/devices/{device_id}/config")
+def delete_device_config(
+    device_id: int,
+    session: Session = Depends(get_session),
+    repo: SotDbRepository = Depends(get_repo),
+    user: User = Depends(get_current_user),
+):
+    """Delete the configuration file for a device."""
+    device = repo.get_device(session, device_id)
+    if not device:
+        raise HTTPException(status_code=404, detail="Device not found")
+
+    rel_path = device.get("config_file")
+    if rel_path:
+        filepath = CONFIG_DIR / rel_path
+        filepath.unlink(missing_ok=True)
+
+    repo.update_device(session, device_id, config_file=None)
     return {"ok": True}
 
 

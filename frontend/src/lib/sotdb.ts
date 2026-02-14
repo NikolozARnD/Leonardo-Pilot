@@ -141,6 +141,7 @@ export type SotDevice = {
   parent_device_id?: number | null;
   bay_role?: string | null;  // "frame", "holder", "bay", "card", "module"
   bay_capacity?: number | null;  // number of slots for frame/holder (1-20)
+  config_file?: string | null;
   interfaces?: Array<{ id: number; name: string; label?: string | null; type: string; kind?: string | null; direction?: string | null; enabled: boolean; description?: string | null }>;
   rear_ports?: Array<{ id: number; name: string; label?: string | null; type: string; kind?: string | null; direction?: string | null; positions: number; description?: string | null }>;
   front_ports?: Array<{ id: number; name: string; label?: string | null; type: string; kind?: string | null; direction?: string | null; rear_port_id?: number | null; description?: string | null }>;
@@ -855,6 +856,51 @@ export async function updateSotDevice(
 
 export async function deleteSotDevice(deviceId: number): Promise<{ ok: boolean }> {
   const result = await http<{ ok: boolean }>(`/sotdb/devices/${deviceId}`, { method: "DELETE" });
+  await cacheManager.invalidateByPattern("sotdb:devices");
+  return result;
+}
+
+// ====================
+// Device Config Files
+// ====================
+
+/**
+ * Upload a configuration file for a device.
+ * Sends as multipart/form-data so we bypass the JSON http() helper.
+ */
+export async function uploadDeviceConfig(
+  deviceId: number,
+  file: File,
+): Promise<{ ok: boolean; path: string; filename: string }> {
+  const formData = new FormData();
+  formData.append("file", file, file.name);
+  const res = await fetch(`${API_ROOT}/sotdb/devices/${deviceId}/config`, {
+    method: "POST",
+    headers: authHeaders(),
+    body: formData,
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({ detail: res.statusText }));
+    throw new Error(err.detail || "Upload failed");
+  }
+  await cacheManager.invalidateByPattern("sotdb:devices");
+  return res.json();
+}
+
+/**
+ * Get the URL for downloading a device's config file.
+ */
+export function deviceConfigUrl(deviceId: number): string {
+  return `${API_ROOT}/sotdb/devices/${deviceId}/config`;
+}
+
+/**
+ * Delete the configuration file for a device.
+ */
+export async function deleteDeviceConfig(
+  deviceId: number,
+): Promise<{ ok: boolean }> {
+  const result = await http<{ ok: boolean }>(`/sotdb/devices/${deviceId}/config`, { method: "DELETE" });
   await cacheManager.invalidateByPattern("sotdb:devices");
   return result;
 }

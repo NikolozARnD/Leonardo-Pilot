@@ -71,6 +71,9 @@ import {
   uploadDeviceTypeImage,
   deleteDeviceTypeImage,
   deviceTypeImageUrl,
+  uploadDeviceConfig,
+  deleteDeviceConfig,
+  deviceConfigUrl,
   type SotSite,
   type SotLicense,
   type SotLocation,
@@ -707,6 +710,145 @@ type Props = {
   /** When set, filter SoT-DB views to only show these locations */
   projectSotdbLocationIds?: number[] | null;
 };
+
+/**
+ * Inline component for config file upload inside the Edit Device modal.
+ * Manages its own state to avoid TDZ issues with the parent component.
+ */
+function DeviceConfigUpload({ deviceId, initialConfigFile, onUploaded }: {
+  deviceId: number;
+  initialConfigFile: string | null;
+  onUploaded: () => void;
+}) {
+  const [configFile, setConfigFile] = useState<string | null>(initialConfigFile);
+  const [uploading, setUploading] = useState(false);
+  const [uploadError, setUploadError] = useState<string | null>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+
+  const configFilename = configFile ? configFile.split("/").pop() || null : null;
+
+  const handleFileSelect = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setUploading(true);
+    setUploadError(null);
+    try {
+      const result = await uploadDeviceConfig(deviceId, file);
+      setConfigFile(result.path);
+      onUploaded();
+    } catch (err: any) {
+      setUploadError(err?.message || "Upload failed");
+    } finally {
+      setUploading(false);
+      // Reset file input so the same file can be re-selected
+      if (fileInputRef.current) fileInputRef.current.value = "";
+    }
+  };
+
+  const handleDelete = async () => {
+    setUploading(true);
+    setUploadError(null);
+    try {
+      await deleteDeviceConfig(deviceId);
+      setConfigFile(null);
+      onUploaded();
+    } catch (err: any) {
+      setUploadError(err?.message || "Delete failed");
+    } finally {
+      setUploading(false);
+    }
+  };
+
+  return (
+    <div style={{ marginTop: 14 }}>
+      <label
+        style={{
+          display: "block",
+          marginBottom: 4,
+          color: "#94a3b8",
+          fontSize: 12,
+          fontWeight: 500,
+        }}
+      >
+        Config File
+      </label>
+      <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+        <button
+          type="button"
+          onClick={() => fileInputRef.current?.click()}
+          disabled={uploading}
+          style={{
+            padding: "8px 14px",
+            borderRadius: 6,
+            border: "1px solid #334155",
+            background: "#1e293b",
+            color: "#e2e8f0",
+            cursor: uploading ? "not-allowed" : "pointer",
+            fontSize: 13,
+            flexShrink: 0,
+          }}
+        >
+          {uploading ? "Uploading..." : "Choose File"}
+        </button>
+        <input
+          ref={fileInputRef}
+          type="file"
+          onChange={handleFileSelect}
+          style={{ display: "none" }}
+          accept=".json,.xml,.yaml,.yml,.toml,.ini,.cfg,.conf,.txt,.preset,.config"
+        />
+        {configFilename ? (
+          <span style={{ color: "#e2e8f0", fontSize: 13, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", flex: 1 }}>
+            {configFilename}
+          </span>
+        ) : (
+          <span style={{ color: "#64748b", fontSize: 13 }}>No file uploaded</span>
+        )}
+        {configFilename && (
+          <>
+            <a
+              href={deviceConfigUrl(deviceId)}
+              target="_blank"
+              rel="noopener noreferrer"
+              style={{
+                padding: "4px 10px",
+                borderRadius: 4,
+                border: "1px solid #334155",
+                background: "transparent",
+                color: "#3b82f6",
+                fontSize: 12,
+                textDecoration: "none",
+                flexShrink: 0,
+              }}
+            >
+              Download
+            </a>
+            <button
+              type="button"
+              onClick={handleDelete}
+              disabled={uploading}
+              style={{
+                padding: "4px 10px",
+                borderRadius: 4,
+                border: "1px solid #991b1b",
+                background: "transparent",
+                color: "#ef4444",
+                cursor: uploading ? "not-allowed" : "pointer",
+                fontSize: 12,
+                flexShrink: 0,
+              }}
+            >
+              Remove
+            </button>
+          </>
+        )}
+      </div>
+      {uploadError && (
+        <div style={{ marginTop: 6, color: "#fca5a5", fontSize: 12 }}>{uploadError}</div>
+      )}
+    </div>
+  );
+}
 
 export default function SotDbPanel({ open, onClose, navigateToDeviceId, onNavigateHandled, projectSotdbSiteId, projectSotdbLocationIds }: Props) {
   const [activeTab, setActiveTab] = useState<Tab>("overview");
@@ -1530,7 +1672,12 @@ export default function SotDbPanel({ open, onClose, navigateToDeviceId, onNaviga
       await loadDevices();
       // Notify canvases that a SoT-DB device was updated so they can refresh
       window.dispatchEvent(new CustomEvent("sotdb-device-updated", { detail: { deviceId: dev.id, device: updated } }));
-    });
+    },
+    <DeviceConfigUpload
+      deviceId={dev.id}
+      initialConfigFile={dev.config_file || null}
+      onUploaded={() => loadDevices()}
+    />);
   };
 
   const handleEditInterface = (iface: SotInterfaceType) => {

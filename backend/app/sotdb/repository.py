@@ -598,7 +598,7 @@ class SotDbRepository:
             if existing:
                 return f"Cannot rename device: a device named '{new_name}' already exists in this site"
         # Allow nullable FK fields to be cleared (set to None)
-        _nullable_fk_fields = {"rack_id", "location_id", "parent_device_id", "position", "face", "bay_role", "bay_capacity"}
+        _nullable_fk_fields = {"rack_id", "location_id", "parent_device_id", "position", "face", "bay_role", "bay_capacity", "config_file"}
         for key, value in kwargs.items():
             if hasattr(device, key):
                 if value is not None or key in _nullable_fk_fields:
@@ -679,6 +679,7 @@ class SotDbRepository:
             "parent_device_id": device.parent_device_id,
             "bay_role": device.bay_role,
             "bay_capacity": device.bay_capacity,
+            "config_file": device.config_file,
             "leonardo_device_id": device.leonardo_device_id,
             "leonardo_project_id": str(device.leonardo_project_id) if device.leonardo_project_id else None,
         }
