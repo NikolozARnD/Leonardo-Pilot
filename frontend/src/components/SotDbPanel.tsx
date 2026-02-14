@@ -68,6 +68,9 @@ import {
   fetchSotLicenses,
   createSotLicense,
   deleteSotLicense,
+  uploadDeviceTypeImage,
+  deleteDeviceTypeImage,
+  deviceTypeImageUrl,
   type SotSite,
   type SotLicense,
   type SotLocation,
@@ -87,6 +90,7 @@ import { fetchNetboxRoleColors } from "../lib/api";
 import { getSessionProjectId } from "../lib/projectSession";
 import ExcelImportModal from "./modals/ExcelImportModal";
 import SotDbEditModal, { type EditField } from "./modals/SotDbEditModal";
+import DeviceImageCropModal from "./modals/DeviceImageCropModal";
 
 type PortKind = "interface" | "rear_port" | "front_port" | "video" | "audio" | "sync" | "communication" | "ip" | "fiber" | "control" | "power";
 
@@ -337,6 +341,99 @@ function DeviceTypeTemplateSection({
   );
 }
 
+// ---------- Device type image upload section for edit modal ----------
+
+function DeviceTypeImageSection({
+  deviceType,
+  onOpenCropModal,
+  onDeleteImage,
+  uploadingFace,
+}: {
+  deviceType: SotDeviceType;
+  onOpenCropModal: (face: "front" | "rear") => void;
+  onDeleteImage: (face: "front" | "rear") => Promise<void>;
+  uploadingFace: string | null;
+}) {
+  const imgBtnStyle: React.CSSProperties = {
+    padding: "5px 10px",
+    borderRadius: 5,
+    border: "none",
+    cursor: "pointer",
+    fontSize: 12,
+    color: "#fff",
+  };
+
+  return (
+    <div style={{ marginTop: 16, borderTop: "1px solid #334155", paddingTop: 14 }}>
+      <h4 style={{ color: "#94a3b8", margin: "0 0 12px 0", fontSize: 13 }}>Device Images</h4>
+      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 16 }}>
+        {(["front", "rear"] as const).map((face) => {
+          const hasImage = !!deviceType[`${face}_image` as keyof SotDeviceType];
+          const imgUrl = hasImage
+            ? deviceTypeImageUrl(deviceType.id, face) + `?t=${Date.now()}`
+            : null;
+          const isUploading = uploadingFace === face;
+          return (
+            <div key={face} style={{ background: "#0f172a", borderRadius: 8, padding: 10, border: "1px solid #334155" }}>
+              <div style={{ color: "#e2e8f0", fontSize: 12, fontWeight: 500, marginBottom: 8, textTransform: "capitalize" }}>
+                {face} Image
+              </div>
+              {imgUrl ? (
+                <div style={{ marginBottom: 8 }}>
+                  <img
+                    src={imgUrl}
+                    alt={`${face} view`}
+                    style={{
+                      width: "100%",
+                      maxHeight: 80,
+                      objectFit: "contain",
+                      borderRadius: 4,
+                      background: "#1e293b",
+                    }}
+                  />
+                </div>
+              ) : (
+                <div
+                  style={{
+                    height: 60,
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "center",
+                    color: "#475569",
+                    fontSize: 11,
+                    background: "#1e293b",
+                    borderRadius: 4,
+                    marginBottom: 8,
+                  }}
+                >
+                  No image
+                </div>
+              )}
+              <div style={{ display: "flex", gap: 6 }}>
+                <button
+                  onClick={() => onOpenCropModal(face)}
+                  disabled={isUploading}
+                  style={{ ...imgBtnStyle, background: isUploading ? "#475569" : "#3b82f6" }}
+                >
+                  {isUploading ? "Uploading..." : hasImage ? "Replace" : "Choose File"}
+                </button>
+                {hasImage && (
+                  <button
+                    onClick={() => onDeleteImage(face)}
+                    style={{ ...imgBtnStyle, background: "#991b1b" }}
+                  >
+                    Remove
+                  </button>
+                )}
+              </div>
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
 // ---------- Searchable select dropdown ----------
 
 type SearchableSelectOption = { label: string; value: number | string };
@@ -565,6 +662,12 @@ export default function SotDbPanel({ open, onClose, navigateToDeviceId, onNaviga
   const [editModalValues, setEditModalValues] = useState<Record<string, any>>({});
   const [editModalSubmit, setEditModalSubmit] = useState<((vals: Record<string, any>) => Promise<void>) | null>(null);
   const [editModalExtraContent, setEditModalExtraContent] = useState<React.ReactNode>(null);
+
+  // Device type image crop modal state
+  const [imageCropOpen, setImageCropOpen] = useState(false);
+  const [imageCropFace, setImageCropFace] = useState<"front" | "rear">("front");
+  const [imageCropDeviceType, setImageCropDeviceType] = useState<SotDeviceType | null>(null);
+  const [imageUploadingFace, setImageUploadingFace] = useState<string | null>(null);
 
   // Multi-select state for bulk operations
   const [selectedIds, setSelectedIds] = useState<Set<number>>(new Set());
@@ -1296,14 +1399,30 @@ export default function SotDbPanel({ open, onClose, navigateToDeviceId, onNaviga
       await updateSotDeviceType(dt.id, vals);
       await loadDeviceTypes();
     },
-    <DeviceTypeTemplateSection
-      deviceTypeId={dt.id}
-      interfaceTemplates={(dt.interface_templates || []) as TemplateItem[]}
-      rearPortTemplates={(dt.rear_port_templates || []) as TemplateItem[]}
-      frontPortTemplates={(dt.front_port_templates || []) as TemplateItem[]}
-      onTemplatesChanged={() => loadDeviceTypes()}
-      onAlert={showAlert}
-    />);
+    <>
+      {/* Device Type Images Section */}
+      <DeviceTypeImageSection
+        deviceType={dt}
+        onOpenCropModal={(face) => {
+          setImageCropDeviceType(dt);
+          setImageCropFace(face);
+          setImageCropOpen(true);
+        }}
+        onDeleteImage={async (face) => {
+          await deleteDeviceTypeImage(dt.id, face);
+          await loadDeviceTypes();
+        }}
+        uploadingFace={imageUploadingFace}
+      />
+      <DeviceTypeTemplateSection
+        deviceTypeId={dt.id}
+        interfaceTemplates={(dt.interface_templates || []) as TemplateItem[]}
+        rearPortTemplates={(dt.rear_port_templates || []) as TemplateItem[]}
+        frontPortTemplates={(dt.front_port_templates || []) as TemplateItem[]}
+        onTemplatesChanged={() => loadDeviceTypes()}
+        onAlert={showAlert}
+      />
+    </>);
   };
 
   const handleEditDevice = (dev: SotDevice) => {
@@ -6494,6 +6613,32 @@ export default function SotDbPanel({ open, onClose, navigateToDeviceId, onNaviga
         initialValues={editModalValues}
         onSubmit={editModalSubmit || (async () => {})}
         extraContent={editModalExtraContent}
+      />
+
+      {/* Device image crop modal */}
+      <DeviceImageCropModal
+        open={imageCropOpen}
+        onClose={() => setImageCropOpen(false)}
+        face={imageCropFace}
+        uHeight={imageCropDeviceType?.u_height || 1}
+        existingImageUrl={
+          imageCropDeviceType?.[`${imageCropFace}_image` as keyof SotDeviceType]
+            ? deviceTypeImageUrl(imageCropDeviceType!.id, imageCropFace)
+            : null
+        }
+        onApply={async (blob) => {
+          if (!imageCropDeviceType) return;
+          setImageCropOpen(false);
+          setImageUploadingFace(imageCropFace);
+          try {
+            await uploadDeviceTypeImage(imageCropDeviceType.id, imageCropFace, blob);
+            await loadDeviceTypes();
+          } catch (e: any) {
+            showAlert(e.message || "Image upload failed");
+          } finally {
+            setImageUploadingFace(null);
+          }
+        }}
       />
 
       {/* Generic in-app alert/confirm modal */}

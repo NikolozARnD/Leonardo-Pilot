@@ -12,6 +12,7 @@ services:
       MCP_NETBOX_URL: ${MCP_NETBOX_URL}
       GENAI_API_BASE: ${GENAI_API_BASE}
       PROJECTS_DIR: ${PROJECTS_DIR:-/projects}
+      LEONARDO_CONFIG_DIR: ${LEONARDO_CONFIG_DIR:-/config}
       USE_DB: 1
       POSTGRES_USER: ${POSTGRES_USER:-leonardo}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-leonardo}
@@ -25,6 +26,7 @@ services:
       - "10001:10001"
     volumes:
       - /opt/Projects:/projects
+      - /opt/Config:/config
     depends_on:
       postgres:
         condition: service_healthy

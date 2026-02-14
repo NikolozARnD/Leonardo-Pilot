@@ -252,6 +252,8 @@ class SotDeviceType(SotBase):
     canvas_width: Mapped[float | None] = mapped_column(Float, nullable=True)
     canvas_height: Mapped[float | None] = mapped_column(Float, nullable=True)
     weight: Mapped[float | None] = mapped_column(Float, nullable=True)
+    front_image: Mapped[str | None] = mapped_column(String(512), nullable=True)  # relative path in config dir
+    rear_image: Mapped[str | None] = mapped_column(String(512), nullable=True)   # relative path in config dir
     created_at: Mapped[datetime] = mapped_column(
         TIMESTAMP(timezone=True), server_default=func.now(), nullable=False
     )

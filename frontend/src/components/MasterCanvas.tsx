@@ -24,15 +24,18 @@ import {
   fetchSotLocations,
   fetchSotRacks,
   fetchSotDevices,
+  fetchSotDeviceTypes,
   fetchSotRoles,
   fetchSotDevice,
   updateSotDevice,
   updateSotRack,
+  deviceTypeImageUrl,
   type SotSite,
   type SotLocation,
   type SotRack,
   type SotDevice,
   type SotDeviceRole,
+  type SotDeviceType,
 } from "../lib/sotdb";
 import { LAYER_META, type LayerId } from "../state/editorSlice";
 import {
@@ -780,6 +783,13 @@ const MasterCanvasInner: React.FC<Props> = ({
     void loadSotData();
   }, [loadSotData]);
 
+  // Load device types when real view is activated (for device images)
+  useEffect(() => {
+    if (rackViewMode === "real") {
+      fetchSotDeviceTypes().then(setSotDeviceTypes).catch(() => {});
+    }
+  }, [rackViewMode]);
+
   // Auto-select the project's SoT-DB site when available
   // Skip if we already restored a persisted value
   const didRestoreSotSelection = useRef(initialSotSelection?.sotSelectedSiteId != null);
@@ -909,6 +919,9 @@ const MasterCanvasInner: React.FC<Props> = ({
   const [syncingRackId, setSyncingRackId] = useState<string | null>(null);
   const [syncingSotDbRackId, setSyncingSotDbRackId] = useState<string | null>(null);
   const [refreshingRackId, setRefreshingRackId] = useState<string | null>(null);
+  // Rack view mode: "simple" = current default, "real" = show device type images
+  const [rackViewMode, setRackViewMode] = useState<"simple" | "real">("simple");
+  const [sotDeviceTypes, setSotDeviceTypes] = useState<SotDeviceType[]>([]);
   const [rackConflict, setRackConflict] = useState<{ rackId: string; currentVersion?: string | null; lastSeen?: string | null } | null>(null);
   const [showRegisterRackModal, setShowRegisterRackModal] = useState(false);
   const [dragHover, setDragHover] = useState<{ rackId: string; face: RackFace; targetU: number; height: number } | null>(null);
@@ -3952,14 +3965,41 @@ const MasterCanvasInner: React.FC<Props> = ({
               selectedAssignment.deviceId === primarySlot.deviceId &&
               selectedAssignment.uStart === primarySlot.uStart;
             const baseColor = normalizeHexColor(slot.color) ?? slot.color ?? "#020617";
-            const backgroundStyle = isGhost
+
+            // Resolve device type ID for image lookup in real view
+            const slotDeviceTypeId: number | null = (() => {
+              if (device?.deviceTypeId) return Number(device.deviceTypeId);
+              if (snap?.deviceTypeId) return Number(snap.deviceTypeId);
+              const sotDev = sotDevForSlot || (sotDbIdForSlot ? sotDevices.find((d) => d.id === sotDbIdForSlot) : null);
+              if (sotDev?.device_type_id) return sotDev.device_type_id;
+              if ((sotDev as any)?.device_type?.id) return (sotDev as any).device_type.id;
+              return null;
+            })();
+
+            // Check if we have a real image for this device type in the current face
+            const dtForImage = rackViewMode === "real" && slotDeviceTypeId
+              ? sotDeviceTypes.find((dt) => dt.id === slotDeviceTypeId)
+              : null;
+            const hasRealImage = dtForImage && dtForImage[`${face}_image` as keyof SotDeviceType];
+            const realImageUrl = hasRealImage
+              ? deviceTypeImageUrl(slotDeviceTypeId!, face)
+              : null;
+
+            const backgroundStyle: React.CSSProperties = isGhost
               ? {
                   backgroundColor: baseColor,
                   backgroundImage:
                     "repeating-linear-gradient(45deg, rgba(255,255,255,0.15) 0, rgba(255,255,255,0.15) 6px, transparent 6px, transparent 12px)",
                   backgroundSize: "12px 12px",
                 }
-              : { backgroundColor: baseColor };
+              : realImageUrl
+                ? {
+                    backgroundImage: `url(${realImageUrl})`,
+                    backgroundSize: "cover",
+                    backgroundPosition: "center",
+                    backgroundRepeat: "no-repeat",
+                  }
+                : { backgroundColor: baseColor };
             const blockTop = (rack.uHeight - (slot.uStart + slot.height - 1)) * unitHeightPx;
             const blockHeight = Math.max(unitHeightPx, slot.height * unitHeightPx);
 
@@ -3969,7 +4009,7 @@ const MasterCanvasInner: React.FC<Props> = ({
                 className={`absolute inset-x-0 rounded text-[11px] text-slate-50 shadow-sm overflow-hidden ${
                   isSelected ? "ring-2 ring-emerald-400" : ""
                 } ${isGhost ? "cursor-default" : "cursor-move"}`}
-                style={{ ...(backgroundStyle as React.CSSProperties), top: blockTop, height: blockHeight }}
+                style={{ ...backgroundStyle, top: blockTop, height: blockHeight }}
                 draggable={!isGhost}
                 onDragStart={(e) => {
                   if (isGhost) return;
@@ -3999,7 +4039,7 @@ const MasterCanvasInner: React.FC<Props> = ({
                   setSelectedBayChildDeviceId(null);
                 }}
               >
-                <div className="flex h-full flex-col px-2.5 py-1.5 leading-[1.2] gap-1">
+                <div className={`flex h-full flex-col px-2.5 py-1.5 leading-[1.2] gap-1${realImageUrl ? " bg-black/50 rounded" : ""}`}>
                   <div className="flex items-start justify-between gap-2 text-[11px] font-semibold">
                     <div
                       className="truncate"
@@ -5131,6 +5171,33 @@ const MasterCanvasInner: React.FC<Props> = ({
                         )}
                       </div>
                     )}
+
+                    {/* Simple / Real view toggle */}
+                    <div className="mt-2 mb-1 flex items-center gap-2">
+                      <span className="text-xs text-slate-400 mr-1">View:</span>
+                      <button
+                        type="button"
+                        className={`rounded px-2 py-1 text-xs font-semibold ${
+                          rackViewMode === "simple"
+                            ? "bg-slate-600 text-white"
+                            : "bg-slate-800 text-slate-400 hover:bg-slate-700"
+                        }`}
+                        onClick={() => setRackViewMode("simple")}
+                      >
+                        Simple
+                      </button>
+                      <button
+                        type="button"
+                        className={`rounded px-2 py-1 text-xs font-semibold ${
+                          rackViewMode === "real"
+                            ? "bg-indigo-600 text-white"
+                            : "bg-slate-800 text-slate-400 hover:bg-slate-700"
+                        }`}
+                        onClick={() => setRackViewMode("real")}
+                      >
+                        Real
+                      </button>
+                    </div>
 
                     <div className="rounded border border-slate-700 bg-slate-900/80 p-4 overflow-x-auto">
                       <div className="flex gap-4">
