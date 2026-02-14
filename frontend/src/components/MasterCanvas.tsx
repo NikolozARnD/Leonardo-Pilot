@@ -346,6 +346,27 @@ const MasterCanvasInner: React.FC<Props> = ({
   projectSotdbSiteId,
 }) => {
   const devices = graphs.master.devices || [];
+
+  // Build a combined device map from ALL canvases (master + layers).
+  // This ensures rack display can still find device info even if the device
+  // was removed from master canvas but still exists in a layer canvas.
+  const allDevicesById = useMemo(() => {
+    const map = new Map<string, Device>();
+    // Master devices take priority
+    for (const d of (graphs.master.devices || [])) {
+      map.set(d.id, d);
+    }
+    // Layer devices fill in gaps (don't overwrite master)
+    for (const layerGraph of Object.values(graphs.layers)) {
+      for (const d of ((layerGraph as GraphState).devices || [])) {
+        if (!map.has(d.id)) {
+          map.set(d.id, d);
+        }
+      }
+    }
+    return map;
+  }, [graphs]);
+
   const {
     sites: netboxSites,
     locations: netboxLocations,
@@ -365,6 +386,48 @@ const MasterCanvasInner: React.FC<Props> = ({
   } = useNetboxRegistry();
 
   const netboxActivated = useStore((s) => s.ui.netboxActivated);
+
+  // Guard: if a device is placed in a rack but was removed from master canvas,
+  // restore it from any layer canvas so the rack always shows device info.
+  useEffect(() => {
+    const masterIds = new Set((graphs.master.devices || []).map((d) => d.id));
+    const rackDeviceIds = new Set<string>();
+    for (const rack of rackLayout.racks) {
+      for (const slot of rack.devices) {
+        if (!(slot as any).isGhost) {
+          rackDeviceIds.add(slot.deviceId);
+        }
+      }
+    }
+
+    const missingIds: string[] = [];
+    for (const id of rackDeviceIds) {
+      if (!masterIds.has(id)) {
+        missingIds.push(id);
+      }
+    }
+
+    if (missingIds.length > 0) {
+      // Find these devices in layer canvases and restore them to master
+      const toRestore: Device[] = [];
+      for (const id of missingIds) {
+        const found = allDevicesById.get(id);
+        if (found) {
+          toRestore.push(found);
+        }
+      }
+      if (toRestore.length > 0) {
+        setGraphs((prev) => ({
+          ...prev,
+          master: {
+            ...prev.master,
+            devices: [...(prev.master.devices || []), ...toRestore],
+          },
+        }));
+      }
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [graphs.master.devices, rackLayout.racks]);
 
   useEffect(() => {
     if (!projectId) return;
@@ -2743,7 +2806,7 @@ const MasterCanvasInner: React.FC<Props> = ({
   };
 
   const resolveNetboxDeviceId = (deviceId: string): number | string | null => {
-    const device = devices.find((d) => d.id === deviceId);
+    const device = allDevicesById.get(deviceId) || devices.find((d) => d.id === deviceId);
     return (
       ((device as any)?.netboxDeviceId as number | string | null | undefined) ??
       ((device as any)?.netbox?.id as number | string | null | undefined) ??
@@ -2754,7 +2817,7 @@ const MasterCanvasInner: React.FC<Props> = ({
   const buildRackApplyDevices = (rack: Rack) => {
     const slots = getRealSlotsForRack(rack);
     return slots.map((slot) => {
-      const device = devices.find((d) => d.id === slot.deviceId);
+      const device = allDevicesById.get(slot.deviceId) || devices.find((d) => d.id === slot.deviceId);
       const { manufacturerName, modelName } = getDeviceDisplayMeta(device || undefined);
       const netboxDeviceId = slot.netboxDeviceId ?? resolveNetboxDeviceId(slot.deviceId);
       const deviceTypeId =
@@ -3059,7 +3122,7 @@ const MasterCanvasInner: React.FC<Props> = ({
       let failedCount = 0;
 
       for (const slot of realSlots) {
-        const device = devices.find((d) => d.id === slot.deviceId);
+        const device = allDevicesById.get(slot.deviceId) || devices.find((d) => d.id === slot.deviceId);
         const sotDbDevId = (device as any)?.sotDbDeviceId;
         if (!sotDbDevId) continue;
 
@@ -3131,7 +3194,7 @@ const MasterCanvasInner: React.FC<Props> = ({
     }
 
     // Clear SoT-DB rack info for this device (set rack_id, position, face to null)
-    const device = devices.find((d) => d.id === deviceId);
+    const device = allDevicesById.get(deviceId) || devices.find((d) => d.id === deviceId);
     const sotDbDevId = (device as any)?.sotDbDeviceId;
     if (sotDbDevId) {
       void updateSotDevice(sotDbDevId, {
@@ -3440,7 +3503,7 @@ const MasterCanvasInner: React.FC<Props> = ({
     });
 
     // Auto-sync moved position to SoT-DB
-    const movedDevice = devices.find((d) => d.id === assignment.deviceId);
+    const movedDevice = allDevicesById.get(assignment.deviceId) || devices.find((d) => d.id === assignment.deviceId);
     const sotDbDevId = (movedDevice as any)?.sotDbDeviceId;
     const rack = rackLayout.racks.find((r) => r.id === assignment.rackId);
     const sotDbRackIdVal = (rack as any)?.sotDbRackId;
@@ -3614,7 +3677,7 @@ const MasterCanvasInner: React.FC<Props> = ({
             />
           )}
           {assignments.map((slot, idx) => {
-            const device = devices.find((d) => d.id === slot.deviceId);
+            const device = allDevicesById.get(slot.deviceId) || devices.find((d) => d.id === slot.deviceId);
             const { manufacturerName, modelName, deviceTypeName, roleName } = getDeviceDisplayMeta(device || undefined);
             const roleDisplay = roleName ? safeUpper(roleName) : null;
             const displayDeviceTypeLabel =
