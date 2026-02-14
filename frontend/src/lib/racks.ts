@@ -10,6 +10,8 @@ export interface RackSlotDevice {
   color?: string; // hex or tailwind-like string
   netboxDeviceId?: number | string | null;
   isGhost?: boolean;
+  /** Persisted device label so rack shows name even when device is removed from canvas */
+  label?: string;
 }
 
 export interface Rack {
