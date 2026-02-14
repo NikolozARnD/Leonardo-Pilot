@@ -699,6 +699,26 @@ export default function SotDbPanel({ open, onClose, navigateToDeviceId, onNaviga
     return [{ value: "other", label: "Other" }];
   };
 
+  // Resolve a port/interface type value (e.g., "12gsdi") to its label ("12G-SDI")
+  const resolvePortTypeLabel = (val: string | null | undefined): string => {
+    if (!val) return "—";
+    const allLists = [
+      ...(portTypeChoices?.video_port_types || []),
+      ...(portTypeChoices?.audio_port_types || []),
+      ...(portTypeChoices?.sync_port_types || []),
+      ...(portTypeChoices?.communication_port_types || []),
+      ...(portTypeChoices?.ip_port_types || []),
+      ...(portTypeChoices?.fiber_port_types || []),
+      ...(portTypeChoices?.control_port_types || []),
+      ...(portTypeChoices?.power_port_types || []),
+      ...(portTypeChoices?.interface_types || []),
+      ...(portTypeChoices?.rear_port_types || []),
+      ...(portTypeChoices?.front_port_types || []),
+    ];
+    const match = allLists.find((t) => t.value === val);
+    return match ? match.label : val;
+  };
+
   const filterInputStyle: React.CSSProperties = {
     width: "100%",
     padding: "8px 12px",
@@ -5506,7 +5526,7 @@ export default function SotDbPanel({ open, onClose, navigateToDeviceId, onNaviga
                             <td style={{ padding: 8, color: "#e2e8f0", fontWeight: 500 }}>{iface.name}</td>
                             <td style={{ padding: 8, color: iface.device ? "#64748b" : "#f87171" }}>{iface.device?.name || `#${iface.device_id} (orphaned)`}</td>
                             <td style={{ padding: 8, color: iface.direction === "IN" ? "#22d3ee" : iface.direction === "OUT" ? "#f97316" : "#64748b", fontWeight: 500, fontSize: 12 }}>{iface.direction || "—"}</td>
-                            <td style={{ padding: 8, color: "#64748b" }}>{iface.type}</td>
+                            <td style={{ padding: 8, color: "#64748b" }}>{resolvePortTypeLabel(iface.type)}</td>
                             <td style={{ padding: 8, color: iface.enabled ? "#22c55e" : "#ef4444" }}>{iface.enabled ? "Yes" : "No"}</td>
                             <td style={{ padding: 8, textAlign: "right" }}>
                               <button
@@ -5570,7 +5590,7 @@ export default function SotDbPanel({ open, onClose, navigateToDeviceId, onNaviga
                           <td style={{ padding: 8, color: "#e2e8f0", fontWeight: 500 }}>{rp.name}</td>
                           <td style={{ padding: 8, color: rp.device ? "#64748b" : "#f87171" }}>{rp.device?.name || `#${rp.device_id} (orphaned)`}</td>
                           <td style={{ padding: 8, color: rp.direction === "IN" ? "#22d3ee" : rp.direction === "OUT" ? "#f97316" : "#64748b", fontWeight: 500, fontSize: 12 }}>{rp.direction || "—"}</td>
-                          <td style={{ padding: 8, color: "#64748b" }}>{rp.type}</td>
+                          <td style={{ padding: 8, color: "#64748b" }}>{resolvePortTypeLabel(rp.type)}</td>
                           <td style={{ padding: 8, color: "#64748b" }}>{rp.positions}</td>
                           <td style={{ padding: 8, textAlign: "right" }}>
                             <button
@@ -5636,7 +5656,7 @@ export default function SotDbPanel({ open, onClose, navigateToDeviceId, onNaviga
                           <td style={{ padding: 8, color: "#e2e8f0", fontWeight: 500 }}>{fp.name}</td>
                           <td style={{ padding: 8, color: fp.device ? "#64748b" : "#f87171" }}>{fp.device?.name || `#${fp.device_id} (orphaned)`}</td>
                           <td style={{ padding: 8, color: fp.direction === "IN" ? "#22d3ee" : fp.direction === "OUT" ? "#f97316" : "#64748b", fontWeight: 500, fontSize: 12 }}>{fp.direction || "—"}</td>
-                          <td style={{ padding: 8, color: "#64748b" }}>{fp.type}</td>
+                          <td style={{ padding: 8, color: "#64748b" }}>{resolvePortTypeLabel(fp.type)}</td>
                           <td style={{ padding: 8, color: "#64748b" }}>{fp.rear_port_id ? `#${fp.rear_port_id}` : "—"}</td>
                           <td style={{ padding: 8, textAlign: "right" }}>
                             <button
@@ -5705,7 +5725,7 @@ export default function SotDbPanel({ open, onClose, navigateToDeviceId, onNaviga
                             <td style={{ padding: 8, color: "#e2e8f0", fontWeight: 500 }}>{iface.name}</td>
                             <td style={{ padding: 8, color: iface.device ? "#64748b" : "#f87171" }}>{iface.device?.name || `#${iface.device_id} (orphaned)`}</td>
                             <td style={{ padding: 8, color: iface.direction === "IN" ? "#22d3ee" : iface.direction === "OUT" ? "#f97316" : "#64748b", fontWeight: 500, fontSize: 12 }}>{iface.direction || "—"}</td>
-                            <td style={{ padding: 8, color: "#64748b" }}>{iface.type}</td>
+                            <td style={{ padding: 8, color: "#64748b" }}>{resolvePortTypeLabel(iface.type)}</td>
                             <td style={{ padding: 8, color: iface.enabled ? "#22c55e" : "#ef4444" }}>{iface.enabled ? "Yes" : "No"}</td>
                             <td style={{ padding: 8, textAlign: "right" }}>
                               <button
@@ -5761,7 +5781,7 @@ export default function SotDbPanel({ open, onClose, navigateToDeviceId, onNaviga
                           >
                             <td style={{ padding: 8, color: "#e2e8f0", fontWeight: 500 }}>{iface.name}</td>
                             <td style={{ padding: 8, color: iface.device ? "#64748b" : "#f87171" }}>{iface.device?.name || `#${iface.device_id} (orphaned)`}</td>
-                            <td style={{ padding: 8, color: "#64748b" }}>{iface.type}</td>
+                            <td style={{ padding: 8, color: "#64748b" }}>{resolvePortTypeLabel(iface.type)}</td>
                             <td style={{ padding: 8, color: "#f87171" }}>{iface.kind}</td>
                             <td style={{ padding: 8, color: "#64748b" }}>{iface.label || "—"}</td>
                             <td style={{ padding: 8, textAlign: "right" }}>
@@ -5827,10 +5847,13 @@ export default function SotDbPanel({ open, onClose, navigateToDeviceId, onNaviga
                           <option value="in">in</option>
                         </select>
                         <button
-                          disabled={!bulkCableLength}
                           onClick={async () => {
+                            if (!bulkCableLength) {
+                              setError("Enter a length value first");
+                              return;
+                            }
                             const len = parseFloat(bulkCableLength);
-                            if (!len || selectedIds.size === 0) return;
+                            if (isNaN(len) || selectedIds.size === 0) return;
                             setLoading(true);
                             try {
                               for (const cableId of selectedIds) {
@@ -5846,8 +5869,8 @@ export default function SotDbPanel({ open, onClose, navigateToDeviceId, onNaviga
                           }}
                           style={{
                             padding: "5px 10px", borderRadius: 6, border: "none",
-                            background: bulkCableLength ? "#1e40af" : "#475569",
-                            color: "#fff", cursor: bulkCableLength ? "pointer" : "not-allowed", fontSize: 12,
+                            background: "#1e40af",
+                            color: "#fff", cursor: "pointer", fontSize: 12,
                           }}
                         >
                           Set Length ({selectedIds.size})
@@ -5951,6 +5974,22 @@ export default function SotDbPanel({ open, onClose, navigateToDeviceId, onNaviga
                         {(sotChoices?.cable_types || []).map((t) => (
                           <option key={t.value} value={t.value}>{t.label}</option>
                         ))}
+                        {/* Port types not already in cable_types */}
+                        {(() => {
+                          const cableVals = new Set((sotChoices?.cable_types || []).map((t) => t.value));
+                          return [
+                            ...(portTypeChoices?.video_port_types || []),
+                            ...(portTypeChoices?.audio_port_types || []),
+                            ...(portTypeChoices?.sync_port_types || []),
+                            ...(portTypeChoices?.communication_port_types || []),
+                            ...(portTypeChoices?.ip_port_types || []),
+                            ...(portTypeChoices?.fiber_port_types || []),
+                            ...(portTypeChoices?.control_port_types || []),
+                            ...(portTypeChoices?.power_port_types || []),
+                          ].filter((t) => !cableVals.has(t.value)).map((t) => (
+                            <option key={t.value} value={t.value}>{t.label}</option>
+                          ));
+                        })()}
                       </select>
                     </div>
                     <div>
@@ -6050,12 +6089,13 @@ export default function SotDbPanel({ open, onClose, navigateToDeviceId, onNaviga
               {filteredCables.length > 0 && (() => {
                 // Build lookup maps for resolving cable terminations to device/port names
                 // Use ALL ports (unfiltered) so cables across devices resolve correctly
-                const portLookup = new Map<string, { deviceName: string; portName: string; portKind: string }>();
+                const portLookup = new Map<string, { deviceName: string; portName: string; portKind: string; portType: string }>();
                 for (const iface of allInterfaces) {
                   portLookup.set(`interface:${iface.id}`, {
                     deviceName: iface.device?.name || "?",
                     portName: iface.name,
                     portKind: PORT_KIND_LABELS[(iface.kind || "video") as PortKind] || iface.kind || "Port",
+                    portType: iface.type || "",
                   });
                 }
                 for (const rp of allRearPorts) {
@@ -6063,6 +6103,7 @@ export default function SotDbPanel({ open, onClose, navigateToDeviceId, onNaviga
                     deviceName: rp.device?.name || "?",
                     portName: rp.name,
                     portKind: PORT_KIND_LABELS[(rp.kind || "video") as PortKind] || rp.kind || "Port",
+                    portType: rp.type || "",
                   });
                 }
                 for (const fp of allFrontPorts) {
@@ -6070,8 +6111,38 @@ export default function SotDbPanel({ open, onClose, navigateToDeviceId, onNaviga
                     deviceName: fp.device?.name || "?",
                     portName: fp.name,
                     portKind: PORT_KIND_LABELS[(fp.kind || "video") as PortKind] || fp.kind || "Port",
+                    portType: fp.type || "",
                   });
                 }
+                // Resolve a port type value to its human-readable label
+                const allTypeChoices = [
+                  ...(sotChoices?.cable_types || []),
+                  ...(portTypeChoices?.video_port_types || []),
+                  ...(portTypeChoices?.audio_port_types || []),
+                  ...(portTypeChoices?.sync_port_types || []),
+                  ...(portTypeChoices?.communication_port_types || []),
+                  ...(portTypeChoices?.ip_port_types || []),
+                  ...(portTypeChoices?.fiber_port_types || []),
+                  ...(portTypeChoices?.control_port_types || []),
+                  ...(portTypeChoices?.power_port_types || []),
+                  ...(portTypeChoices?.interface_types || []),
+                  ...(portTypeChoices?.rear_port_types || []),
+                  ...(portTypeChoices?.front_port_types || []),
+                ];
+                const resolveTypeLabel = (val: string | null | undefined): string => {
+                  if (!val) return "—";
+                  const match = allTypeChoices.find((t) => t.value === val);
+                  return match ? match.label : val;
+                };
+                // Resolve port type for a cable from its connected endpoints
+                const resolveCablePortType = (cable: SotCable): string => {
+                  const entryA = portLookup.get(`${cable.termination_a_type}:${cable.termination_a_id}`);
+                  if (entryA?.portType) return resolveTypeLabel(entryA.portType);
+                  const entryB = portLookup.get(`${cable.termination_b_type}:${cable.termination_b_id}`);
+                  if (entryB?.portType) return resolveTypeLabel(entryB.portType);
+                  // Fall back to cable's own type if set
+                  return resolveTypeLabel(cable.type);
+                };
                 const resolveTermination = (type: string, id: number, cable: SotCable, side: "a" | "b") => {
                   const entry = portLookup.get(`${type}:${id}`);
                   if (entry) return `${entry.deviceName} / ${entry.portName}`;
@@ -6115,27 +6186,7 @@ export default function SotDbPanel({ open, onClose, navigateToDeviceId, onNaviga
                       >
                         <td style={{ padding: 8, color: "#e2e8f0" }}>#{cable.id}</td>
                         <td style={{ padding: 8, color: "#e2e8f0" }}>{cable.label || "—"}</td>
-                        <td style={{ padding: 8, color: "#64748b" }}>{(() => {
-                          if (!cable.type) return "—";
-                          const ct = sotChoices?.cable_types?.find((t) => t.value === cable.type);
-                          if (ct) return ct.label;
-                          // Also check all port type lists
-                          const allPortTypes = [
-                            ...(portTypeChoices?.video_port_types || []),
-                            ...(portTypeChoices?.audio_port_types || []),
-                            ...(portTypeChoices?.sync_port_types || []),
-                            ...(portTypeChoices?.communication_port_types || []),
-                            ...(portTypeChoices?.ip_port_types || []),
-                            ...(portTypeChoices?.fiber_port_types || []),
-                            ...(portTypeChoices?.control_port_types || []),
-                            ...(portTypeChoices?.power_port_types || []),
-                            ...(portTypeChoices?.interface_types || []),
-                            ...(portTypeChoices?.rear_port_types || []),
-                            ...(portTypeChoices?.front_port_types || []),
-                          ];
-                          const pt = allPortTypes.find((t) => t.value === cable.type);
-                          return pt ? pt.label : cable.type;
-                        })()}</td>
+                        <td style={{ padding: 8, color: "#64748b" }}>{resolveCablePortType(cable)}</td>
                         <td style={{ padding: 8, color: "#93c5fd", fontSize: 12 }}>
                           {resolveTermination(cable.termination_a_type, cable.termination_a_id, cable, "a")}
                         </td>
