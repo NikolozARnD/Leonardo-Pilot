@@ -26,7 +26,7 @@ import {
 import { TbGridDots, TbCube, TbColorFilter } from "react-icons/tb";
 import { useStore } from "./store/useStore";
 import { SearchableSelect } from "./components/common/SearchableSelect";
-import { LAYER_META, type LayerId } from "./state/editorSlice";
+import { LAYER_META, type LayerId, type CanvasLayerId } from "./state/editorSlice";
 
 // 🔧 NEW: Project toolbar + tab-scoped session helpers
 import ProjectToolbar from "./components/ProjectToolbar";
@@ -111,6 +111,11 @@ import {
   ensureDeviceInMaster,
   nextDeviceId,
   removeDeviceEverywhere,
+  addExtraLayer,
+  removeExtraLayer,
+  isExtraLayerId,
+  getBaseLayerId,
+  type ExtraLayerInfo,
 } from "./lib/editor";
 import { getDeviceUiName } from "./lib/deviceDisplay";
 import { normalizeHexColor } from "./lib/colors";
@@ -319,10 +324,15 @@ function mkUid() {
     : Math.random().toString(36).slice(2);
 }
 
-function normalizeLayerId(raw?: string | null): LayerId {
+function normalizeLayerId(raw?: string | null): CanvasLayerId {
   const fallback: LayerId = "video";
   if (!raw) return fallback;
   const value = raw.toString().toLowerCase().trim();
+  // Support extra-layer IDs like "video:2" — pass through if the base is valid
+  if (isExtraLayerId(value)) {
+    const base = getBaseLayerId(value);
+    if (LAYER_META.some((m) => m.id === base)) return value;
+  }
   const direct = LAYER_META.find((meta) => meta.id === (value as LayerId));
   if (direct) return direct.id;
   const labelMatch = LAYER_META.find((meta) => meta.label.toLowerCase() === value);
@@ -404,7 +414,7 @@ function LeonardoApp({
   // Remote cursor positions for collaborative editing (userId -> {x, y, lastSeen})
   const [remoteCursors, setRemoteCursors] = useState<Map<string, { x: number; y: number; lastSeen: number }>>(new Map());
   // Extra layers whose ports should be visible on the current canvas (toggled from Control tab)
-  const [extraVisibleLayers, setExtraVisibleLayers] = useState<Set<LayerId>>(new Set());
+  const [extraVisibleLayers, setExtraVisibleLayers] = useState<Set<CanvasLayerId>>(new Set());
   const [graphs, setGraphsRaw] = useState<MultiCanvasState>(() => createInitialMultiCanvas());
   const graphsRef = useRef(graphs);
   // Synchronous wrapper: update the ref immediately so that WebSocket handlers
@@ -509,7 +519,7 @@ function LeonardoApp({
     return () => clearTimeout(timer);
   }, []);
   const setCanvasView = useCallback(
-    (nextCanvasKind: CanvasKind, nextLayer: LayerId | string) => {
+    (nextCanvasKind: CanvasKind, nextLayer: CanvasLayerId | string) => {
       const normalizedLayer = normalizeLayerId(nextLayer);
       setCanvasKind(nextCanvasKind);
       setActiveLayer(normalizedLayer);
@@ -646,10 +656,39 @@ function LeonardoApp({
     setFocusedRack({ rackId: null, deviceId: null });
   }, []);
   const handleLayerSelect = useCallback(
-    (layerId: LayerId) => {
+    (layerId: CanvasLayerId) => {
       setCanvasView("layer", layerId);
     },
     [setCanvasView]
+  );
+
+  /** Add a new extra layer of the given base type and switch to it. */
+  const handleAddExtraLayer = useCallback(
+    (baseType: LayerId) => {
+      let newId = "";
+      updateGraphsWithHistory((prev) => {
+        const result = addExtraLayer(prev, baseType);
+        newId = result.newLayerId;
+        return result.mc;
+      });
+      // Switch to the new layer after creation
+      if (newId) {
+        setCanvasView("layer", newId);
+      }
+    },
+    [setCanvasView],
+  );
+
+  /** Remove an extra layer. Switches to the base layer of that type. */
+  const handleRemoveExtraLayer = useCallback(
+    (layerId: string) => {
+      if (!isExtraLayerId(layerId)) return;
+      const baseType = getBaseLayerId(layerId);
+      updateGraphsWithHistory((prev) => removeExtraLayer(prev, layerId));
+      // Switch to the base layer of the same type
+      setCanvasView("layer", baseType);
+    },
+    [setCanvasView],
   );
 
   function buildNetboxSnapshot(sourceDevice: Device): Device["netbox"] {
@@ -3584,7 +3623,7 @@ function LeonardoApp({
     [effectiveCanvasKey]
   );
 
-  async function assignDeviceToLayerFromMaster(deviceId: string, layer: LayerId) {
+  async function assignDeviceToLayerFromMaster(deviceId: string, layer: CanvasLayerId) {
     console.log("[assignDeviceToLayerFromMaster] request", { deviceId, layer });
 
     // Get current state to check if ports need to be fetched
@@ -3722,7 +3761,7 @@ function LeonardoApp({
   const setGraph = serverAwareUpdateGraph;
 
   const handleOpenInLayer = useCallback(
-    (deviceId: string, layer: LayerId) => {
+    (deviceId: string, layer: CanvasLayerId) => {
       setCanvasView("layer", layer);
 
       updateGraphsWithHistory((prev) => {
@@ -6886,14 +6925,48 @@ function LeonardoApp({
                 monitoring: "bg-lime-600/90 hover:bg-lime-500/90 hover:shadow-[0_0_10px_rgba(132,204,22,0.15)]",
                 sync: "bg-slate-600/90 hover:bg-slate-500/90 hover:shadow-[0_0_10px_rgba(100,116,139,0.15)]",
               };
+              // Collect extra layers for this base type
+              const extras = (graphs.extraLayers ?? []).filter((e) => e.baseType === id);
+              const isActive = normalizedActiveLayer === id && canvasKind === "layer";
               return (
-                <button
-                  key={id}
-                  className={`w-full rounded-lg px-3 py-1.5 text-xs font-semibold text-slate-50 transition-all duration-150 ${colorMap[id] || "bg-slate-600/90 hover:bg-slate-500/90"}`}
-                  onClick={() => handleLayerSelect(id)}
-                >
-                  {label} canvas
-                </button>
+                <div key={id}>
+                  <div className="flex items-center gap-0.5">
+                    <button
+                      className={`flex-1 rounded-lg px-3 py-1.5 text-xs font-semibold text-slate-50 transition-all duration-150 ${colorMap[id] || "bg-slate-600/90 hover:bg-slate-500/90"} ${isActive ? "ring-1 ring-white/50" : ""}`}
+                      onClick={() => handleLayerSelect(id)}
+                    >
+                      {label} canvas
+                    </button>
+                    <button
+                      className="flex-none rounded-md px-1.5 py-1.5 text-[10px] font-bold text-slate-300 hover:text-white bg-slate-700/60 hover:bg-slate-600/80 transition-all duration-150"
+                      onClick={() => handleAddExtraLayer(id)}
+                      title={`Add another ${label} layer`}
+                    >
+                      +
+                    </button>
+                  </div>
+                  {/* Render extra layers for this type */}
+                  {extras.map((extra) => {
+                    const isExtraActive = normalizedActiveLayer === extra.id && canvasKind === "layer";
+                    return (
+                      <div key={extra.id} className="flex items-center gap-0.5 ml-3 mt-0.5">
+                        <button
+                          className={`flex-1 rounded-md px-2.5 py-1 text-[11px] font-medium text-slate-200 transition-all duration-150 ${colorMap[id]?.replace(/\/90/g, "/70") || "bg-slate-600/70 hover:bg-slate-500/70"} ${isExtraActive ? "ring-1 ring-white/50" : ""}`}
+                          onClick={() => handleLayerSelect(extra.id)}
+                        >
+                          {extra.label}
+                        </button>
+                        <button
+                          className="flex-none rounded-md px-1 py-1 text-[9px] font-bold text-slate-400 hover:text-red-300 bg-slate-700/40 hover:bg-red-900/40 transition-all duration-150"
+                          onClick={() => handleRemoveExtraLayer(extra.id)}
+                          title={`Remove ${extra.label}`}
+                        >
+                          x
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
               );
             })}
           </div>

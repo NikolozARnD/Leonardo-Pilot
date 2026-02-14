@@ -29,7 +29,7 @@ import type {
   RouteShape,
   RouteStyle,
 } from "../lib/routes";
-import type { LayerId } from "../state/editorSlice";
+import type { LayerId, CanvasLayerId } from "../state/editorSlice";
 import { LAYER_META } from "../state/editorSlice";
 import { useStore } from "../store/useStore";
 import { useNetboxRegistry } from "../hooks/useNetboxRegistry";
@@ -95,8 +95,8 @@ type Props = {
   onClearSelection: () => void;
   onChange: (next: GraphState, opts?: { skipHistory?: boolean; markDirty?: boolean }) => void;
 
-  onLayerSelect?: (layerId: LayerId) => void;
-  onOpenInLayer?: (deviceId: string, layer: LayerId) => void;
+  onLayerSelect?: (layerId: CanvasLayerId) => void;
+  onOpenInLayer?: (deviceId: string, layer: CanvasLayerId) => void;
 
   showGrid: boolean;
   zoom: number;
@@ -129,7 +129,7 @@ type Props = {
   drawingMode?: boolean;
   drawingTool?: DrawingTool;
   drawingColor?: string;
-  activeLayer?: LayerId;
+  activeLayer?: CanvasLayerId;
   activeShape?: ShapePresetType;
   activeLineVariant?: LineVariantType;
   onSelectDrawing?: (id: string, additive: boolean) => void;
@@ -150,7 +150,7 @@ type Props = {
   onCanvasBgColorChange?: (color: string) => void;
 
   /** Extra layers whose ports should be visible on the current canvas */
-  extraVisibleLayers?: Set<LayerId>;
+  extraVisibleLayers?: Set<CanvasLayerId>;
 
   /** Callback when connections are deleted — passes labels of removed connections */
   onConnectionsDeleted?: (labels: string[]) => void;

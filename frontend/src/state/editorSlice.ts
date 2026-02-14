@@ -9,8 +9,11 @@ export type LayerId =
   | "control"
   | "monitoring";
 
+/** Canvas layer identifier — either a base LayerId or an extra-layer string like "video:2". */
+export type CanvasLayerId = LayerId | string;
+
 export interface UiState {
-  activeLayer: LayerId;
+  activeLayer: CanvasLayerId;
   rightSidebarTab: "properties" | "control" | "crosspoints" | "sotdb" | "river";
   aiExpanded: boolean;
   showModelOutput: boolean;

@@ -12,7 +12,7 @@ import {
   type CanvasExportOptions,
 } from "../../lib/canvasExportSvg";
 import { API_ROOT } from "../lib/auth";
-import type { LayerId } from "../../state/editorSlice";
+import type { CanvasLayerId } from "../../state/editorSlice";
 
 type PageSize = CanvasExportOptions["pageSize"];
 
@@ -25,7 +25,7 @@ interface Props {
   routeStyle: { width: number; color: string };
   projectName?: string;
   canvasName?: string;
-  activeLayer?: LayerId;
+  activeLayer?: CanvasLayerId;
   userName?: string;
 }
 

@@ -279,9 +279,85 @@ export interface SerializedGraph {
 
 export type CanvasKind = "master" | "layer" | "3d";
 
+/**
+ * Metadata for an extra layer (additional canvas of an existing type).
+ * Extra layers use IDs like "video:2", "audio:3", etc.
+ */
+export interface ExtraLayerInfo {
+  /** Unique canvas ID, e.g. "video:2" */
+  id: string;
+  /** The base canvas type this layer inherits from */
+  baseType: LayerId;
+  /** Display label, e.g. "Video 2" */
+  label: string;
+}
+
 export interface MultiCanvasState {
   master: GraphState;
-  layers: Record<LayerId, GraphState>;
+  layers: Record<string, GraphState>;
+  /** Metadata for additional layers beyond the 9 base canvases */
+  extraLayers?: ExtraLayerInfo[];
+}
+
+// ---- Extra-layer helpers ----
+
+const BASE_LAYER_IDS: readonly string[] = [
+  "video", "audio", "fiber", "power", "sync", "network", "ip", "control", "monitoring",
+];
+
+/** Return true when a canvas ID refers to an extra layer (e.g. "video:2"). */
+export function isExtraLayerId(id: string): boolean {
+  return id.includes(":");
+}
+
+/** Extract the base LayerId from a canvas ID. "video:2" → "video", "audio" → "audio". */
+export function getBaseLayerId(canvasId: string): LayerId {
+  const base = canvasId.split(":")[0];
+  if (BASE_LAYER_IDS.includes(base)) return base as LayerId;
+  return "video"; // fallback
+}
+
+/** Generate the next extra-layer ID for a given base type within a MultiCanvasState. */
+export function nextExtraLayerId(mc: MultiCanvasState, baseType: LayerId): string {
+  const extras = (mc.extraLayers ?? []).filter((e) => e.baseType === baseType);
+  let maxIdx = 1; // base layer is implicitly "1"
+  for (const e of extras) {
+    const parts = e.id.split(":");
+    const idx = Number(parts[1]);
+    if (idx > maxIdx) maxIdx = idx;
+  }
+  return `${baseType}:${maxIdx + 1}`;
+}
+
+/** Add a new extra layer of the given base type and return updated state. */
+export function addExtraLayer(mc: MultiCanvasState, baseType: LayerId): { mc: MultiCanvasState; newLayerId: string } {
+  const newId = nextExtraLayerId(mc, baseType);
+  const baseLabel = (
+    { video: "Video", audio: "Audio", fiber: "Fiber", power: "Power",
+      sync: "Sync", network: "Network", ip: "KVM/IP", control: "Control",
+      monitoring: "Monitoring" } as Record<LayerId, string>
+  )[baseType] ?? baseType;
+  const idx = newId.split(":")[1];
+  const info: ExtraLayerInfo = { id: newId, baseType, label: `${baseLabel} ${idx}` };
+  return {
+    mc: {
+      ...mc,
+      layers: { ...mc.layers, [newId]: createEmptyGraph() },
+      extraLayers: [...(mc.extraLayers ?? []), info],
+    },
+    newLayerId: newId,
+  };
+}
+
+/** Remove an extra layer and return updated state. Only extra layers can be removed. */
+export function removeExtraLayer(mc: MultiCanvasState, layerId: string): MultiCanvasState {
+  if (!isExtraLayerId(layerId)) return mc; // can't remove base layers
+  const { [layerId]: _removed, ...rest } = mc.layers;
+  return {
+    ...mc,
+    layers: rest,
+    extraLayers: (mc.extraLayers ?? []).filter((e) => e.id !== layerId),
+  };
 }
 
 export function ensureDeviceInMaster(mc: MultiCanvasState, device: Device): MultiCanvasState {
@@ -318,6 +394,7 @@ export function removeDeviceEverywhere(
     })),
   });
   return {
+    ...mc,
     master: prune(mc.master),
     layers: Object.fromEntries(
       Object.entries(mc.layers).map(([k, g]) => [k, prune(g as GraphState)]),
@@ -363,15 +440,16 @@ export function createInitialMultiCanvas(): MultiCanvasState {
 export function getGraphForCanvas(
   mc: MultiCanvasState,
   kind: CanvasKind,
-  activeLayer: LayerId,
+  activeLayer: LayerId | string,
 ): GraphState {
-  return kind === "master" ? mc.master : mc.layers[activeLayer];
+  if (kind === "master") return mc.master;
+  return mc.layers[activeLayer] ?? createEmptyGraph();
 }
 
 export function updateGraphForCanvas(
   mc: MultiCanvasState,
   kind: CanvasKind,
-  activeLayer: LayerId,
+  activeLayer: LayerId | string,
   next: GraphState,
 ): MultiCanvasState {
   if (kind === "master") {
@@ -401,8 +479,12 @@ const LAYER_FAMILIES: Record<LayerId, string[]> = {
 
 export function isFamilyInLayer(
   family: string | null | undefined,
-  layer: LayerId
+  layer: LayerId | string,
 ): boolean {
+  // Resolve extra-layer IDs to their base type for family matching
+  const resolvedLayer: LayerId = isExtraLayerId(layer as string)
+    ? getBaseLayerId(layer as string)
+    : (layer as LayerId);
   // If there is no family, show the port/connection on all layers.
   if (!family) return true;
 
@@ -431,7 +513,7 @@ export function isFamilyInLayer(
   }
 
   // Otherwise, visible only on the layers it matched.
-  return matchedLayers.includes(layer);
+  return matchedLayers.includes(resolvedLayer);
 }
 
 // ---------- Utils ----------

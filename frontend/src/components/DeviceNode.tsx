@@ -1,11 +1,11 @@
 import React, { useEffect, useState } from "react";
 import type { Device } from "../lib/editor";
-import type { LayerId } from "../state/editorSlice";
+import type { CanvasLayerId } from "../state/editorSlice";
 import { LAYER_META } from "../state/editorSlice";
 
 type Props = {
   device: Device;
-  onOpenInLayer?: (deviceId: string, layer: LayerId) => void;
+  onOpenInLayer?: (deviceId: string, layer: CanvasLayerId) => void;
   children: React.ReactNode;
 };
 

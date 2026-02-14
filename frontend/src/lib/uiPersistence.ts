@@ -1,11 +1,11 @@
 import type { CanvasKind } from "./editor";
-import type { LayerId } from "../state/editorSlice";
+import type { CanvasLayerId } from "../state/editorSlice";
 
 const UI_STORAGE_KEY = (projectId: string) => `leonardo-ui-${projectId}`;
 
 export type PersistedUiView = {
   canvasKind: CanvasKind;
-  activeLayer: LayerId;
+  activeLayer: CanvasLayerId;
 };
 
 export function loadUiView(projectId: string): PersistedUiView | null {

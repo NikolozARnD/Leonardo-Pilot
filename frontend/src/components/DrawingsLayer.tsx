@@ -19,11 +19,11 @@ import {
   updateDrawingText,
   LINE_VARIANTS,
 } from "../lib/drawing";
-import type { LayerId } from "../state/editorSlice";
+import type { CanvasLayerId } from "../state/editorSlice";
 
 interface Props {
   drawings: DrawingsState;
-  activeLayer: LayerId;
+  activeLayer: CanvasLayerId;
   zoom: number;
   pan: { x: number; y: number };
   selectedDrawingIds: Set<string>;

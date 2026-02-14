@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from 'react';
-import type { LayerId, UiState } from "../state/editorSlice";
+import type { CanvasLayerId, UiState } from "../state/editorSlice";
 import { defaultUiState } from "../state/editorSlice";
 import type {
   NetboxDeviceType,
@@ -87,7 +87,7 @@ interface State {
   setLeftPanelCollapsed: (collapsed: boolean) => void;
   setRightPanelCollapsed: (collapsed: boolean) => void;
   ui: UiState;
-  setActiveLayer: (layer: LayerId) => void;
+  setActiveLayer: (layer: CanvasLayerId) => void;
   setRightSidebarTab: (tab: UiState["rightSidebarTab"]) => void;
   setAiExpanded: (expanded: boolean) => void;
   setShowModelOutput: (show: boolean) => void;

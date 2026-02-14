@@ -1,7 +1,7 @@
 // frontend/src/lib/drawing.ts
 // Drawing tool types and utilities for canvas annotations
 
-import type { LayerId } from "../state/editorSlice";
+import type { CanvasLayerId } from "../state/editorSlice";
 
 export type DrawingObjectType = "rectangle" | "textbox" | "arrow" | "shape" | "line";
 
@@ -29,7 +29,7 @@ export interface DrawingObjectBase {
   type: DrawingObjectType;
   x: number;
   y: number;
-  layerId: LayerId;
+  layerId: CanvasLayerId;
   color: string;
   zIndex: number;
   aboveDevices?: boolean; // When true, drawing renders above device boxes
@@ -342,7 +342,7 @@ export function initZIndexFromState(state: DrawingsState): void {
 }
 
 export function createRectangle(
-  layerId: LayerId,
+  layerId: CanvasLayerId,
   x: number,
   y: number,
   width: number,
@@ -365,7 +365,7 @@ export function createRectangle(
 }
 
 export function createTextBox(
-  layerId: LayerId,
+  layerId: CanvasLayerId,
   x: number,
   y: number,
   text: string = "Note",
@@ -389,7 +389,7 @@ export function createTextBox(
 }
 
 export function createArrow(
-  layerId: LayerId,
+  layerId: CanvasLayerId,
   startX: number,
   startY: number,
   endX: number,
@@ -414,7 +414,7 @@ export function createArrow(
 }
 
 export function createShape(
-  layerId: LayerId,
+  layerId: CanvasLayerId,
   x: number,
   y: number,
   width: number,
@@ -440,7 +440,7 @@ export function createShape(
 }
 
 export function createLine(
-  layerId: LayerId,
+  layerId: CanvasLayerId,
   startX: number,
   startY: number,
   endX: number,
@@ -628,7 +628,7 @@ export function updateDrawingObject(
 
 export function getDrawingsForLayer(
   state: DrawingsState,
-  layerId: LayerId
+  layerId: CanvasLayerId
 ): DrawingObject[] {
   return state.objects.filter((o) => o.layerId === layerId);
 }
