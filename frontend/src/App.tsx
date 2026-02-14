@@ -5542,11 +5542,13 @@ function LeonardoApp({
           await updateSotDeviceType(deviceTypeId, { u_height: uHeight });
         }
 
-        // 3. Sync rack position - prefer live placement from rack layout, fallback to netbox/meta
+        // 3. Sync location and rack position - prefer live placement from rack layout, fallback to netbox/meta
+        const locationId = device.sotDbMeta?.location?.id ?? device.netbox?.locationId ?? device.netbox?.location?.id ?? null;
         const placementRackId = placement?.rackId ?? device.netbox?.rackId ?? device.sotDbMeta?.rack?.id ?? null;
         const placementPosition = placement?.uStart ?? (typeof device.netbox?.position === "number" ? device.netbox.position : null) ?? device.sotDbMeta?.position ?? null;
         const placementFace = placement?.face ?? device.netbox?.face ?? device.sotDbMeta?.face ?? null;
         const positionPatch: Record<string, any> = {};
+        if (locationId != null) positionPatch.location_id = Number(locationId);
         if (placementRackId != null) positionPatch.rack_id = Number(placementRackId);
         if (typeof placementPosition === "number") positionPatch.position = placementPosition;
         if (placementFace) positionPatch.face = placementFace;
@@ -5665,9 +5667,11 @@ function LeonardoApp({
               ...d,
               // Propagate the synced name so rack view, control tab, and all canvases stay consistent
               customName: deviceName || d.customName,
-              // Update netbox metadata with synced rack/position so Control tab reflects changes
+              // Update netbox metadata with synced location/rack/position so Control tab reflects changes
               netbox: {
                 ...prevNetbox,
+                locationId: refreshed.location_id ?? refreshed.location?.id ?? prevNetbox.locationId,
+                location: refreshed.location ?? prevNetbox.location,
                 rackId: refreshed.rack_id ?? refreshed.rack?.id ?? prevNetbox.rackId,
                 rackName: refreshed.rack?.name ?? prevNetbox.rackName,
                 position: refreshed.position ?? prevNetbox.position,
@@ -5941,6 +5945,7 @@ function LeonardoApp({
           const site_id = meta?.site?.id || (ctrlSelSite && !ctrlSelSite.startsWith("__new__:") ? parseInt(ctrlSelSite, 10) : null) || null;
           const role_id = meta?.role?.id || (ctrlSelRole && !ctrlSelRole.startsWith("__new__:") ? parseInt(ctrlSelRole, 10) : null) || null;
           const device_type_id = meta?.deviceType?.id || (ctrlSelDeviceType && !ctrlSelDeviceType.startsWith("__new__:") ? parseInt(ctrlSelDeviceType, 10) : null) || null;
+          const location_id = meta?.location?.id || (ctrlSelLocation && !ctrlSelLocation.startsWith("__new__:") ? parseInt(ctrlSelLocation, 10) : null) || null;
           if (!site_id || !role_id || !device_type_id) {
             setRegisterResult({ ok: false, message: `Device "${device.customName || device.id}" is missing site, role, or device type metadata.` });
             continue;
@@ -5948,12 +5953,13 @@ function LeonardoApp({
 
           const deviceName = (device.customName || (device as any).name || device.id).trim();
 
-          // Create the device in SoT-DB with same site/role/device type as original
+          // Create the device in SoT-DB with same site/role/device type/location as original
           const created = await createSotDevice({
             name: deviceName,
             device_type_id,
             role_id,
             site_id,
+            ...(location_id ? { location_id } : {}),
           });
 
           // Build lookups for ports auto-created from device type templates
@@ -6101,7 +6107,7 @@ function LeonardoApp({
         setRegisteringToDb(false);
       }
     },
-    [graph.devices, updateGraphsWithHistory, ctrlSelSite, ctrlSelRole, ctrlSelDeviceType],
+    [graph.devices, updateGraphsWithHistory, ctrlSelSite, ctrlSelLocation, ctrlSelRole, ctrlSelDeviceType],
   );
 
   const handleUpdateDevice = useCallback(
