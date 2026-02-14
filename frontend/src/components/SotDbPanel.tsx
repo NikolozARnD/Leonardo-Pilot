@@ -6143,9 +6143,16 @@ export default function SotDbPanel({ open, onClose, navigateToDeviceId, onNaviga
                   // Fall back to cable's own type if set
                   return resolveTypeLabel(cable.type);
                 };
+                const looksLikeUuid = (s: string) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(s);
                 const resolveTermination = (type: string, id: number, cable: SotCable, side: "a" | "b") => {
                   const entry = portLookup.get(`${type}:${id}`);
-                  if (entry) return `${entry.deviceName} / ${entry.portName}`;
+                  if (entry) {
+                    // Show port type label instead of UUID port name
+                    const displayName = (!entry.portName || looksLikeUuid(entry.portName))
+                      ? (entry.portType ? resolveTypeLabel(entry.portType) : entry.portKind)
+                      : entry.portName;
+                    return `${entry.deviceName} / ${displayName}`;
+                  }
                   // Fallback: parse cable.description which has "DeviceName > PortName — DeviceName > PortName"
                   if (cable.description) {
                     const parts = cable.description.split(" — ");
