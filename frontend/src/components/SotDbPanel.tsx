@@ -354,6 +354,11 @@ function DeviceTypeImageSection({
   onDeleteImage: (face: "front" | "rear") => Promise<void>;
   uploadingFace: string | null;
 }) {
+  const uHeight = deviceType.u_height || 1;
+  const pxPerU = 24; // matches MasterCanvas unitHeightPx
+  const previewHeight = uHeight * pxPerU;
+  const units = Array.from({ length: uHeight }, (_, i) => uHeight - i);
+
   const imgBtnStyle: React.CSSProperties = {
     padding: "5px 10px",
     borderRadius: 5,
@@ -365,7 +370,12 @@ function DeviceTypeImageSection({
 
   return (
     <div style={{ marginTop: 16, borderTop: "1px solid #334155", paddingTop: 14 }}>
-      <h4 style={{ color: "#94a3b8", margin: "0 0 12px 0", fontSize: 13 }}>Device Images</h4>
+      <h4 style={{ color: "#94a3b8", margin: "0 0 12px 0", fontSize: 13 }}>
+        Device Images
+        <span style={{ fontWeight: 400, marginLeft: 8, fontSize: 11, color: "#64748b" }}>
+          ({uHeight}U &mdash; preview scaled to rack size)
+        </span>
+      </h4>
       <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 16 }}>
         {(["front", "rear"] as const).map((face) => {
           const hasImage = !!deviceType[`${face}_image` as keyof SotDeviceType];
@@ -378,37 +388,100 @@ function DeviceTypeImageSection({
               <div style={{ color: "#e2e8f0", fontSize: 12, fontWeight: 500, marginBottom: 8, textTransform: "capitalize" }}>
                 {face} Image
               </div>
-              {imgUrl ? (
-                <div style={{ marginBottom: 8 }}>
-                  <img
-                    src={imgUrl}
-                    alt={`${face} view`}
-                    style={{
-                      width: "100%",
-                      maxHeight: 80,
-                      objectFit: "contain",
-                      borderRadius: 4,
-                      background: "#1e293b",
-                    }}
-                  />
-                </div>
-              ) : (
+
+              {/* U-size scaled preview */}
+              <div
+                style={{
+                  display: "flex",
+                  marginBottom: 8,
+                  borderRadius: 6,
+                  overflow: "hidden",
+                  border: "1px solid #334155",
+                  background: "#1e293b",
+                }}
+              >
+                {/* U labels sidebar */}
                 <div
                   style={{
-                    height: 60,
+                    width: 28,
+                    flexShrink: 0,
+                    background: "#0f172a",
+                    borderRight: "1px solid #334155",
                     display: "flex",
-                    alignItems: "center",
-                    justifyContent: "center",
-                    color: "#475569",
-                    fontSize: 11,
-                    background: "#1e293b",
-                    borderRadius: 4,
-                    marginBottom: 8,
+                    flexDirection: "column",
                   }}
                 >
-                  No image
+                  {units.map((u, idx) => (
+                    <div
+                      key={u}
+                      style={{
+                        height: pxPerU,
+                        display: "flex",
+                        alignItems: "center",
+                        justifyContent: "center",
+                        fontSize: 9,
+                        color: "#64748b",
+                        borderTop: idx > 0 ? "1px solid #334155" : undefined,
+                      }}
+                    >
+                      U{u}
+                    </div>
+                  ))}
                 </div>
-              )}
+
+                {/* Image area */}
+                <div
+                  style={{
+                    flex: 1,
+                    height: previewHeight,
+                    position: "relative",
+                  }}
+                >
+                  {imgUrl ? (
+                    <img
+                      src={imgUrl}
+                      alt={`${face} view`}
+                      style={{
+                        width: "100%",
+                        height: previewHeight,
+                        objectFit: "cover",
+                        display: "block",
+                      }}
+                    />
+                  ) : (
+                    <div
+                      style={{
+                        height: previewHeight,
+                        display: "flex",
+                        alignItems: "center",
+                        justifyContent: "center",
+                        color: "#475569",
+                        fontSize: 11,
+                      }}
+                    >
+                      No image
+                    </div>
+                  )}
+                  {/* U grid overlay */}
+                  {units.map((u, idx) =>
+                    idx > 0 ? (
+                      <div
+                        key={`grid-${u}`}
+                        style={{
+                          position: "absolute",
+                          left: 0,
+                          right: 0,
+                          top: idx * pxPerU,
+                          height: 0,
+                          borderTop: "1px dashed rgba(52,211,153,0.25)",
+                          pointerEvents: "none",
+                        }}
+                      />
+                    ) : null,
+                  )}
+                </div>
+              </div>
+
               <div style={{ display: "flex", gap: 6 }}>
                 <button
                   onClick={() => onOpenCropModal(face)}

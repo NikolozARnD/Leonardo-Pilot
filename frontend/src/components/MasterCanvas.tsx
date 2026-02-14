@@ -783,13 +783,6 @@ const MasterCanvasInner: React.FC<Props> = ({
     void loadSotData();
   }, [loadSotData]);
 
-  // Load device types when real view is activated (for device images)
-  useEffect(() => {
-    if (rackViewMode === "real") {
-      fetchSotDeviceTypes().then(setSotDeviceTypes).catch(() => {});
-    }
-  }, [rackViewMode]);
-
   // Auto-select the project's SoT-DB site when available
   // Skip if we already restored a persisted value
   const didRestoreSotSelection = useRef(initialSotSelection?.sotSelectedSiteId != null);
@@ -922,6 +915,14 @@ const MasterCanvasInner: React.FC<Props> = ({
   // Rack view mode: "simple" = current default, "real" = show device type images
   const [rackViewMode, setRackViewMode] = useState<"simple" | "real">("simple");
   const [sotDeviceTypes, setSotDeviceTypes] = useState<SotDeviceType[]>([]);
+
+  // Load device types when real view is activated (for device images)
+  useEffect(() => {
+    if (rackViewMode === "real") {
+      fetchSotDeviceTypes().then(setSotDeviceTypes).catch(() => {});
+    }
+  }, [rackViewMode]);
+
   const [rackConflict, setRackConflict] = useState<{ rackId: string; currentVersion?: string | null; lastSeen?: string | null } | null>(null);
   const [showRegisterRackModal, setShowRegisterRackModal] = useState(false);
   const [dragHover, setDragHover] = useState<{ rackId: string; face: RackFace; targetU: number; height: number } | null>(null);
