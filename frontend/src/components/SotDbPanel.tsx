@@ -6143,7 +6143,19 @@ export default function SotDbPanel({ open, onClose, navigateToDeviceId, onNaviga
                   // Fall back to cable's own type if set
                   return resolveTypeLabel(cable.type);
                 };
-                const looksLikeUuid = (s: string) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(s);
+                // Detect UUID-like strings (hex-dash patterns used as port names from canvas)
+                const looksLikeUuid = (s: string) => /^[0-9a-f]{6,}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{6,}$/i.test(s);
+                // Build a name→portType lookup so we can resolve UUID port names from descriptions
+                const portNameToType = new Map<string, string>();
+                for (const iface of allInterfaces) {
+                  if (iface.name && iface.type) portNameToType.set(iface.name, iface.type);
+                }
+                for (const rp of allRearPorts) {
+                  if (rp.name && rp.type) portNameToType.set(rp.name, rp.type);
+                }
+                for (const fp of allFrontPorts) {
+                  if (fp.name && fp.type) portNameToType.set(fp.name, fp.type);
+                }
                 const resolveTermination = (type: string, id: number, cable: SotCable, side: "a" | "b") => {
                   const entry = portLookup.get(`${type}:${id}`);
                   if (entry) {
@@ -6160,7 +6172,17 @@ export default function SotDbPanel({ open, onClose, navigateToDeviceId, onNaviga
                     if (part && part.includes(">")) {
                       const trimmed = part.trim();
                       const [devName, portName] = trimmed.split(">").map((s) => s.trim());
-                      if (devName && portName) return `${devName} / ${portName}`;
+                      if (devName && portName) {
+                        // If portName is a UUID, resolve to port type label
+                        if (looksLikeUuid(portName)) {
+                          const pType = portNameToType.get(portName);
+                          if (pType) return `${devName} / ${resolveTypeLabel(pType)}`;
+                          // Fall back to cable's own type
+                          if (cable.type) return `${devName} / ${resolveTypeLabel(cable.type)}`;
+                          return `${devName} / Port`;
+                        }
+                        return `${devName} / ${portName}`;
+                      }
                     }
                   }
                   if (id === 0) return "unresolved";
