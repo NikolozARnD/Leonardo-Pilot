@@ -1365,7 +1365,23 @@ export default function SotDbPanel({ open, onClose, navigateToDeviceId, onNaviga
   const handleEditCable = (cable: SotCable) => {
     openEditModal("Edit Cable", [
       { key: "label", label: "Label", type: "text" },
-      { key: "type", label: "Type", type: "text" },
+      { key: "type", label: "Type", type: "select", options: [
+        ...(sotChoices?.cable_types || []).map((t) => ({ label: t.label, value: t.value })),
+        // Include port types not already in cable_types
+        ...(() => {
+          const cableVals = new Set((sotChoices?.cable_types || []).map((t) => t.value));
+          return [
+            ...(portTypeChoices?.video_port_types || []),
+            ...(portTypeChoices?.audio_port_types || []),
+            ...(portTypeChoices?.sync_port_types || []),
+            ...(portTypeChoices?.communication_port_types || []),
+            ...(portTypeChoices?.ip_port_types || []),
+            ...(portTypeChoices?.fiber_port_types || []),
+            ...(portTypeChoices?.control_port_types || []),
+            ...(portTypeChoices?.power_port_types || []),
+          ].filter((t) => !cableVals.has(t.value)).map((t) => ({ label: t.label, value: t.value }));
+        })(),
+      ]},
       { key: "status", label: "Status", type: "select", options: [
         { label: "Connected", value: "connected" },
         { label: "Planned", value: "planned" },
@@ -6099,7 +6115,27 @@ export default function SotDbPanel({ open, onClose, navigateToDeviceId, onNaviga
                       >
                         <td style={{ padding: 8, color: "#e2e8f0" }}>#{cable.id}</td>
                         <td style={{ padding: 8, color: "#e2e8f0" }}>{cable.label || "—"}</td>
-                        <td style={{ padding: 8, color: "#64748b" }}>{cable.type || "—"}</td>
+                        <td style={{ padding: 8, color: "#64748b" }}>{(() => {
+                          if (!cable.type) return "—";
+                          const ct = sotChoices?.cable_types?.find((t) => t.value === cable.type);
+                          if (ct) return ct.label;
+                          // Also check all port type lists
+                          const allPortTypes = [
+                            ...(portTypeChoices?.video_port_types || []),
+                            ...(portTypeChoices?.audio_port_types || []),
+                            ...(portTypeChoices?.sync_port_types || []),
+                            ...(portTypeChoices?.communication_port_types || []),
+                            ...(portTypeChoices?.ip_port_types || []),
+                            ...(portTypeChoices?.fiber_port_types || []),
+                            ...(portTypeChoices?.control_port_types || []),
+                            ...(portTypeChoices?.power_port_types || []),
+                            ...(portTypeChoices?.interface_types || []),
+                            ...(portTypeChoices?.rear_port_types || []),
+                            ...(portTypeChoices?.front_port_types || []),
+                          ];
+                          const pt = allPortTypes.find((t) => t.value === cable.type);
+                          return pt ? pt.label : cable.type;
+                        })()}</td>
                         <td style={{ padding: 8, color: "#93c5fd", fontSize: 12 }}>
                           {resolveTermination(cable.termination_a_type, cable.termination_a_id, cable, "a")}
                         </td>
