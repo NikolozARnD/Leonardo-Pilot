@@ -176,6 +176,7 @@ export interface Device {
       sotDeviceId: number;   // SoT-DB child device id
       childName: string;     // Child device name
       bayRole: string;       // "card" or "module"
+      deviceType?: string;   // Device type model name (e.g., "NVS-3102")
       portIds: string[];     // Port IDs belonging to this section
     }>;
   };
