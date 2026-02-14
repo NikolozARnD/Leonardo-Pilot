@@ -8087,7 +8087,6 @@ function LeonardoApp({
 
                       {/* Cards/Modules section - uses SoT-DB children */}
                       {(() => {
-                        if (controlSotChildren.length === 0 && !controlSotChildrenLoading) return null;
                         const frameRackName = (dev as any).sotDbMeta?.rack?.name || null;
 
                         const toggleControlCard = (key: string) => {
@@ -8111,7 +8110,11 @@ function LeonardoApp({
                               </div>
                             </div>
                             <div className="p-2 space-y-1">
-                              {controlSotChildren.map((sotChild, idx) => {
+                              {controlSotChildrenLoading ? (
+                                <div className="text-[10px] text-slate-500 py-1 animate-pulse">Loading…</div>
+                              ) : controlSotChildren.length === 0 ? (
+                                <div className="text-[10px] text-slate-500 py-1">No cards or modules installed.</div>
+                              ) : controlSotChildren.map((sotChild, idx) => {
                                 const canvasChild = graph.devices.find((d) => (d as any).sotDbDeviceId === sotChild.id) || null;
                                 const key = `sot-${sotChild.id}`;
                                 const slotNum = idx + 1;

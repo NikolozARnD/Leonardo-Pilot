@@ -179,8 +179,6 @@ function InstalledCardsInfo({
     return result;
   }, [sotChildren, canvasOnlyChildren, graph.devices]);
 
-  if (mergedChildren.length === 0 && deviceLicenses.length === 0 && !loading) return null;
-
   const frameRack = (selectedDevice as any)?.sotDbMeta?.rack?.name || null;
 
   const toggleCard = (key: string) => {
@@ -193,10 +191,13 @@ function InstalledCardsInfo({
 
   return (
     <>
-    {mergedChildren.length > 0 && (
-      <CollapsibleSection label="Cards / Modules" count={loading ? undefined : mergedChildren.length} color="emerald">
+    <CollapsibleSection label="Cards / Modules" count={loading ? undefined : mergedChildren.length} color="emerald">
       {loading ? (
         <div className="text-[11px] text-slate-500 py-2 animate-pulse">Loading installed cards...</div>
+      ) : mergedChildren.length === 0 ? (
+        <PanelCard accent="emerald">
+          <div className="text-[11px] text-slate-500 py-2">No cards or modules installed.</div>
+        </PanelCard>
       ) : (
         <PanelCard accent="emerald">
           <div className="divide-y divide-slate-700/40">
@@ -308,7 +309,6 @@ function InstalledCardsInfo({
         </PanelCard>
       )}
       </CollapsibleSection>
-    )}
 
     {/* ── Licenses ── */}
     {deviceLicenses.length > 0 && (
