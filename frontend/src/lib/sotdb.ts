@@ -1581,6 +1581,53 @@ export async function commitImport(
 }
 
 // ==================
+// Manual Excel Import (AX format)
+// ==================
+
+export type ManualExcelItem = {
+  item_code: string;
+  model: string;
+  model_code: string;
+  description: string;
+  manufacturer: string;
+  quantity: number;
+  serial_numbers: string[];
+  task_name: string | null;
+  unit_price: number | null;
+  currency: string | null;
+};
+
+export type ManualExcelParseResult = {
+  ok: boolean;
+  sheet_name: string | null;
+  total_rows: number;
+  unique_items: ManualExcelItem[];
+  errors: string[];
+  unique_manufacturers: string[];
+};
+
+export async function parseEquipmentExcelManual(
+  file: File,
+  sheetName?: string,
+): Promise<ManualExcelParseResult> {
+  const form = new FormData();
+  form.append("file", file);
+  const params = sheetName ? `?sheet_name=${encodeURIComponent(sheetName)}` : "";
+  const res = await fetch(`${API_ROOT}/sotdb/import/parse-excel-manual${params}`, {
+    method: "POST",
+    headers: authHeaders(),
+    body: form,
+  });
+  if (!res.ok) {
+    const text = await res.text().catch(() => "");
+    let detail = text;
+    try { const j = JSON.parse(text); if (j?.detail) detail = j.detail; } catch {}
+    throw new Error(detail || `Parsing failed (${res.status})`);
+  }
+  return res.json();
+}
+
+// ==================
 // Ghost Port Cleanup
 // ==================
 
