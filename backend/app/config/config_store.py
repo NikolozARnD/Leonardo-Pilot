@@ -54,4 +54,8 @@ def ensure_config_dir() -> Path:
     images_dir = CONFIG_DIR / "device-type-images"
     images_dir.mkdir(parents=True, exist_ok=True)
 
+    # Ensure device-configs subdirectory exists
+    configs_dir = CONFIG_DIR / "device-configs"
+    configs_dir.mkdir(parents=True, exist_ok=True)
+
     return CONFIG_DIR

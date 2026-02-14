@@ -324,6 +324,7 @@ class SotDevice(SotBase):
     asset_tag: Mapped[str | None] = mapped_column(String(255), nullable=True)
     description: Mapped[str | None] = mapped_column(Text, nullable=True)
     comments: Mapped[str | None] = mapped_column(Text, nullable=True)
+    config_file: Mapped[str | None] = mapped_column(String(512), nullable=True)
     # Link to Leonardo project device if exported
     leonardo_device_id: Mapped[str | None] = mapped_column(String(255), nullable=True)
     leonardo_project_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
