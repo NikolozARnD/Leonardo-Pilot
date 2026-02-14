@@ -441,6 +441,39 @@ const MasterCanvasInner: React.FC<Props> = ({
               source: "sotdb",
               _restoredFromSnapshot: true,
             } as Device);
+          } else {
+            // No snapshot available (device placed before snapshot feature).
+            // Try to rebuild from SoT-DB data by extracting the sotDbDeviceId
+            // from the device ID pattern: sotdb-device-{id}-{timestamp}
+            const match = id.match(/^sotdb-device-(\d+)-/);
+            const sotDbId = match ? Number(match[1]) : null;
+            const sotDev = sotDbId ? sotDevices.find((d) => d.id === sotDbId) : null;
+            if (sotDev) {
+              const roleColor = sotDev.role?.color
+                ? `#${sotDev.role.color.replace(/^#/, "")}`
+                : sotDev.device_role?.color
+                  ? `#${sotDev.device_role.color.replace(/^#/, "")}`
+                  : null;
+              toRestore.push({
+                id,
+                type: sotDev.device_type?.model || "Device",
+                x: -9999,
+                y: -9999,
+                w: 0,
+                h: 0,
+                ports: [],
+                name: sotDev.name,
+                customName: sotDev.name,
+                manufacturer: sotDev.device_type?.manufacturer?.name,
+                model: sotDev.device_type?.model,
+                role: sotDev.role?.slug || sotDev.device_role?.slug,
+                uHeight: sotDev.device_type?.u_height || slot?.height || 1,
+                sotDbDeviceId: sotDev.id,
+                color: roleColor || "#1f2937",
+                source: "sotdb",
+                _restoredFromSnapshot: true,
+              } as Device);
+            }
           }
         }
       }
@@ -453,6 +486,72 @@ const MasterCanvasInner: React.FC<Props> = ({
           },
         }));
       }
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [graphs.master.devices, rackLayout.racks]);
+
+  // Migration: retroactively populate deviceSnapshot and label for rack slots
+  // that were created before the snapshot feature was added.  This ensures the
+  // rack can display device metadata even if the device is later removed.
+  useEffect(() => {
+    let needsUpdate = false;
+    const updatedRacks = rackLayout.racks.map((rack) => ({
+      ...rack,
+      devices: rack.devices.map((slot) => {
+        if (slot.deviceSnapshot && slot.label) return slot; // already has both
+        const device =
+          allDevicesById.get(slot.deviceId) ||
+          (graphs.master.devices || []).find((d) => d.id === slot.deviceId);
+        if (!device) return slot; // device not available, cannot populate
+        const hasSnapshot = Boolean(slot.deviceSnapshot);
+        const hasLabel = Boolean(slot.label);
+        if (hasSnapshot && hasLabel) return slot;
+        needsUpdate = true;
+        const updated = { ...slot } as typeof slot;
+        if (!hasLabel) {
+          updated.label = getDeviceUiName(device);
+        }
+        if (!hasSnapshot) {
+          updated.deviceSnapshot = {
+            name: (device as any).name || (device as any).customName || undefined,
+            customName: (device as any).customName || undefined,
+            manufacturer:
+              (typeof (device as any).manufacturer === "string"
+                ? (device as any).manufacturer
+                : (device as any).manufacturer?.name) ||
+              (device as any).sotDbMeta?.deviceType?.manufacturer?.name ||
+              (device as any).device_type?.manufacturer?.name ||
+              undefined,
+            model:
+              (device as any).model ||
+              (device as any).sotDbMeta?.deviceType?.model ||
+              (device as any).device_type?.model ||
+              undefined,
+            role:
+              (typeof (device as any).role === "string"
+                ? (device as any).role
+                : (device as any).role?.slug || (device as any).role?.name) ||
+              (device as any).sotDbMeta?.role?.name ||
+              (device as any).sotDbMeta?.role?.slug ||
+              undefined,
+            deviceType:
+              (device as any).type ||
+              (device as any).sotDbMeta?.deviceType?.model ||
+              (device as any).device_type?.model ||
+              undefined,
+            uHeight: (device as any).uHeight || slot.height,
+            sotDbDeviceId: (device as any).sotDbDeviceId || undefined,
+            color: (device as any).color || slot.color || undefined,
+            netboxDeviceId:
+              (device as any).netboxDeviceId || slot.netboxDeviceId || undefined,
+            ports: (device as any).ports || undefined,
+          };
+        }
+        return updated;
+      }),
+    }));
+    if (needsUpdate) {
+      setRackLayout((prev) => ({ ...prev, racks: updatedRacks }));
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [graphs.master.devices, rackLayout.racks]);
@@ -3753,6 +3852,18 @@ const MasterCanvasInner: React.FC<Props> = ({
             const device = allDevicesById.get(slot.deviceId) || devices.find((d) => d.id === slot.deviceId);
             // When device is missing (removed from all canvases), fall back to snapshot
             const snap = slot.deviceSnapshot;
+            // Last resort SoT-DB lookup: extract sotDbDeviceId from slot or
+            // deviceId pattern (sotdb-device-{id}-{timestamp}).
+            const sotDbIdForSlot =
+              snap?.sotDbDeviceId ||
+              (device as any)?.sotDbDeviceId ||
+              (() => {
+                const m = slot.deviceId.match(/^sotdb-device-(\d+)-/);
+                return m ? Number(m[1]) : null;
+              })();
+            const sotDevForSlot = (!device && !snap && sotDbIdForSlot)
+              ? sotDevices.find((d) => d.id === sotDbIdForSlot)
+              : null;
             let manufacturerName: string | null;
             let modelName: string | null;
             let deviceTypeName: string | null;
@@ -3764,6 +3875,11 @@ const MasterCanvasInner: React.FC<Props> = ({
               modelName = snap.model || null;
               deviceTypeName = snap.deviceType || null;
               roleName = snap.role || null;
+            } else if (sotDevForSlot) {
+              manufacturerName = sotDevForSlot.device_type?.manufacturer?.name || null;
+              modelName = sotDevForSlot.device_type?.model || null;
+              deviceTypeName = sotDevForSlot.device_type?.model || null;
+              roleName = (sotDevForSlot.role?.name || sotDevForSlot.device_role?.name) || null;
             } else {
               manufacturerName = null; modelName = null; deviceTypeName = null; roleName = null;
             }
@@ -3835,9 +3951,9 @@ const MasterCanvasInner: React.FC<Props> = ({
                   <div className="flex items-start justify-between gap-2 text-[11px] font-semibold">
                     <div
                       className="truncate"
-                      title={device ? getDeviceLabel(devices, device.id, bayOccupancyByDeviceId, sotBayParentDevice ? { parentDeviceId: selectedDeviceId, childCount: sotBayChildren.length, slotCount: sotBaySlotCount } : null) : (slot.label || snap?.name || snap?.customName || "Device")}
+                      title={device ? getDeviceLabel(devices, device.id, bayOccupancyByDeviceId, sotBayParentDevice ? { parentDeviceId: selectedDeviceId, childCount: sotBayChildren.length, slotCount: sotBaySlotCount } : null) : (slot.label || snap?.name || snap?.customName || sotDevForSlot?.name || "Device")}
                     >
-                      {device ? getDeviceLabel(devices, device.id, bayOccupancyByDeviceId, sotBayParentDevice ? { parentDeviceId: selectedDeviceId, childCount: sotBayChildren.length, slotCount: sotBaySlotCount } : null) : (slot.label || snap?.name || snap?.customName || "Device")}
+                      {device ? getDeviceLabel(devices, device.id, bayOccupancyByDeviceId, sotBayParentDevice ? { parentDeviceId: selectedDeviceId, childCount: sotBayChildren.length, slotCount: sotBaySlotCount } : null) : (slot.label || snap?.name || snap?.customName || sotDevForSlot?.name || "Device")}
                     </div>
                     <div className="flex-none text-[10px] text-slate-50/90">
                       U{slot.uStart}–U{slot.uStart + slot.height - 1}
