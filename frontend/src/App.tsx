@@ -1092,7 +1092,6 @@ function LeonardoApp({
   const [portDragIdx, setPortDragIdx] = useState<number | null>(null);
   const [expandedControlCards, setExpandedControlCards] = useState<Set<string>>(new Set());
   const [controlSotChildren, setControlSotChildren] = useState<SotDevice[]>([]);
-  const [controlSotChildrenLoading, setControlSotChildrenLoading] = useState(false);
   // Bay unified: which module section is selected within a bay device (null = whole device)
   const [selectedBaySectionIdx, setSelectedBaySectionIdx] = useState<number | null>(null);
 
@@ -4817,7 +4816,6 @@ function LeonardoApp({
       return;
     }
     let cancelled = false;
-    setControlSotChildrenLoading(true);
     (async () => {
       try {
         const sotDev = await fetchSotDevice(controlSotDbId);
@@ -4834,8 +4832,6 @@ function LeonardoApp({
         }
       } catch {
         if (!cancelled) setControlSotChildren([]);
-      } finally {
-        if (!cancelled) setControlSotChildrenLoading(false);
       }
     })();
     return () => { cancelled = true; };
@@ -8040,16 +8036,16 @@ function LeonardoApp({
                       </div>
 
                       {/* Modules / Cards Section */}
-                      {((dev.bayUnified && dev.bayUnified.sections.length > 0) || controlSotChildren.length > 0 || controlSotChildrenLoading) && (
+                      {((dev.bayUnified && dev.bayUnified.sections.length > 0) || controlSotChildren.length > 0) && (
                         <div className="rounded-lg border border-slate-700/60 bg-gradient-to-br from-slate-800/80 to-slate-900/80 border-l-2 border-l-cyan-500/60 overflow-hidden">
                           <div className="px-3 py-2 border-b border-slate-700/30 bg-cyan-500/5">
                             <div className="text-[11px] font-semibold text-cyan-300 flex items-center gap-2">
                               <span className="w-1.5 h-1.5 rounded-full bg-cyan-400" />
-                              {controlSotChildren.length > 0 || controlSotChildrenLoading ? (
+                              {controlSotChildren.length > 0 ? (
                                 <>
                                   Cards / Modules
                                   <span className="bg-cyan-500/15 text-cyan-300 text-[10px] px-1.5 py-0.5 rounded-full border border-cyan-500/20 tabular-nums">
-                                    {controlSotChildrenLoading ? "…" : controlSotChildren.length}
+                                    {controlSotChildren.length}
                                   </span>
                                 </>
                               ) : (
@@ -8058,7 +8054,7 @@ function LeonardoApp({
                             </div>
                           </div>
                           <div className="p-2 space-y-1">
-                            {controlSotChildren.length > 0 || controlSotChildrenLoading ? (
+                            {controlSotChildren.length > 0 ? (
                               (() => {
                                 const frameRackName = (dev as any).sotDbMeta?.rack?.name || null;
                                 const toggleControlCard = (key: string) => {
@@ -8071,9 +8067,7 @@ function LeonardoApp({
                                 };
                                 return (
                                   <>
-                                    {controlSotChildrenLoading ? (
-                                      <div className="text-[10px] text-slate-500 py-1 animate-pulse">Loading…</div>
-                                    ) : controlSotChildren.map((sotChild, idx) => {
+                                    {controlSotChildren.map((sotChild, idx) => {
                                       const canvasChild = graph.devices.find((d) => (d as any).sotDbDeviceId === sotChild.id) || null;
                                       const key = `sot-${sotChild.id}`;
                                       const slotNum = idx + 1;
