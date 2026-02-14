@@ -4171,24 +4171,120 @@ function LeonardoApp({
           setSelectedDrawingIds(new Set());
           return;
         }
-        if (selectedVertexIds.size) {
+        // Combined deletion: handle vertices, devices, and cables in a single
+        // graph update to avoid stale-closure overwrites and ensure SoT DB cleanup
+        // runs for ALL removed connections regardless of selection mix.
+        const hasVertices = selectedVertexIds.size > 0;
+        const hasDevices = selectedIds.size > 0;
+        const hasCables = selectedCableIds.size > 0;
+
+        if (hasVertices || hasDevices || hasCables) {
           e.preventDefault();
-          handleDeleteVertices(selectedVertexIds);
-          return;
-        }
-        if (selectedIds.size) {
-          e.preventDefault();
-          // Collect cable labels from connections that will be removed (for SoT DB cleanup)
-          const deletedCableLabels = graph.connections
-            .filter((c) => (selectedIds.has(c.from.deviceId) || selectedIds.has(c.to.deviceId)) && c.label)
-            .map((c) => c.label!);
-          serverAwareUpdateGraph(deleteSelectedDevices(graph, selectedIds));
-          setSelectedIds(new Set());
-          // Clean up cables from SoT DB
-          if (deletedCableLabels.length > 0 && currentProjectId) {
-            bulkDeleteCables(currentProjectId, deletedCableLabels).catch((err) =>
-              console.warn("[cable-delete] SoT DB cleanup on device delete failed:", err)
+          // Stop propagation so Canvas.tsx's bubble-phase handler doesn't
+          // double-process the same Delete event with a stale graph snapshot.
+          e.stopPropagation();
+
+          const vertexIdsToRemove = new Set(selectedVertexIds);
+          const deviceIdsToRemove = new Set(selectedIds);
+          const cableIdsToRemove = new Set(selectedCableIds);
+
+          // Collect cable labels BEFORE modifying the graph (for SoT DB cleanup)
+          const cableLabelsToDelete: string[] = [];
+
+          if (hasVertices) {
+            graph.connections
+              .filter(
+                (c) =>
+                  (vertexIdsToRemove.has(c.sourceVertexId ?? "") ||
+                    vertexIdsToRemove.has(c.targetVertexId ?? "")) &&
+                  c.label
+              )
+              .forEach((c) => cableLabelsToDelete.push(c.label!));
+          }
+
+          if (hasCables) {
+            graph.connections
+              .filter((c) => cableIdsToRemove.has(c.id) && c.label)
+              .forEach((c) => cableLabelsToDelete.push(c.label!));
+          }
+
+          if (hasDevices) {
+            graph.connections
+              .filter(
+                (c) =>
+                  (deviceIdsToRemove.has(c.from.deviceId) ||
+                    deviceIdsToRemove.has(c.to.deviceId)) &&
+                  c.label
+              )
+              .forEach((c) => cableLabelsToDelete.push(c.label!));
+          }
+
+          // Single graph update combining all deletions
+          serverAwareUpdateGraph((g) => {
+            let result = normalizeGraphState(g);
+
+            // 1. Remove vertices and connections referencing them
+            if (hasVertices) {
+              result = {
+                ...result,
+                deviceVertices: (result.deviceVertices ?? []).filter(
+                  (v) => !vertexIdsToRemove.has(v.id)
+                ),
+                connections: (result.connections ?? []).filter(
+                  (c) =>
+                    !vertexIdsToRemove.has(c.sourceVertexId ?? "") &&
+                    !vertexIdsToRemove.has(c.targetVertexId ?? "")
+                ),
+              };
+            }
+
+            // 2. Remove directly selected cables/connections
+            if (hasCables) {
+              result = {
+                ...result,
+                connections: result.connections.filter(
+                  (c) => !cableIdsToRemove.has(c.id)
+                ),
+              };
+            }
+
+            // 3. Remove devices and cascade (connections, vertices for deleted devices)
+            if (hasDevices) {
+              result = deleteSelectedDevices(result, deviceIdsToRemove);
+            }
+
+            return result;
+          });
+
+          // Clear all selections
+          if (hasVertices) setSelectedVertexIds(new Set());
+          if (hasCables) setSelectedCableIds(new Set());
+          if (hasDevices) setSelectedIds(new Set());
+
+          // Clean up cables from SoT DB and cache for undo
+          const uniqueLabels = [...new Set(cableLabelsToDelete)];
+          if (uniqueLabels.length > 0 && currentProjectId) {
+            bulkDeleteCables(currentProjectId, uniqueLabels).catch((err) =>
+              console.warn("[cable-delete] SoT DB cleanup failed:", err)
             );
+            // Also delete matching SoT DB cables and cache them for undo
+            fetchSotCables({ project_id: currentProjectId })
+              .then((allCables) => {
+                const labelSet = new Set(uniqueLabels);
+                const matching = allCables.filter(
+                  (c) => c.label && labelSet.has(c.label)
+                );
+                for (const cable of matching) {
+                  if (cable.label)
+                    deletedSotCablesCache.current.set(cable.label, cable);
+                  deleteSotCable(cable.id).catch((err) =>
+                    console.warn("[cable-delete] SoT cable delete failed:", err)
+                  );
+                }
+              })
+              .catch((err) =>
+                console.warn("[cable-delete] SoT cable lookup failed:", err)
+              );
           }
         }
       }
@@ -4205,9 +4301,11 @@ function LeonardoApp({
     routeStyle,
     selectedIds,
     selectedVertexIds,
+    selectedCableIds,
     selectedDrawingIds,
     drawingMode,
     updateDrawingsWithHistory,
+    currentProjectId,
   ]);
 
   useEffect(() => {
