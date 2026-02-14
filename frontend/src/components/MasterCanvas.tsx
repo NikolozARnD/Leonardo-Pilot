@@ -1202,7 +1202,7 @@ const MasterCanvasInner: React.FC<Props> = ({
 
     const bayDeviceId = `sotdb-bay-${bayParent.id}-${Date.now()}`;
     const allPorts: Port[] = [];
-    const sections: Array<{ sotDeviceId: number; childName: string; bayRole: string; portIds: string[] }> = [];
+    const sections: Array<{ sotDeviceId: number; childName: string; bayRole: string; deviceType?: string; portIds: string[] }> = [];
 
     for (const child of childSotDevices) {
       const sectionPortIds: string[] = [];
@@ -1261,6 +1261,7 @@ const MasterCanvasInner: React.FC<Props> = ({
         sotDeviceId: child.id,
         childName: child.name,
         bayRole: child.bay_role || "card",
+        deviceType: child.device_type?.model || undefined,
         portIds: sectionPortIds,
       });
     }

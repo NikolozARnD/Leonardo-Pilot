@@ -1653,11 +1653,15 @@ export default function SotDbPanel({ open, onClose, navigateToDeviceId, onNaviga
       label: `${dt.manufacturer?.name || ""} ${dt.model}`.trim(),
       value: dt.id,
     }));
+    const locationOpts = scopedLocations
+      .filter((l) => l.site_id === dev.site_id)
+      .map((l) => ({ label: l.name, value: l.id }));
     openEditModal("Edit Device", [
       { key: "name", label: "Name", type: "text", required: true },
       { key: "status", label: "Status", type: "select", options: STATUS_OPTIONS },
       { key: "device_type_id", label: "Device Type", type: "select", options: dtOpts },
       { key: "site_id", label: "Site", type: "select", options: siteOpts },
+      { key: "location_id", label: "Location", type: "select", options: [{ label: "(none)", value: "" }, ...locationOpts] },
       { key: "role_id", label: "Role", type: "select", options: roleOpts },
       { key: "rack_id", label: "Rack", type: "select", options: [{ label: "(none)", value: "" }, ...rackOpts] },
       { key: "position", label: "Position (U)", type: "number" },
@@ -2323,7 +2327,7 @@ export default function SotDbPanel({ open, onClose, navigateToDeviceId, onNaviga
           break;
         }
         case "devices": {
-          const device = await createSotDevice(createFormData as { name: string; device_type_id: number; role_id: number; site_id: number });
+          const device = await createSotDevice(createFormData as { name: string; device_type_id: number; role_id: number; site_id: number; location_id?: number });
           // Create ports for the device using Leonardo signal kinds
           // Append direction suffix to port name (e.g., "SDI 1 In", "SDI 1 Out") to satisfy
           // the database unique constraint (device_id, name) while allowing same base names
@@ -4561,7 +4565,7 @@ export default function SotDbPanel({ open, onClose, navigateToDeviceId, onNaviga
 
               {showCreateForm && (
                 <div style={{ marginBottom: 16, padding: 12, background: "#1e293b", borderRadius: 8 }}>
-                  <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr 1fr", gap: 12, marginBottom: 12 }}>
+                  <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 12, marginBottom: 12 }}>
                     <input
                       placeholder="Device name"
                       value={createFormData.name || ""}
@@ -4615,9 +4619,11 @@ export default function SotDbPanel({ open, onClose, navigateToDeviceId, onNaviga
                         </optgroup>
                       )}
                     </select>
+                  </div>
+                  <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12, marginBottom: 12 }}>
                     <select
                       value={createFormData.site_id || ""}
-                      onChange={(e) => setCreateFormData({ ...createFormData, site_id: Number(e.target.value) })}
+                      onChange={(e) => setCreateFormData({ ...createFormData, site_id: Number(e.target.value), location_id: undefined })}
                       style={{
                         padding: "8px 12px",
                         background: "#0f172a",
@@ -4630,6 +4636,26 @@ export default function SotDbPanel({ open, onClose, navigateToDeviceId, onNaviga
                       {scopedSites.map((site) => (
                         <option key={site.id} value={site.id}>
                           {site.name}
+                        </option>
+                      ))}
+                    </select>
+                    <select
+                      value={createFormData.location_id || ""}
+                      onChange={(e) => setCreateFormData({ ...createFormData, location_id: e.target.value ? Number(e.target.value) : undefined })}
+                      disabled={!createFormData.site_id}
+                      style={{
+                        padding: "8px 12px",
+                        background: "#0f172a",
+                        border: "1px solid #334155",
+                        borderRadius: 6,
+                        color: createFormData.site_id ? "#e2e8f0" : "#64748b",
+                        cursor: createFormData.site_id ? "pointer" : "not-allowed",
+                      }}
+                    >
+                      <option value="">{createFormData.site_id ? "Select Location (optional)" : "Select Site first"}</option>
+                      {scopedLocations.filter((l) => l.site_id === createFormData.site_id).map((loc) => (
+                        <option key={loc.id} value={loc.id}>
+                          {loc.name}
                         </option>
                       ))}
                     </select>

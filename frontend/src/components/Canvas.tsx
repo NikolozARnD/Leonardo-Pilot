@@ -161,6 +161,10 @@ type Props = {
   /** Port label sizing */
   portLabelBasePx?: number;
   portLabelScale?: number;
+
+  /** Bay module section selection */
+  selectedBaySectionIdx?: number | null;
+  onBaySectionSelect?: (deviceId: string, sectionIdx: number | null) => void;
 };
 
 const BOX_W = 160;
@@ -493,6 +497,8 @@ export function Canvas({
   extraVisibleLayers,
   onConnectionsDeleted,
   pointerCableIds,
+  selectedBaySectionIdx,
+  onBaySectionSelect,
 }: Props) {
   const [connIdsSafe, setConnIdsSafe] = useState<Set<string>>(
     selectedConnIds ?? new Set<string>()
@@ -3528,7 +3534,7 @@ export function Canvas({
     }
 
     // Compute per-section layout for bay unified devices
-    type SectionLayout = { yStart: number; yEnd: number; label: string };
+    type SectionLayout = { yStart: number; yEnd: number; label: string; sectionIdx: number };
     let sectionLayouts: SectionLayout[] = [];
     if (bayUnified && bayUnified.sections.length > 0) {
       const numSections = bayUnified.sections.length;
@@ -3546,10 +3552,15 @@ export function Canvas({
       let yOffset = BODY_PAD_TOP;
       for (let i = 0; i < numSections; i++) {
         const sectionPortH = Math.max(24, (sectionPortCounts[i] / totalPortCount) * portAreaH);
+        const sec = bayUnified.sections[i];
+        const sectionLabel = sec.deviceType
+          ? `${sec.childName} - ${sec.deviceType}`
+          : sec.childName;
         sectionLayouts.push({
           yStart: yOffset,
           yEnd: yOffset + SECTION_LABEL_H + sectionPortH,
-          label: bayUnified.sections[i].childName,
+          label: sectionLabel,
+          sectionIdx: i,
         });
         yOffset += SECTION_LABEL_H + sectionPortH + SECTION_DIVIDER_H;
       }
@@ -3696,36 +3707,67 @@ export function Canvas({
           );
         })}
 
-        {/* Bay unified section dividers and labels */}
-        {bayUnified && sectionLayouts.map((sec, sIdx) => (
-          <g key={`bay-section-${sIdx}`}>
-            {/* Section label */}
-            <text
-              x={w / 2}
-              y={sec.yStart + SECTION_LABEL_H * 0.65}
-              fontSize={11 * pf}
-              fill="rgba(148,163,184,0.7)"
-              dominantBaseline="middle"
-              textAnchor="middle"
-              fontWeight="600"
-              pointerEvents="none"
-            >
-              {sec.label}
-            </text>
-            {/* Separator line between sections (not after the last one) */}
-            {sIdx < sectionLayouts.length - 1 && (
-              <line
-                x1={4}
-                y1={sec.yEnd + SECTION_DIVIDER_H * 0.5}
-                x2={w - 4}
-                y2={sec.yEnd + SECTION_DIVIDER_H * 0.5}
-                stroke="rgba(148,163,184,0.25)"
+        {/* Bay unified section backgrounds and labels */}
+        {bayUnified && sectionLayouts.map((sec, sIdx) => {
+          const isSelectedSection = selectedBaySectionIdx === sec.sectionIdx;
+          return (
+            <g key={`bay-section-${sIdx}`}>
+              {/* Section clickable background */}
+              <rect
+                x={2}
+                y={sec.yStart}
+                width={w - 4}
+                height={sec.yEnd - sec.yStart}
+                rx={4}
+                fill={isSelectedSection ? "rgba(0,180,216,0.08)" : "rgba(255,255,255,0.015)"}
+                stroke={isSelectedSection ? "rgba(0,180,216,0.4)" : "transparent"}
                 strokeWidth={1}
+                strokeDasharray={isSelectedSection ? "none" : "none"}
+                style={{ cursor: "pointer" }}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onBaySectionSelect?.(d.id, isSelectedSection ? null : sec.sectionIdx);
+                }}
+              />
+              {/* Section label bar */}
+              <rect
+                x={4}
+                y={sec.yStart + 1}
+                width={w - 8}
+                height={SECTION_LABEL_H - 2}
+                rx={3}
+                fill={isSelectedSection ? "rgba(0,180,216,0.15)" : "rgba(148,163,184,0.06)"}
                 pointerEvents="none"
               />
-            )}
-          </g>
-        ))}
+              {/* Section label text */}
+              <text
+                x={w / 2}
+                y={sec.yStart + SECTION_LABEL_H * 0.55}
+                fontSize={10 * pf}
+                fill={isSelectedSection ? "rgba(0,180,216,0.95)" : "rgba(148,163,184,0.7)"}
+                dominantBaseline="middle"
+                textAnchor="middle"
+                fontWeight="600"
+                pointerEvents="none"
+              >
+                {sec.label}
+              </text>
+              {/* Separator line between sections (not after the last one) */}
+              {sIdx < sectionLayouts.length - 1 && (
+                <line
+                  x1={6}
+                  y1={sec.yEnd + SECTION_DIVIDER_H * 0.5}
+                  x2={w - 6}
+                  y2={sec.yEnd + SECTION_DIVIDER_H * 0.5}
+                  stroke="rgba(148,163,184,0.35)"
+                  strokeWidth={1}
+                  strokeDasharray="4,3"
+                  pointerEvents="none"
+                />
+              )}
+            </g>
+          );
+        })}
 
         {/* IN Ports */}
         {inPortPositions.map(({ port, cx, cy, xyName, portNameWidth }) => {

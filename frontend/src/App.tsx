@@ -1093,6 +1093,8 @@ function LeonardoApp({
   const [expandedControlCards, setExpandedControlCards] = useState<Set<string>>(new Set());
   const [controlSotChildren, setControlSotChildren] = useState<SotDevice[]>([]);
   const [controlSotChildrenLoading, setControlSotChildrenLoading] = useState(false);
+  // Bay unified: which module section is selected within a bay device (null = whole device)
+  const [selectedBaySectionIdx, setSelectedBaySectionIdx] = useState<number | null>(null);
 
   // SoT-DB reference data for Control tab searchable fields
   const [ctrlSotSites, setCtrlSotSites] = useState<SotSite[]>([]);
@@ -3812,6 +3814,7 @@ function LeonardoApp({
     setSelectedCableIds(new Set());
     setSelectedVertexIds(new Set());
     setFocusedPorts([]);
+    setSelectedBaySectionIdx(null);
   }, []);
 
   const clearFocusedPorts = useCallback(() => setFocusedPorts([]), []);
@@ -6329,10 +6332,11 @@ function LeonardoApp({
 
       const signalKind = (payload as any).signal_kind || undefined;
       const signalTag = signalKind === "video" ? "video" : signalKind === "audio" ? "audio" : signalKind === "sync" ? "sync" : signalKind === "ip" ? "network" : signalKind === "fiber" ? "fiber" : signalKind === "control" ? "control" : signalKind === "power" ? "power" : undefined;
+      const newPortId = mkUid();
       copy.ports = [
         ...(copy.ports || []),
         {
-          id: mkUid(),
+          id: newPortId,
           name: vName,
           type: vType,
           direction: vDir,
@@ -6342,6 +6346,14 @@ function LeonardoApp({
           tags: signalTag ? [signalTag] : undefined,
         },
       ];
+
+      // If a bay section is selected, add the port to that section's portIds
+      if (copy.bayUnified && selectedBaySectionIdx != null && copy.bayUnified.sections[selectedBaySectionIdx]) {
+        const sections = copy.bayUnified.sections.map((s: any, i: number) =>
+          i === selectedBaySectionIdx ? { ...s, portIds: [...s.portIds, newPortId] } : s
+        );
+        copy.bayUnified = { ...copy.bayUnified, sections };
+      }
 
       const devices = g.devices.slice();
       devices[idx] = copy;
@@ -6384,13 +6396,14 @@ function LeonardoApp({
         forcedDir?: "IN" | "OUT",
         nbFamily?: string | null,
         signalKind?: string
-      ) => {
+      ): string => {
         const dir: "IN" | "OUT" = forcedDir || portDirectionFromText(name, description);
         const tag = signalKind === "video" ? "video" : signalKind === "audio" ? "audio" : signalKind === "sync" ? "sync" : signalKind === "ip" ? "network" : signalKind === "fiber" ? "fiber" : signalKind === "control" ? "control" : signalKind === "power" ? "power" : undefined;
+        const newPortId = mkUid();
         copy.ports = [
           ...(copy.ports || []),
           {
-            id: mkUid(),
+            id: newPortId,
             name,
             type: String(type || "GEN").toUpperCase(),
             direction: dir,
@@ -6400,6 +6413,14 @@ function LeonardoApp({
             tags: tag ? [tag] : undefined,
           },
         ];
+        // If a bay section is selected, register the port in that section
+        if (copy.bayUnified && selectedBaySectionIdx != null && copy.bayUnified.sections[selectedBaySectionIdx]) {
+          const sections = copy.bayUnified.sections.map((s: any, i: number) =>
+            i === selectedBaySectionIdx ? { ...s, portIds: [...s.portIds, newPortId] } : s
+          );
+          copy.bayUnified = { ...copy.bayUnified, sections };
+        }
+        return newPortId;
       };
 
       const SIGNAL_KINDS = new Set(["video", "audio", "sync", "communication", "ip", "fiber", "control", "power"]);
@@ -7522,6 +7543,13 @@ function LeonardoApp({
                   onCanvasBgColorChange={(c) => { setCanvasBgColor(c); setIsDirty(true); }}
                   // Extra layers to show ports from (toggled in Control tab)
                   extraVisibleLayers={extraVisibleLayers}
+                  // Bay module section selection
+                  selectedBaySectionIdx={selectedBaySectionIdx}
+                  onBaySectionSelect={(deviceId, sectionIdx) => {
+                    // Select the device if not already selected
+                    setSelectedIds(new Set([deviceId]));
+                    setSelectedBaySectionIdx(sectionIdx);
+                  }}
                   // Cable deletion → SoT DB cleanup
                   pointerCableIds={pointerCableIds}
                   onConnectionsDeleted={(labels) => {
@@ -8010,6 +8038,58 @@ function LeonardoApp({
                       </div>
                         </div>
                       </div>
+
+                      {/* Bay Module Section Selector */}
+                      {dev.bayUnified && dev.bayUnified.sections.length > 0 && (
+                        <div className="rounded-lg border border-slate-700/60 bg-gradient-to-br from-slate-800/80 to-slate-900/80 border-l-2 border-l-cyan-500/60 overflow-hidden">
+                          <div className="px-3 py-2 border-b border-slate-700/30 bg-cyan-500/5">
+                            <div className="text-[11px] font-semibold text-cyan-300 flex items-center gap-2">
+                              <span className="w-1.5 h-1.5 rounded-full bg-cyan-400" />
+                              Modules ({dev.bayUnified.sections.length})
+                            </div>
+                          </div>
+                          <div className="p-2 space-y-1">
+                            {/* "All" button to deselect module */}
+                            <button
+                              type="button"
+                              className={`w-full text-left px-2.5 py-1.5 rounded-md text-[11px] font-medium transition-all duration-150 border ${
+                                selectedBaySectionIdx === null
+                                  ? "bg-cyan-500/15 text-cyan-300 border-cyan-500/40"
+                                  : "bg-slate-800/60 text-slate-400 border-slate-700/40 hover:bg-slate-700/60 hover:text-slate-300"
+                              }`}
+                              onClick={() => setSelectedBaySectionIdx(null)}
+                            >
+                              {dev.bayUnified.bayName} (All Modules)
+                            </button>
+                            {dev.bayUnified.sections.map((sec, sIdx) => {
+                              const isActive = selectedBaySectionIdx === sIdx;
+                              const sectionPorts = (dev.ports || []).filter((p) => sec.portIds.includes(p.id));
+                              return (
+                                <button
+                                  key={sIdx}
+                                  type="button"
+                                  className={`w-full text-left px-2.5 py-1.5 rounded-md text-[11px] transition-all duration-150 border ${
+                                    isActive
+                                      ? "bg-cyan-500/15 text-cyan-300 border-cyan-500/40"
+                                      : "bg-slate-800/60 text-slate-400 border-slate-700/40 hover:bg-slate-700/60 hover:text-slate-300"
+                                  }`}
+                                  onClick={() => setSelectedBaySectionIdx(sIdx)}
+                                >
+                                  <div className="font-medium">
+                                    {sec.childName}
+                                    {sec.deviceType && (
+                                      <span className="text-slate-500 font-normal ml-1">- {sec.deviceType}</span>
+                                    )}
+                                  </div>
+                                  <div className="text-[10px] text-slate-500 mt-0.5">
+                                    {sec.bayRole} · {sectionPorts.length} port{sectionPorts.length !== 1 ? "s" : ""}
+                                  </div>
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      )}
 
                       {/* Leonardo SoT-DB – Editable Fields */}
                       <div className="rounded-lg border border-slate-700/60 bg-gradient-to-br from-slate-800/80 to-slate-900/80 border-l-2 border-l-emerald-500/60 overflow-hidden">
