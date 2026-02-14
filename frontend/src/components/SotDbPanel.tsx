@@ -1690,7 +1690,7 @@ export default function SotDbPanel({ open, onClose, navigateToDeviceId, onNaviga
     const ifaceTypeOptions = getPortTypeOptions("interface").map((t) => ({ label: t.label, value: t.value }));
     openEditModal("Edit Interface", [
       { key: "name", label: "Name", type: "text", required: true },
-      { key: "label", label: "Label", type: "text" },
+      { key: "direction", label: "Direction", type: "select", options: [{ label: "IN", value: "IN" }, { label: "OUT", value: "OUT" }, { label: "BIDI", value: "BIDI" }] },
       { key: "type", label: "Type", type: "select", options: ifaceTypeOptions },
       { key: "enabled", label: "Enabled", type: "boolean" },
       { key: "description", label: "Description", type: "textarea" },
@@ -1704,7 +1704,7 @@ export default function SotDbPanel({ open, onClose, navigateToDeviceId, onNaviga
     const rpTypeOptions = getPortTypeOptions("rear_port").map((t) => ({ label: t.label, value: t.value }));
     openEditModal("Edit Rear Port", [
       { key: "name", label: "Name", type: "text", required: true },
-      { key: "label", label: "Label", type: "text" },
+      { key: "direction", label: "Direction", type: "select", options: [{ label: "IN", value: "IN" }, { label: "OUT", value: "OUT" }, { label: "BIDI", value: "BIDI" }] },
       { key: "type", label: "Type", type: "select", options: rpTypeOptions },
       { key: "positions", label: "Positions", type: "number" },
       { key: "description", label: "Description", type: "textarea" },
@@ -1718,7 +1718,7 @@ export default function SotDbPanel({ open, onClose, navigateToDeviceId, onNaviga
     const fpTypeOptions = getPortTypeOptions("front_port").map((t) => ({ label: t.label, value: t.value }));
     openEditModal("Edit Front Port", [
       { key: "name", label: "Name", type: "text", required: true },
-      { key: "label", label: "Label", type: "text" },
+      { key: "direction", label: "Direction", type: "select", options: [{ label: "IN", value: "IN" }, { label: "OUT", value: "OUT" }, { label: "BIDI", value: "BIDI" }] },
       { key: "type", label: "Type", type: "select", options: fpTypeOptions },
       { key: "description", label: "Description", type: "textarea" },
     ], fp, async (vals) => {
@@ -2372,7 +2372,7 @@ export default function SotDbPanel({ open, onClose, navigateToDeviceId, onNaviga
               device_id: createFormData.device_id,
               name: createFormData.name,
               type: createFormData.type || "other",
-              label: createFormData.label,
+              direction: createFormData.direction,
               description: createFormData.description,
               kind: signalKind,
             });
@@ -2383,7 +2383,7 @@ export default function SotDbPanel({ open, onClose, navigateToDeviceId, onNaviga
               name: createFormData.name,
               type: createFormData.type || "other",
               positions: createFormData.positions || 1,
-              label: createFormData.label,
+              direction: createFormData.direction,
               description: createFormData.description,
             });
             await loadRearPorts();
@@ -2392,7 +2392,7 @@ export default function SotDbPanel({ open, onClose, navigateToDeviceId, onNaviga
               device_id: createFormData.device_id,
               name: createFormData.name,
               type: createFormData.type || "other",
-              label: createFormData.label,
+              direction: createFormData.direction,
               description: createFormData.description,
             });
             await loadFrontPorts();
@@ -5814,13 +5814,17 @@ export default function SotDbPanel({ open, onClose, navigateToDeviceId, onNaviga
                       </select>
                     </div>
                     <div>
-                      <label style={{ display: "block", color: "#94a3b8", fontSize: 12, marginBottom: 4 }}>Label (optional)</label>
-                      <input
-                        placeholder="Label"
-                        value={createFormData.label || ""}
-                        onChange={(e) => setCreateFormData({ ...createFormData, label: e.target.value })}
+                      <label style={{ display: "block", color: "#94a3b8", fontSize: 12, marginBottom: 4 }}>Direction</label>
+                      <select
+                        value={createFormData.direction || ""}
+                        onChange={(e) => setCreateFormData({ ...createFormData, direction: e.target.value })}
                         style={{ width: "100%", padding: "8px 12px", background: "#0f172a", border: "1px solid #334155", borderRadius: 6, color: "#e2e8f0" }}
-                      />
+                      >
+                        <option value="">Select direction</option>
+                        <option value="IN">IN</option>
+                        <option value="OUT">OUT</option>
+                        <option value="BIDI">BIDI</option>
+                      </select>
                     </div>
                     {createFormData._portKind === "rear_port" && (
                       <div>
