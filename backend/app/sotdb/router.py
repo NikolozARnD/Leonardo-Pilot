@@ -2673,6 +2673,28 @@ async def parse_excel_upload(
     return result.model_dump()
 
 
+@router.post("/import/parse-excel-manual")
+async def parse_excel_manual_upload(
+    file: UploadFile = File(...),
+    sheet_name: Optional[str] = Query(None),
+    user: User = Depends(get_current_user),
+):
+    """Parse Excel for manual equipment registration — returns aggregated unique items."""
+    from .excel_import_manual import parse_equipment_excel_manual
+
+    if not file.filename or not file.filename.lower().endswith((".xlsx", ".xls")):
+        raise HTTPException(status_code=400, detail="Only .xlsx / .xls files are supported")
+
+    content = await file.read()
+    if len(content) > 20 * 1024 * 1024:
+        raise HTTPException(status_code=413, detail="File too large (max 20MB)")
+
+    result = parse_equipment_excel_manual(content, sheet_name)
+    if not result.ok:
+        raise HTTPException(status_code=400, detail=result.errors[0] if result.errors else "Parse failed")
+    return result.model_dump()
+
+
 async def _web_search_product(
     client: "httpx.AsyncClient",
     query: str,

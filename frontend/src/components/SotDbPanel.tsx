@@ -92,6 +92,7 @@ import {
 import { fetchNetboxRoleColors } from "../lib/api";
 import { getSessionProjectId } from "../lib/projectSession";
 import ExcelImportModal from "./modals/ExcelImportModal";
+import ManualExcelRegistrationModal from "./modals/ManualExcelRegistrationModal";
 import SotDbEditModal, { type EditField } from "./modals/SotDbEditModal";
 import DeviceImageCropModal from "./modals/DeviceImageCropModal";
 
@@ -869,6 +870,7 @@ export default function SotDbPanel({ open, onClose, navigateToDeviceId, onNaviga
   const [networkSwitches, setNetworkSwitches] = useState<NetworkSwitch[]>([]);
   const [selectedNetworkDeviceId, setSelectedNetworkDeviceId] = useState<string | null>(null);
   const [showExcelImport, setShowExcelImport] = useState(false);
+  const [showManualImport, setShowManualImport] = useState(false);
 
   // Edit modal state
   const [editModalOpen, setEditModalOpen] = useState(false);
@@ -2744,7 +2746,7 @@ export default function SotDbPanel({ open, onClose, navigateToDeviceId, onNaviga
                 </p>
               </div>
 
-              <div style={{ marginTop: 16 }}>
+              <div style={{ marginTop: 16, display: "flex", gap: 12 }}>
                 <button
                   onClick={() => setShowExcelImport(true)}
                   style={{
@@ -2759,6 +2761,21 @@ export default function SotDbPanel({ open, onClose, navigateToDeviceId, onNaviga
                   }}
                 >
                   Import Equipment from Excel
+                </button>
+                <button
+                  onClick={() => setShowManualImport(true)}
+                  style={{
+                    padding: "10px 20px",
+                    background: "#14b8a6",
+                    color: "#fff",
+                    border: "none",
+                    borderRadius: 8,
+                    cursor: "pointer",
+                    fontSize: 14,
+                    fontWeight: 600,
+                  }}
+                >
+                  Manual Equipment Registration
                 </button>
               </div>
             </div>
@@ -6819,6 +6836,16 @@ export default function SotDbPanel({ open, onClose, navigateToDeviceId, onNaviga
           onClose={() => setShowExcelImport(false)}
           onImportComplete={() => {
             setShowExcelImport(false);
+            loadStats();
+          }}
+        />
+      )}
+      {showManualImport && (
+        <ManualExcelRegistrationModal
+          isOpen={showManualImport}
+          onClose={() => setShowManualImport(false)}
+          onComplete={() => {
+            setShowManualImport(false);
             loadStats();
           }}
         />
