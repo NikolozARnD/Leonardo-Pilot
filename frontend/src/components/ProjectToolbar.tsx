@@ -9,7 +9,7 @@ import { useStore } from "../store/useStore";
 import LocalProjectsModal from "./modals/LocalProjectsModal";
 import ProjectNameModal from "./modals/ProjectNameModal";
 import CreateProjectModal from "./modals/CreateProjectModal";
-import type { LayerId } from "../state/editorSlice";
+import type { CanvasLayerId } from "../state/editorSlice";
 import NetboxSyncModal from "./modals/NetboxSyncModal";
 import SotDbPanel from "./SotDbPanel";
 
@@ -20,7 +20,7 @@ type Props = {
   getCurrentState?: () => any; // provide your current editor state
   setProjectName?: (name: string) => void; // reflect rename in header
   onOpenMasterCanvas?: () => void; // optional: open master canvas view
-  onOpenLayerCanvas?: (layer: LayerId) => void; // optional: open a layer canvas
+  onOpenLayerCanvas?: (layer: CanvasLayerId) => void; // optional: open a layer canvas
   currentProjectName?: string | null;
   currentProjectId?: string | null;
 };

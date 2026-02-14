@@ -37,7 +37,7 @@ import {
   type SotDeviceRole,
   type SotDeviceType,
 } from "../lib/sotdb";
-import { LAYER_META, type LayerId } from "../state/editorSlice";
+import { LAYER_META, type LayerId, type CanvasLayerId } from "../state/editorSlice";
 import {
   useNetboxRegistry,
   type BayOccupancySummary,
@@ -57,7 +57,7 @@ type Props = {
   focusedRackId?: string | null;
   focusedRackDeviceId?: string | null;
   onRackFocusConsumed?: () => void;
-  onAssignDeviceToLayer?: (deviceId: string, layer: LayerId) => void;
+  onAssignDeviceToLayer?: (deviceId: string, layer: CanvasLayerId) => void;
   projectId?: string | null;
   onDeviceSelected?: (deviceId: string | null) => void;
   netboxSelection?: { siteSlug: string | null; locationId: string | null } | null;
