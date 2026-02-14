@@ -490,18 +490,6 @@ const MasterCanvasInner: React.FC<Props> = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [graphs.master.devices, rackLayout.racks]);
 
-  // Helper: resolve isFullDepth for a rack slot from SoT-DB data
-  const lookupSlotFullDepth = (slot: RackSlotDevice, device?: any): boolean => {
-    const sotDbId = slot.deviceSnapshot?.sotDbDeviceId
-      || (device as any)?.sotDbDeviceId
-      || (slot.deviceId.match(/^sotdb-device-(\d+)-/)?.[1] ? Number(slot.deviceId.match(/^sotdb-device-(\d+)-/)?.[1]) : null);
-    if (sotDbId) {
-      const sotDev = sotDevices.find((sd) => sd.id === sotDbId);
-      if (sotDev?.device_type?.is_full_depth !== undefined) return sotDev.device_type.is_full_depth;
-    }
-    return true; // default to full depth for backward compat
-  };
-
   // Migration: retroactively populate deviceSnapshot and label for rack slots
   // that were created before the snapshot feature was added.  This ensures the
   // rack can display device metadata even if the device is later removed.
@@ -510,16 +498,10 @@ const MasterCanvasInner: React.FC<Props> = ({
     const updatedRacks = rackLayout.racks.map((rack) => ({
       ...rack,
       devices: rack.devices.map((slot) => {
-        // Also populate isFullDepth for existing snapshots missing it
-        const needsFullDepth = slot.deviceSnapshot && slot.deviceSnapshot.isFullDepth === undefined;
-        if (slot.deviceSnapshot && slot.label && !needsFullDepth) return slot; // already has everything
+        if (slot.deviceSnapshot && slot.label) return slot; // already has both
         const device =
           allDevicesById.get(slot.deviceId) ||
           (graphs.master.devices || []).find((d) => d.id === slot.deviceId);
-        if (needsFullDepth && slot.deviceSnapshot) {
-          needsUpdate = true;
-          return { ...slot, deviceSnapshot: { ...slot.deviceSnapshot, isFullDepth: lookupSlotFullDepth(slot, device) } };
-        }
         if (!device) return slot; // device not available, cannot populate
         const hasSnapshot = Boolean(slot.deviceSnapshot);
         const hasLabel = Boolean(slot.label);
@@ -558,7 +540,6 @@ const MasterCanvasInner: React.FC<Props> = ({
               (device as any).device_type?.model ||
               undefined,
             uHeight: (device as any).uHeight || slot.height,
-            isFullDepth: lookupSlotFullDepth(slot, device),
             sotDbDeviceId: (device as any).sotDbDeviceId || undefined,
             color: (device as any).color || slot.color || undefined,
             netboxDeviceId:
@@ -573,7 +554,7 @@ const MasterCanvasInner: React.FC<Props> = ({
       setRackLayout((prev) => ({ ...prev, racks: updatedRacks }));
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [graphs.master.devices, rackLayout.racks, sotDevices]);
+  }, [graphs.master.devices, rackLayout.racks]);
 
   useEffect(() => {
     if (!projectId) return;
@@ -860,6 +841,29 @@ const MasterCanvasInner: React.FC<Props> = ({
         setSotDevices([]);
       });
   }, [devicesSource, sotSelectedSiteId]);
+
+  // Migration: populate isFullDepth in rack snapshots from SoT-DB device type data.
+  // Runs when sotDevices loads so existing rack slots get the correct full-depth flag.
+  useEffect(() => {
+    if (sotDevices.length === 0) return;
+    let needsUpdate = false;
+    const updatedRacks = rackLayout.racks.map((rack) => ({
+      ...rack,
+      devices: rack.devices.map((slot) => {
+        if (!slot.deviceSnapshot || slot.deviceSnapshot.isFullDepth !== undefined) return slot;
+        const sotDbId = slot.deviceSnapshot.sotDbDeviceId
+          || (slot.deviceId.match(/^sotdb-device-(\d+)-/)?.[1] ? Number(slot.deviceId.match(/^sotdb-device-(\d+)-/)?.[1]) : null);
+        if (!sotDbId) return slot;
+        const sotDev = sotDevices.find((sd) => sd.id === sotDbId);
+        if (sotDev?.device_type?.is_full_depth === undefined) return slot;
+        needsUpdate = true;
+        return { ...slot, deviceSnapshot: { ...slot.deviceSnapshot, isFullDepth: sotDev.device_type.is_full_depth } };
+      }),
+    }));
+    if (needsUpdate) {
+      setRackLayout((prev) => ({ ...prev, racks: updatedRacks }));
+    }
+  }, [sotDevices, rackLayout.racks]);
 
   // When switching projects, reset NetBox selection + hydration flags so
   // site/location/rack state does not leak from the previous project.
@@ -1699,31 +1703,12 @@ const MasterCanvasInner: React.FC<Props> = ({
 
     // Only mirror devices from the opposite face if they are full depth.
     // Non-full-depth devices should only appear on their assigned face.
-    const oppositeSlots = getRealSlotsForRack(rack)
+    // We only check deviceSnapshot.isFullDepth here (set during placement).
+    // If isFullDepth is undefined (legacy slots), default to mirroring for backward compat.
+    const mirrored = getRealSlotsForRack(rack)
       .map(normalizeSlot)
-      .filter((slot) => slot.face !== normalizedFace);
-
-    const mirrored: RackSlotDevice[] = [];
-    for (const slot of oppositeSlots) {
-      // Check is_full_depth from snapshot first
-      let isFullDepth: boolean | undefined = slot.deviceSnapshot?.isFullDepth;
-      // Fallback: look up from SoT-DB device data
-      if (isFullDepth === undefined) {
-        const sotDbId = slot.deviceSnapshot?.sotDbDeviceId
-          || (slot.deviceId.match(/^sotdb-device-(\d+)-/)?.[1] ? Number(slot.deviceId.match(/^sotdb-device-(\d+)-/)?.[1]) : null);
-        if (sotDbId) {
-          const sotDev = sotDevices.find((sd) => sd.id === sotDbId);
-          if (sotDev?.device_type?.is_full_depth !== undefined) {
-            isFullDepth = sotDev.device_type.is_full_depth;
-          }
-        }
-      }
-      // Default to true for backward compat (existing devices without full depth info)
-      if (isFullDepth === undefined) isFullDepth = true;
-      if (isFullDepth) {
-        mirrored.push({ ...slot, face: normalizedFace, isGhost: true });
-      }
-    }
+      .filter((slot) => slot.face !== normalizedFace && slot.deviceSnapshot?.isFullDepth !== false)
+      .map((slot) => ({ ...slot, face: normalizedFace, isGhost: true }));
 
     const dedup = new Map<string, RackSlotDevice>();
     [...ghostSlots, ...mirrored].forEach((slot) => {
