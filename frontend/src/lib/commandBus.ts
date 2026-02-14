@@ -1,5 +1,8 @@
 import { wsClient } from "./websocket";
 
+/** Max time (ms) to wait for WebSocket to become connected before rejecting. */
+const CONNECTION_WAIT_TIMEOUT_MS = 5000;
+
 class CommandBus {
   private pendingCallbacks: Map<string, {
     resolve: (result: any) => void;
@@ -8,14 +11,47 @@ class CommandBus {
   }> = new Map();
 
   /**
-   * Send a command to the server via WebSocket.
-   * Returns a promise that resolves when the server acknowledges.
+   * Wait for the WebSocket to reach "connected" status.
+   * Resolves immediately if already connected, or waits up to
+   * CONNECTION_WAIT_TIMEOUT_MS for the status to change.
+   * Rejects if the status becomes "disconnected" or if it times out.
    */
-  sendCommand(action: string, payload: object): Promise<any> {
-    if (!wsClient.isConnected()) {
-      console.warn("[CommandBus] WebSocket not connected, cannot send command");
+  private waitForConnection(): Promise<void> {
+    if (wsClient.isConnected()) return Promise.resolve();
+
+    const status = wsClient.connectionStatus;
+    // Only wait if the socket is actively trying to connect
+    if (status !== "connecting" && status !== "reconnecting") {
       return Promise.reject(new Error("WebSocket not connected"));
     }
+
+    return new Promise<void>((resolve, reject) => {
+      const timeout = setTimeout(() => {
+        unsubscribe();
+        reject(new Error("Timed out waiting for WebSocket connection"));
+      }, CONNECTION_WAIT_TIMEOUT_MS);
+
+      const unsubscribe = wsClient.subscribeStatus((newStatus) => {
+        if (newStatus === "connected") {
+          clearTimeout(timeout);
+          unsubscribe();
+          resolve();
+        } else if (newStatus === "disconnected") {
+          clearTimeout(timeout);
+          unsubscribe();
+          reject(new Error("WebSocket disconnected while waiting"));
+        }
+      });
+    });
+  }
+
+  /**
+   * Send a command to the server via WebSocket.
+   * Returns a promise that resolves when the server acknowledges.
+   * If the WebSocket is still connecting, waits for it to become ready.
+   */
+  async sendCommand(action: string, payload: object): Promise<any> {
+    await this.waitForConnection();
 
     const commandId = `cmd_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
 
