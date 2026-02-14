@@ -8047,7 +8047,19 @@ function LeonardoApp({
                                   canvas_width: canvasW,
                                   canvas_height: canvasH,
                                 });
-                                setSyncResult({ ok: true, message: `Default size set: ${canvasW} x ${canvasH}` });
+                                // Sync all devices of the same device type on canvas to this size
+                                setGraph((g) => ({
+                                  ...g,
+                                  devices: g.devices.map((d) =>
+                                    (d as any).sotDbMeta?.deviceType?.id === deviceTypeId
+                                      ? { ...d, w: canvasW, h: canvasH }
+                                      : d
+                                  ),
+                                }));
+                                const count = graph.devices.filter(
+                                  (d) => (d as any).sotDbMeta?.deviceType?.id === deviceTypeId
+                                ).length;
+                                setSyncResult({ ok: true, message: `Default size set: ${canvasW} x ${canvasH} — synced ${count} device${count !== 1 ? "s" : ""} on canvas` });
                               } catch (e: any) {
                                 setSyncResult({ ok: false, message: e?.message || "Failed to set default size" });
                               }
@@ -9322,6 +9334,15 @@ function LeonardoApp({
                                   canvas_width: canvasW,
                                   canvas_height: canvasH,
                                 });
+                                // Sync all devices of the same device type on canvas to this size
+                                setGraph((g) => ({
+                                  ...g,
+                                  devices: g.devices.map((d) =>
+                                    (d as any).sotDbMeta?.deviceType?.id === deviceTypeId
+                                      ? { ...d, w: canvasW, h: canvasH }
+                                      : d
+                                  ),
+                                }));
                               } catch (e: any) {
                                 console.warn("Failed to set default size", e);
                               }
