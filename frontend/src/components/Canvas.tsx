@@ -2453,6 +2453,98 @@ export function Canvas({
     setResizing(null);
   }, [graph, markHistoryComplete, onChange, resizing]);
 
+  // ── Section resize (per-module height inside bay unified devices) ──
+  const sectionResizeHistoryPushed = useRef(false);
+  const [sectionResizing, setSectionResizing] = useState<null | {
+    deviceId: string;
+    sectionIdx: number;
+    sy: number;           // starting clientY
+    origHeights: number[]; // original heights of ALL sections
+    raf?: number;
+  }>(null);
+
+  useEffect(() => {
+    if (!sectionResizing) sectionResizeHistoryPushed.current = false;
+  }, [sectionResizing]);
+
+  useEffect(() => {
+    if (!sectionResizing) return;
+    const SECTION_LABEL_H = 22;
+    const SECTION_DIVIDER_H = 6;
+    const MIN_SECTION_H = 30; // minimum section port-area height
+
+    function onMove(e: MouseEvent) {
+      if (!sectionResizing) return;
+      if (!sectionResizeHistoryPushed.current) {
+        onHistoryCheckpoint?.();
+        sectionResizeHistoryPushed.current = true;
+      }
+      const dy = (e.clientY - sectionResizing.sy) / zoom;
+      cancelAnimationFrame(sectionResizing.raf ?? 0);
+      const raf = requestAnimationFrame(() => {
+        const { deviceId, sectionIdx, origHeights } = sectionResizing;
+        // Compute new heights: only the dragged section changes
+        const newHeights = origHeights.map((oh, i) => {
+          if (i === sectionIdx) return Math.max(MIN_SECTION_H, Math.round(oh + dy));
+          return oh;
+        });
+
+        // Compute new total device body height
+        const numSections = newHeights.length;
+        const totalLabelSpace = numSections * SECTION_LABEL_H;
+        const totalDividerSpace = (numSections - 1) * SECTION_DIVIDER_H;
+        const totalH = BODY_PAD_TOP + totalLabelSpace + totalDividerSpace +
+          newHeights.reduce((a, b) => a + b, 0) + BODY_PAD_BOTTOM;
+
+        const updatedDevices = graph.devices.map((d) => {
+          if (d.id !== deviceId) return d;
+          const updatedSections = (d.bayUnified?.sections ?? []).map((sec: any, i: number) => ({
+            ...sec,
+            customHeight: newHeights[i],
+          }));
+          return {
+            ...d,
+            h: totalH,
+            bayUnified: d.bayUnified ? { ...d.bayUnified, sections: updatedSections } : d.bayUnified,
+          };
+        });
+
+        // Push vertex lines down if needed
+        const resizedDevice = updatedDevices.find((dd) => dd.id === deviceId);
+        const updatedVertices =
+          resizedDevice && (graph.deviceVertices ?? []).length > 0
+            ? (graph.deviceVertices ?? []).map((v) => {
+                if (v.deviceId !== deviceId) return v;
+                const bodyBottom = (resizedDevice.y ?? 0) + (resizedDevice.h ?? BOX_H);
+                const pad = 8;
+                if (v.yBottom < bodyBottom + pad) return { ...v, yBottom: bodyBottom + pad };
+                return v;
+              })
+            : graph.deviceVertices;
+
+        const next: GraphState = { ...graph, devices: updatedDevices, deviceVertices: updatedVertices };
+        onChange(next, { skipHistory: true, markDirty: true });
+      });
+      setSectionResizing((r) => (r ? { ...r, raf } : r));
+    }
+
+    function onUp() {
+      if (sectionResizing?.raf) cancelAnimationFrame(sectionResizing.raf);
+      if (sectionResizeHistoryPushed.current) {
+        markHistoryComplete();
+        sectionResizeHistoryPushed.current = false;
+      }
+      setSectionResizing(null);
+    }
+
+    window.addEventListener("mousemove", onMove);
+    window.addEventListener("mouseup", onUp);
+    return () => {
+      window.removeEventListener("mousemove", onMove);
+      window.removeEventListener("mouseup", onUp);
+    };
+  }, [sectionResizing, graph, zoom, onChange, onHistoryCheckpoint, markHistoryComplete]);
+
   const cancelAllCanvasActions = useCallback(() => {
     if (pending) {
       setPending(null);
@@ -2487,6 +2579,7 @@ export function Canvas({
     cancelDeviceDrag();
     cancelVertexDrag();
     cancelResizing();
+    if (sectionResizing) setSectionResizing(null);
 
     setSelectedRouteSeg(null);
     setSelectedRouteId(null);
@@ -2508,6 +2601,7 @@ export function Canvas({
     routeDraft,
     routeMove,
     routePointDrag,
+    sectionResizing,
     setSelectedAnchor,
     setSelectedRouteId,
     setSelectedRouteSeg,
@@ -3534,35 +3628,58 @@ export function Canvas({
     }
 
     // Compute per-section layout for bay unified devices
-    type SectionLayout = { yStart: number; yEnd: number; label: string; sectionIdx: number };
+    type SectionLayout = { yStart: number; yEnd: number; label: string; sectionIdx: number; portAreaH: number };
     let sectionLayouts: SectionLayout[] = [];
     if (bayUnified && bayUnified.sections.length > 0) {
       const numSections = bayUnified.sections.length;
-      const availableH = h - BODY_PAD_TOP - BODY_PAD_BOTTOM;
-      const totalLabelSpace = numSections * SECTION_LABEL_H;
-      const totalDividerSpace = (numSections - 1) * SECTION_DIVIDER_H;
-      const portAreaH = Math.max(0, availableH - totalLabelSpace - totalDividerSpace);
+      const hasAnyCustomHeight = bayUnified.sections.some((s: any) => s.customHeight != null);
 
-      // Distribute port area proportionally to port count per section
-      const sectionPortCounts = bayUnified.sections.map((sec) => {
-        return ports.filter((p) => sec.portIds.includes(p.id)).length;
-      });
-      const totalPortCount = sectionPortCounts.reduce((a, b) => a + b, 0) || 1;
+      if (hasAnyCustomHeight) {
+        // Use custom heights stored per section
+        let yOffset = BODY_PAD_TOP;
+        for (let i = 0; i < numSections; i++) {
+          const sec = bayUnified.sections[i] as any;
+          const sectionPortH = sec.customHeight ?? 60; // fallback for sections without custom height
+          const sectionLabel = sec.deviceType
+            ? `${sec.childName} - ${sec.deviceType}`
+            : sec.childName;
+          sectionLayouts.push({
+            yStart: yOffset,
+            yEnd: yOffset + SECTION_LABEL_H + sectionPortH,
+            label: sectionLabel,
+            sectionIdx: i,
+            portAreaH: sectionPortH,
+          });
+          yOffset += SECTION_LABEL_H + sectionPortH + SECTION_DIVIDER_H;
+        }
+      } else {
+        // Distribute port area proportionally to port count per section (original behavior)
+        const availableH = h - BODY_PAD_TOP - BODY_PAD_BOTTOM;
+        const totalLabelSpace = numSections * SECTION_LABEL_H;
+        const totalDividerSpace = (numSections - 1) * SECTION_DIVIDER_H;
+        const portAreaH = Math.max(0, availableH - totalLabelSpace - totalDividerSpace);
 
-      let yOffset = BODY_PAD_TOP;
-      for (let i = 0; i < numSections; i++) {
-        const sectionPortH = Math.max(24, (sectionPortCounts[i] / totalPortCount) * portAreaH);
-        const sec = bayUnified.sections[i];
-        const sectionLabel = sec.deviceType
-          ? `${sec.childName} - ${sec.deviceType}`
-          : sec.childName;
-        sectionLayouts.push({
-          yStart: yOffset,
-          yEnd: yOffset + SECTION_LABEL_H + sectionPortH,
-          label: sectionLabel,
-          sectionIdx: i,
+        const sectionPortCounts = bayUnified.sections.map((sec) => {
+          return ports.filter((p) => sec.portIds.includes(p.id)).length;
         });
-        yOffset += SECTION_LABEL_H + sectionPortH + SECTION_DIVIDER_H;
+        const totalPortCount = sectionPortCounts.reduce((a, b) => a + b, 0) || 1;
+
+        let yOffset = BODY_PAD_TOP;
+        for (let i = 0; i < numSections; i++) {
+          const sectionPortH = Math.max(24, (sectionPortCounts[i] / totalPortCount) * portAreaH);
+          const sec = bayUnified.sections[i];
+          const sectionLabel = sec.deviceType
+            ? `${sec.childName} - ${sec.deviceType}`
+            : sec.childName;
+          sectionLayouts.push({
+            yStart: yOffset,
+            yEnd: yOffset + SECTION_LABEL_H + sectionPortH,
+            label: sectionLabel,
+            sectionIdx: i,
+            portAreaH: sectionPortH,
+          });
+          yOffset += SECTION_LABEL_H + sectionPortH + SECTION_DIVIDER_H;
+        }
       }
     }
 
@@ -3752,6 +3869,39 @@ export function Canvas({
               >
                 {sec.label}
               </text>
+              {/* Section resize handle (drag bar at bottom of section) */}
+              <rect
+                x={10}
+                y={sec.yEnd - 4}
+                width={w - 20}
+                height={8}
+                rx={2}
+                fill="transparent"
+                style={{ cursor: "ns-resize" }}
+                onMouseDown={(e) => {
+                  e.stopPropagation();
+                  e.preventDefault();
+                  // Compute current port-area heights for all sections
+                  const origHeights = sectionLayouts.map((sl) => sl.portAreaH);
+                  setSectionResizing({
+                    deviceId: d.id,
+                    sectionIdx: sec.sectionIdx,
+                    sy: e.clientY,
+                    origHeights,
+                  });
+                }}
+              />
+              {/* Small visual indicator for resize handle on hover */}
+              <line
+                x1={w * 0.35}
+                y1={sec.yEnd - 1}
+                x2={w * 0.65}
+                y2={sec.yEnd - 1}
+                stroke="rgba(148,163,184,0.25)"
+                strokeWidth={2}
+                strokeLinecap="round"
+                pointerEvents="none"
+              />
               {/* Separator line between sections (not after the last one) */}
               {sIdx < sectionLayouts.length - 1 && (
                 <line

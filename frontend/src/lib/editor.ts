@@ -178,6 +178,7 @@ export interface Device {
       bayRole: string;       // "card" or "module"
       deviceType?: string;   // Device type model name (e.g., "NVS-3102")
       portIds: string[];     // Port IDs belonging to this section
+      customHeight?: number; // User-defined section height (pixels); when set, overrides proportional sizing
     }>;
   };
   // Optional NetBox metadata snapshot preserved across canvases
