@@ -10,6 +10,7 @@ import os
 
 from . import projects, users_api
 from .config.projects_store import ensure_projects_dir
+from .config.config_store import ensure_config_dir
 from .local_projects import router as local_projects_router
 
 from fastapi import Depends, FastAPI, Request
@@ -78,6 +79,13 @@ async def ensure_projects_dir_on_startup():
     """Make sure the projects directory exists and is writable at boot."""
 
     ensure_projects_dir()
+
+
+@app.on_event("startup")
+async def ensure_config_dir_on_startup():
+    """Make sure the config directory exists and is writable at boot."""
+
+    ensure_config_dir()
 
 GRAPH_SCHEMA_PATH = Path(__file__).parent / "schema" / "graph_schema_v1.json"
 with GRAPH_SCHEMA_PATH.open("r", encoding="utf-8") as fp:

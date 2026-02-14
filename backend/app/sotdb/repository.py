@@ -489,6 +489,8 @@ class SotDbRepository:
             "canvas_width": dt.canvas_width,
             "canvas_height": dt.canvas_height,
             "weight": dt.weight,
+            "front_image": dt.front_image,
+            "rear_image": dt.rear_image,
             "device_count": len(dt.devices) if dt.devices is not None else 0,
             "interface_templates": interface_templates,
             "rear_port_templates": rear_port_templates,

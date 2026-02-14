@@ -81,6 +81,8 @@ export type SotDeviceType = {
   canvas_width?: number | null;
   canvas_height?: number | null;
   weight?: number | null;
+  front_image?: string | null;
+  rear_image?: string | null;
   interface_templates?: Array<{ id: number; name: string; label?: string | null; type: string; kind?: string | null }>;
   rear_port_templates?: Array<{ id: number; name: string; label?: string | null; type: string; kind?: string | null; positions: number }>;
   front_port_templates?: Array<{ id: number; name: string; label?: string | null; type: string; kind?: string | null }>;
@@ -700,6 +702,54 @@ export async function updateSotDeviceType(
 
 export async function deleteSotDeviceType(deviceTypeId: number): Promise<{ ok: boolean }> {
   const result = await http<{ ok: boolean }>(`/sotdb/device-types/${deviceTypeId}`, { method: "DELETE" });
+  await cacheManager.invalidateByPattern("sotdb:deviceTypes");
+  return result;
+}
+
+// ==================
+// Device Type Images
+// ==================
+
+/**
+ * Upload a cropped device type image (front or rear).
+ * Sends as multipart/form-data so we bypass the JSON http() helper.
+ */
+export async function uploadDeviceTypeImage(
+  deviceTypeId: number,
+  face: "front" | "rear",
+  file: Blob,
+  filename?: string,
+): Promise<{ ok: boolean; path: string }> {
+  const formData = new FormData();
+  formData.append("file", file, filename || `${face}.png`);
+  const res = await fetch(`${API_ROOT}/sotdb/device-types/${deviceTypeId}/images/${face}`, {
+    method: "POST",
+    headers: authHeaders(),
+    body: formData,
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({ detail: res.statusText }));
+    throw new Error(err.detail || "Upload failed");
+  }
+  await cacheManager.invalidateByPattern("sotdb:deviceTypes");
+  return res.json();
+}
+
+/**
+ * Get the URL for a device type image.
+ */
+export function deviceTypeImageUrl(deviceTypeId: number, face: "front" | "rear"): string {
+  return `${API_ROOT}/sotdb/device-types/${deviceTypeId}/images/${face}`;
+}
+
+/**
+ * Delete a device type image.
+ */
+export async function deleteDeviceTypeImage(
+  deviceTypeId: number,
+  face: "front" | "rear",
+): Promise<{ ok: boolean }> {
+  const result = await http<{ ok: boolean }>(`/sotdb/device-types/${deviceTypeId}/images/${face}`, { method: "DELETE" });
   await cacheManager.invalidateByPattern("sotdb:deviceTypes");
   return result;
 }

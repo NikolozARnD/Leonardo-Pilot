@@ -14,10 +14,14 @@ import logging
 import os
 from typing import List, Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request
-from fastapi.responses import StreamingResponse
+from pathlib import Path
+
+from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, UploadFile
+from fastapi.responses import FileResponse, StreamingResponse
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
+
+from ..config.config_store import CONFIG_DIR
 
 from ..auth import get_current_user
 from ..users import User
@@ -903,6 +907,114 @@ def delete_device_type_templates(
     if not result.get("deleted"):
         raise HTTPException(status_code=404, detail="Device type not found")
     return result
+
+
+# ==================
+# Device Type Images
+# ==================
+
+ALLOWED_IMAGE_TYPES = {"image/png", "image/jpeg"}
+MAX_IMAGE_SIZE = 10 * 1024 * 1024  # 10 MB
+
+
+def _image_dir(device_type_id: int) -> Path:
+    return CONFIG_DIR / "device-type-images" / str(device_type_id)
+
+
+@router.post("/device-types/{device_type_id}/images/{face}")
+async def upload_device_type_image(
+    device_type_id: int,
+    face: str,
+    file: UploadFile = File(...),
+    session: Session = Depends(get_session),
+    repo: SotDbRepository = Depends(get_repo),
+    user: User = Depends(get_current_user),
+):
+    """Upload a front or rear image for a device type."""
+    if face not in ("front", "rear"):
+        raise HTTPException(status_code=400, detail="face must be 'front' or 'rear'")
+
+    dt = repo.get_device_type(session, device_type_id)
+    if not dt:
+        raise HTTPException(status_code=404, detail="Device type not found")
+
+    if file.content_type not in ALLOWED_IMAGE_TYPES:
+        raise HTTPException(status_code=400, detail="Only PNG and JPEG images are allowed")
+
+    content = await file.read()
+    if len(content) > MAX_IMAGE_SIZE:
+        raise HTTPException(status_code=400, detail="Image file too large (max 10 MB)")
+
+    ext = "png" if file.content_type == "image/png" else "jpg"
+    img_dir = _image_dir(device_type_id)
+    img_dir.mkdir(parents=True, exist_ok=True)
+    filename = f"{face}.{ext}"
+    filepath = img_dir / filename
+
+    # Remove old image if extension changed
+    for old in img_dir.glob(f"{face}.*"):
+        old.unlink(missing_ok=True)
+
+    filepath.write_bytes(content)
+
+    rel_path = f"device-type-images/{device_type_id}/{filename}"
+    update_data = {f"{face}_image": rel_path}
+    repo.update_device_type(session, device_type_id, **update_data)
+
+    return {"ok": True, "path": rel_path}
+
+
+@router.get("/device-types/{device_type_id}/images/{face}")
+def get_device_type_image(
+    device_type_id: int,
+    face: str,
+    session: Session = Depends(get_session),
+    repo: SotDbRepository = Depends(get_repo),
+    user: User = Depends(get_current_user),
+):
+    """Serve the front or rear image for a device type."""
+    if face not in ("front", "rear"):
+        raise HTTPException(status_code=400, detail="face must be 'front' or 'rear'")
+
+    dt = repo.get_device_type(session, device_type_id)
+    if not dt:
+        raise HTTPException(status_code=404, detail="Device type not found")
+
+    rel_path = dt.get(f"{face}_image")
+    if not rel_path:
+        raise HTTPException(status_code=404, detail=f"No {face} image uploaded")
+
+    filepath = CONFIG_DIR / rel_path
+    if not filepath.is_file():
+        raise HTTPException(status_code=404, detail="Image file not found on disk")
+
+    media_type = "image/png" if filepath.suffix == ".png" else "image/jpeg"
+    return FileResponse(filepath, media_type=media_type)
+
+
+@router.delete("/device-types/{device_type_id}/images/{face}")
+def delete_device_type_image(
+    device_type_id: int,
+    face: str,
+    session: Session = Depends(get_session),
+    repo: SotDbRepository = Depends(get_repo),
+    user: User = Depends(get_current_user),
+):
+    """Delete the front or rear image for a device type."""
+    if face not in ("front", "rear"):
+        raise HTTPException(status_code=400, detail="face must be 'front' or 'rear'")
+
+    dt = repo.get_device_type(session, device_type_id)
+    if not dt:
+        raise HTTPException(status_code=404, detail="Device type not found")
+
+    rel_path = dt.get(f"{face}_image")
+    if rel_path:
+        filepath = CONFIG_DIR / rel_path
+        filepath.unlink(missing_ok=True)
+
+    repo.update_device_type(session, device_type_id, **{f"{face}_image": None})
+    return {"ok": True}
 
 
 # ==================
