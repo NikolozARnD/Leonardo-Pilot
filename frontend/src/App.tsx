@@ -152,7 +152,11 @@ import {
   type SotManufacturer,
   type SotDeviceRole,
   type SotDeviceType,
+  type SotCable,
   reresolveSotCables,
+  fetchSotCables,
+  deleteSotCable,
+  createSotCable,
 } from "./lib/sotdb";
 import { DEFAULT_ROUTE_STYLE, RouteAnchor, RoutePoint, RouteShape, RouteStyle } from "./lib/routes";
 import { createEmptyRackLayout, type Rack, type RackLayoutState } from "./lib/racks";
@@ -1025,6 +1029,8 @@ function LeonardoApp({
   const redoStack = useRef<HistoryItem[]>([]);
   const historyLocked = useRef(false);
   const pendingHistory = useRef<HistoryItem | null>(null);
+  // Cache of SoT DB cables deleted from canvas, keyed by label, for undo restoration
+  const deletedSotCablesCache = useRef<Map<string, SotCable>>(new Map());
   // Pending undo/redo sync: stores the before/after state so a useEffect can
   // broadcast the diff to collaborators with current (non-stale) function refs.
   const pendingUndoRedoSync = useRef<{ before: MultiCanvasState; after: MultiCanvasState } | null>(null);
@@ -4042,6 +4048,45 @@ function LeonardoApp({
     // includes the full graph state, even if entity-level dirty tracking has a
     // gap (e.g. due to race with an in-flight save clearing snapshot items).
     markGraphsByCanvasDirty(dirtyStateRef.current);
+
+    // Sync SoT DB cables on undo/redo: restore deleted cables or re-delete restored ones
+    const collectConnLabels = (mc: MultiCanvasState): Set<string> => {
+      const labels = new Set<string>();
+      const scan = (g: GraphState) => { for (const c of g.connections) { if (c.label) labels.add(c.label); } };
+      scan(mc.master);
+      for (const g of Object.values(mc.layers)) scan(g as GraphState);
+      return labels;
+    };
+    const beforeLabels = collectConnLabels(sync.before);
+    const afterLabels = collectConnLabels(sync.after);
+    // Labels restored by undo → re-create SoT cables from cache
+    const restoredLabels = [...afterLabels].filter((l) => !beforeLabels.has(l));
+    for (const label of restoredLabels) {
+      const cached = deletedSotCablesCache.current.get(label);
+      if (cached) {
+        deletedSotCablesCache.current.delete(label);
+        const { id: _id, ...data } = cached;
+        createSotCable(data as Parameters<typeof createSotCable>[0]).catch((err) =>
+          console.warn("[cable-undo] SoT cable restore failed:", err)
+        );
+      }
+    }
+    // Labels removed by redo → delete SoT cables again
+    const removedLabels = [...beforeLabels].filter((l) => !afterLabels.has(l));
+    if (removedLabels.length > 0 && currentProjectId) {
+      fetchSotCables({ project_id: currentProjectId }).then((allCables) => {
+        const labelSet = new Set(removedLabels);
+        const matching = allCables.filter((c) => c.label && labelSet.has(c.label));
+        for (const cable of matching) {
+          if (cable.label) deletedSotCablesCache.current.set(cable.label, cable);
+          deleteSotCable(cable.id).catch((err) =>
+            console.warn("[cable-redo] SoT cable delete failed:", err)
+          );
+        }
+      }).catch((err) =>
+        console.warn("[cable-redo] SoT cable lookup failed:", err)
+      );
+    }
   }, [graphs]);
 
   useEffect(() => {
@@ -7295,7 +7340,20 @@ function LeonardoApp({
                     const pid = currentProjectId;
                     if (pid && labels.length > 0) {
                       bulkDeleteCables(pid, labels).catch((err) =>
-                        console.warn("[cable-delete] SoT DB cleanup failed:", err)
+                        console.warn("[cable-delete] project cable cleanup failed:", err)
+                      );
+                      // Also delete matching SoT DB cables and cache them for undo
+                      fetchSotCables({ project_id: pid }).then((allCables) => {
+                        const labelSet = new Set(labels);
+                        const matching = allCables.filter((c) => c.label && labelSet.has(c.label));
+                        for (const cable of matching) {
+                          if (cable.label) deletedSotCablesCache.current.set(cable.label, cable);
+                          deleteSotCable(cable.id).catch((err) =>
+                            console.warn("[cable-delete] SoT cable delete failed:", err)
+                          );
+                        }
+                      }).catch((err) =>
+                        console.warn("[cable-delete] SoT cable lookup failed:", err)
                       );
                     }
                   }}
