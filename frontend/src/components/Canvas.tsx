@@ -155,6 +155,9 @@ type Props = {
   /** Callback when connections are deleted — passes labels of removed connections */
   onConnectionsDeleted?: (labels: string[]) => void;
 
+  /** Per-cable pointer mode — cables in this set render as pointers independently of the global toggle */
+  pointerCableIds?: Set<string>;
+
   /** Port label sizing */
   portLabelBasePx?: number;
   portLabelScale?: number;
@@ -489,6 +492,7 @@ export function Canvas({
   onCanvasBgColorChange,
   extraVisibleLayers,
   onConnectionsDeleted,
+  pointerCableIds,
 }: Props) {
   const [connIdsSafe, setConnIdsSafe] = useState<Set<string>>(
     selectedConnIds ?? new Set<string>()
@@ -858,7 +862,7 @@ export function Canvas({
         // Only show crosspoint labels when lines are hidden for this connection
         const hasVertex = Boolean(conn.sourceVertexId || conn.targetVertexId);
         const sourceRightOfTarget = hasVertex && fromDev.x + fromDev.w / 2 > toDev.x + toDev.w / 2;
-        if (!hideVertexLines && !sourceRightOfTarget) return;
+        if (!hideVertexLines && !pointerCableIds?.has(conn.id) && !sourceRightOfTarget) return;
 
         const isSourceSide = conn.sourceVertexId === vertex.id;
 
@@ -994,6 +998,7 @@ export function Canvas({
       deviceMap,
       devices,
       hideVertexLines,
+      pointerCableIds,
       focusedPortSet,
       clearVertexSelection,
       onFocusedPortsChange,
@@ -1131,7 +1136,7 @@ export function Canvas({
     const sourceRightOfTarget =
       hasVertexRouting && Adev.x + Adev.w / 2 > Bdev.x + Bdev.w / 2;
 
-    if ((hideVertexLines || sourceRightOfTarget) && hasVertexRouting) {
+    if ((hideVertexLines || pointerCableIds?.has(c.id) || sourceRightOfTarget) && hasVertexRouting) {
       const paths: ConnectionPath[] = [];
       if (fromVertex) {
         paths.push({
@@ -1657,7 +1662,7 @@ export function Canvas({
     const toVertex = c.targetVertexId ? verticesById[c.targetVertexId] ?? null : null;
     const hasVertexRouting = Boolean(fromVertex || toVertex);
 
-    if (hideVertexLines && hasVertexRouting) {
+    if ((hideVertexLines || pointerCableIds?.has(c.id)) && hasVertexRouting) {
       const segments: Point[][] = [];
 
       if (fromVertex) segments.push([A, { x: fromVertex.x, y: A.y }]);
@@ -4225,7 +4230,8 @@ export function Canvas({
             ? splitPolylineAtMainRun(patchPanelGeometry.points, breakT, c.id)
             : null;
 
-          const hidePatchPanelLine = hideVertexLines && shouldShowPatchPanel;
+          const effectiveHideLines = hideVertexLines || pointerCableIds?.has(c.id);
+          const hidePatchPanelLine = effectiveHideLines && shouldShowPatchPanel;
           const renderPaths = hidePatchPanelLine
             ? hasVertexRouting
               ? geom.paths
@@ -4289,7 +4295,8 @@ export function Canvas({
               const B = Bport ? getPortWorldPosition(Bdev!, Bport, Bports) : deviceCenter(Bdev);
               const isSelected = selectedConnIds.has(c.id);
               const hasVertexRouting = Boolean(c.sourceVertexId || c.targetVertexId);
-              const hideLegacyLabels = hasVertexRouting && hideVertexLines;
+              const effectiveHideLines = hideVertexLines || pointerCableIds?.has(c.id);
+              const hideLegacyLabels = hasVertexRouting && effectiveHideLines;
               const patchPanel = c.patchPanel;
               const terminationIn = patchPanel?.in;
               const terminationOut = patchPanel?.out;
@@ -4340,7 +4347,7 @@ export function Canvas({
               const patchPanelName = getPatchPanelName(patchPanel);
               const leftCableLabel = cableLabelForSide(c, "from");
               const rightCableLabel = cableLabelForSide(c, "to");
-              const hidePatchPanelLine = hideVertexLines && shouldShowPatchPanel;
+              const hidePatchPanelLine = effectiveHideLines && shouldShowPatchPanel;
               const renderPaths = hidePatchPanelLine
                 ? hasVertexRouting
                   ? geom.paths
@@ -4548,7 +4555,7 @@ export function Canvas({
                           window.addEventListener("mouseup", onUp);
                         }}
                       />
-                      {hideVertexLines ? (
+                      {effectiveHideLines ? (
                         <>
                           {leftInlineText ? (
                             <>

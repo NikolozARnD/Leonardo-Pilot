@@ -1048,6 +1048,7 @@ function LeonardoApp({
   const [videoFlowHighlight, setVideoFlowHighlight] = useState<{ deviceId: string; portId: string } | null>(null);
   const [patchPanelOpen, setPatchPanelOpen] = useState(false);
   const [selectedCableIds, setSelectedCableIds] = useState<Set<string>>(new Set());
+  const [pointerCableIds, setPointerCableIds] = useState<Set<string>>(new Set());
   const [selectedPortIds, setSelectedPortIds] = useState<Set<string>>(new Set());
   const [portDragIdx, setPortDragIdx] = useState<number | null>(null);
   const [expandedControlCards, setExpandedControlCards] = useState<Set<string>>(new Set());
@@ -7446,6 +7447,7 @@ function LeonardoApp({
                   // Extra layers to show ports from (toggled in Control tab)
                   extraVisibleLayers={extraVisibleLayers}
                   // Cable deletion → SoT DB cleanup
+                  pointerCableIds={pointerCableIds}
                   onConnectionsDeleted={(labels) => {
                     const pid = currentProjectId;
                     if (pid && labels.length > 0) {
@@ -9514,6 +9516,36 @@ function LeonardoApp({
                     >
                       {hideVertexStems ? "Vertex I/O hidden" : "Hide Vertex I/O"}
                     </button>
+                    {(() => {
+                      const selIds = Array.from(selectedCableIds);
+                      const allAlreadyPointer = selIds.length > 0 && selIds.every((id) => pointerCableIds.has(id));
+                      return (
+                        <button
+                          type="button"
+                          disabled={selIds.length === 0}
+                          className={`w-full px-4 py-2 rounded-lg text-[11px] font-semibold border transition-all ${
+                            selIds.length === 0
+                              ? "bg-slate-700/20 text-slate-500 border-slate-600/30 cursor-not-allowed"
+                              : allAlreadyPointer
+                              ? "bg-violet-500/15 text-violet-300 border-violet-500/30 hover:bg-violet-500/25"
+                              : "bg-slate-500/15 text-slate-300 border-slate-500/30 hover:bg-slate-500/25"
+                          }`}
+                          onClick={() => {
+                            setPointerCableIds((prev) => {
+                              const next = new Set(prev);
+                              if (allAlreadyPointer) {
+                                for (const id of selIds) next.delete(id);
+                              } else {
+                                for (const id of selIds) next.add(id);
+                              }
+                              return next;
+                            });
+                          }}
+                        >
+                          {allAlreadyPointer ? "Pointers to Lines" : "Lines to Pointers"}
+                        </button>
+                      );
+                    })()}
                   </div>
 
                   {(() => {
