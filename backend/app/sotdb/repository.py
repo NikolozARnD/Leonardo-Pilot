@@ -634,6 +634,7 @@ class SotDbRepository:
                 "model": device.device_type.model,
                 "slug": device.device_type.slug,
                 "u_height": device.device_type.u_height,
+                "is_full_depth": device.device_type.is_full_depth,
                 "manufacturer": {"id": mfr.id, "name": mfr.name, "slug": mfr.slug} if mfr else None,
             }
 
