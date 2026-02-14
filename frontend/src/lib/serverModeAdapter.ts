@@ -35,6 +35,39 @@ const vertexMoveThrottles = new Map<string, ReturnType<typeof setTimeout>>();
 let batchMoveTimer: ReturnType<typeof setTimeout> | null = null;
 let batchMoveGraphGetter: (() => Record<string, any> | null) | null = null;
 
+// Once a multi-entity drag is detected, ALL subsequent per-frame moves
+// (including grid-snap "leak" frames where only 1 entity snaps) should
+// funnel into the batch timer instead of creating individual commands.
+// The flag auto-clears when the batch timer fires (drag pause / drag end).
+let batchModeActive = false;
+export function isBatchMoveActive(): boolean { return batchModeActive; }
+
+/**
+ * (Re)start the batch debounce timer. When it fires, it sends a single
+ * GRAPH_REPLACE with the latest state and clears batch mode.
+ */
+function resetBatchTimer(): void {
+  if (batchMoveTimer) clearTimeout(batchMoveTimer);
+  batchMoveTimer = setTimeout(async () => {
+    batchMoveTimer = null;
+    batchModeActive = false;
+    const getter = batchMoveGraphGetter;
+    batchMoveGraphGetter = null;
+    if (!getter) return;
+    const graph = getter();
+    if (!graph) return;
+    lastCommandTimestamp = Date.now();
+    inFlightCommandCount++;
+    try {
+      await commandBus.sendCommand(GRAPH_REPLACE, { graph });
+    } catch (e) {
+      console.warn("[ServerMode] batch GRAPH_REPLACE failed:", e);
+    } finally {
+      inFlightCommandCount = Math.max(0, inFlightCommandCount - 1);
+    }
+  }, 150);
+}
+
 // Track commands that have been sent but whose server_state_push hasn't
 // been received yet.  This closes the gap where debounce timers have fired
 // (so hasPendingMoves would return false) but the server push hasn't
@@ -71,31 +104,26 @@ export function serverScheduleBatchMove(
   for (const t of vertexMoveThrottles.values()) clearTimeout(t);
   vertexMoveThrottles.clear();
 
+  batchModeActive = true;
   batchMoveGraphGetter = getFullState;
-  if (batchMoveTimer) clearTimeout(batchMoveTimer);
-  batchMoveTimer = setTimeout(async () => {
-    batchMoveTimer = null;
-    const getter = batchMoveGraphGetter;
-    batchMoveGraphGetter = null;
-    if (!getter) return;
-    const graph = getter();
-    if (!graph) return;
-    lastCommandTimestamp = Date.now();
-    inFlightCommandCount++;
-    try {
-      await commandBus.sendCommand(GRAPH_REPLACE, { graph });
-    } catch (e) {
-      console.warn("[ServerMode] batch GRAPH_REPLACE failed:", e);
-    } finally {
-      inFlightCommandCount = Math.max(0, inFlightCommandCount - 1);
-    }
-  }, 150);
+  resetBatchTimer();
 }
 
 export async function serverMoveDevice(
   deviceId: string,
   position: { x: number; y: number }
 ): Promise<void> {
+  // If batch mode is active (multi-entity drag in progress), funnel into
+  // the batch timer instead of creating an individual debounce.  This
+  // prevents grid-snap "leak" frames from emitting individual DEVICE_MOVE
+  // commands that cause flickering on other clients.
+  if (batchModeActive && batchMoveGraphGetter) {
+    // Just reset the batch timer countdown — the getter already captures
+    // the latest state via getCurrentGraph() at call time.
+    resetBatchTimer();
+    return;
+  }
+
   // Cancel any pending move for this device
   const existing = moveThrottles.get(deviceId);
   if (existing) clearTimeout(existing);
@@ -191,6 +219,12 @@ export function serverMoveVertex(
   vertexId: string,
   position: { x: number; yTop: number; yBottom: number }
 ): void {
+  // If batch mode is active, funnel into the batch timer (same as serverMoveDevice).
+  if (batchModeActive && batchMoveGraphGetter) {
+    resetBatchTimer();
+    return;
+  }
+
   const existing = vertexMoveThrottles.get(vertexId);
   if (existing) clearTimeout(existing);
 

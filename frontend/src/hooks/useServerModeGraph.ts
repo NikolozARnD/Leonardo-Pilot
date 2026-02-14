@@ -11,6 +11,7 @@ import {
   serverDeleteVertex,
   serverMoveVertex,
   serverScheduleBatchMove,
+  isBatchMoveActive,
 } from "../lib/serverModeAdapter";
 
 /**
@@ -217,8 +218,10 @@ export function useServerModeGraph(
       // Flush move commands: batch multi-entity moves into a single
       // GRAPH_REPLACE to avoid intermediate-state flickering on other
       // clients; single-entity moves use individual commands.
+      // Also stay in batch mode if already active (catches grid-snap
+      // "leak" frames where only 1 entity snaps in a given frame).
       const totalMoved = movedDevices.length + movedVertices.length;
-      if (totalMoved > 1 && getMultiCanvasState) {
+      if ((totalMoved > 1 || (totalMoved > 0 && isBatchMoveActive())) && getMultiCanvasState) {
         // Multi-entity move → debounced GRAPH_REPLACE (single broadcast)
         serverScheduleBatchMove(() => {
           const graphs = getMultiCanvasState();
