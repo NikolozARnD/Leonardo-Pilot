@@ -970,9 +970,8 @@ def get_device_type_image(
     face: str,
     session: Session = Depends(get_session),
     repo: SotDbRepository = Depends(get_repo),
-    user: User = Depends(get_current_user),
 ):
-    """Serve the front or rear image for a device type."""
+    """Serve the front or rear image for a device type (no auth — used by <img> tags)."""
     if face not in ("front", "rear"):
         raise HTTPException(status_code=400, detail="face must be 'front' or 'rear'")
 
