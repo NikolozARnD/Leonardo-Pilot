@@ -4,6 +4,7 @@ import type {
   ConnectionEnd,
   GraphState,
   Device,
+  DeviceComment,
   Port,
   DeviceVertex,
   PatchPanelInsert,
@@ -165,6 +166,10 @@ type Props = {
   /** Bay module section selection */
   selectedBaySectionIdx?: number | null;
   onBaySectionSelect?: (deviceId: string, sectionIdx: number | null) => void;
+
+  /** Default area — saved world-coordinate center the user can jump to */
+  defaultArea?: { x: number; y: number; zoom: number } | null;
+  onDefaultAreaChange?: (area: { x: number; y: number; zoom: number }) => void;
 };
 
 const BOX_W = 160;
@@ -589,6 +594,8 @@ export function Canvas({
   pointerCableIds,
   selectedBaySectionIdx,
   onBaySectionSelect,
+  defaultArea,
+  onDefaultAreaChange,
 }: Props) {
   const [connIdsSafe, setConnIdsSafe] = useState<Set<string>>(
     selectedConnIds ?? new Set<string>()
@@ -2044,6 +2051,17 @@ export function Canvas({
     deviceOrig?: Record<string, { x: number; y: number }>;
   } | null>(null);
 
+  // Comment drag state – tracks dragging a DeviceComment within its device body
+  const [commentDrag, setCommentDrag] = useState<{
+    deviceId: string;
+    commentId: string;
+    startClientX: number;
+    startClientY: number;
+    origX: number;
+    origY: number;
+  } | null>(null);
+  const commentDragHistoryPushed = useRef(false);
+
   useEffect(() => {
     if (!drag) deviceDragHistoryPushed.current = false;
   }, [drag]);
@@ -2051,6 +2069,10 @@ export function Canvas({
   useEffect(() => {
     if (!vertexDrag) vertexDragHistoryPushed.current = false;
   }, [vertexDrag]);
+
+  useEffect(() => {
+    if (!commentDrag) commentDragHistoryPushed.current = false;
+  }, [commentDrag]);
 
   useEffect(() => {
     function onMove(e: MouseEvent) {
@@ -2195,6 +2217,52 @@ export function Canvas({
     vertexDrag,
     viewport,
   ]);
+
+  // Comment drag movement handling
+  useEffect(() => {
+    function onMove(e: MouseEvent) {
+      if (!commentDrag) return;
+      if (!commentDragHistoryPushed.current) {
+        onHistoryCheckpoint?.();
+        commentDragHistoryPushed.current = true;
+      }
+      const dx = (e.clientX - commentDrag.startClientX) / zoom;
+      const dy = (e.clientY - commentDrag.startClientY) / zoom;
+      const dev = graph.devices.find((d) => d.id === commentDrag.deviceId);
+      if (!dev) return;
+      const bw = dev.w ?? BOX_W;
+      const bh = dev.h ?? BOX_H;
+      // Clamp within device body bounds (with small padding)
+      const nx = Math.max(2, Math.min(bw - 2, commentDrag.origX + dx));
+      const ny = Math.max(10, Math.min(bh - 4, commentDrag.origY + dy));
+      const nextDevices = graph.devices.map((d) =>
+        d.id === commentDrag.deviceId
+          ? {
+              ...d,
+              comments: (d.comments ?? []).map((c) =>
+                c.id === commentDrag.commentId ? { ...c, x: nx, y: ny } : c
+              ),
+            }
+          : d
+      );
+      onChange({ ...graph, devices: nextDevices }, { skipHistory: true, markDirty: true });
+    }
+    function onUp() {
+      if (commentDragHistoryPushed.current) {
+        markHistoryComplete();
+        commentDragHistoryPushed.current = false;
+      }
+      setCommentDrag(null);
+    }
+    if (commentDrag) {
+      window.addEventListener("mousemove", onMove);
+      window.addEventListener("mouseup", onUp);
+    }
+    return () => {
+      window.removeEventListener("mousemove", onMove);
+      window.removeEventListener("mouseup", onUp);
+    };
+  }, [commentDrag, graph, onChange, onHistoryCheckpoint, markHistoryComplete, zoom]);
 
   // Resize BODY
   const [resizing, setResizing] = useState<null | {
@@ -4219,22 +4287,36 @@ export function Canvas({
               <text x={cx + 9 * pf} y={cy + 0.5} fontSize={scaledPortFont} fill="#e2e8f0" dominantBaseline="middle">
                 {port.name}
               </text>
-              {/* X-Y name for input port */}
-              {xyName && (
-                <text
-                  x={cx + 9 * pf + portNameWidth + 6 * pf}
-                  y={cy + 0.5}
-                  fontSize={scaledXyFont}
-                  fill="#a3e635"
-                  dominantBaseline="middle"
-                  pointerEvents="none"
-                >
-                  {xyName}
-                </text>
-              )}
             </g>
           );
         })}
+
+        {/* Movable device comments */}
+        {(d.comments ?? []).map((comment) => (
+          <text
+            key={comment.id}
+            x={comment.x}
+            y={comment.y}
+            fontSize={comment.fontSize * pf}
+            fill={comment.color}
+            dominantBaseline="middle"
+            style={{ cursor: "move", userSelect: "none" }}
+            onMouseDown={(e) => {
+              e.stopPropagation();
+              e.preventDefault();
+              setCommentDrag({
+                deviceId: d.id,
+                commentId: comment.id,
+                startClientX: e.clientX,
+                startClientY: e.clientY,
+                origX: comment.x,
+                origY: comment.y,
+              });
+            }}
+          >
+            {comment.text}
+          </text>
+        ))}
 
         {/* OUT Ports */}
         {outPortPositions.map(({ port, cx, cy, xyName, portNameWidth }) => {
@@ -4297,20 +4379,6 @@ export function Canvas({
               >
                 {port.name}
               </text>
-              {/* X-Y name for output port */}
-              {xyName && (
-                <text
-                  x={xyNameX}
-                  y={cy + 0.5}
-                  fontSize={scaledXyFont}
-                  fill="#38bdf8"
-                  dominantBaseline="middle"
-                  textAnchor="end"
-                  pointerEvents="none"
-                >
-                  {xyName}
-                </text>
-              )}
             </g>
           );
         })}
@@ -4486,6 +4554,38 @@ export function Canvas({
           >
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
               <path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7" />
+            </svg>
+          </button>
+
+          <div className="mx-0.5 h-4 w-px bg-white/10" />
+
+          <button
+            type="button"
+            className={`grid h-6 w-6 place-items-center rounded transition hover:bg-white/10 hover:text-white ${defaultArea ? "text-sky-400" : "text-slate-300"}`}
+            title={defaultArea ? "Go to default area (Shift+click to set)" : "Set default area (Shift+click)"}
+            onClick={(e) => {
+              if (e.shiftKey) {
+                const rect = canvasRef.current?.getBoundingClientRect();
+                if (!rect) return;
+                const centerX = (rect.width / 2 - pan.x) / zoom;
+                const centerY = (rect.height / 2 - pan.y) / zoom;
+                onDefaultAreaChange?.({ x: centerX, y: centerY, zoom });
+              } else if (defaultArea) {
+                const rect = canvasRef.current?.getBoundingClientRect();
+                if (!rect) return;
+                onViewChange({
+                  zoom: defaultArea.zoom,
+                  pan: {
+                    x: rect.width / 2 - defaultArea.x * defaultArea.zoom,
+                    y: rect.height / 2 - defaultArea.y * defaultArea.zoom,
+                  },
+                });
+              }
+            }}
+          >
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+              <path d="M3 9l9-7 9 7v11a2 2 0 01-2 2H5a2 2 0 01-2-2z" />
+              <polyline points="9 22 9 12 15 12 15 22" />
             </svg>
           </button>
         </div>

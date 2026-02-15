@@ -51,39 +51,31 @@ export function saveViewportState(viewport: PersistedViewport) {
   }
 }
 
-// Per-canvas viewport persistence
-type PerCanvasViewports = Record<string, PersistedViewport>;
+export type DefaultArea = {
+  x: number;
+  y: number;
+  zoom: number;
+};
 
-function loadPerCanvasViewports(): PerCanvasViewports {
+const DEFAULT_AREA_KEY = "leonardo_default_area_v1";
+
+export function loadDefaultArea(): DefaultArea | null {
   try {
-    const raw = window.localStorage.getItem(VIEWPORT_PER_CANVAS_KEY);
-    if (!raw) return {};
+    const raw = window.localStorage.getItem(DEFAULT_AREA_KEY);
+    if (!raw) return null;
     const parsed = JSON.parse(raw);
-    if (!parsed || typeof parsed !== "object") return {};
-    return parsed as PerCanvasViewports;
+    if (!parsed || typeof parsed !== "object") return null;
+    if (typeof parsed.x !== "number" || typeof parsed.y !== "number" || typeof parsed.zoom !== "number") return null;
+    return parsed as DefaultArea;
   } catch {
-    return {};
+    return null;
   }
 }
 
-function savePerCanvasViewports(viewports: PerCanvasViewports) {
+export function saveDefaultArea(area: DefaultArea) {
   try {
-    window.localStorage.setItem(VIEWPORT_PER_CANVAS_KEY, JSON.stringify(viewports));
+    window.localStorage.setItem(DEFAULT_AREA_KEY, JSON.stringify(area));
   } catch {
     // ignore quota errors
   }
-}
-
-export function loadCanvasViewport(canvasKey: string): PersistedViewport | null {
-  const all = loadPerCanvasViewports();
-  const vp = all[canvasKey];
-  if (!vp || typeof vp.zoom !== "number") return null;
-  if (!vp.pan || typeof vp.pan.x !== "number" || typeof vp.pan.y !== "number") return null;
-  return vp;
-}
-
-export function saveCanvasViewport(canvasKey: string, viewport: PersistedViewport) {
-  const all = loadPerCanvasViewports();
-  all[canvasKey] = viewport;
-  savePerCanvasViewports(all);
 }
