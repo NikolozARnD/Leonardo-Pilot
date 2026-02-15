@@ -166,6 +166,10 @@ type Props = {
   /** Bay module section selection */
   selectedBaySectionIdx?: number | null;
   onBaySectionSelect?: (deviceId: string, sectionIdx: number | null) => void;
+
+  /** Default area — saved world-coordinate center the user can jump to */
+  defaultArea?: { x: number; y: number; zoom: number } | null;
+  onDefaultAreaChange?: (area: { x: number; y: number; zoom: number }) => void;
 };
 
 const BOX_W = 160;
@@ -590,6 +594,8 @@ export function Canvas({
   pointerCableIds,
   selectedBaySectionIdx,
   onBaySectionSelect,
+  defaultArea,
+  onDefaultAreaChange,
 }: Props) {
   const [connIdsSafe, setConnIdsSafe] = useState<Set<string>>(
     selectedConnIds ?? new Set<string>()
@@ -4548,6 +4554,38 @@ export function Canvas({
           >
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
               <path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7" />
+            </svg>
+          </button>
+
+          <div className="mx-0.5 h-4 w-px bg-white/10" />
+
+          <button
+            type="button"
+            className={`grid h-6 w-6 place-items-center rounded transition hover:bg-white/10 hover:text-white ${defaultArea ? "text-sky-400" : "text-slate-300"}`}
+            title={defaultArea ? "Go to default area (Shift+click to set)" : "Set default area (Shift+click)"}
+            onClick={(e) => {
+              if (e.shiftKey) {
+                const rect = canvasRef.current?.getBoundingClientRect();
+                if (!rect) return;
+                const centerX = (rect.width / 2 - pan.x) / zoom;
+                const centerY = (rect.height / 2 - pan.y) / zoom;
+                onDefaultAreaChange?.({ x: centerX, y: centerY, zoom });
+              } else if (defaultArea) {
+                const rect = canvasRef.current?.getBoundingClientRect();
+                if (!rect) return;
+                onViewChange({
+                  zoom: defaultArea.zoom,
+                  pan: {
+                    x: rect.width / 2 - defaultArea.x * defaultArea.zoom,
+                    y: rect.height / 2 - defaultArea.y * defaultArea.zoom,
+                  },
+                });
+              }
+            }}
+          >
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+              <path d="M3 9l9-7 9 7v11a2 2 0 01-2 2H5a2 2 0 01-2-2z" />
+              <polyline points="9 22 9 12 15 12 15 22" />
             </svg>
           </button>
         </div>

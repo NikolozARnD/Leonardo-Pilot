@@ -49,3 +49,32 @@ export function saveViewportState(viewport: PersistedViewport) {
     // ignore quota errors
   }
 }
+
+export type DefaultArea = {
+  x: number;
+  y: number;
+  zoom: number;
+};
+
+const DEFAULT_AREA_KEY = "leonardo_default_area_v1";
+
+export function loadDefaultArea(): DefaultArea | null {
+  try {
+    const raw = window.localStorage.getItem(DEFAULT_AREA_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== "object") return null;
+    if (typeof parsed.x !== "number" || typeof parsed.y !== "number" || typeof parsed.zoom !== "number") return null;
+    return parsed as DefaultArea;
+  } catch {
+    return null;
+  }
+}
+
+export function saveDefaultArea(area: DefaultArea) {
+  try {
+    window.localStorage.setItem(DEFAULT_AREA_KEY, JSON.stringify(area));
+  } catch {
+    // ignore quota errors
+  }
+}
