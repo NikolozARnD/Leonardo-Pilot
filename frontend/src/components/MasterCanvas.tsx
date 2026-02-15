@@ -757,9 +757,22 @@ const MasterCanvasInner: React.FC<Props> = ({
   );
 
   // SoT-DB bay children state
+  // sotBayChildren is a slotted array: index = slot position (0-based), null = empty slot.
+  // This allows cards to be placed at any desired slot (non-sequential).
   const [sotBayParentDevice, setSotBayParentDevice] = useState<SotDevice | null>(null);
-  const [sotBayChildren, setSotBayChildren] = useState<SotDevice[]>([]);
+  const [sotBayChildren, setSotBayChildren] = useState<(SotDevice | null)[]>([]);
   const [sotBaySlotCount, setSotBaySlotCount] = useState<number>(0);
+
+  // Helper: build a slotted array from a compact child list, placing each child at its
+  // current sequential position. The array length = slotCount with null for empty slots.
+  const buildSlottedChildren = (children: SotDevice[], slotCount: number): (SotDevice | null)[] => {
+    if (slotCount <= 0) return children; // fallback: no slot info, keep compact
+    const slotted: (SotDevice | null)[] = Array(slotCount).fill(null);
+    for (let i = 0; i < children.length && i < slotCount; i++) {
+      slotted[i] = children[i];
+    }
+    return slotted;
+  };
 
   // Multi-select for Card/Module installation
   const [selectedCardModuleIds, setSelectedCardModuleIds] = useState<Set<number>>(new Set());
@@ -1203,8 +1216,9 @@ const MasterCanvasInner: React.FC<Props> = ({
     }
   };
 
-  // Install selected Card/Module devices into a Frame/Holder slot in SoT-DB
-  const installCardsToFrame = async (parentSotDbId: number, selectedSotDeviceIds: number[]) => {
+  // Install selected Card/Module devices into a Frame/Holder slot in SoT-DB.
+  // targetSlotIndex: when installing to a specific empty slot, place the new child there.
+  const installCardsToFrame = async (parentSotDbId: number, selectedSotDeviceIds: number[], targetSlotIndex?: number) => {
     if (selectedSotDeviceIds.length === 0 || installingToSlot) return;
     setInstallingToSlot(true);
     try {
@@ -1216,7 +1230,25 @@ const MasterCanvasInner: React.FC<Props> = ({
         sotBayParentDevice?.site_id ? { site_id: sotBayParentDevice.site_id } : undefined
       );
       const children = allDevices.filter((d) => d.parent_device_id === parentSotDbId);
-      setSotBayChildren(children);
+      // Merge new children into existing slotted array, placing at target slot if specified
+      if (targetSlotIndex != null && sotBaySlotCount > 0) {
+        const updated = [...sotBayChildren];
+        while (updated.length < sotBaySlotCount) updated.push(null);
+        const existingIds = new Set(updated.filter(Boolean).map((c) => c!.id));
+        const newChildren = children.filter((c) => !existingIds.has(c.id));
+        let slotIdx = targetSlotIndex;
+        for (const newChild of newChildren) {
+          // Place at target slot if empty, otherwise find next empty slot
+          while (slotIdx < sotBaySlotCount && updated[slotIdx] != null) slotIdx++;
+          if (slotIdx < sotBaySlotCount) {
+            updated[slotIdx] = newChild;
+          }
+          slotIdx++;
+        }
+        setSotBayChildren(updated);
+      } else {
+        setSotBayChildren(buildSlottedChildren(children, sotBaySlotCount));
+      }
       setSelectedCardModuleIds(new Set());
       showRackNotice(`Installed ${selectedSotDeviceIds.length} device(s) into frame/holder`, "success");
     } catch (err: any) {
@@ -1622,7 +1654,7 @@ const MasterCanvasInner: React.FC<Props> = ({
           sotBayParentDevice.site_id ? { site_id: sotBayParentDevice.site_id } : undefined
         );
         const children = allDevices.filter((d) => d.parent_device_id === sotBayParentDevice.id);
-        setSotBayChildren(children);
+        setSotBayChildren(buildSlottedChildren(children, sotBaySlotCount));
       }
       showRackNotice("Removed device from frame/holder", "success");
     } catch (err: any) {
@@ -1649,45 +1681,18 @@ const MasterCanvasInner: React.FC<Props> = ({
     if (!sotBayParentDevice) return;
 
     const sourceChild = sotBayChildren[sourceIndex] ?? null;
-    const targetChild = sotBayChildren[targetSlotIndex] ?? null;
     if (!sourceChild) return;
 
-    // Rearrange: swap positions in the local array
-    const newChildren = [...sotBayChildren];
-    // Remove source from its position
-    const sourceIdx = newChildren.findIndex((c) => c.id === sourceChild.id);
-    if (sourceIdx >= 0) newChildren.splice(sourceIdx, 1);
-    // Remove target if exists (for swap)
-    let targetItem: typeof targetChild | null = null;
-    if (targetChild) {
-      const targetIdx = newChildren.findIndex((c) => c.id === targetChild.id);
-      if (targetIdx >= 0) {
-        targetItem = newChildren.splice(targetIdx, 1)[0];
-      }
-    }
-
-    // Build a new ordered array sized to sotBaySlotCount
-    const reordered: typeof sotBayChildren = Array(sotBaySlotCount).fill(null);
-    // Place source at target position
+    // Simple swap: move source to target slot, move target (if any) to source slot.
+    // The slotted array keeps null gaps so cards stay at their desired positions.
+    const reordered = [...sotBayChildren];
+    // Ensure array is large enough for the target slot
+    while (reordered.length <= targetSlotIndex) reordered.push(null);
+    const targetChild = reordered[targetSlotIndex] ?? null;
     reordered[targetSlotIndex] = sourceChild;
-    // Place target at source position (swap)
-    if (targetItem) {
-      reordered[sourceIndex] = targetItem;
-    }
-    // Fill remaining with other children in their original order
-    const placed = new Set([sourceChild.id, targetChild?.id].filter(Boolean));
-    let nextSlot = 0;
-    for (const child of newChildren) {
-      if (placed.has(child.id)) continue;
-      while (nextSlot < sotBaySlotCount && reordered[nextSlot] != null) nextSlot++;
-      if (nextSlot < sotBaySlotCount) {
-        reordered[nextSlot] = child;
-      }
-      nextSlot++;
-    }
+    reordered[sourceIndex] = targetChild; // swap (null if target was empty)
 
-    // Update local state immediately for responsive UI
-    setSotBayChildren(reordered.filter(Boolean));
+    setSotBayChildren(reordered);
     setDraggedSlotIndex(null);
 
     showRackNotice("Card slot rearranged", "success");
@@ -2221,12 +2226,13 @@ const MasterCanvasInner: React.FC<Props> = ({
           );
           if (cancelled) return;
           const children = allDevices.filter((d) => d.parent_device_id === sotDev.id);
-          setSotBayChildren(children);
           // Slot count: prefer bay_capacity from device, fallback to device type bays
           const deviceBayCapacity = sotDev.bay_capacity ?? 0;
           const dtBays = sotDev.device_type?.device_bays?.length ?? 0;
           const dtModuleBays = sotDev.device_type?.module_bays?.length ?? 0;
-          setSotBaySlotCount(deviceBayCapacity > 0 ? deviceBayCapacity : dtBays + dtModuleBays);
+          const slotCount = deviceBayCapacity > 0 ? deviceBayCapacity : dtBays + dtModuleBays;
+          setSotBaySlotCount(slotCount);
+          setSotBayChildren(buildSlottedChildren(children, slotCount));
         } else {
           setSotBayParentDevice(null);
           setSotBayChildren([]);
@@ -2279,17 +2285,39 @@ const MasterCanvasInner: React.FC<Props> = ({
       const meta = LAYER_META.find((m) => m.key === e.key);
       if (!meta) return;
       e.preventDefault();
-      // Frame/Bay/Holder: send individual cards or just the frame
-      if (sotBayParentDevice && (sotBayParentDevice.bay_role === "bay" || sotBayParentDevice.bay_role === "frame" || sotBayParentDevice.bay_role === "holder")) {
-        const totalSlots = sotBaySlotCount || sotBayChildren.length;
+      // Bay unified: when parent is a Bay, create one merged device (original logic)
+      if (sotBayParentDevice && sotBayParentDevice.bay_role === "bay" && sotBayChildren.filter(Boolean).length > 0) {
+        let childSotDevices: SotDevice[];
+        if (selectedBayChildIds.size > 0) {
+          childSotDevices = sotBayChildren.filter((child): child is SotDevice => {
+            if (!child) return false;
+            const leonardoDev = devices.find((d) => (d as any).sotDbDeviceId === child.id);
+            return !!leonardoDev && selectedBayChildIds.has(leonardoDev.id);
+          });
+        } else {
+          childSotDevices = sotBayChildren.filter((c): c is SotDevice => c != null);
+        }
+        if (childSotDevices.length > 0 && meta.id) {
+          const unified = createBayUnifiedDevice(sotBayParentDevice, childSotDevices);
+          if (unified) {
+            onAssignDeviceToLayer?.(unified.id, meta.id);
+            showRackNotice(`Added Bay "${sotBayParentDevice.name}" with ${childSotDevices.length} cards/modules`, "success");
+          }
+        }
+        return;
+      }
+      // Frame/Holder: send individual cards or just the frame
+      if (sotBayParentDevice && (sotBayParentDevice.bay_role === "frame" || sotBayParentDevice.bay_role === "holder")) {
+        const totalSlots = sotBaySlotCount || sotBayChildren.filter(Boolean).length;
         if (selectedBayChildIds.size > 0) {
           // Send each selected card as its own device with slot info
           const sentIds: string[] = [];
-          for (const child of sotBayChildren) {
+          for (let i = 0; i < sotBayChildren.length; i++) {
+            const child = sotBayChildren[i];
+            if (!child) continue;
             const leonardoDev = devices.find((d) => (d as any).sotDbDeviceId === child.id);
             if (!leonardoDev || !selectedBayChildIds.has(leonardoDev.id)) continue;
-            const slotIndex = sotBayChildren.indexOf(child);
-            const slotNumber = slotIndex + 1;
+            const slotNumber = i + 1;
             const cardDev = createCardDevice(sotBayParentDevice, child, slotNumber, totalSlots);
             if (cardDev && meta.id) {
               onAssignDeviceToLayer?.(cardDev.id, meta.id);
@@ -4359,9 +4387,9 @@ const MasterCanvasInner: React.FC<Props> = ({
                   <div className="flex items-start justify-between gap-2 text-[11px] font-semibold">
                     <div
                       className="truncate"
-                      title={device ? getDeviceLabel(devices, device.id, bayOccupancyByDeviceId, sotBayParentDevice ? { parentDeviceId: selectedDeviceId, childCount: sotBayChildren.length, slotCount: sotBaySlotCount } : null) : (slot.label || snap?.name || snap?.customName || sotDevForSlot?.name || "Device")}
+                      title={device ? getDeviceLabel(devices, device.id, bayOccupancyByDeviceId, sotBayParentDevice ? { parentDeviceId: selectedDeviceId, childCount: sotBayChildren.filter(Boolean).length, slotCount: sotBaySlotCount } : null) : (slot.label || snap?.name || snap?.customName || sotDevForSlot?.name || "Device")}
                     >
-                      {device ? getDeviceLabel(devices, device.id, bayOccupancyByDeviceId, sotBayParentDevice ? { parentDeviceId: selectedDeviceId, childCount: sotBayChildren.length, slotCount: sotBaySlotCount } : null) : (slot.label || snap?.name || snap?.customName || sotDevForSlot?.name || "Device")}
+                      {device ? getDeviceLabel(devices, device.id, bayOccupancyByDeviceId, sotBayParentDevice ? { parentDeviceId: selectedDeviceId, childCount: sotBayChildren.filter(Boolean).length, slotCount: sotBaySlotCount } : null) : (slot.label || snap?.name || snap?.customName || sotDevForSlot?.name || "Device")}
                     </div>
                     <div className="flex-none text-[10px] text-slate-50/90">
                       U{slot.uStart}–U{slot.uStart + slot.height - 1}
@@ -4544,17 +4572,38 @@ const MasterCanvasInner: React.FC<Props> = ({
               key={id}
               className="rounded bg-slate-700 px-2 py-1 hover:bg-slate-600"
               onClick={() => {
-                // Frame/Bay/Holder: send individual cards or just the frame
-                if (sotBayParentDevice && (sotBayParentDevice.bay_role === "bay" || sotBayParentDevice.bay_role === "frame" || sotBayParentDevice.bay_role === "holder")) {
-                  const totalSlots = sotBaySlotCount || sotBayChildren.length;
+                // Bay unified: when parent is a Bay, create one merged device (original logic)
+                if (sotBayParentDevice && sotBayParentDevice.bay_role === "bay" && sotBayChildren.filter(Boolean).length > 0) {
+                  let childSotDevices: SotDevice[];
                   if (selectedBayChildIds.size > 0) {
-                    // Send each selected card as its own device with slot info
+                    childSotDevices = sotBayChildren.filter((child): child is SotDevice => {
+                      if (!child) return false;
+                      const leonardoDev = devices.find((d) => (d as any).sotDbDeviceId === child.id);
+                      return !!leonardoDev && selectedBayChildIds.has(leonardoDev.id);
+                    });
+                  } else {
+                    childSotDevices = sotBayChildren.filter((c): c is SotDevice => c != null);
+                  }
+                  if (childSotDevices.length > 0) {
+                    const unified = createBayUnifiedDevice(sotBayParentDevice, childSotDevices);
+                    if (unified) {
+                      onAssignDeviceToLayer?.(unified.id, id);
+                      showRackNotice(`Added Bay "${sotBayParentDevice.name}" with ${childSotDevices.length} cards/modules`, "success");
+                    }
+                  }
+                  return;
+                }
+                // Frame/Holder: send individual cards or just the frame
+                if (sotBayParentDevice && (sotBayParentDevice.bay_role === "frame" || sotBayParentDevice.bay_role === "holder")) {
+                  const totalSlots = sotBaySlotCount || sotBayChildren.filter(Boolean).length;
+                  if (selectedBayChildIds.size > 0) {
                     const sentIds: string[] = [];
-                    for (const child of sotBayChildren) {
+                    for (let i = 0; i < sotBayChildren.length; i++) {
+                      const child = sotBayChildren[i];
+                      if (!child) continue;
                       const leonardoDev = devices.find((d) => (d as any).sotDbDeviceId === child.id);
                       if (!leonardoDev || !selectedBayChildIds.has(leonardoDev.id)) continue;
-                      const slotIndex = sotBayChildren.indexOf(child);
-                      const slotNumber = slotIndex + 1;
+                      const slotNumber = i + 1;
                       const cardDev = createCardDevice(sotBayParentDevice, child, slotNumber, totalSlots);
                       if (cardDev) {
                         onAssignDeviceToLayer?.(cardDev.id, id);
@@ -5581,7 +5630,7 @@ const MasterCanvasInner: React.FC<Props> = ({
                         <div className="px-3 py-2 text-xs font-semibold uppercase tracking-wide text-emerald-400 flex items-center justify-between">
                           <span>
                             {sotBayParentDevice.bay_role === "frame" ? "Frame" : sotBayParentDevice.bay_role === "bay" ? "Bay" : "Holder"}: {sotBayParentDevice.name}
-                            {" "}({sotBayChildren.length}/{sotBaySlotCount || "?"})
+                            {" "}({sotBayChildren.filter(Boolean).length}/{sotBaySlotCount || "?"})
                           </span>
                           <span className="text-emerald-400/60 text-[10px] normal-case">SoT-DB</span>
                         </div>
@@ -5676,10 +5725,10 @@ const MasterCanvasInner: React.FC<Props> = ({
                                     disabled={installingToSlot}
                                     onClick={(e) => {
                                       e.stopPropagation();
-                                      // Take the first selected card/module and install it here
+                                      // Take the first selected card/module and install it at this slot
                                       const firstId = [...selectedCardModuleIds][0];
                                       if (firstId != null) {
-                                        void installCardsToFrame(sotBayParentDevice.id, [firstId]);
+                                        void installCardsToFrame(sotBayParentDevice.id, [firstId], i);
                                       }
                                     }}
                                   >
@@ -5723,7 +5772,7 @@ const MasterCanvasInner: React.FC<Props> = ({
                               </div>
                             );
                           })}
-                          {sotBaySlotCount === 0 && sotBayChildren.length > 0 && sotBayChildren.map((child, i) => {
+                          {sotBaySlotCount === 0 && sotBayChildren.filter(Boolean).length > 0 && sotBayChildren.filter((c): c is SotDevice => c != null).map((child, i) => {
                             const leonardoChildDevice = devices.find((d) => (d as any).sotDbDeviceId === child.id) ?? null;
                             const roleColor = child.role?.color
                               ? `#${child.role.color}`
@@ -5770,7 +5819,7 @@ const MasterCanvasInner: React.FC<Props> = ({
                               </div>
                             );
                           })}
-                          {sotBayChildren.length === 0 && sotBaySlotCount === 0 && (
+                          {sotBayChildren.filter(Boolean).length === 0 && sotBaySlotCount === 0 && (
                             <div className="px-3 py-2 text-xs text-slate-500 italic">
                               No slots configured. Set device bays on the device type.
                             </div>
