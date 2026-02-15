@@ -900,31 +900,6 @@ const MasterCanvasInner: React.FC<Props> = ({
     }
   }, [setRackLayout]);
 
-  // Auto-populate rackLayout when SoT-DB location is picked
-  const prevSotLocationRef = useRef<number | null | undefined>(undefined);
-  const didInitialRackLoadRef = useRef(false);
-  useEffect(() => {
-    // Skip if no site selected or rackSource is not sotdb
-    if (rackSource !== "sotdb" || !sotSelectedSiteId) return;
-    // Skip if "show all site racks" is active — that mode manages its own racks
-    if (showAllSiteRacks) {
-      // On initial mount with showAllSiteRacks persisted, trigger a re-load
-      if (!didInitialRackLoadRef.current) {
-        didInitialRackLoadRef.current = true;
-        void handleShowAllSiteRacks();
-      }
-      return;
-    }
-    // Only auto-populate when location changes (not on initial mount if already loaded)
-    if (prevSotLocationRef.current === sotSelectedLocationId && didInitialRackLoadRef.current) return;
-    prevSotLocationRef.current = sotSelectedLocationId;
-    didInitialRackLoadRef.current = true;
-
-    if (sotSelectedLocationId != null && sotRacks.length > 0) {
-      populateRacksFromSotDb(sotRacks, "replace");
-    }
-  }, [rackSource, sotSelectedSiteId, sotSelectedLocationId, sotRacks, showAllSiteRacks, populateRacksFromSotDb, handleShowAllSiteRacks]);
-
   // Handler: Show All Racks in site (across all locations), ordered by location order then rack order
   const handleShowAllSiteRacks = useCallback(async () => {
     if (!sotSelectedSiteId) return;
@@ -960,6 +935,31 @@ const MasterCanvasInner: React.FC<Props> = ({
       showRackNotice("Failed to load site racks", "error");
     }
   }, [sotSelectedSiteId, populateRacksFromSotDb]);
+
+  // Auto-populate rackLayout when SoT-DB location is picked
+  const prevSotLocationRef = useRef<number | null | undefined>(undefined);
+  const didInitialRackLoadRef = useRef(false);
+  useEffect(() => {
+    // Skip if no site selected or rackSource is not sotdb
+    if (rackSource !== "sotdb" || !sotSelectedSiteId) return;
+    // Skip if "show all site racks" is active — that mode manages its own racks
+    if (showAllSiteRacks) {
+      // On initial mount with showAllSiteRacks persisted, trigger a re-load
+      if (!didInitialRackLoadRef.current) {
+        didInitialRackLoadRef.current = true;
+        void handleShowAllSiteRacks();
+      }
+      return;
+    }
+    // Only auto-populate when location changes (not on initial mount if already loaded)
+    if (prevSotLocationRef.current === sotSelectedLocationId && didInitialRackLoadRef.current) return;
+    prevSotLocationRef.current = sotSelectedLocationId;
+    didInitialRackLoadRef.current = true;
+
+    if (sotSelectedLocationId != null && sotRacks.length > 0) {
+      populateRacksFromSotDb(sotRacks, "replace");
+    }
+  }, [rackSource, sotSelectedSiteId, sotSelectedLocationId, sotRacks, showAllSiteRacks, populateRacksFromSotDb, handleShowAllSiteRacks]);
 
   // Load SoT-DB devices when site is selected
   useEffect(() => {
