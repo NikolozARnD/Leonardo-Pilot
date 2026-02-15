@@ -1331,6 +1331,133 @@ const MasterCanvasInner: React.FC<Props> = ({
     return createdDevice;
   };
 
+  // Create an individual card device to send to canvas with slot metadata
+  const createCardDevice = (
+    bayParent: SotDevice,
+    childSotDevice: SotDevice,
+    slotNumber: number,
+    totalSlots: number,
+  ): Device | null => {
+    const cardDeviceId = `sotdb-card-${bayParent.id}-${childSotDevice.id}-${Date.now()}`;
+    const ports: Port[] = [];
+
+    if (childSotDevice.interfaces) {
+      childSotDevice.interfaces.forEach((iface: any) => {
+        const dir = portDirectionFromText(iface.name, iface.description);
+        ports.push({
+          id: `${cardDeviceId}-iface-${iface.id}`,
+          name: iface.name,
+          type: (iface.type || "other").toUpperCase(),
+          direction: dir,
+          kind: "interface",
+          source: "leonardo",
+          description: iface.description,
+        });
+      });
+    }
+    if (childSotDevice.rear_ports) {
+      childSotDevice.rear_ports.forEach((rp: any) => {
+        const dir = portDirectionFromText(rp.name, rp.description);
+        ports.push({
+          id: `${cardDeviceId}-rp-${rp.id}`,
+          name: rp.name,
+          type: (rp.type || "other").toUpperCase(),
+          direction: dir,
+          kind: "rear_port",
+          source: "leonardo",
+          positions: rp.positions,
+          description: rp.description,
+        });
+      });
+    }
+    if (childSotDevice.front_ports) {
+      childSotDevice.front_ports.forEach((fp: any) => {
+        const dir = portDirectionFromText(fp.name, fp.description);
+        ports.push({
+          id: `${cardDeviceId}-fp-${fp.id}`,
+          name: fp.name,
+          type: (fp.type || "other").toUpperCase(),
+          direction: dir,
+          kind: "front_port",
+          source: "leonardo",
+          description: fp.description,
+        });
+      });
+    }
+
+    const roleColorRaw = childSotDevice.role?.color || bayParent.role?.color;
+    const normalizedRoleColor = roleColorRaw
+      ? normalizeHexColor(`#${roleColorRaw.replace(/^#/, "")}`)
+      : null;
+
+    const inheritedRack = bayParent.rack ? { id: bayParent.rack.id, name: bayParent.rack.name } : null;
+    const estimatedHeight = Math.max(100, 72 + ports.length * 18);
+
+    const createdDevice = {
+      id: cardDeviceId,
+      type: childSotDevice.device_type?.model || "Card",
+      x: 100,
+      y: 100,
+      w: 220,
+      h: estimatedHeight,
+      ports,
+      name: childSotDevice.name,
+      customName: childSotDevice.name,
+      model: childSotDevice.device_type?.model,
+      manufacturer: childSotDevice.device_type?.manufacturer?.name,
+      role: childSotDevice.role?.slug || bayParent.role?.slug,
+      uHeight: 0,
+      sotDbDeviceId: childSotDevice.id,
+      source: "sotdb",
+      sotDbRoleColor: normalizedRoleColor,
+      color: normalizedRoleColor || "#1f2937",
+      cardSlotInfo: {
+        frameName: bayParent.name,
+        slotNumber,
+        totalSlots,
+        frameDeviceId: bayParent.id,
+      },
+      sotDbMeta: {
+        site: bayParent.site ? { id: bayParent.site.id, name: bayParent.site.name, slug: bayParent.site.slug } : null,
+        location: bayParent.location ? { id: bayParent.location.id, name: bayParent.location.name, slug: bayParent.location.slug } : null,
+        role: (childSotDevice.role || bayParent.role) ? {
+          id: (childSotDevice.role || bayParent.role)!.id,
+          name: (childSotDevice.role || bayParent.role)!.name,
+          slug: (childSotDevice.role || bayParent.role)!.slug,
+          color: (childSotDevice.role || bayParent.role)!.color,
+        } : null,
+        deviceType: childSotDevice.device_type ? {
+          id: childSotDevice.device_type.id,
+          model: childSotDevice.device_type.model,
+          slug: childSotDevice.device_type.slug,
+          u_height: childSotDevice.device_type.u_height,
+          manufacturer: childSotDevice.device_type.manufacturer ? {
+            id: childSotDevice.device_type.manufacturer.id,
+            name: childSotDevice.device_type.manufacturer.name,
+            slug: childSotDevice.device_type.manufacturer.slug,
+          } : null,
+        } : null,
+        rack: inheritedRack,
+        position: bayParent.position,
+        face: bayParent.face,
+        parentDeviceId: bayParent.id,
+      },
+    } as Device;
+
+    setGraphs((prev) => ({
+      ...prev,
+      master: { ...prev.master, devices: [...(prev.master.devices || []), createdDevice] },
+    }));
+
+    return createdDevice;
+  };
+
+  // Send frame as its own device to canvas (without cards)
+  const createFrameDevice = (bayParent: SotDevice): Device | null => {
+    // Reuse addSotDeviceToProject but it's for the frame itself
+    return addSotDeviceToProject(bayParent);
+  };
+
   // Uninstall a device from a Frame/Holder
   const uninstallFromFrame = async (childSotDbId: number) => {
     try {
@@ -1997,24 +2124,34 @@ const MasterCanvasInner: React.FC<Props> = ({
       const meta = LAYER_META.find((m) => m.key === e.key);
       if (!meta) return;
       e.preventDefault();
-      // Bay unified: when parent is a Bay/Frame/Holder and has children, create one merged device
-      // Use explicitly selected children if any, otherwise use ALL children
-      if (sotBayParentDevice && (sotBayParentDevice.bay_role === "bay" || sotBayParentDevice.bay_role === "frame" || sotBayParentDevice.bay_role === "holder") && sotBayChildren.length > 0) {
-        let childSotDevices: SotDevice[];
+      // Frame/Bay/Holder: send individual cards or just the frame
+      if (sotBayParentDevice && (sotBayParentDevice.bay_role === "bay" || sotBayParentDevice.bay_role === "frame" || sotBayParentDevice.bay_role === "holder")) {
+        const totalSlots = sotBaySlotCount || sotBayChildren.length;
         if (selectedBayChildIds.size > 0) {
-          childSotDevices = sotBayChildren.filter((child) => {
+          // Send each selected card as its own device with slot info
+          const sentIds: string[] = [];
+          for (const child of sotBayChildren) {
             const leonardoDev = devices.find((d) => (d as any).sotDbDeviceId === child.id);
-            return leonardoDev && selectedBayChildIds.has(leonardoDev.id);
-          });
+            if (!leonardoDev || !selectedBayChildIds.has(leonardoDev.id)) continue;
+            const slotIndex = sotBayChildren.indexOf(child);
+            const slotNumber = slotIndex + 1;
+            const cardDev = createCardDevice(sotBayParentDevice, child, slotNumber, totalSlots);
+            if (cardDev && meta.id) {
+              onAssignDeviceToLayer?.(cardDev.id, meta.id);
+              sentIds.push(cardDev.id);
+            }
+          }
+          if (sentIds.length > 0) {
+            showRackNotice(`Sent ${sentIds.length} card(s) from "${sotBayParentDevice.name}" to canvas`, "success");
+          }
         } else {
-          // No children explicitly selected — include ALL installed children
-          childSotDevices = sotBayChildren;
-        }
-        if (childSotDevices.length > 0 && meta.id) {
-          const unified = createBayUnifiedDevice(sotBayParentDevice, childSotDevices);
-          if (unified) {
-            onAssignDeviceToLayer?.(unified.id, meta.id);
-            showRackNotice(`Added Bay "${sotBayParentDevice.name}" with ${childSotDevices.length} cards/modules`, "success");
+          // No cards selected — send just the frame
+          if (meta.id) {
+            const frameDev = createFrameDevice(sotBayParentDevice);
+            if (frameDev) {
+              onAssignDeviceToLayer?.(frameDev.id, meta.id);
+              showRackNotice(`Sent frame "${sotBayParentDevice.name}" to canvas`, "success");
+            }
           }
         }
         return;
@@ -2029,7 +2166,7 @@ const MasterCanvasInner: React.FC<Props> = ({
     }
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [activeDeviceId, selectedBayChildIds, sotBayParentDevice, sotBayChildren, devices, onAssignDeviceToLayer]);
+  }, [activeDeviceId, selectedBayChildIds, sotBayParentDevice, sotBayChildren, sotBaySlotCount, devices, onAssignDeviceToLayer]);
 
   // Keyboard Delete/Backspace handler: remove selected device from rack
   useEffect(() => {
@@ -4249,24 +4386,32 @@ const MasterCanvasInner: React.FC<Props> = ({
               key={id}
               className="rounded bg-slate-700 px-2 py-1 hover:bg-slate-600"
               onClick={() => {
-                // Bay unified: when parent is a Bay/Frame/Holder and has children, create one merged device
-                // Use explicitly selected children if any, otherwise use ALL children
-                if (sotBayParentDevice && (sotBayParentDevice.bay_role === "bay" || sotBayParentDevice.bay_role === "frame" || sotBayParentDevice.bay_role === "holder") && sotBayChildren.length > 0) {
-                  let childSotDevices: SotDevice[];
+                // Frame/Bay/Holder: send individual cards or just the frame
+                if (sotBayParentDevice && (sotBayParentDevice.bay_role === "bay" || sotBayParentDevice.bay_role === "frame" || sotBayParentDevice.bay_role === "holder")) {
+                  const totalSlots = sotBaySlotCount || sotBayChildren.length;
                   if (selectedBayChildIds.size > 0) {
-                    childSotDevices = sotBayChildren.filter((child) => {
+                    // Send each selected card as its own device with slot info
+                    const sentIds: string[] = [];
+                    for (const child of sotBayChildren) {
                       const leonardoDev = devices.find((d) => (d as any).sotDbDeviceId === child.id);
-                      return leonardoDev && selectedBayChildIds.has(leonardoDev.id);
-                    });
+                      if (!leonardoDev || !selectedBayChildIds.has(leonardoDev.id)) continue;
+                      const slotIndex = sotBayChildren.indexOf(child);
+                      const slotNumber = slotIndex + 1;
+                      const cardDev = createCardDevice(sotBayParentDevice, child, slotNumber, totalSlots);
+                      if (cardDev) {
+                        onAssignDeviceToLayer?.(cardDev.id, id);
+                        sentIds.push(cardDev.id);
+                      }
+                    }
+                    if (sentIds.length > 0) {
+                      showRackNotice(`Sent ${sentIds.length} card(s) from "${sotBayParentDevice.name}" to canvas`, "success");
+                    }
                   } else {
-                    // No children explicitly selected — include ALL installed children
-                    childSotDevices = sotBayChildren;
-                  }
-                  if (childSotDevices.length > 0) {
-                    const unified = createBayUnifiedDevice(sotBayParentDevice, childSotDevices);
-                    if (unified) {
-                      onAssignDeviceToLayer?.(unified.id, id);
-                      showRackNotice(`Added Bay "${sotBayParentDevice.name}" with ${childSotDevices.length} cards/modules`, "success");
+                    // No cards selected — send just the frame
+                    const frameDev = createFrameDevice(sotBayParentDevice);
+                    if (frameDev) {
+                      onAssignDeviceToLayer?.(frameDev.id, id);
+                      showRackNotice(`Sent frame "${sotBayParentDevice.name}" to canvas`, "success");
                     }
                   }
                   return;
