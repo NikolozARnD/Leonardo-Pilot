@@ -1221,34 +1221,9 @@ export function Canvas({
     const A = Aport ? getPortWorldPosition(Adev, Aport, Aports) : deviceCenter(Adev);
     const B = Bport ? getPortWorldPosition(Bdev, Bport, Bports) : deviceCenter(Bdev);
 
-    // Loopback connection: both endpoints on the same device → U-shaped arc outside the device
+    // Loopback connection: both endpoints on the same device → straight line inside the device
     if (c.isLoop && Adev.id === Bdev.id) {
-      const dev = Adev;
-      const aDir = Aport ? getPortDirection(Aport) : "IN";
-      const bDir = Bport ? getPortDirection(Bport) : "OUT";
-      const devLeft = dev.x;
-      const devRight = dev.x + (dev.w ?? 160);
-      const loopOffset = 30; // how far the loop extends outside the device
-
-      let d: string;
-      if (aDir === bDir) {
-        // Both ports on the same side → U-loop going outward from that side
-        if (aDir === "IN") {
-          // Both on left side → loop goes left
-          const loopX = devLeft - loopOffset;
-          d = `M ${A.x},${A.y} C ${loopX},${A.y} ${loopX},${B.y} ${B.x},${B.y}`;
-        } else {
-          // Both on right side → loop goes right
-          const loopX = devRight + loopOffset;
-          d = `M ${A.x},${A.y} C ${loopX},${A.y} ${loopX},${B.y} ${B.x},${B.y}`;
-        }
-      } else {
-        // Ports on different sides (IN + OUT) → loop goes below (or above) the device
-        const yDist = Math.abs(A.y - B.y);
-        const loopY = Math.max(A.y, B.y) + Math.max(loopOffset, yDist * 0.5);
-        d = `M ${A.x},${A.y} C ${A.x},${loopY} ${B.x},${loopY} ${B.x},${B.y}`;
-      }
-
+      const d = `M ${A.x},${A.y} L ${B.x},${B.y}`;
       return { paths: [{ d }], fromLabel: null, toLabel: null };
     }
 
@@ -1314,33 +1289,9 @@ export function Canvas({
     const A = Aport ? getPortWorldPosition(Adev, Aport, Aports) : deviceCenter(Adev);
     const B = Bport ? getPortWorldPosition(Bdev, Bport, Bports) : deviceCenter(Bdev);
 
-    // Loop connections: sample the U-shaped arc
+    // Loop connections: straight line inside the device
     if (c.isLoop && Adev.id === Bdev.id) {
-      const dev = Adev;
-      const aDir = Aport ? getPortDirection(Aport) : "IN";
-      const bDir = Bport ? getPortDirection(Bport) : "OUT";
-      const devLeft = dev.x;
-      const devRight = dev.x + (dev.w ?? 160);
-      const loopOffset = 30;
-
-      let c1: { x: number; y: number }, c2: { x: number; y: number };
-      if (aDir === bDir) {
-        if (aDir === "IN") {
-          const loopX = devLeft - loopOffset;
-          c1 = { x: loopX, y: A.y };
-          c2 = { x: loopX, y: B.y };
-        } else {
-          const loopX = devRight + loopOffset;
-          c1 = { x: loopX, y: A.y };
-          c2 = { x: loopX, y: B.y };
-        }
-      } else {
-        const yDist = Math.abs(A.y - B.y);
-        const loopY = Math.max(A.y, B.y) + Math.max(loopOffset, yDist * 0.5);
-        c1 = { x: A.x, y: loopY };
-        c2 = { x: B.x, y: loopY };
-      }
-      return { points: sampleCurvePointsWithControlPoints(A, c1, c2, B), A, B };
+      return { points: [A, B], A, B };
     }
 
     const fromVertex = c.sourceVertexId ? verticesById[c.sourceVertexId] ?? null : null;
@@ -5067,7 +5018,8 @@ export function Canvas({
                 : split
                 ? [{ d: pathFromPoints(split.before) }, { d: pathFromPoints(split.after) }]
                 : geom.paths;
-              const fromLabelLayout = buildEndpointLabelLayout(
+              // Suppress labels for loopback (internal device) connections
+              const fromLabelLayout = c.isLoop ? null : buildEndpointLabelLayout(
                 c,
                 Adev,
                 c.from,
@@ -5076,7 +5028,7 @@ export function Canvas({
                 labelSegments,
                 geom.fromLabel?.side ?? (B.x >= A.x ? "right" : "left")
               );
-              const toLabelLayout = buildEndpointLabelLayout(
+              const toLabelLayout = c.isLoop ? null : buildEndpointLabelLayout(
                 c,
                 Bdev,
                 c.to,
