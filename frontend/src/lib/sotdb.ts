@@ -768,16 +768,16 @@ export async function fetchSotDevices(params?: {
 }): Promise<SotDevice[]> {
   const cacheKey = `sotdb:devices:${params?.site_id || "all"}`;
   const cached = await cacheManager.get<SotDevice[]>(cacheKey);
-  if (cached && !params?.rack_id && !params?.role_id) {
+  if (cached && !params?.rack_id && !params?.role_id && !params?.location_id) {
     perfMonitor.recordCacheHit(cacheKey);
     return cached;
   }
-  if (!params?.rack_id && !params?.role_id) {
+  if (!params?.rack_id && !params?.role_id && !params?.location_id) {
     perfMonitor.recordCacheMiss(cacheKey);
   }
 
   const result = await http<SotDevice[]>(`/sotdb/devices${qs(params)}`);
-  if (!params?.rack_id && !params?.role_id) {
+  if (!params?.rack_id && !params?.role_id && !params?.location_id) {
     await cacheManager.set(cacheKey, result, undefined, 30000);
   }
   return result;
