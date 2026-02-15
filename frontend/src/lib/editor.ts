@@ -200,6 +200,13 @@ export interface Device {
       customHeight?: number; // User-defined section height (pixels); when set, overrides proportional sizing
     }>;
   };
+  // Card slot info: when an individual card is sent to canvas from a frame
+  cardSlotInfo?: {
+    frameName: string;       // Parent frame device name
+    slotNumber: number;      // 1-based slot position in the frame
+    totalSlots: number;      // Total number of slots on the frame
+    frameDeviceId: number;   // SoT-DB frame device id
+  };
   // Optional NetBox metadata snapshot preserved across canvases
   netbox?: DeviceNetboxMeta;
   netboxDeviceId?: number | string | null;

@@ -6067,6 +6067,9 @@ export function Canvas({
           const manufacturerModelLabel = [manufacturerLabel, modelLabel].filter(Boolean).join(" - ");
           const displayName = getDeviceUiName(d);
 
+          // Card slot info for individual cards sent from a frame
+          const cardSlotInfo = (d as any).cardSlotInfo as { frameName: string; slotNumber: number; totalSlots: number; frameDeviceId: number } | undefined;
+
           const roleRaw =
             (d as any).role ??
             netboxMeta.role ??
@@ -6161,6 +6164,16 @@ export function Canvas({
                   >
                     <div className="flex items-start justify-between leading-tight gap-2" style={{ fontSize: 17 }}>
                       <div className="min-w-0 flex-1 space-y-0.5">
+                        {showDetails && cardSlotInfo ? (
+                          <div className="leading-tight truncate" style={{
+                            fontSize: 11,
+                            color: selected ? "rgba(255,255,255,0.85)" : "rgba(148,163,184,0.9)",
+                            textShadow: selected ? `0 0 6px ${ZIMA}60` : undefined,
+                            letterSpacing: "0.02em",
+                          }}>
+                            {cardSlotInfo.frameName}
+                          </div>
+                        ) : null}
                         {showDetails ? (
                           <div className="font-semibold truncate" style={{
                             textShadow: selected
@@ -6185,22 +6198,42 @@ export function Canvas({
                           </div>
                         ) : null}
                       </div>
-                      {showDetails && upperRoleLabel ? (
-                        <div
-                          className="ml-2 text-right font-bold uppercase leading-tight tracking-wider"
-                          style={{
-                            fontSize: 11,
-                            color: "rgba(255,255,255,0.85)",
-                            background: "rgba(0,0,0,0.25)",
-                            padding: "2px 6px",
-                            borderRadius: 4,
-                            backdropFilter: "blur(4px)",
-                            letterSpacing: "0.05em",
-                          }}
-                        >
-                          {upperRoleLabel}
-                        </div>
-                      ) : null}
+                      <div className="flex flex-col items-end gap-1">
+                        {showDetails && cardSlotInfo ? (
+                          <div
+                            className="font-bold leading-tight tracking-wider"
+                            style={{
+                              fontSize: 12,
+                              color: "#ffffff",
+                              background: "rgba(6,182,212,0.35)",
+                              padding: "2px 7px",
+                              borderRadius: 4,
+                              border: "1px solid rgba(6,182,212,0.5)",
+                              backdropFilter: "blur(4px)",
+                              letterSpacing: "0.03em",
+                              whiteSpace: "nowrap",
+                            }}
+                          >
+                            {cardSlotInfo.slotNumber}/{cardSlotInfo.totalSlots}
+                          </div>
+                        ) : null}
+                        {showDetails && upperRoleLabel ? (
+                          <div
+                            className="text-right font-bold uppercase leading-tight tracking-wider"
+                            style={{
+                              fontSize: 11,
+                              color: "rgba(255,255,255,0.85)",
+                              background: "rgba(0,0,0,0.25)",
+                              padding: "2px 6px",
+                              borderRadius: 4,
+                              backdropFilter: "blur(4px)",
+                              letterSpacing: "0.05em",
+                            }}
+                          >
+                            {upperRoleLabel}
+                          </div>
+                        ) : null}
+                      </div>
                     </div>
                   </div>
 
