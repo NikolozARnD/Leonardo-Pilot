@@ -98,6 +98,7 @@ import {
   withPortIds,
   type GraphState,
   type Device,
+  type DeviceComment,
   type Port,
   type PortTag,
   type DeviceVertex,
@@ -1218,8 +1219,6 @@ function LeonardoApp({
   // --- Cable control state (Control tab) ---
   const [cablePrefix, setCablePrefix] = useState<string>("DV, IP, SYS, MGMT, USB, PWR, CON, AUX, SER, AA, HDMI, DP, VGA, DVI, LC, SC, ST, FC, MPO, RJ45");
   const [cableSeed, setCableSeed] = useState<string>("");
-  const [showInComments, setShowInComments] = useState(false);
-  const [showOutComments, setShowOutComments] = useState(false);
 
   useEffect(() => {
     if (selectedCableIds.size === 0) {
@@ -9429,7 +9428,7 @@ function LeonardoApp({
                       </div>
                       )}
 
-                      {/* Port comments */}
+                      {/* Device comments – movable text boxes inside the device body */}
                       {(activePinnedSection === "comments" || !pinnedSections.includes("comments")) && (
                       <div className="rounded-lg border border-slate-700/60 bg-gradient-to-br from-slate-800/80 to-slate-900/80 border-l-2 border-l-violet-500/60 overflow-hidden">
                         <div
@@ -9443,102 +9442,141 @@ function LeonardoApp({
                         >
                           <div className="text-[11px] font-semibold text-violet-300 flex items-center gap-2">
                             <span className="w-1.5 h-1.5 rounded-full bg-violet-400" />
-                            Port Comments
+                            Comments
                           </div>
                         </div>
-                        <div className="p-2.5">
-                        <div className="flex gap-2 mb-2">
-                          <button
-                            type="button"
-                            className={`rounded-md px-2.5 py-1 text-[11px] font-medium border transition-colors ${showInComments ? "bg-violet-500/15 text-violet-300 border-violet-500/40" : "bg-slate-800/60 text-slate-400 border-slate-700/50 hover:bg-slate-700/60"}`}
-                            onClick={() => setShowInComments((v) => !v)}
-                          >
-                            IN Comments
-                          </button>
-                          <button
-                            type="button"
-                            className={`rounded-md px-2.5 py-1 text-[11px] font-medium border transition-colors ${showOutComments ? "bg-violet-500/15 text-violet-300 border-violet-500/40" : "bg-slate-800/60 text-slate-400 border-slate-700/50 hover:bg-slate-700/60"}`}
-                            onClick={() => setShowOutComments((v) => !v)}
-                          >
-                            OUT Comments
-                          </button>
-                        </div>
-
-                        {showInComments && (
-                          <div className="mb-2">
-                            <div className="text-[10px] uppercase tracking-wide text-slate-400 mb-1">
-                              IN comments (left side)
-                            </div>
-                            <div className="max-h-40 overflow-y-auto space-y-1">
-                              {ports.map((p) => (
-                                <div key={p.id} className="flex items-center gap-2">
-                                  <span className="w-24 truncate text-[11px] text-slate-300">{p.name}</span>
+                        <div className="p-2.5 space-y-2">
+                          <div className="text-[10px] text-slate-400 mb-1">
+                            Drag comments on the canvas to position them inside the device.
+                          </div>
+                          <div className="max-h-60 overflow-y-auto space-y-2">
+                            {(dev.comments ?? []).map((comment) => (
+                              <div key={comment.id} className="rounded border border-slate-700/60 bg-slate-900/60 p-2 space-y-1.5">
+                                <input
+                                  value={comment.text}
+                                  onChange={(e) => {
+                                    const text = e.target.value;
+                                    serverAwareUpdateGraph((g) => ({
+                                      ...g,
+                                      devices: g.devices.map((d) =>
+                                        d.id === dev.id
+                                          ? {
+                                              ...d,
+                                              comments: (d.comments ?? []).map((c) =>
+                                                c.id === comment.id ? { ...c, text } : c
+                                              ),
+                                            }
+                                          : d
+                                      ),
+                                    }));
+                                  }}
+                                  className="w-full bg-slate-800 border border-slate-700 rounded px-2 py-1 text-[11px] text-slate-100"
+                                  placeholder="Comment text..."
+                                />
+                                <div className="flex items-center gap-2">
+                                  <label className="text-[10px] text-slate-400">Color</label>
                                   <input
-                                    value={p.commentIn ?? ""}
+                                    type="color"
+                                    value={comment.color}
                                     onChange={(e) => {
-                                      const comment = e.target.value;
+                                      const color = e.target.value;
                                       serverAwareUpdateGraph((g) => ({
                                         ...g,
                                         devices: g.devices.map((d) =>
                                           d.id === dev.id
                                             ? {
                                                 ...d,
-                                                ports: d.ports.map((port) =>
-                                                  port.id === p.id
-                                                    ? { ...port, commentIn: comment.trim() ? comment : null }
-                                                    : port
+                                                comments: (d.comments ?? []).map((c) =>
+                                                  c.id === comment.id ? { ...c, color } : c
                                                 ),
                                               }
                                             : d
                                         ),
                                       }));
                                     }}
-                                    className="flex-1 bg-slate-900 border border-slate-700 rounded px-2 py-1 text-[11px] text-slate-100"
-                                    placeholder="e.g. CCU.01"
+                                    className="w-6 h-6 rounded border border-slate-600 bg-transparent cursor-pointer"
+                                    title="Comment color"
                                   />
-                                </div>
-                              ))}
-                            </div>
-                          </div>
-                        )}
-
-                        {showOutComments && (
-                          <div>
-                            <div className="text-[10px] uppercase tracking-wide text-slate-400 mb-1">
-                              OUT comments (right side)
-                            </div>
-                            <div className="max-h-40 overflow-y-auto space-y-1">
-                              {ports.map((p) => (
-                                <div key={p.id} className="flex items-center gap-2">
-                                  <span className="w-24 truncate text-[11px] text-slate-300">{p.name}</span>
-                                  <input
-                                    value={p.commentOut ?? ""}
+                                  <label className="text-[10px] text-slate-400 ml-2">Size</label>
+                                  <select
+                                    value={comment.fontSize}
                                     onChange={(e) => {
-                                      const comment = e.target.value;
+                                      const fontSize = Number(e.target.value);
                                       serverAwareUpdateGraph((g) => ({
                                         ...g,
                                         devices: g.devices.map((d) =>
                                           d.id === dev.id
                                             ? {
                                                 ...d,
-                                                ports: d.ports.map((port) =>
-                                                  port.id === p.id
-                                                    ? { ...port, commentOut: comment.trim() ? comment : null }
-                                                    : port
+                                                comments: (d.comments ?? []).map((c) =>
+                                                  c.id === comment.id ? { ...c, fontSize } : c
                                                 ),
                                               }
                                             : d
                                         ),
                                       }));
                                     }}
-                                    className="flex-1 bg-slate-900 border border-slate-700 rounded px-2 py-1 text-[11px] text-slate-100"
-                                    placeholder="e.g. HB0001"
-                                  />
+                                    className="bg-slate-800 border border-slate-700 rounded px-1.5 py-0.5 text-[10px] text-slate-200"
+                                  >
+                                    <option value={8}>8px</option>
+                                    <option value={10}>10px</option>
+                                    <option value={12}>12px</option>
+                                    <option value={14}>14px</option>
+                                    <option value={16}>16px</option>
+                                    <option value={18}>18px</option>
+                                    <option value={20}>20px</option>
+                                    <option value={24}>24px</option>
+                                  </select>
+                                  <button
+                                    type="button"
+                                    className="ml-auto text-[10px] text-red-400 hover:text-red-300 px-1.5 py-0.5 rounded hover:bg-red-500/10 transition-colors"
+                                    onClick={() => {
+                                      serverAwareUpdateGraph((g) => ({
+                                        ...g,
+                                        devices: g.devices.map((d) =>
+                                          d.id === dev.id
+                                            ? {
+                                                ...d,
+                                                comments: (d.comments ?? []).filter((c) => c.id !== comment.id),
+                                              }
+                                            : d
+                                        ),
+                                      }));
+                                    }}
+                                    title="Delete comment"
+                                  >
+                                    Delete
+                                  </button>
                                 </div>
-                              ))}
-                            </div>
+                              </div>
+                            ))}
                           </div>
-                        )}
+                          <button
+                            type="button"
+                            className="w-full rounded-md px-2.5 py-1.5 text-[11px] font-medium border border-violet-500/40 bg-violet-500/10 text-violet-300 hover:bg-violet-500/20 transition-colors"
+                            onClick={() => {
+                              const bw = dev.w ?? 160;
+                              const bh = dev.h ?? 128;
+                              const newComment: DeviceComment = {
+                                id: mkUid(),
+                                text: "Comment",
+                                x: bw / 2,
+                                y: bh / 2,
+                                color: "#ffffff",
+                                fontSize: 12,
+                              };
+                              serverAwareUpdateGraph((g) => ({
+                                ...g,
+                                devices: g.devices.map((d) =>
+                                  d.id === dev.id
+                                    ? { ...d, comments: [...(d.comments ?? []), newComment] }
+                                    : d
+                                ),
+                              }));
+                            }}
+                          >
+                            + Add Comment
+                          </button>
                         </div>
                       </div>
                       )}
