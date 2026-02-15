@@ -79,3 +79,40 @@ export function saveDefaultArea(area: DefaultArea) {
     // ignore quota errors
   }
 }
+
+// Per-canvas viewport persistence
+type PerCanvasViewports = Record<string, PersistedViewport>;
+
+function loadPerCanvasViewports(): PerCanvasViewports {
+  try {
+    const raw = window.localStorage.getItem(VIEWPORT_PER_CANVAS_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== "object") return {};
+    return parsed as PerCanvasViewports;
+  } catch {
+    return {};
+  }
+}
+
+function savePerCanvasViewports(viewports: PerCanvasViewports) {
+  try {
+    window.localStorage.setItem(VIEWPORT_PER_CANVAS_KEY, JSON.stringify(viewports));
+  } catch {
+    // ignore quota errors
+  }
+}
+
+export function loadCanvasViewport(canvasKey: string): PersistedViewport | null {
+  const all = loadPerCanvasViewports();
+  const vp = all[canvasKey];
+  if (!vp || typeof vp.zoom !== "number") return null;
+  if (!vp.pan || typeof vp.pan.x !== "number" || typeof vp.pan.y !== "number") return null;
+  return vp;
+}
+
+export function saveCanvasViewport(canvasKey: string, viewport: PersistedViewport) {
+  const all = loadPerCanvasViewports();
+  all[canvasKey] = viewport;
+  savePerCanvasViewports(all);
+}
