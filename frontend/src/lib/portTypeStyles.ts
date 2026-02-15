@@ -166,8 +166,8 @@ type ShapeRule = {
  * USB-A/B/C must come before generic USB to get the letter shapes.
  */
 const SHAPE_RULES: ShapeRule[] = [
-  // Locked port → horizontal dashes ending in a small circle
-  { shape: "lock", includes: ["LOCK", "LOCKED"] },
+  // Locked port → horizontal dashes ending in a small circle (exact match only)
+  { shape: "lock", exact: ["LOCK", "LOCKED"] },
 
   // USB-A / USB-B / USB-C → black square with letter
   { shape: "square-letter", letter: "A", includes: ["USBA"] },
