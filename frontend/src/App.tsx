@@ -497,6 +497,8 @@ function LeonardoApp({
     }
     return "layer";
   });
+  const canvasKindRef = useRef(canvasKind);
+  useEffect(() => { canvasKindRef.current = canvasKind; }, [canvasKind]);
   const [bwMode, setBwMode] = useState(false); // Black & white filter mode
   const activeLayer = useStore((s) => s.ui.activeLayer);
   const setActiveLayer = useStore((s) => s.setActiveLayer);
@@ -552,9 +554,9 @@ function LeonardoApp({
     (nextCanvasKind: CanvasKind, nextLayer: CanvasLayerId | string) => {
       const normalizedLayer = normalizeLayerId(nextLayer);
 
-      // Save current canvas viewport before switching
-      const currentCanvasKey = canvasKind === "master" ? "master" : activeLayerRef.current;
-      saveCanvasViewport(currentCanvasKey, { zoom, pan });
+      // Save current canvas viewport before switching (read from refs to avoid TDZ)
+      const currentCanvasKey = canvasKindRef.current === "master" ? "master" : activeLayerRef.current;
+      saveCanvasViewport(currentCanvasKey, { zoom: zoomRef.current, pan: panRef.current });
 
       setCanvasKind(nextCanvasKind);
       setActiveLayer(normalizedLayer);
@@ -622,7 +624,7 @@ function LeonardoApp({
         });
       }
     },
-    [currentProjectId, setActiveLayer, canvasKind, zoom, pan]
+    [currentProjectId, setActiveLayer]
   );
 
   useEffect(() => {
@@ -965,6 +967,10 @@ function LeonardoApp({
     const vp = loadViewportState();
     return vp?.pan ?? { x: 0, y: 0 };
   });
+  const zoomRef = useRef(zoom);
+  const panRef = useRef(pan);
+  useEffect(() => { zoomRef.current = zoom; }, [zoom]);
+  useEffect(() => { panRef.current = pan; }, [pan]);
 
   const [defaultArea, setDefaultArea] = useState<DefaultArea | null>(() => loadDefaultArea());
 
