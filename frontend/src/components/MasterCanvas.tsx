@@ -946,7 +946,7 @@ const MasterCanvasInner: React.FC<Props> = ({
   );
 
   useEffect(() => {
-    if (!selectedSiteSlug) {
+    if (!selectedSiteSlug || !netboxActivated) {
       setNetboxDevices([]);
       return;
     }

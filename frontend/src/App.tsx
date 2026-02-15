@@ -1132,34 +1132,39 @@ function LeonardoApp({
     }
   }, [currentProjectId, reloadRegistryDeviceTypes]);
 
+  // Sync NetBox registry data into control tab local state - only when activated
   useEffect(() => {
+    if (!netboxActivated) return;
     if (registrySites?.length) {
       setNbSites(registrySites);
       setNbSitesList(registrySites);
     }
-  }, [registrySites]);
+  }, [netboxActivated, registrySites]);
 
   useEffect(() => {
+    if (!netboxActivated) return;
     if (registryRoles?.length) {
       setNbRoles(registryRoles);
       setNbRolesList(registryRoles);
     }
-  }, [registryRoles]);
+  }, [netboxActivated, registryRoles]);
 
   useEffect(() => {
+    if (!netboxActivated) return;
     if (registryManufacturers?.length) {
       setNbManufacturers(registryManufacturers);
       setNbMfgsList(registryManufacturers);
     }
-  }, [registryManufacturers]);
+  }, [netboxActivated, registryManufacturers]);
 
   useEffect(() => {
+    if (!netboxActivated) return;
     if (registryDeviceTypes?.length) {
       setDeviceTypeExtras(loadDeviceTypeExtrasMap(currentProjectId));
       setNbTypes(registryDeviceTypes as NetboxDeviceType[]);
       setNbTypesList(registryDeviceTypes as NetboxDeviceType[]);
     }
-  }, [currentProjectId, registryDeviceTypes]);
+  }, [netboxActivated, currentProjectId, registryDeviceTypes]);
 
   const refreshNbRacks = useCallback(async (siteSlug: string) => {
     if (!siteSlug) return [] as NetboxRack[];
@@ -3223,7 +3228,9 @@ function LeonardoApp({
   );
 
   // Keep this effect after syncNetboxPlacementFromRackLayout is defined to avoid TDZ errors.
+  // Only sync NetBox placement metadata when NetBox integration is activated.
   useEffect(() => {
+    if (!netboxActivated) return;
     let changed = false;
     updateGraphsWithHistory(
       (prev) => {
@@ -3234,7 +3241,7 @@ function LeonardoApp({
       { skipHistory: true, markDirty: false },
     );
     if (changed) setIsDirty(true);
-  }, [rackLayout, syncNetboxPlacementFromRackLayout, updateGraphsWithHistory]);
+  }, [netboxActivated, rackLayout, syncNetboxPlacementFromRackLayout, updateGraphsWithHistory]);
 
   /**
    * Detect changes between two graph states.
@@ -3802,8 +3809,8 @@ function LeonardoApp({
       return prev; // No change yet
     }, { skipHistory: true, markDirty: false });
 
-    // If ports need to be fetched, do it now
-    if (needsPortFetch && deviceNetboxId) {
+    // If ports need to be fetched from NetBox, do it only when activated
+    if (needsPortFetch && deviceNetboxId && netboxActivated) {
       console.log("[assignDeviceToLayerFromMaster] lazy-loading ports for device", deviceId, "netboxId:", deviceNetboxId);
       try {
         const ports = await fetchDevicePorts(deviceNetboxId);
@@ -3883,7 +3890,7 @@ function LeonardoApp({
         ...sourceDevice,
         x: baseX + offsetX,
         y: baseY + offsetY,
-        netbox: buildNetboxSnapshot(sourceDevice),
+        netbox: netboxActivated ? buildNetboxSnapshot(sourceDevice) : sourceDevice.netbox,
       };
 
       const nextGraph: GraphState = {
@@ -6449,9 +6456,12 @@ function LeonardoApp({
 
   const openAddNBPort = async (kind: "interface" | "rear" | "front" | "video" | "audio" | "sync" | "communication" | "ip" | "fiber" | "control" | "power") => {
     try {
-      // Fetch both NetBox and SoT-DB choices, merge signal-kind types from SoT-DB
+      // Fetch SoT-DB choices (always available) and NetBox choices only when activated
+      const emptyNbChoices = { interface_types: [], front_port_types: [], rear_port_types: [] };
       const [nbCh, sotCh] = await Promise.all([
-        fetchNetboxChoices().catch(() => ({ interface_types: [], front_port_types: [], rear_port_types: [] })),
+        netboxActivated
+          ? fetchNetboxChoices().catch(() => emptyNbChoices)
+          : Promise.resolve(emptyNbChoices),
         fetchSotChoices().catch(() => null),
       ]);
       const merged: any = { ...nbCh };
@@ -6675,8 +6685,11 @@ function LeonardoApp({
   // ── Bulk Port Modal helpers ──
   const openBulkPortModal = async () => {
     try {
+      const emptyNbChoices = { interface_types: [], front_port_types: [], rear_port_types: [] };
       const [nbCh, sotCh] = await Promise.all([
-        fetchNetboxChoices().catch(() => ({ interface_types: [], front_port_types: [], rear_port_types: [] })),
+        netboxActivated
+          ? fetchNetboxChoices().catch(() => emptyNbChoices)
+          : Promise.resolve(emptyNbChoices),
         fetchSotChoices().catch(() => null),
       ]);
       const merged: any = { ...nbCh };
@@ -10844,40 +10857,45 @@ function LeonardoApp({
         />
       )}
 
-      <NetboxExportCanvasModal
-        key={exportSessionKey}
-        open={isExportOpen}
-        onClose={() => setIsExportOpen(false)}
-        graph={graph}
-      />
+      {/* NetBox export/import modals - only rendered when NetBox integration is activated */}
+      {netboxActivated && (
+        <>
+          <NetboxExportCanvasModal
+            key={exportSessionKey}
+            open={isExportOpen}
+            onClose={() => setIsExportOpen(false)}
+            graph={graph}
+          />
 
-      <NetboxImportModal
-        open={importOpen}
-        onClose={() => setImportOpen(false)}
-        graph={graph}
-        setGraph={setGraph}
-        activeCanvasKey={activeCanvasKey}
-        onProjectRefresh={refreshProjectFromServer}
-      />
+          <NetboxImportModal
+            open={importOpen}
+            onClose={() => setImportOpen(false)}
+            graph={graph}
+            setGraph={setGraph}
+            activeCanvasKey={activeCanvasKey}
+            onProjectRefresh={refreshProjectFromServer}
+          />
 
-      <NetboxExportDeviceModal
-        open={exportDeviceOpen}
-        onClose={() => setExportDeviceOpen(false)}
-        sourceDevice={(function () {
-          const id = Array.from(selectedIds)[0];
-          return graph.devices.find((d) => d.id === id) || null;
-        })()}
-      />
+          <NetboxExportDeviceModal
+            open={exportDeviceOpen}
+            onClose={() => setExportDeviceOpen(false)}
+            sourceDevice={(function () {
+              const id = Array.from(selectedIds)[0];
+              return graph.devices.find((d) => d.id === id) || null;
+            })()}
+          />
 
-      <NetboxExportPortsModal
-        open={exportPortsOpen}
-        onClose={() => setExportPortsOpen(false)}
-        defaultName={(function () {
-          const id = Array.from(selectedIds)[0];
-          const dev = graph.devices.find((d) => d.id === id);
-          return dev?.customName || dev?.name || dev?.id || "";
-        })()}
-      />
+          <NetboxExportPortsModal
+            open={exportPortsOpen}
+            onClose={() => setExportPortsOpen(false)}
+            defaultName={(function () {
+              const id = Array.from(selectedIds)[0];
+              const dev = graph.devices.find((d) => d.id === id);
+              return dev?.customName || dev?.name || dev?.id || "";
+            })()}
+          />
+        </>
+      )}
 
       {connectionsModal && (
         <RiverConnectionsModal
@@ -10922,47 +10940,52 @@ function LeonardoApp({
         projectId={currentProjectId}
       />
 
-      <RegistrySiteModal
-        open={registrySiteOpen}
-        onClose={() => setRegistrySiteOpen(false)}
-        onCreated={() => {
-          refreshNbSites(true);
-        }}
-      />
+      {/* NetBox registry modals - only rendered when NetBox integration is activated */}
+      {netboxActivated && (
+        <>
+          <RegistrySiteModal
+            open={registrySiteOpen}
+            onClose={() => setRegistrySiteOpen(false)}
+            onCreated={() => {
+              refreshNbSites(true);
+            }}
+          />
 
-      <RegistryLocationModal
-        open={registryLocationOpen}
-        onClose={() => setRegistryLocationOpen(false)}
-        onCreated={() => {
-          refreshNbSites(true);
-        }}
-      />
+          <RegistryLocationModal
+            open={registryLocationOpen}
+            onClose={() => setRegistryLocationOpen(false)}
+            onCreated={() => {
+              refreshNbSites(true);
+            }}
+          />
 
-      <RegistryRackModal
-        open={registryRackOpen}
-        onClose={() => setRegistryRackOpen(false)}
-        defaultSiteSlug={netboxSelection.siteSlug ?? undefined}
-        defaultLocationId={netboxSelection.locationId ?? undefined}
-        onCreated={(rack, selection) => {
-          refreshNbSites(true);
-          const rackSiteSlug =
-            selection?.siteSlug ||
-            (rack as any)?.site?.slug ||
-            (rack as any)?.site?.name ||
-            (rack as any)?.site ||
-            null;
-          if (rackSiteSlug) {
-            void refreshNbRacks(String(rackSiteSlug));
-          }
-          updateNetboxSelection({
-            siteSlug: rackSiteSlug ?? null,
-            locationId:
-              selection?.locationId != null
-                ? String(selection.locationId)
-                : netboxSelection.locationId,
-          });
-        }}
-      />
+          <RegistryRackModal
+            open={registryRackOpen}
+            onClose={() => setRegistryRackOpen(false)}
+            defaultSiteSlug={netboxSelection.siteSlug ?? undefined}
+            defaultLocationId={netboxSelection.locationId ?? undefined}
+            onCreated={(rack, selection) => {
+              refreshNbSites(true);
+              const rackSiteSlug =
+                selection?.siteSlug ||
+                (rack as any)?.site?.slug ||
+                (rack as any)?.site?.name ||
+                (rack as any)?.site ||
+                null;
+              if (rackSiteSlug) {
+                void refreshNbRacks(String(rackSiteSlug));
+              }
+              updateNetboxSelection({
+                siteSlug: rackSiteSlug ?? null,
+                locationId:
+                  selection?.locationId != null
+                    ? String(selection.locationId)
+                    : netboxSelection.locationId,
+              });
+            }}
+          />
+        </>
+      )}
 
       {bulkAssignOpen && (
         <BulkAssignSiteLocationModal
@@ -11007,53 +11030,57 @@ function LeonardoApp({
         />
       )}
 
-      <RegistryManufacturerModal
-        open={registryMfgOpen}
-        onClose={() => setRegistryMfgOpen(false)}
-        onCreated={() => {
-          refreshNbManufacturers(true);
-        }}
-      />
+      {netboxActivated && (
+        <>
+          <RegistryManufacturerModal
+            open={registryMfgOpen}
+            onClose={() => setRegistryMfgOpen(false)}
+            onCreated={() => {
+              refreshNbManufacturers(true);
+            }}
+          />
 
-      <DeviceTypeManagerModal
-        open={registryTypeManagerOpen}
-        onClose={() => setRegistryTypeManagerOpen(false)}
-        onRefreshTypes={(list) => {
-          setDeviceTypeExtras(loadDeviceTypeExtrasMap(currentProjectId));
-          setNbTypes(list as NetboxDeviceType[]);
-          setNbTypesList(list as NetboxDeviceType[]);
-        }}
-      />
+          <DeviceTypeManagerModal
+            open={registryTypeManagerOpen}
+            onClose={() => setRegistryTypeManagerOpen(false)}
+            onRefreshTypes={(list) => {
+              setDeviceTypeExtras(loadDeviceTypeExtrasMap(currentProjectId));
+              setNbTypes(list as NetboxDeviceType[]);
+              setNbTypesList(list as NetboxDeviceType[]);
+            }}
+          />
 
-      <RegistryDeviceTypeModal
-        open={registryTypeOpen}
-        onClose={() => setRegistryTypeOpen(false)}
-        onCreated={() => {
-          refreshNbManufacturers(true);
-          refreshNbTypes(true);
-        }}
-      />
+          <RegistryDeviceTypeModal
+            open={registryTypeOpen}
+            onClose={() => setRegistryTypeOpen(false)}
+            onCreated={() => {
+              refreshNbManufacturers(true);
+              refreshNbTypes(true);
+            }}
+          />
 
-      <RegistryRoleModal
-        open={registryRoleOpen}
-        onClose={() => setRegistryRoleOpen(false)}
-        onCreated={() => {
-          refreshNbRoles(true);
-        }}
-      />
+          <RegistryRoleModal
+            open={registryRoleOpen}
+            onClose={() => setRegistryRoleOpen(false)}
+            onCreated={() => {
+              refreshNbRoles(true);
+            }}
+          />
 
-      <CreateDeviceModal
-        open={registryDeviceOpen}
-        onClose={() => setRegistryDeviceOpen(false)}
-        projectId={currentProjectId}
-        onProjectRefresh={refreshProjectFromServer}
-      />
+          <CreateDeviceModal
+            open={registryDeviceOpen}
+            onClose={() => setRegistryDeviceOpen(false)}
+            projectId={currentProjectId}
+            onProjectRefresh={refreshProjectFromServer}
+          />
 
-      <BayManagerModal
-        isOpen={bayManagerOpen}
-        onClose={() => setBayManagerOpen(false)}
-        onProjectRefresh={refreshProjectFromServer}
-      />
+          <BayManagerModal
+            isOpen={bayManagerOpen}
+            onClose={() => setBayManagerOpen(false)}
+            onProjectRefresh={refreshProjectFromServer}
+          />
+        </>
+      )}
 
       <NBPortModal
         open={portModalOpen}

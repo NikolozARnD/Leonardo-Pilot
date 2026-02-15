@@ -9,6 +9,7 @@ import {
   type NetboxManufacturer,
 } from "../lib/api";
 import { useNetboxRegistry } from "../hooks/useNetboxRegistry";
+import { useStore } from "../store/useStore";
 
 // Payload your App.tsx will receive
 export type AddEquipmentPayload = {
@@ -234,6 +235,7 @@ const PortSection: React.FC<PortSectionProps> = ({
 );
 
 export default function AddEquipmentModal({ open, onClose, onSubmit }: Props) {
+  const netboxActivated = useStore((s) => s.ui.netboxActivated);
   const [tab, setTab] = useState<"manual" | "library">("manual");
 
   // Common (both tabs)
@@ -337,13 +339,16 @@ export default function AddEquipmentModal({ open, onClose, onSubmit }: Props) {
     setCustomManufacturer("");
     setModelText("");
     setCustomRole("");
-    if (!sites.length) void refreshSites();
-    if (!manufacturers.length) void refreshManufacturers();
-    if (!dedupedDeviceTypes.length) void refreshDeviceTypes();
-    if (!roles.length) void refreshRoles();
-    // Choices (interfaces/rear ports etc.)
-    fetchNetboxChoices().then(setChoices).catch(() => setChoices(null));
-    fetchNetboxRoleColors().then(setRoleColors).catch(() => setRoleColors([]));
+    // Only fetch NetBox registry data if NetBox is activated
+    if (netboxActivated) {
+      if (!sites.length) void refreshSites();
+      if (!manufacturers.length) void refreshManufacturers();
+      if (!dedupedDeviceTypes.length) void refreshDeviceTypes();
+      if (!roles.length) void refreshRoles();
+      // Choices (interfaces/rear ports etc.)
+      fetchNetboxChoices().then(setChoices).catch(() => setChoices(null));
+      fetchNetboxRoleColors().then(setRoleColors).catch(() => setRoleColors([]));
+    }
   }, [
     dedupedDeviceTypes.length,
     manufacturers.length,
@@ -414,9 +419,9 @@ export default function AddEquipmentModal({ open, onClose, onSubmit }: Props) {
     setSelectedLocationId(filteredLocations[0].id as number);
   }, [filteredLocations, open, selectedLocationId]);
 
-  // When site changes, discover which device types are already present at that site
+  // When site changes, discover which device types are already present at that site (NetBox only)
   useEffect(() => {
-    if (!open || !selectedSite) {
+    if (!open || !selectedSite || !netboxActivated) {
       setSiteTypeIds(new Set());
       return;
     }
@@ -432,7 +437,7 @@ export default function AddEquipmentModal({ open, onClose, onSubmit }: Props) {
         setSiteTypeIds(setIds);
       })
       .catch(() => setSiteTypeIds(new Set()));
-  }, [open, selectedSite]);
+  }, [open, selectedSite, netboxActivated]);
 
   const filteredDeviceTypes = useMemo(() => {
     const mfgId = selectedMfgId ? Number(selectedMfgId) : null;
@@ -472,6 +477,11 @@ export default function AddEquipmentModal({ open, onClose, onSubmit }: Props) {
       return;
     }
 
+    if (!netboxActivated) {
+      setPortRows([]);
+      setLoadingPorts(false);
+      return;
+    }
     setLoadingPorts(true);
     fetchNetboxDeviceTypeComponents(Number(selectedTypeId))
       .then((res) => {
