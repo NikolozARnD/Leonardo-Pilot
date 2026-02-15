@@ -2469,7 +2469,7 @@ export function Canvas({
 
   useEffect(() => {
     if (!sectionResizing) return;
-    const SECTION_LABEL_H = 22;
+    const SECTION_LABEL_H = zoom >= ID_BADGE_ZOOM_THRESHOLD ? 42 : 22;
     const SECTION_DIVIDER_H = 6;
     const MIN_SECTION_H = 30; // minimum section port-area height
 
@@ -3614,7 +3614,8 @@ export function Canvas({
 
     // Bay unified: compute section-based Y positions for ports
     const bayUnified = (d as any).bayUnified as Device["bayUnified"] | undefined;
-    const SECTION_LABEL_H = 22; // Height for section name label
+    const showSectionDetails = zoom >= ID_BADGE_ZOOM_THRESHOLD;
+    const SECTION_LABEL_H = showSectionDetails ? 42 : 22; // Taller when showing device type
     const SECTION_DIVIDER_H = 6; // Divider gap between sections
 
     // Build a map of portId → sectionIndex for bay unified devices
@@ -3628,7 +3629,7 @@ export function Canvas({
     }
 
     // Compute per-section layout for bay unified devices
-    type SectionLayout = { yStart: number; yEnd: number; label: string; sectionIdx: number; portAreaH: number };
+    type SectionLayout = { yStart: number; yEnd: number; label: string; childName: string; deviceType: string; sectionIdx: number; portAreaH: number };
     let sectionLayouts: SectionLayout[] = [];
     if (bayUnified && bayUnified.sections.length > 0) {
       const numSections = bayUnified.sections.length;
@@ -3639,14 +3640,16 @@ export function Canvas({
         let yOffset = BODY_PAD_TOP;
         for (let i = 0; i < numSections; i++) {
           const sec = bayUnified.sections[i] as any;
-          const sectionPortH = sec.customHeight ?? 60; // fallback for sections without custom height
-          const sectionLabel = sec.deviceType
-            ? `${sec.childName} - ${sec.deviceType}`
-            : sec.childName;
+          const sectionPortH = sec.customHeight ?? 60;
+          const cName = sec.childName || "";
+          const dType = sec.deviceType || "";
+          const sectionLabel = dType ? `${cName} - ${dType}` : cName;
           sectionLayouts.push({
             yStart: yOffset,
             yEnd: yOffset + SECTION_LABEL_H + sectionPortH,
             label: sectionLabel,
+            childName: cName,
+            deviceType: dType,
             sectionIdx: i,
             portAreaH: sectionPortH,
           });
@@ -3668,13 +3671,15 @@ export function Canvas({
         for (let i = 0; i < numSections; i++) {
           const sectionPortH = Math.max(24, (sectionPortCounts[i] / totalPortCount) * portAreaH);
           const sec = bayUnified.sections[i];
-          const sectionLabel = sec.deviceType
-            ? `${sec.childName} - ${sec.deviceType}`
-            : sec.childName;
+          const cName = sec.childName || "";
+          const dType = sec.deviceType || "";
+          const sectionLabel = dType ? `${cName} - ${dType}` : cName;
           sectionLayouts.push({
             yStart: yOffset,
             yEnd: yOffset + SECTION_LABEL_H + sectionPortH,
             label: sectionLabel,
+            childName: cName,
+            deviceType: dType,
             sectionIdx: i,
             portAreaH: sectionPortH,
           });
@@ -3856,19 +3861,42 @@ export function Canvas({
                 fill={isSelectedSection ? "rgba(0,180,216,0.15)" : "rgba(148,163,184,0.06)"}
                 pointerEvents="none"
               />
-              {/* Section label text */}
+              {/* Section module name (always visible — matches header name sizing) */}
               <text
-                x={w / 2}
-                y={sec.yStart + SECTION_LABEL_H * 0.55}
-                fontSize={10 * pf}
-                fill={isSelectedSection ? "rgba(0,180,216,0.95)" : "rgba(148,163,184,0.7)"}
+                x={8}
+                y={sec.yStart + (showSectionDetails ? 16 : SECTION_LABEL_H * 0.55)}
+                fontSize={showSectionDetails ? 15 * pf : 10 * pf}
+                fill={isSelectedSection ? "#ffffff" : "rgb(241,245,249)"}
                 dominantBaseline="middle"
-                textAnchor="middle"
+                textAnchor="start"
                 fontWeight="600"
                 pointerEvents="none"
+                style={isSelectedSection ? {
+                  filter: `drop-shadow(0 0 6px ${ZIMA}) drop-shadow(0 0 12px ${ZIMA}60)`,
+                } : {
+                  filter: "drop-shadow(0 1px 2px rgba(0,0,0,0.5))",
+                }}
               >
-                {sec.label}
+                {sec.childName}
               </text>
+              {/* Section device type (hidden when zoomed out — matches header device type sizing) */}
+              {showSectionDetails && sec.deviceType ? (
+                <text
+                  x={8}
+                  y={sec.yStart + 34}
+                  fontSize={12 * pf}
+                  fill={isSelectedSection ? "rgba(255,255,255,0.95)" : "rgba(203,213,225,0.8)"}
+                  dominantBaseline="middle"
+                  textAnchor="start"
+                  fontWeight="400"
+                  pointerEvents="none"
+                  style={isSelectedSection ? {
+                    filter: `drop-shadow(0 0 4px ${ZIMA}80)`,
+                  } : undefined}
+                >
+                  {sec.deviceType}
+                </text>
+              ) : null}
               {/* Section resize handle (drag bar at bottom of section) */}
               <rect
                 x={10}
