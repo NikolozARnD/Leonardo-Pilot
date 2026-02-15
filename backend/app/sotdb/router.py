@@ -20,6 +20,7 @@ from pathlib import Path
 from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, UploadFile
 from fastapi.responses import FileResponse, StreamingResponse
 from pydantic import BaseModel, Field
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from ..config.config_store import CONFIG_DIR
@@ -1509,7 +1510,11 @@ def create_interface(
     user: User = Depends(get_current_user),
 ):
     """Create an interface on a device."""
-    return repo.create_interface(session, **body.model_dump())
+    try:
+        return repo.create_interface(session, **body.model_dump())
+    except IntegrityError:
+        session.rollback()
+        raise HTTPException(status_code=409, detail="Interface conflicts with an existing record")
 
 
 @router.patch("/interfaces/{interface_id}")
@@ -1578,7 +1583,11 @@ def create_rear_port(
     user: User = Depends(get_current_user),
 ):
     """Create a rear port on a device."""
-    return repo.create_rear_port(session, **body.model_dump())
+    try:
+        return repo.create_rear_port(session, **body.model_dump())
+    except IntegrityError:
+        session.rollback()
+        raise HTTPException(status_code=409, detail="Rear port conflicts with an existing record")
 
 
 @router.patch("/rear-ports/{rear_port_id}")
@@ -1647,7 +1656,11 @@ def create_front_port(
     user: User = Depends(get_current_user),
 ):
     """Create a front port on a device."""
-    return repo.create_front_port(session, **body.model_dump())
+    try:
+        return repo.create_front_port(session, **body.model_dump())
+    except IntegrityError:
+        session.rollback()
+        raise HTTPException(status_code=409, detail="Front port conflicts with an existing record")
 
 
 @router.patch("/front-ports/{front_port_id}")

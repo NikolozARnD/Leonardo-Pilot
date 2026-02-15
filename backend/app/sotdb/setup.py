@@ -132,31 +132,34 @@ def _seed_default_roles(engine):
 
 
 def _migrate_port_unique_constraints(engine):
-    """Migrate port unique constraints to include direction column.
+    """Drop unique-name constraints on ports and interfaces.
 
-    Old constraints: (device_id, name) — prevented same-name IN + OUT ports.
-    New constraints: (device_id, name, direction) — allows same name with
-    different directions on the same device.
+    Devices legitimately have multiple ports / interfaces sharing the same
+    name (e.g. several "SDI IN" connectors).  The old constraints caused an
+    unhandled IntegrityError (HTTP 500) when users tried to create them.
+
+    This migration drops both the legacy (device_id, name) constraints and
+    the later (device_id, name, direction) variants so that duplicate names
+    are allowed.  Each row is still uniquely identified by its auto-increment
+    primary key.
     """
+    # (table, list of constraint names to drop)
     migrations = [
-        ("sot_interfaces", "uq_sot_interfaces_device_name", "uq_sot_interfaces_device_name_dir", ["device_id", "name", "direction"]),
-        ("sot_rear_ports", "uq_sot_rear_ports_device_name", "uq_sot_rear_ports_device_name_dir", ["device_id", "name", "direction"]),
-        ("sot_front_ports", "uq_sot_front_ports_device_name", "uq_sot_front_ports_device_name_dir", ["device_id", "name", "direction"]),
+        ("sot_interfaces", ["uq_sot_interfaces_device_name", "uq_sot_interfaces_device_name_dir"]),
+        ("sot_rear_ports", ["uq_sot_rear_ports_device_name", "uq_sot_rear_ports_device_name_dir"]),
+        ("sot_front_ports", ["uq_sot_front_ports_device_name", "uq_sot_front_ports_device_name_dir"]),
     ]
     inspector = sa_inspect(engine)
-    for table, old_name, new_name, cols in migrations:
+    for table, constraint_names in migrations:
         if table not in inspector.get_table_names():
             continue
         existing = {c["name"] for c in inspector.get_unique_constraints(table)}
-        if new_name in existing:
-            continue  # already migrated
-        with engine.begin() as conn:
-            if old_name in existing:
-                conn.execute(text(f'ALTER TABLE "{table}" DROP CONSTRAINT "{old_name}"'))
-                logger.info("Dropped old constraint %s on %s", old_name, table)
-            col_list = ", ".join(f'"{c}"' for c in cols)
-            conn.execute(text(f'ALTER TABLE "{table}" ADD CONSTRAINT "{new_name}" UNIQUE ({col_list})'))
-            logger.info("Added new constraint %s on %s", new_name, table)
+        for name in constraint_names:
+            if name not in existing:
+                continue
+            with engine.begin() as conn:
+                conn.execute(text(f'ALTER TABLE "{table}" DROP CONSTRAINT "{name}"'))
+                logger.info("Dropped unique constraint %s on %s", name, table)
 
 
 def init_sotdb():
@@ -182,7 +185,7 @@ def init_sotdb():
     SotBase.metadata.create_all(engine)
     logger.info("SoT-DB tables created successfully")
 
-    # Migrate port unique constraints to include direction
+    # Drop port/interface unique-name constraints (allow duplicate names)
     logger.info("Checking port unique constraints...")
     try:
         _migrate_port_unique_constraints(engine)
