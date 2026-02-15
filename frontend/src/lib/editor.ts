@@ -273,6 +273,8 @@ export interface Connection {
   sourceVertexId?: string | null;
   targetVertexId?: string | null;
   patchPanel?: PatchPanelInsert;
+  /** True when this is a loopback connection between two ports on the same device */
+  isLoop?: boolean;
 }
 
 export interface SerializedConnection {
@@ -287,6 +289,7 @@ export interface SerializedConnection {
   sourceVertexId?: string | null;
   targetVertexId?: string | null;
   patchPanel?: PatchPanelInsert;
+  isLoop?: boolean;
 }
 
 export interface GraphState {
@@ -1002,6 +1005,7 @@ function inferNetboxFamily(port: Port | undefined): ConnectionEnd["nbFamily"] {
 }
 
 // Connections: OUT→IN only, no fan-out, no multi-in duplicates.
+// Same-device loopback connections are allowed when isLoop is set.
 export function addConnection(
   state: GraphState,
   from: ConnectionEnd,
@@ -1014,28 +1018,42 @@ export function addConnection(
     sourceVertexId?: string | null;
     targetVertexId?: string | null;
     forceConnect?: boolean;
+    isLoop?: boolean;
   }
 ): GraphState {
   const fromDev = state.devices.find((d) => d.id === from.deviceId);
   const toDev = state.devices.find((d) => d.id === to.deviceId);
   if (!fromDev || !toDev) return state;
 
-  const fromPort = resolvePort(fromDev, from, "OUT");
-  const toPort = resolvePort(toDev, to, "IN");
-  if (!fromPort || !toPort) return state;
-  if (!(getPortDirection(fromPort) === "OUT" && getPortDirection(toPort) === "IN")) return state;
+  const isSameDevice = from.deviceId === to.deviceId;
+  const isLoop = meta?.isLoop && isSameDevice;
 
-  // Port physical compatibility check — reject incompatible connector types (unless forced)
-  const compat = checkPortCompatibility(fromPort, toPort);
-  if (!compat.compatible && !meta?.forceConnect) {
-    console.warn(
-      `[Leonardo] Connection blocked: ${compat.reason}`,
-      { from: fromPort.type, to: toPort.type }
-    );
-    return state;
+  // For loopback connections on the same device, resolve ports by ID without direction constraint
+  let fromPort: Port | undefined;
+  let toPort: Port | undefined;
+  if (isLoop) {
+    fromPort = fromDev.ports.find((p) => p.id === from.portId || p.name === from.portName);
+    toPort = toDev.ports.find((p) => p.id === to.portId || p.name === to.portName);
+  } else {
+    fromPort = resolvePort(fromDev, from, "OUT");
+    toPort = resolvePort(toDev, to, "IN");
   }
-  if (compat.warning) {
-    console.info(`[Leonardo] Connection warning: ${compat.warning}`);
+  if (!fromPort || !toPort) return state;
+  if (!isLoop && !(getPortDirection(fromPort) === "OUT" && getPortDirection(toPort) === "IN")) return state;
+
+  // Port physical compatibility check — skip for loopbacks, reject incompatible connector types (unless forced)
+  if (!isLoop) {
+    const compat = checkPortCompatibility(fromPort, toPort);
+    if (!compat.compatible && !meta?.forceConnect) {
+      console.warn(
+        `[Leonardo] Connection blocked: ${compat.reason}`,
+        { from: fromPort.type, to: toPort.type }
+      );
+      return state;
+    }
+    if (compat.warning) {
+      console.info(`[Leonardo] Connection warning: ${compat.warning}`);
+    }
   }
 
   // Normalize endpoints so we always have portId where possible
@@ -1058,38 +1076,64 @@ export function addConnection(
     portKind: to.portKind ?? inferNetboxFamily(toPort),
   };
 
-  // prevent duplicates
+  // prevent duplicates (check both directions for loops)
   const dupe = state.connections.some((c) => {
     const cFromId = c.from.portId || c.from.portName;
     const cToId = c.to.portId || c.to.portName;
-    return (
+    const fwdMatch =
       c.from.deviceId === fromNorm.deviceId &&
       c.to.deviceId === toNorm.deviceId &&
       cFromId === (fromNorm.portId || fromNorm.portName) &&
-      cToId === (toNorm.portId || toNorm.portName)
-    );
+      cToId === (toNorm.portId || toNorm.portName);
+    if (fwdMatch) return true;
+    // For loops, also check the reverse direction
+    if (isLoop) {
+      return (
+        c.from.deviceId === toNorm.deviceId &&
+        c.to.deviceId === fromNorm.deviceId &&
+        cFromId === (toNorm.portId || toNorm.portName) &&
+        cToId === (fromNorm.portId || fromNorm.portName)
+      );
+    }
+    return false;
   });
   if (dupe) return state;
 
-  // forbid fan-out on OUT
-  const outUsed = state.connections.some((c) => {
-    const cFromId = c.from.portId || c.from.portName;
-    return (
-      c.from.deviceId === fromNorm.deviceId &&
-      cFromId === (fromNorm.portId || fromNorm.portName)
-    );
-  });
-  if (outUsed) return state;
+  // For loops, only check that neither port is already in another loop
+  if (isLoop) {
+    const loopPortUsed = state.connections.some((c) => {
+      if (!c.isLoop) return false;
+      const cFromId = c.from.portId || c.from.portName;
+      const cToId = c.to.portId || c.to.portName;
+      const fromId = fromNorm.portId || fromNorm.portName;
+      const toId = toNorm.portId || toNorm.portName;
+      return (
+        (c.from.deviceId === fromNorm.deviceId && (cFromId === fromId || cToId === fromId)) ||
+        (c.to.deviceId === toNorm.deviceId && (cFromId === toId || cToId === toId))
+      );
+    });
+    if (loopPortUsed) return state;
+  } else {
+    // forbid fan-out on OUT
+    const outUsed = state.connections.some((c) => {
+      const cFromId = c.from.portId || c.from.portName;
+      return (
+        c.from.deviceId === fromNorm.deviceId &&
+        cFromId === (fromNorm.portId || fromNorm.portName)
+      );
+    });
+    if (outUsed) return state;
 
-  // forbid multiple connections into one IN
-  const inUsed = state.connections.some((c) => {
-    const cToId = c.to.portId || c.to.portName;
-    return (
-      c.to.deviceId === toNorm.deviceId &&
-      cToId === (toNorm.portId || toNorm.portName)
-    );
-  });
-  if (inUsed) return state;
+    // forbid multiple connections into one IN
+    const inUsed = state.connections.some((c) => {
+      const cToId = c.to.portId || c.to.portName;
+      return (
+        c.to.deviceId === toNorm.deviceId &&
+        cToId === (toNorm.portId || toNorm.portName)
+      );
+    });
+    if (inUsed) return state;
+  }
 
   const id = nextConnectionIdFor(state);
   return {
@@ -1106,6 +1150,7 @@ export function addConnection(
         type: meta?.type ?? null,
         sourceVertexId: meta?.sourceVertexId ?? null,
         targetVertexId: meta?.targetVertexId ?? null,
+        isLoop: isLoop || undefined,
       },
     ],
   };
@@ -1240,6 +1285,7 @@ function serializeConnection(c: Connection): SerializedConnection {
     sourceVertexId: c.sourceVertexId ?? null,
     targetVertexId: c.targetVertexId ?? null,
     patchPanel: c.patchPanel ? { ...c.patchPanel } : undefined,
+    isLoop: c.isLoop || undefined,
   };
 }
 
@@ -1276,6 +1322,7 @@ function deserializeConnection(raw: SerializedConnection): Connection {
     sourceVertexId: raw.sourceVertexId ?? null,
     targetVertexId: raw.targetVertexId ?? null,
     patchPanel: raw.patchPanel ? { ...raw.patchPanel } : undefined,
+    isLoop: raw.isLoop || undefined,
   };
 }
 

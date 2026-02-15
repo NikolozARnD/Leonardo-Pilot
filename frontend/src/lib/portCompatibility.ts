@@ -175,6 +175,16 @@ function normalizeType(type: string): string {
 }
 
 /**
+ * Returns true when the port type represents a locked (administratively disabled) port.
+ * Locked ports cannot participate in any connection.
+ */
+export function isPortLocked(port: Port | null | undefined): boolean {
+  if (!port?.type) return false;
+  const t = normalizeType(String(port.type));
+  return t === "LOCK" || t === "LOCKED";
+}
+
+/**
  * Determine which connector group a port type belongs to.
  * Returns the group key, or null if no match is found.
  */
@@ -225,6 +235,14 @@ export function checkPortCompatibility(
 ): CompatibilityResult {
   if (!fromPort || !toPort) {
     return { compatible: true }; // Can't validate without port info
+  }
+
+  // Rule 0: Locked ports cannot connect to anything
+  if (isPortLocked(fromPort)) {
+    return { compatible: false, reason: `Port "${fromPort.name}" is locked and cannot be connected.` };
+  }
+  if (isPortLocked(toPort)) {
+    return { compatible: false, reason: `Port "${toPort.name}" is locked and cannot be connected.` };
   }
 
   // Rule 1: Direction check
