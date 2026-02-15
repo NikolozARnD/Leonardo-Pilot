@@ -1237,7 +1237,8 @@ const MasterCanvasInner: React.FC<Props> = ({
 
     if (sotDevice.interfaces) {
       sotDevice.interfaces.forEach((iface: any) => {
-        const dir = portDirectionFromText(iface.name, iface.description);
+        const rawDir = (iface.direction || "").toUpperCase();
+        const dir = rawDir === "IN" || rawDir === "OUT" ? rawDir : portDirectionFromText(iface.name, iface.description);
         ports.push({
           id: `${newDeviceId}-iface-${iface.id}`,
           name: iface.name,
@@ -1251,7 +1252,8 @@ const MasterCanvasInner: React.FC<Props> = ({
     }
     if (sotDevice.rear_ports) {
       sotDevice.rear_ports.forEach((rp: any) => {
-        const dir = portDirectionFromText(rp.name, rp.description);
+        const rawDir = (rp.direction || "").toUpperCase();
+        const dir = rawDir === "IN" || rawDir === "OUT" ? rawDir : portDirectionFromText(rp.name, rp.description);
         ports.push({
           id: `${newDeviceId}-rp-${rp.id}`,
           name: rp.name,
@@ -1266,7 +1268,8 @@ const MasterCanvasInner: React.FC<Props> = ({
     }
     if (sotDevice.front_ports) {
       sotDevice.front_ports.forEach((fp: any) => {
-        const dir = portDirectionFromText(fp.name, fp.description);
+        const rawDir = (fp.direction || "").toUpperCase();
+        const dir = rawDir === "IN" || rawDir === "OUT" ? rawDir : portDirectionFromText(fp.name, fp.description);
         ports.push({
           id: `${newDeviceId}-fp-${fp.id}`,
           name: fp.name,
@@ -3740,10 +3743,11 @@ const MasterCanvasInner: React.FC<Props> = ({
           const ports: Port[] = [];
 
           // Add interfaces as ports
-          // Use portDirectionFromText to infer direction from name/description
+          // Use stored direction from SoT DB; fall back to text inference
           if (sotDevice.interfaces) {
             sotDevice.interfaces.forEach((iface: any) => {
-              const dir = portDirectionFromText(iface.name, iface.description);
+              const rawDir = (iface.direction || "").toUpperCase();
+              const dir = rawDir === "IN" || rawDir === "OUT" ? rawDir : portDirectionFromText(iface.name, iface.description);
               ports.push({
                 id: `${newDeviceId}-iface-${iface.id}`,
                 name: iface.name,
@@ -3759,7 +3763,8 @@ const MasterCanvasInner: React.FC<Props> = ({
           // Add rear ports
           if (sotDevice.rear_ports) {
             sotDevice.rear_ports.forEach((rp: any) => {
-              const dir = portDirectionFromText(rp.name, rp.description);
+              const rawDir = (rp.direction || "").toUpperCase();
+              const dir = rawDir === "IN" || rawDir === "OUT" ? rawDir : portDirectionFromText(rp.name, rp.description);
               ports.push({
                 id: `${newDeviceId}-rp-${rp.id}`,
                 name: rp.name,
@@ -3776,7 +3781,8 @@ const MasterCanvasInner: React.FC<Props> = ({
           // Add front ports
           if (sotDevice.front_ports) {
             sotDevice.front_ports.forEach((fp: any) => {
-              const dir = portDirectionFromText(fp.name, fp.description);
+              const rawDir = (fp.direction || "").toUpperCase();
+              const dir = rawDir === "IN" || rawDir === "OUT" ? rawDir : portDirectionFromText(fp.name, fp.description);
               ports.push({
                 id: `${newDeviceId}-fp-${fp.id}`,
                 name: fp.name,
