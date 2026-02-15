@@ -220,7 +220,7 @@ import { getSessionProjectId, setSessionProjectId } from "./lib/projectSession";
 import { viewportCssTransform } from "./lib/viewport";
 import { safeJsonStringify } from "./lib/assertSerializable";
 import { loadUiView, saveUiView } from "./lib/uiPersistence";
-import { loadViewportState, saveViewportState } from "./state/uiPersistence";
+import { loadViewportState, saveViewportState, loadCanvasViewport, saveCanvasViewport } from "./state/uiPersistence";
 import { NetboxRegistryProvider, useNetboxRegistry } from "./hooks/useNetboxRegistry";
 import { loadLastProject, saveLastProject } from "./lib/lastProject";
 import { useProjectPresence } from "./hooks/useProjectPresence";
@@ -474,6 +474,8 @@ function LeonardoApp({
     }>
   >(new Map());
   const [rackLayout, setRackLayout] = useState<RackLayoutState>(() => createEmptyRackLayout());
+  const rackLayoutRef = useRef<RackLayoutState>(rackLayout);
+  useEffect(() => { rackLayoutRef.current = rackLayout; }, [rackLayout]);
   const [canvasBgColor, setCanvasBgColor] = useState<string>("#080810");
   const [canvas3D, setCanvas3D] = useState<Canvas3DState>(() => createEmpty3DCanvas());
   const [viewMode3D, setViewMode3D] = useState<ViewMode>('perspective');
@@ -548,8 +550,69 @@ function LeonardoApp({
   const setCanvasView = useCallback(
     (nextCanvasKind: CanvasKind, nextLayer: CanvasLayerId | string) => {
       const normalizedLayer = normalizeLayerId(nextLayer);
+
+      // Save current canvas viewport before switching
+      const currentCanvasKey = canvasKind === "master" ? "master" : activeLayerRef.current;
+      saveCanvasViewport(currentCanvasKey, { zoom, pan });
+
       setCanvasKind(nextCanvasKind);
       setActiveLayer(normalizedLayer);
+
+      // Restore viewport for the target canvas
+      const nextCanvasKey = nextCanvasKind === "master" ? "master" : normalizedLayer;
+      const savedVp = loadCanvasViewport(nextCanvasKey);
+      if (savedVp) {
+        setZoom(savedVp.zoom);
+        setPan(savedVp.pan);
+        saveViewportState(savedVp);
+      } else {
+        // No saved viewport — auto-fit to content
+        const targetGraph = nextCanvasKind === "master"
+          ? graphsRef.current.master
+          : graphsRef.current.layers[normalizedLayer];
+        const devices = targetGraph?.devices ?? [];
+        if (devices.length > 0) {
+          // Calculate bounding box of all devices
+          let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+          for (const d of devices) {
+            const dx = typeof d.x === "number" && isFinite(d.x) ? d.x : 0;
+            const dy = typeof d.y === "number" && isFinite(d.y) ? d.y : 0;
+            const dw = d.w ?? 160;
+            const dh = d.h ?? 128;
+            minX = Math.min(minX, dx);
+            minY = Math.min(minY, dy);
+            maxX = Math.max(maxX, dx + dw);
+            maxY = Math.max(maxY, dy + dh);
+          }
+          // We don't know the exact canvas dimensions here, so use a
+          // reasonable default (the viewport will be refined once the
+          // canvas component mounts and the user can hit "Fit to View").
+          const estW = window.innerWidth * 0.6;
+          const estH = window.innerHeight * 0.8;
+          const pad = 80;
+          const contentW = maxX - minX || 1;
+          const contentH = maxY - minY || 1;
+          const fitZoom = Math.min(1, Math.min(
+            (estW - pad * 2) / contentW,
+            (estH - pad * 2) / contentH,
+          ));
+          const cx = (minX + maxX) / 2;
+          const cy = (minY + maxY) / 2;
+          const fitPan = {
+            x: estW / 2 - cx * fitZoom,
+            y: estH / 2 - cy * fitZoom,
+          };
+          setZoom(fitZoom);
+          setPan(fitPan);
+          saveViewportState({ zoom: fitZoom, pan: fitPan });
+        } else {
+          // Empty canvas — reset to default viewport
+          setZoom(1);
+          setPan({ x: 0, y: 0 });
+          saveViewportState({ zoom: 1, pan: { x: 0, y: 0 } });
+        }
+      }
+
       // No longer clear extra visible layers on switch — they are persisted per-canvas
       if (currentProjectId) {
         saveUiView(currentProjectId, {
@@ -558,7 +621,7 @@ function LeonardoApp({
         });
       }
     },
-    [currentProjectId, setActiveLayer]
+    [currentProjectId, setActiveLayer, canvasKind, zoom, pan]
   );
 
   useEffect(() => {
@@ -1378,7 +1441,7 @@ function LeonardoApp({
         const payload = buildProjectStatePayload();
         fetch(`${API_ROOT}/projects/${projectId}`, {
           method: "PATCH",
-          headers: { "Content-Type": "application/json" },
+          headers: authHeaders({ "Content-Type": "application/json" }),
           body: JSON.stringify({ state: payload }),
           keepalive: true,
         });
@@ -3505,6 +3568,8 @@ function LeonardoApp({
   // After user-initiated updateGraphsWithHistory calls, send the full
   // multi-canvas state to the server via GRAPH_REPLACE so other clients
   // see layer operations, cross-canvas changes, and route edits.
+  // IMPORTANT: Include rackLayout and drawings so the server state stays
+  // complete and rack devices are not lost during collaboration sync.
   const serverSyncAfterMultiCanvasUpdate = useCallback(() => {
     const modeFromSession = sessionStorage.getItem("leonardo_mode");
     if (modeFromSession !== "server") return;
@@ -3516,6 +3581,8 @@ function LeonardoApp({
         devices: masterGraph.devices ?? [],
         connections: masterGraph.connections ?? [],
         graphsByCanvas: currentGraphs,
+        rackLayout: rackLayoutRef.current,
+        drawings: drawingsRef.current,
       });
     }, 50);
   }, []);
@@ -4192,6 +4259,8 @@ function LeonardoApp({
                 devices: undoneGraph.devices,
                 connections: undoneGraph.connections,
                 graphsByCanvas: prev.graphs,
+                rackLayout: rackLayoutRef.current,
+                drawings: drawingsRef.current,
               });
             });
           }
@@ -4223,6 +4292,8 @@ function LeonardoApp({
                 devices: redoneGraph.devices,
                 connections: redoneGraph.connections,
                 graphsByCanvas: nxt.graphs,
+                rackLayout: rackLayoutRef.current,
+                drawings: drawingsRef.current,
               });
             });
           }
@@ -7649,6 +7720,9 @@ function LeonardoApp({
                     if (v.zoom !== undefined) setZoom(v.zoom);
                     if (v.pan !== undefined) setPan(v.pan);
                     saveViewportState({ zoom: nextZoom, pan: nextPan });
+                    // Also save per-canvas viewport
+                    const canvasKey = canvasKind === "master" ? "master" : normalizedActiveLayer;
+                    saveCanvasViewport(canvasKey, { zoom: nextZoom, pan: nextPan });
                   }}
 
                   snapEnabled={snapEnabled}

@@ -2750,6 +2750,18 @@ const MasterCanvasInner: React.FC<Props> = ({
     }
   };
 
+  const moveRack = (rackId: string, direction: "up" | "down") => {
+    setRackLayout((prev) => {
+      const idx = prev.racks.findIndex((r) => r.id === rackId);
+      if (idx < 0) return prev;
+      const targetIdx = direction === "up" ? idx - 1 : idx + 1;
+      if (targetIdx < 0 || targetIdx >= prev.racks.length) return prev;
+      const nextRacks = [...prev.racks];
+      [nextRacks[idx], nextRacks[targetIdx]] = [nextRacks[targetIdx], nextRacks[idx]];
+      return { ...prev, racks: nextRacks };
+    });
+  };
+
   const addRack = async () => {
     const chosenNetboxRack = selectedRackId
       ? netboxRacks.find((r) => String(r.id) === selectedRackId)
@@ -5149,6 +5161,29 @@ const MasterCanvasInner: React.FC<Props> = ({
                           </span>
                         </div>
                       </div>
+                      {/* Rack reorder buttons */}
+                      {rackLayout.racks.length > 1 && (
+                        <div className="flex flex-col gap-0.5 ml-2">
+                          <button
+                            type="button"
+                            className="rounded px-1.5 py-0.5 text-[10px] text-slate-300 hover:bg-slate-600 hover:text-white disabled:opacity-30 disabled:cursor-not-allowed"
+                            title="Move rack up"
+                            disabled={rackLayout.racks.findIndex((r) => r.id === rack.id) === 0}
+                            onClick={(e) => { e.stopPropagation(); moveRack(rack.id, "up"); }}
+                          >
+                            &#9650;
+                          </button>
+                          <button
+                            type="button"
+                            className="rounded px-1.5 py-0.5 text-[10px] text-slate-300 hover:bg-slate-600 hover:text-white disabled:opacity-30 disabled:cursor-not-allowed"
+                            title="Move rack down"
+                            disabled={rackLayout.racks.findIndex((r) => r.id === rack.id) === rackLayout.racks.length - 1}
+                            onClick={(e) => { e.stopPropagation(); moveRack(rack.id, "down"); }}
+                          >
+                            &#9660;
+                          </button>
+                        </div>
+                      )}
                     </div>
 
                     {isActiveRack && isManualRack && (
