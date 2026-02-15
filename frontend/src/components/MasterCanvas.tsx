@@ -1093,7 +1093,7 @@ const MasterCanvasInner: React.FC<Props> = ({
           name: iface.name,
           type: (iface.type || "other").toUpperCase(),
           direction: dir,
-          kind: "interface",
+          kind: iface.kind || null,
           source: "leonardo",
           description: iface.description,
         });
@@ -1108,7 +1108,7 @@ const MasterCanvasInner: React.FC<Props> = ({
           name: rp.name,
           type: (rp.type || "other").toUpperCase(),
           direction: dir,
-          kind: "rear_port",
+          kind: rp.kind || null,
           source: "leonardo",
           positions: rp.positions,
           description: rp.description,
@@ -1124,7 +1124,7 @@ const MasterCanvasInner: React.FC<Props> = ({
           name: fp.name,
           type: (fp.type || "other").toUpperCase(),
           direction: dir,
-          kind: "front_port",
+          kind: fp.kind || null,
           source: "leonardo",
           description: fp.description,
         });
@@ -1212,7 +1212,8 @@ const MasterCanvasInner: React.FC<Props> = ({
 
       if (child.interfaces) {
         child.interfaces.forEach((iface: any) => {
-          const dir = portDirectionFromText(iface.name, iface.description);
+          const rawDir = (iface.direction || "").toUpperCase();
+          const dir = rawDir === "IN" || rawDir === "OUT" ? rawDir : portDirectionFromText(iface.name, iface.description);
           const portId = `${bayDeviceId}-${child.id}-iface-${iface.id}`;
           sectionPortIds.push(portId);
           allPorts.push({
@@ -1220,7 +1221,7 @@ const MasterCanvasInner: React.FC<Props> = ({
             name: iface.name,
             type: (iface.type || "other").toUpperCase(),
             direction: dir,
-            kind: "interface",
+            kind: iface.kind || null,
             source: "leonardo",
             description: iface.description,
           });
@@ -1228,7 +1229,8 @@ const MasterCanvasInner: React.FC<Props> = ({
       }
       if (child.rear_ports) {
         child.rear_ports.forEach((rp: any) => {
-          const dir = portDirectionFromText(rp.name, rp.description);
+          const rawDir = (rp.direction || "").toUpperCase();
+          const dir = rawDir === "IN" || rawDir === "OUT" ? rawDir : portDirectionFromText(rp.name, rp.description);
           const portId = `${bayDeviceId}-${child.id}-rp-${rp.id}`;
           sectionPortIds.push(portId);
           allPorts.push({
@@ -1236,7 +1238,7 @@ const MasterCanvasInner: React.FC<Props> = ({
             name: rp.name,
             type: (rp.type || "other").toUpperCase(),
             direction: dir,
-            kind: "rear_port",
+            kind: rp.kind || null,
             source: "leonardo",
             positions: rp.positions,
             description: rp.description,
@@ -1245,7 +1247,8 @@ const MasterCanvasInner: React.FC<Props> = ({
       }
       if (child.front_ports) {
         child.front_ports.forEach((fp: any) => {
-          const dir = portDirectionFromText(fp.name, fp.description);
+          const rawDir = (fp.direction || "").toUpperCase();
+          const dir = rawDir === "IN" || rawDir === "OUT" ? rawDir : portDirectionFromText(fp.name, fp.description);
           const portId = `${bayDeviceId}-${child.id}-fp-${fp.id}`;
           sectionPortIds.push(portId);
           allPorts.push({
@@ -1253,7 +1256,7 @@ const MasterCanvasInner: React.FC<Props> = ({
             name: fp.name,
             type: (fp.type || "other").toUpperCase(),
             direction: dir,
-            kind: "front_port",
+            kind: fp.kind || null,
             source: "leonardo",
             description: fp.description,
           });
@@ -3454,7 +3457,7 @@ const MasterCanvasInner: React.FC<Props> = ({
           const ports: Port[] = [];
 
           // Add interfaces as ports
-          // Use stored direction from SoT DB; fall back to text inference
+          // Use stored direction and signal kind from SoT DB
           if (sotDevice.interfaces) {
             sotDevice.interfaces.forEach((iface: any) => {
               const rawDir = (iface.direction || "").toUpperCase();
@@ -3464,7 +3467,7 @@ const MasterCanvasInner: React.FC<Props> = ({
                 name: iface.name,
                 type: (iface.type || "other").toUpperCase(),
                 direction: dir,
-                kind: "interface",
+                kind: iface.kind || null,
                 source: "leonardo",
                 description: iface.description,
               });
@@ -3481,7 +3484,7 @@ const MasterCanvasInner: React.FC<Props> = ({
                 name: rp.name,
                 type: (rp.type || "other").toUpperCase(),
                 direction: dir,
-                kind: "rear_port",
+                kind: rp.kind || null,
                 source: "leonardo",
                 positions: rp.positions,
                 description: rp.description,
@@ -3499,7 +3502,7 @@ const MasterCanvasInner: React.FC<Props> = ({
                 name: fp.name,
                 type: (fp.type || "other").toUpperCase(),
                 direction: dir,
-                kind: "front_port",
+                kind: fp.kind || null,
                 source: "leonardo",
                 description: fp.description,
               });
