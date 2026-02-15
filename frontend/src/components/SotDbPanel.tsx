@@ -88,6 +88,7 @@ import {
   type SotFrontPort as SotFrontPortType,
   type SotCable,
   type SotChoices,
+  fetchSotDevice,
 } from "../lib/sotdb";
 import { fetchNetboxRoleColors } from "../lib/api";
 import { getSessionProjectId } from "../lib/projectSession";
@@ -897,6 +898,14 @@ export default function SotDbPanel({ open, onClose, navigateToDeviceId, onNaviga
   // Device Bay state - dropdown menu and install flow
   const [bayDropdownDeviceId, setBayDropdownDeviceId] = useState<number | null>(null);
   const [installBayDeviceId, setInstallBayDeviceId] = useState<number | null>(null);
+
+  // Cross-site device import state
+  const [showImportFromSite, setShowImportFromSite] = useState(false);
+  const [importSiteId, setImportSiteId] = useState<number | null>(null);
+  const [importSiteDevices, setImportSiteDevices] = useState<SotDevice[]>([]);
+  const [importSelectedIds, setImportSelectedIds] = useState<Set<number>>(new Set());
+  const [importingDevices, setImportingDevices] = useState(false);
+  const [importFilterText, setImportFilterText] = useState("");
 
   // Interfaces and Ports state
   const [interfaces, setInterfaces] = useState<SotInterfaceType[]>([]);
@@ -2423,6 +2432,103 @@ export default function SotDbPanel({ open, onClose, navigateToDeviceId, onNaviga
       setError(e.message);
     } finally {
       setLoading(false);
+    }
+  };
+
+  // --- Cross-site import helpers ---
+  const loadImportSiteDevices = useCallback(async (siteId: number) => {
+    try {
+      const data = await fetchSotDevices({ site_id: siteId });
+      setImportSiteDevices(data);
+    } catch (e: any) {
+      setImportSiteDevices([]);
+      showAlert("Error", e.message || "Failed to load devices from selected site");
+    }
+  }, []);
+
+  const handleImportDevices = async () => {
+    if (importSelectedIds.size === 0 || !selectedSite) return;
+    setImportingDevices(true);
+    try {
+      const targetSiteId = selectedSite;
+      const targetLocationId = selectedLocation || undefined;
+      let imported = 0;
+      for (const srcDeviceId of importSelectedIds) {
+        // Fetch full device details (includes interfaces, ports, licenses)
+        const srcDevice = await fetchSotDevice(srcDeviceId);
+        // Create new device in current site with same specs
+        const newDevice = await createSotDevice({
+          name: srcDevice.name,
+          device_type_id: srcDevice.device_type_id,
+          role_id: srcDevice.role_id,
+          site_id: targetSiteId,
+          location_id: targetLocationId,
+          status: srcDevice.status || undefined,
+          serial: undefined, // Don't copy serial - it should be unique
+          asset_tag: undefined, // Don't copy asset_tag - it should be unique
+          description: srcDevice.description || undefined,
+        });
+        // Copy interfaces/ports from the source device
+        if (srcDevice.interfaces?.length) {
+          for (const iface of srcDevice.interfaces) {
+            await createSotInterface({
+              device_id: newDevice.id,
+              name: iface.name,
+              type: iface.type || "other",
+              direction: iface.direction || undefined,
+              description: iface.description || undefined,
+              kind: iface.kind || undefined,
+            });
+          }
+        }
+        if (srcDevice.rear_ports?.length) {
+          for (const rp of srcDevice.rear_ports) {
+            await createSotRearPort({
+              device_id: newDevice.id,
+              name: rp.name,
+              type: rp.type || "other",
+              positions: rp.positions || 1,
+              direction: rp.direction || undefined,
+              description: rp.description || undefined,
+            });
+          }
+        }
+        if (srcDevice.front_ports?.length) {
+          for (const fp of srcDevice.front_ports) {
+            await createSotFrontPort({
+              device_id: newDevice.id,
+              name: fp.name,
+              type: fp.type || "other",
+              direction: fp.direction || undefined,
+              description: fp.description || undefined,
+            });
+          }
+        }
+        // Copy licenses
+        if (srcDevice.licenses?.length) {
+          for (const lic of srcDevice.licenses) {
+            await createSotDeviceLicense({
+              device_id: newDevice.id,
+              license_name: lic.license_name,
+              product_code: lic.product_code || undefined,
+              model: lic.model || undefined,
+              description: lic.description || undefined,
+            });
+          }
+        }
+        imported++;
+      }
+      setShowImportFromSite(false);
+      setImportSelectedIds(new Set());
+      setImportSiteDevices([]);
+      setImportSiteId(null);
+      setImportFilterText("");
+      await loadDevices();
+      showAlert("Import Complete", `Successfully imported ${imported} device${imported !== 1 ? "s" : ""} into the current site.`);
+    } catch (e: any) {
+      showAlert("Import Error", e.message || "Failed to import devices");
+    } finally {
+      setImportingDevices(false);
     }
   };
 
@@ -4560,6 +4666,30 @@ export default function SotDbPanel({ open, onClose, navigateToDeviceId, onNaviga
                   >
                     + Add Device
                   </button>
+                  {projectSotdbSiteId && sites.length > 1 && (
+                    <button
+                      onClick={() => {
+                        setShowImportFromSite(true);
+                        setImportSelectedIds(new Set());
+                        setImportSiteDevices([]);
+                        setImportSiteId(null);
+                        setImportFilterText("");
+                        // Ensure all sites are loaded for the import modal
+                        loadSites();
+                      }}
+                      style={{
+                        padding: "6px 12px",
+                        borderRadius: 6,
+                        border: "none",
+                        background: "#6366f1",
+                        color: "#fff",
+                        cursor: "pointer",
+                        fontSize: 13,
+                      }}
+                    >
+                      Import from Site
+                    </button>
+                  )}
                 </div>
               </div>
 
@@ -5500,6 +5630,232 @@ export default function SotDbPanel({ open, onClose, navigateToDeviceId, onNaviga
                   </div>
                 );
               })()}
+              {/* Cross-site Import Modal */}
+              {showImportFromSite && (() => {
+                const otherSites = sites.filter((s) => s.id !== projectSotdbSiteId);
+                const currentSiteName = sites.find((s) => s.id === selectedSite)?.name || "current site";
+                const importFl = importFilterText.toLowerCase();
+                const filteredImportDevices = importFl
+                  ? importSiteDevices.filter((d) =>
+                      (d.name + " " + (d.device_type?.model || "") + " " + (d.device_type?.manufacturer?.name || "") + " " + (d.role?.name || "")).toLowerCase().includes(importFl)
+                    )
+                  : importSiteDevices;
+                return (
+                  <div
+                    style={{
+                      position: "fixed", inset: 0, background: "rgba(0,0,0,.5)", display: "grid",
+                      placeItems: "center", zIndex: 10001,
+                    }}
+                    onClick={() => { setShowImportFromSite(false); setImportSiteId(null); setImportSiteDevices([]); setImportSelectedIds(new Set()); setImportFilterText(""); }}
+                  >
+                    <div
+                      style={{
+                        background: "#0b1220", border: "1px solid #26324b", borderRadius: 12,
+                        padding: 20, width: 700, maxHeight: "80vh", display: "flex", flexDirection: "column",
+                      }}
+                      onClick={(e) => e.stopPropagation()}
+                    >
+                      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 16 }}>
+                        <h3 style={{ margin: 0, color: "#e2e8f0" }}>
+                          Import Devices into {currentSiteName}
+                        </h3>
+                        <button
+                          onClick={() => { setShowImportFromSite(false); setImportSiteId(null); setImportSiteDevices([]); setImportSelectedIds(new Set()); setImportFilterText(""); }}
+                          style={{ background: "transparent", border: "none", color: "#94a3b8", cursor: "pointer", fontSize: 18 }}
+                        >
+                          ✕
+                        </button>
+                      </div>
+
+                      {/* Source site selector */}
+                      <div style={{ display: "flex", gap: 12, alignItems: "center", marginBottom: 16 }}>
+                        <label style={{ color: "#94a3b8", fontSize: 13, whiteSpace: "nowrap" }}>Source site:</label>
+                        <select
+                          value={importSiteId || ""}
+                          onChange={(e) => {
+                            const siteId = e.target.value ? Number(e.target.value) : null;
+                            setImportSiteId(siteId);
+                            setImportSelectedIds(new Set());
+                            setImportFilterText("");
+                            if (siteId) loadImportSiteDevices(siteId);
+                            else setImportSiteDevices([]);
+                          }}
+                          style={{
+                            flex: 1,
+                            padding: "6px 10px",
+                            background: "#1e293b",
+                            border: "1px solid #334155",
+                            borderRadius: 6,
+                            color: "#e2e8f0",
+                            fontSize: 13,
+                          }}
+                        >
+                          <option value="">-- Select a site --</option>
+                          {otherSites.map((site) => (
+                            <option key={site.id} value={site.id}>
+                              {site.name}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+
+                      {importSiteId && (
+                        <>
+                          {/* Filter input */}
+                          <input
+                            placeholder="Filter devices..."
+                            value={importFilterText}
+                            onChange={(e) => setImportFilterText(e.target.value)}
+                            style={{
+                              width: "100%",
+                              padding: "8px 12px",
+                              background: "#0f172a",
+                              border: "1px solid #334155",
+                              borderRadius: 6,
+                              color: "#e2e8f0",
+                              fontSize: 13,
+                              marginBottom: 12,
+                              boxSizing: "border-box",
+                            }}
+                          />
+
+                          {/* Select all / clear controls */}
+                          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 8 }}>
+                            <span style={{ color: "#94a3b8", fontSize: 12 }}>
+                              {importSiteDevices.length} device{importSiteDevices.length !== 1 ? "s" : ""} available
+                              {importSelectedIds.size > 0 && (
+                                <span style={{ color: "#60a5fa", marginLeft: 8 }}>
+                                  ({importSelectedIds.size} selected)
+                                </span>
+                              )}
+                            </span>
+                            <div style={{ display: "flex", gap: 8 }}>
+                              <button
+                                onClick={() => setImportSelectedIds(new Set(filteredImportDevices.map((d) => d.id)))}
+                                style={{ padding: "4px 10px", borderRadius: 4, border: "1px solid #475569", background: "transparent", color: "#94a3b8", cursor: "pointer", fontSize: 11 }}
+                              >
+                                Select All
+                              </button>
+                              {importSelectedIds.size > 0 && (
+                                <button
+                                  onClick={() => setImportSelectedIds(new Set())}
+                                  style={{ padding: "4px 10px", borderRadius: 4, border: "1px solid #475569", background: "transparent", color: "#94a3b8", cursor: "pointer", fontSize: 11 }}
+                                >
+                                  Clear
+                                </button>
+                              )}
+                            </div>
+                          </div>
+
+                          {/* Device list with checkboxes */}
+                          <div style={{ flex: 1, overflowY: "auto", maxHeight: "45vh", border: "1px solid #334155", borderRadius: 6, background: "#0f172a" }}>
+                            {filteredImportDevices.length === 0 ? (
+                              <div style={{ textAlign: "center", padding: 24, color: "#64748b" }}>
+                                {importSiteDevices.length === 0 ? "No devices found in this site." : "No devices match the filter."}
+                              </div>
+                            ) : (
+                              <table style={{ width: "100%", borderCollapse: "collapse" }}>
+                                <thead>
+                                  <tr style={{ borderBottom: "1px solid #334155" }}>
+                                    <th style={{ width: 40, padding: 8, textAlign: "center" }}>
+                                      <input
+                                        type="checkbox"
+                                        checked={filteredImportDevices.length > 0 && filteredImportDevices.every((d) => importSelectedIds.has(d.id))}
+                                        onChange={(e) => {
+                                          if (e.target.checked) {
+                                            setImportSelectedIds(new Set(filteredImportDevices.map((d) => d.id)));
+                                          } else {
+                                            setImportSelectedIds(new Set());
+                                          }
+                                        }}
+                                        style={{ cursor: "pointer" }}
+                                      />
+                                    </th>
+                                    <th style={{ textAlign: "left", padding: 8, color: "#94a3b8", fontSize: 12 }}>Name</th>
+                                    <th style={{ textAlign: "left", padding: 8, color: "#94a3b8", fontSize: 12 }}>Type</th>
+                                    <th style={{ textAlign: "left", padding: 8, color: "#94a3b8", fontSize: 12 }}>Role</th>
+                                    <th style={{ textAlign: "left", padding: 8, color: "#94a3b8", fontSize: 12 }}>Location</th>
+                                  </tr>
+                                </thead>
+                                <tbody>
+                                  {filteredImportDevices.map((device) => (
+                                    <tr
+                                      key={device.id}
+                                      onClick={() => {
+                                        setImportSelectedIds((prev) => {
+                                          const next = new Set(prev);
+                                          if (next.has(device.id)) next.delete(device.id);
+                                          else next.add(device.id);
+                                          return next;
+                                        });
+                                      }}
+                                      style={{
+                                        borderBottom: "1px solid #1e293b",
+                                        cursor: "pointer",
+                                        background: importSelectedIds.has(device.id) ? "#1e3a5f" : "transparent",
+                                      }}
+                                    >
+                                      <td style={{ padding: 8, textAlign: "center" }}>
+                                        <input
+                                          type="checkbox"
+                                          checked={importSelectedIds.has(device.id)}
+                                          onChange={() => {}}
+                                          style={{ cursor: "pointer", pointerEvents: "none" }}
+                                        />
+                                      </td>
+                                      <td style={{ padding: 8, color: "#e2e8f0" }}>{device.name}</td>
+                                      <td style={{ padding: 8, color: "#60a5fa" }}>
+                                        {device.device_type?.manufacturer?.name} {device.device_type?.model}
+                                      </td>
+                                      <td style={{ padding: 8 }}>
+                                        <span style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
+                                          {device.role?.color && (
+                                            <div style={{ width: 10, height: 10, borderRadius: 2, background: `#${device.role.color}` }} />
+                                          )}
+                                          <span style={{ color: "#94a3b8" }}>{device.role?.name || "-"}</span>
+                                        </span>
+                                      </td>
+                                      <td style={{ padding: 8, color: "#64748b" }}>{device.location?.name || "-"}</td>
+                                    </tr>
+                                  ))}
+                                </tbody>
+                              </table>
+                            )}
+                          </div>
+                        </>
+                      )}
+
+                      {/* Action buttons */}
+                      <div style={{ display: "flex", justifyContent: "flex-end", gap: 8, marginTop: 16 }}>
+                        <button
+                          onClick={() => { setShowImportFromSite(false); setImportSiteId(null); setImportSiteDevices([]); setImportSelectedIds(new Set()); setImportFilterText(""); }}
+                          style={{ padding: "8px 16px", borderRadius: 6, border: "1px solid #475569", background: "transparent", color: "#94a3b8", cursor: "pointer", fontSize: 13 }}
+                        >
+                          Cancel
+                        </button>
+                        <button
+                          onClick={handleImportDevices}
+                          disabled={importSelectedIds.size === 0 || importingDevices}
+                          style={{
+                            padding: "8px 16px",
+                            borderRadius: 6,
+                            border: "none",
+                            background: importSelectedIds.size > 0 && !importingDevices ? "#6366f1" : "#475569",
+                            color: "#fff",
+                            cursor: importSelectedIds.size > 0 && !importingDevices ? "pointer" : "not-allowed",
+                            fontSize: 13,
+                          }}
+                        >
+                          {importingDevices
+                            ? "Importing..."
+                            : `Import ${importSelectedIds.size > 0 ? importSelectedIds.size : ""} Device${importSelectedIds.size !== 1 ? "s" : ""}`}
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })()}
+
               {filteredDevices.length === 0 && !loading && (
                 <div style={{ textAlign: "center", padding: 24, color: "#64748b" }}>
                   {fl ? "No devices match the filter." : "No devices found. Click \"Add Device\" to create one."}
