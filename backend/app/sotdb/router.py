@@ -2360,6 +2360,93 @@ def delete_cable(
 
 
 # ==================
+# Device Snapshots
+# ==================
+
+
+class SnapshotCreate(BaseModel):
+    name: str
+    device_type_id: int
+    data: dict  # { w, h, ports, portSeparators, comments }
+    description: Optional[str] = None
+
+
+class SnapshotUpdate(BaseModel):
+    name: Optional[str] = None
+    data: Optional[dict] = None
+    description: Optional[str] = None
+
+
+@router.get("/snapshots")
+def list_snapshots(
+    device_type_id: Optional[int] = Query(None),
+    session: Session = Depends(get_session),
+    repo: "SotDbRepository" = Depends(get_repo),
+    user: User = Depends(get_current_user),
+):
+    """List device snapshots, optionally filtered by device type."""
+    return repo.list_snapshots(session, device_type_id=device_type_id)
+
+
+@router.get("/snapshots/{snapshot_id}")
+def get_snapshot(
+    snapshot_id: int,
+    session: Session = Depends(get_session),
+    repo: "SotDbRepository" = Depends(get_repo),
+    user: User = Depends(get_current_user),
+):
+    """Get a specific device snapshot."""
+    snap = repo.get_snapshot(session, snapshot_id)
+    if not snap:
+        raise HTTPException(status_code=404, detail="Snapshot not found")
+    return snap
+
+
+@router.post("/snapshots")
+def create_snapshot(
+    body: SnapshotCreate,
+    session: Session = Depends(get_session),
+    repo: "SotDbRepository" = Depends(get_repo),
+    user: User = Depends(get_current_user),
+):
+    """Create a new device snapshot."""
+    try:
+        return repo.create_snapshot(session, **body.model_dump())
+    except IntegrityError:
+        raise HTTPException(status_code=409, detail="Snapshot creation failed (integrity error)")
+
+
+@router.patch("/snapshots/{snapshot_id}")
+def update_snapshot(
+    snapshot_id: int,
+    body: SnapshotUpdate,
+    session: Session = Depends(get_session),
+    repo: "SotDbRepository" = Depends(get_repo),
+    user: User = Depends(get_current_user),
+):
+    """Update an existing device snapshot."""
+    update_data = {k: v for k, v in body.model_dump().items() if v is not None}
+    snap = repo.update_snapshot(session, snapshot_id, **update_data)
+    if not snap:
+        raise HTTPException(status_code=404, detail="Snapshot not found")
+    return snap
+
+
+@router.delete("/snapshots/{snapshot_id}")
+def delete_snapshot(
+    snapshot_id: int,
+    session: Session = Depends(get_session),
+    repo: "SotDbRepository" = Depends(get_repo),
+    user: User = Depends(get_current_user),
+):
+    """Delete a device snapshot."""
+    result = repo.delete_snapshot(session, snapshot_id)
+    if not result:
+        raise HTTPException(status_code=404, detail="Snapshot not found")
+    return {"ok": True}
+
+
+# ==================
 # Network Switch Designations
 # ==================
 

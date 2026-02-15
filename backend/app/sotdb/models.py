@@ -670,6 +670,36 @@ class SotCable(SotBase):
     )
 
 
+class SotDeviceSnapshot(SotBase):
+    """
+    A snapshot of a device's visual layout on canvas, tied to a device type.
+    Stores size, ports, port separators, and comments so that this visual
+    configuration can be loaded onto any device of the same type.
+    """
+    __tablename__ = "sot_device_snapshots"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    name: Mapped[str] = mapped_column(String(255), nullable=False)
+    device_type_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("sot_device_types.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    data: Mapped[dict] = mapped_column(JSONB, nullable=False)  # { w, h, ports, portSeparators, comments }
+    description: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        TIMESTAMP(timezone=True), server_default=func.now(), nullable=False
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        TIMESTAMP(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False
+    )
+
+    # Relationships
+    device_type: Mapped["SotDeviceType"] = relationship()
+
+    __table_args__ = (
+        Index("idx_sot_device_snapshots_device_type", "device_type_id"),
+    )
+
+
 class NetworkSwitch(SotBase):
     """
     Tracks devices designated as network switches for the Network Configurator Tool.

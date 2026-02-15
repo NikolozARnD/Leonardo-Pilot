@@ -75,6 +75,10 @@ import {
   uploadDeviceConfig,
   deleteDeviceConfig,
   deviceConfigUrl,
+  fetchSotSnapshots,
+  createSotSnapshot,
+  deleteSotSnapshot,
+  type SotDeviceSnapshot,
   type SotSite,
   type SotLicense,
   type SotLocation,
@@ -684,7 +688,7 @@ function SearchableSelect({
   );
 }
 
-type Tab = "overview" | "sites" | "locations" | "racks" | "manufacturers" | "roles" | "device-types" | "devices" | "licenses" | "interfaces-ports" | "cables" | "network-switches";
+type Tab = "overview" | "sites" | "locations" | "racks" | "manufacturers" | "roles" | "device-types" | "devices" | "licenses" | "interfaces-ports" | "cables" | "snapshots" | "network-switches";
 
 // Network switch designation type
 interface NetworkSwitch {
@@ -870,6 +874,7 @@ export default function SotDbPanel({ open, onClose, navigateToDeviceId, onNaviga
   const [deviceTypes, setDeviceTypes] = useState<SotDeviceType[]>([]);
   const [devices, setDevices] = useState<SotDevice[]>([]);
   const [licenseCatalog, setLicenseCatalog] = useState<SotLicense[]>([]);
+  const [snapshots, setSnapshots] = useState<SotDeviceSnapshot[]>([]);
   const [networkSwitches, setNetworkSwitches] = useState<NetworkSwitch[]>([]);
   const [selectedNetworkDeviceId, setSelectedNetworkDeviceId] = useState<string | null>(null);
   const [showExcelImport, setShowExcelImport] = useState(false);
@@ -1910,6 +1915,19 @@ export default function SotDbPanel({ open, onClose, navigateToDeviceId, onNaviga
     }
   }, []);
 
+  const loadSnapshots = useCallback(async () => {
+    setLoading(true);
+    try {
+      const data = await fetchSotSnapshots();
+      setSnapshots(data);
+      setError(null);
+    } catch (e: any) {
+      setError(e.message);
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
   const loadNetworkSwitches = useCallback(async () => {
     setLoading(true);
     try {
@@ -2114,6 +2132,10 @@ export default function SotDbPanel({ open, onClose, navigateToDeviceId, onNaviga
         loadRearPorts();
         loadFrontPorts();
         loadCables();
+        break;
+      case "snapshots":
+        loadSnapshots();
+        loadDeviceTypes();
         break;
       case "network-switches":
         loadNetworkSwitches();
@@ -2703,6 +2725,7 @@ export default function SotDbPanel({ open, onClose, navigateToDeviceId, onNaviga
     { key: "licenses", label: "Licenses" },
     { key: "interfaces-ports", label: "Interfaces & Ports" },
     { key: "cables", label: "Cables" },
+    { key: "snapshots", label: "Snapshots" },
     { key: "network-switches", label: "Network Switches" },
   ];
 
@@ -6877,6 +6900,116 @@ export default function SotDbPanel({ open, onClose, navigateToDeviceId, onNaviga
               {filteredCables.length === 0 && !loading && (
                 <div style={{ textAlign: "center", padding: 24, color: "#64748b" }}>
                   {fl ? "No cables match the filter." : "No cables found. Create a cable connection using the button above."}
+                </div>
+              )}
+            </div>
+          )}
+
+          {activeTab === "snapshots" && (
+            <div>
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 16 }}>
+                <h3 style={{ color: "#e2e8f0", margin: 0 }}>Device Snapshots</h3>
+              </div>
+
+              <div
+                style={{
+                  padding: 12,
+                  marginBottom: 16,
+                  background: "#1e3a5f",
+                  borderRadius: 8,
+                  border: "1px solid #2563eb30",
+                  color: "#93c5fd",
+                  fontSize: 13,
+                }}
+              >
+                Snapshots save the visual layout of a device (size, ports, separator lines, comments).
+                Create snapshots from the Properties &gt; Control tab on any device, then load them onto other devices of the same type.
+              </div>
+
+              <input
+                placeholder="Filter by name, device type..."
+                value={tabFilterText}
+                onChange={(e) => setTabFilterText(e.target.value)}
+                style={filterInputStyle}
+              />
+
+              <table style={{ width: "100%", borderCollapse: "collapse" }}>
+                <thead>
+                  <tr style={{ borderBottom: "1px solid #334155" }}>
+                    <th style={{ textAlign: "left", padding: 8, color: "#94a3b8", fontSize: 12 }}>Name</th>
+                    <th style={{ textAlign: "left", padding: 8, color: "#94a3b8", fontSize: 12 }}>Device Type</th>
+                    <th style={{ textAlign: "left", padding: 8, color: "#94a3b8", fontSize: 12 }}>Size</th>
+                    <th style={{ textAlign: "left", padding: 8, color: "#94a3b8", fontSize: 12 }}>Ports</th>
+                    <th style={{ textAlign: "left", padding: 8, color: "#94a3b8", fontSize: 12 }}>Comments</th>
+                    <th style={{ textAlign: "left", padding: 8, color: "#94a3b8", fontSize: 12 }}>Created</th>
+                    <th style={{ textAlign: "right", padding: 8, color: "#94a3b8", fontSize: 12 }}>Actions</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {snapshots
+                    .filter((s) => {
+                      if (!tabFilterText) return true;
+                      const fl = tabFilterText.toLowerCase();
+                      return (
+                        s.name.toLowerCase().includes(fl) ||
+                        (s.device_type?.model || "").toLowerCase().includes(fl) ||
+                        (s.device_type?.manufacturer?.name || "").toLowerCase().includes(fl) ||
+                        (s.description || "").toLowerCase().includes(fl)
+                      );
+                    })
+                    .map((snap) => (
+                      <tr key={snap.id} style={{ borderBottom: "1px solid #1e293b" }}>
+                        <td style={{ padding: 8, color: "#e2e8f0", fontWeight: 500 }}>{snap.name}</td>
+                        <td style={{ padding: 8, color: "#94a3b8" }}>
+                          {snap.device_type
+                            ? `${snap.device_type.manufacturer?.name || ""} ${snap.device_type.model}`.trim()
+                            : `Type #${snap.device_type_id}`}
+                        </td>
+                        <td style={{ padding: 8, color: "#64748b" }}>
+                          {snap.data?.w || "?"} x {snap.data?.h || "?"}
+                        </td>
+                        <td style={{ padding: 8, color: "#64748b" }}>
+                          {snap.data?.ports?.length || 0}
+                        </td>
+                        <td style={{ padding: 8, color: "#64748b" }}>
+                          {snap.data?.comments?.length || 0}
+                        </td>
+                        <td style={{ padding: 8, color: "#64748b", fontSize: 11 }}>
+                          {snap.created_at ? new Date(snap.created_at).toLocaleDateString() : "—"}
+                        </td>
+                        <td style={{ padding: 8, textAlign: "right" }}>
+                          <button
+                            onClick={async () => {
+                              if (!confirm(`Delete snapshot "${snap.name}"?`)) return;
+                              try {
+                                await deleteSotSnapshot(snap.id);
+                                loadSnapshots();
+                              } catch (e: any) {
+                                setError(e.message);
+                              }
+                            }}
+                            style={{
+                              padding: "4px 8px",
+                              borderRadius: 4,
+                              border: "none",
+                              background: "#991b1b",
+                              color: "#fff",
+                              cursor: "pointer",
+                              fontSize: 11,
+                            }}
+                            title="Delete snapshot"
+                          >
+                            Delete
+                          </button>
+                        </td>
+                      </tr>
+                    ))}
+                </tbody>
+              </table>
+
+              {snapshots.length === 0 && !loading && (
+                <div style={{ textAlign: "center", padding: 24, color: "#64748b" }}>
+                  No snapshots yet. Create snapshots from the Properties &gt; Control tab on any device.
                 </div>
               )}
             </div>

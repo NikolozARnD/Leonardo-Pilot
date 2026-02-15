@@ -1634,6 +1634,107 @@ export async function parseEquipmentExcelManual(
 }
 
 // ==================
+// Device Snapshots
+// ==================
+
+export type SotDeviceSnapshot = {
+  id: number;
+  name: string;
+  device_type_id: number;
+  device_type?: {
+    id: number;
+    model: string;
+    slug: string;
+    manufacturer?: { id: number; name: string; slug: string } | null;
+  } | null;
+  data: {
+    w: number;
+    h: number;
+    ports: Array<{
+      id: string;
+      name: string;
+      type: string;
+      direction: string;
+      family?: string | null;
+      kind?: string | null;
+      tags?: Array<{ tag: string }>;
+      commentIn?: string | null;
+      commentOut?: string | null;
+      description?: string | null;
+      label?: string | null;
+    }>;
+    portSeparators?: number[];
+    comments?: Array<{
+      id: string;
+      text: string;
+      x: number;
+      y: number;
+      color: string;
+      fontSize: number;
+    }>;
+  };
+  description?: string | null;
+  created_at?: string | null;
+  updated_at?: string | null;
+};
+
+export async function fetchSotSnapshots(params?: {
+  device_type_id?: number;
+}): Promise<SotDeviceSnapshot[]> {
+  const cacheKey = `sotdb:snapshots:${params?.device_type_id || "all"}`;
+  const cached = await cacheManager.get<SotDeviceSnapshot[]>(cacheKey);
+  if (cached) {
+    perfMonitor.recordCacheHit(cacheKey);
+    return cached;
+  }
+  perfMonitor.recordCacheMiss(cacheKey);
+
+  const result = await http<SotDeviceSnapshot[]>(`/sotdb/snapshots${qs(params)}`);
+  await cacheManager.set(cacheKey, result, undefined, 30000);
+  return result;
+}
+
+export async function fetchSotSnapshot(snapshotId: number): Promise<SotDeviceSnapshot> {
+  return http(`/sotdb/snapshots/${snapshotId}`);
+}
+
+export async function createSotSnapshot(data: {
+  name: string;
+  device_type_id: number;
+  data: Record<string, any>;
+  description?: string;
+}): Promise<SotDeviceSnapshot> {
+  const result = await http<SotDeviceSnapshot>("/sotdb/snapshots", {
+    method: "POST",
+    body: JSON.stringify(data),
+  });
+  await cacheManager.invalidateByPattern("sotdb:snapshots");
+  return result;
+}
+
+export async function updateSotSnapshot(
+  snapshotId: number,
+  data: Partial<{
+    name: string;
+    data: Record<string, any>;
+    description: string;
+  }>
+): Promise<SotDeviceSnapshot> {
+  const result = await http<SotDeviceSnapshot>(`/sotdb/snapshots/${snapshotId}`, {
+    method: "PATCH",
+    body: JSON.stringify(data),
+  });
+  await cacheManager.invalidateByPattern("sotdb:snapshots");
+  return result;
+}
+
+export async function deleteSotSnapshot(snapshotId: number): Promise<{ ok: boolean }> {
+  const result = await http<{ ok: boolean }>(`/sotdb/snapshots/${snapshotId}`, { method: "DELETE" });
+  await cacheManager.invalidateByPattern("sotdb:snapshots");
+  return result;
+}
+
+// ==================
 // Ghost Port Cleanup
 // ==================
 
