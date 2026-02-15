@@ -45,6 +45,7 @@ import DeviceTypeManagerModal from "./components/modals/DeviceTypeManagerModal";
 import NetboxExportCanvasModal from "./components/modals/NetboxExportCanvasModal";
 import NetboxExportPortsModal from "./components/modals/NetboxExportPortsModal";
 import NBPortModal from "./components/modals/NBPortModal";
+import BulkPortModal from "./components/modals/BulkPortModal";
 import BulkAssignSiteLocationModal from "./components/modals/BulkAssignSiteLocationModal";
 import { getNextExportSessionKey } from "./components/modals/exportSessionKey";
 
@@ -1188,6 +1189,7 @@ function LeonardoApp({
 
   // NB port modal
   const [portModalOpen, setPortModalOpen] = useState(false);
+  const [bulkPortModalOpen, setBulkPortModalOpen] = useState(false);
   const [portKind, setPortKind] = useState<"interface" | "rear" | "front" | "video" | "audio" | "sync" | "communication" | "ip" | "fiber" | "control" | "power">("interface");
   const [nbChoices, setNbChoices] = useState<{
     interface_types: { value: string; label: string }[];
@@ -1346,6 +1348,7 @@ function LeonardoApp({
     registryTypeManagerOpen ||
     registryRoleOpen ||
     portModalOpen ||
+    bulkPortModalOpen ||
     Boolean(connectionsModal);
 
   // autosave graph
@@ -6501,6 +6504,104 @@ function LeonardoApp({
     });
   };
 
+  // ── Bulk Port Modal helpers ──
+  const openBulkPortModal = async () => {
+    try {
+      const [nbCh, sotCh] = await Promise.all([
+        fetchNetboxChoices().catch(() => ({ interface_types: [], front_port_types: [], rear_port_types: [] })),
+        fetchSotChoices().catch(() => null),
+      ]);
+      const merged: any = { ...nbCh };
+      if (sotCh) {
+        merged.video_port_types = sotCh.video_port_types || [];
+        merged.audio_port_types = sotCh.audio_port_types || [];
+        merged.sync_port_types = sotCh.sync_port_types || [];
+        merged.communication_port_types = sotCh.communication_port_types || [];
+        merged.ip_port_types = sotCh.ip_port_types || [];
+        merged.fiber_port_types = sotCh.fiber_port_types || [];
+        merged.control_port_types = sotCh.control_port_types || [];
+        merged.power_port_types = sotCh.power_port_types || [];
+      }
+      setNbChoices(merged);
+    } catch {
+      setNbChoices({ interface_types: [], front_port_types: [], rear_port_types: [] });
+    }
+    setBulkPortModalOpen(true);
+  };
+
+  const handleBulkPortSubmit = (
+    ports: Array<{ kind: string; name: string; type: string; direction: "in" | "out"; description: string }>,
+    separatorAfterIndices: number[],
+  ) => {
+    serverAwareUpdateGraph((g) => {
+      const selId = Array.from(selectedIds)[0];
+      const idx = g.devices.findIndex((d) => d.id === selId);
+      if (idx < 0) return g;
+      const copy: any = { ...g.devices[idx] };
+      ensureNBFields(copy);
+
+      const existingPortCount = (copy.ports || []).length;
+      const existingSeps: number[] = copy.portSeparators ? [...copy.portSeparators] : [];
+
+      for (const p of ports) {
+        const signalKind = p.kind; // Leonardo signal kind (video, audio, sync, ...)
+        const dir = p.direction === "out" ? "out" : "in";
+        const description =
+          p.description && !/dir=/.test(p.description)
+            ? `${p.description} | dir=${dir}`
+            : p.description || `dir=${dir}`;
+
+        // Store in NB interfaces array with signal_kind for SoT-DB sync
+        copy.__nb_interfaces = [
+          ...copy.__nb_interfaces,
+          {
+            name: p.name.trim(),
+            type: p.type.trim(),
+            description,
+            __direction: dir,
+            nb_family: signalKind,
+            signal_kind: signalKind,
+          },
+        ];
+
+        // Add visual port
+        const vDir: "IN" | "OUT" = dir === "out" ? "OUT" : "IN";
+        const signalTag = signalKind === "video" ? "video" : signalKind === "audio" ? "audio" : signalKind === "sync" ? "sync" : signalKind === "ip" ? "network" : signalKind === "fiber" ? "fiber" : signalKind === "control" ? "control" : signalKind === "power" ? "power" : undefined;
+        const newPortId = mkUid();
+        copy.ports = [
+          ...(copy.ports || []),
+          {
+            id: newPortId,
+            name: p.name.trim(),
+            type: String(p.type || "GEN").toUpperCase(),
+            direction: vDir,
+            kind: signalKind,
+            nb_family: signalKind,
+            signal_kind: signalKind,
+            tags: signalTag ? [signalTag] : undefined,
+          },
+        ];
+
+        if (copy.bayUnified && selectedBaySectionIdx != null && copy.bayUnified.sections[selectedBaySectionIdx]) {
+          const sections = copy.bayUnified.sections.map((s: any, i: number) =>
+            i === selectedBaySectionIdx ? { ...s, portIds: [...s.portIds, newPortId] } : s
+          );
+          copy.bayUnified = { ...copy.bayUnified, sections };
+        }
+      }
+
+      // Add separator lines: separatorAfterIndices are relative to the new ports,
+      // so offset them by existingPortCount to get absolute indices
+      const newSeps = separatorAfterIndices.map((i) => existingPortCount + i);
+      copy.portSeparators = [...existingSeps, ...newSeps].sort((a, b) => a - b);
+      if (copy.portSeparators.length === 0) delete copy.portSeparators;
+
+      const devices = g.devices.slice();
+      devices[idx] = copy;
+      return { ...g, devices };
+    });
+  };
+
   /* === Scales === */
   const idScale = Math.min(
     idMaxScale,
@@ -7027,6 +7128,19 @@ function LeonardoApp({
               title="Create a configurable dummy device on the canvas"
             >
               + Dummy Device
+            </button>
+          </div>
+
+          {/* Bulk Add Ports button */}
+          <div className="mt-4">
+            <button
+              type="button"
+              className="w-full px-3 py-2.5 rounded-xl font-semibold text-sm transition-all duration-150 disabled:opacity-40 disabled:cursor-not-allowed bg-gradient-to-r from-indigo-600/90 to-violet-600/90 hover:from-indigo-500/90 hover:to-violet-500/90 hover:shadow-[0_0_16px_rgba(99,102,241,0.25)] text-white border border-indigo-500/30"
+              onClick={openBulkPortModal}
+              disabled={!selectedIds.size}
+              title="Open bulk port editor — add multiple ports of any kind with separator lines"
+            >
+              + Add Ports
             </button>
           </div>
 
@@ -10707,6 +10821,13 @@ function LeonardoApp({
             positions: r.positions || 1,
           }));
         })()}
+      />
+
+      <BulkPortModal
+        open={bulkPortModalOpen}
+        onClose={() => setBulkPortModalOpen(false)}
+        onSubmit={handleBulkPortSubmit}
+        choices={nbChoices}
       />
 
       <HelpModal
