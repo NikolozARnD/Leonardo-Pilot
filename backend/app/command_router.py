@@ -179,7 +179,7 @@ class CommandRouter:
                 break
 
         # Update in graphsByCanvas.master.devices
-        master = state.get("graphsByCanvas", {}).get("master", {})
+        master = (state.get("graphsByCanvas") or {}).get("master", {})
         for d in master.get("devices", []):
             if d.get("id") == device_id:
                 if old_x is None:
@@ -191,7 +191,7 @@ class CommandRouter:
                 break
 
         # Also check all layer canvases
-        layers = state.get("graphsByCanvas", {}).get("layers", {})
+        layers = (state.get("graphsByCanvas") or {}).get("layers", {})
         for layer_key, layer_graph in layers.items():
             if isinstance(layer_graph, dict):
                 for d in layer_graph.get("devices", []):
@@ -231,11 +231,11 @@ class CommandRouter:
         _shift_list(state.get("deviceVertices", []))
 
         # graphsByCanvas.master.deviceVertices
-        master = state.get("graphsByCanvas", {}).get("master", {})
+        master = (state.get("graphsByCanvas") or {}).get("master", {})
         _shift_list(master.get("deviceVertices", []))
 
         # All layer canvases
-        layers = state.get("graphsByCanvas", {}).get("layers", {})
+        layers = (state.get("graphsByCanvas") or {}).get("layers", {})
         for layer_graph in layers.values():
             if isinstance(layer_graph, dict):
                 _shift_list(layer_graph.get("deviceVertices", []))
@@ -256,14 +256,14 @@ class CommandRouter:
         state["devices"] = devices
 
         # Always add to graphsByCanvas.master (devices are always synced to master)
-        master = state.get("graphsByCanvas", {}).get("master", {})
+        master = (state.get("graphsByCanvas") or {}).get("master", {})
         if "devices" in master:
             if not any(d.get("id") == device_id for d in master["devices"]):
                 master["devices"].append(device)
 
         # If added on a layer canvas, also add to that specific layer
         if canvas_id != "master":
-            layers = state.get("graphsByCanvas", {}).get("layers", {})
+            layers = (state.get("graphsByCanvas") or {}).get("layers", {})
             layer_graph = layers.get(canvas_id)
             if isinstance(layer_graph, dict) and "devices" in layer_graph:
                 if not any(d.get("id") == device_id for d in layer_graph["devices"]):
@@ -299,7 +299,7 @@ class CommandRouter:
         ]
 
         # Remove from graphsByCanvas.master
-        master = state.get("graphsByCanvas", {}).get("master", {})
+        master = (state.get("graphsByCanvas") or {}).get("master", {})
         if "devices" in master:
             old_master = master["devices"]
             new_master = [d for d in old_master if d.get("id") != device_id]
@@ -318,7 +318,7 @@ class CommandRouter:
             ]
 
         # Remove from all layer canvases
-        layers = state.get("graphsByCanvas", {}).get("layers", {})
+        layers = (state.get("graphsByCanvas") or {}).get("layers", {})
         for layer_key, layer_graph in layers.items():
             if isinstance(layer_graph, dict):
                 if "devices" in layer_graph:
@@ -359,7 +359,7 @@ class CommandRouter:
                 break
 
         # Update in graphsByCanvas.master.devices
-        master = state.get("graphsByCanvas", {}).get("master", {})
+        master = (state.get("graphsByCanvas") or {}).get("master", {})
         for d in master.get("devices", []):
             if d.get("id") == device_id:
                 d.update(updates)
@@ -367,7 +367,7 @@ class CommandRouter:
                 break
 
         # Update in all layer canvases
-        layers = state.get("graphsByCanvas", {}).get("layers", {})
+        layers = (state.get("graphsByCanvas") or {}).get("layers", {})
         for layer_key, layer_graph in layers.items():
             if isinstance(layer_graph, dict):
                 for d in layer_graph.get("devices", []):
@@ -401,12 +401,12 @@ class CommandRouter:
         state["connections"] = connections
 
         # Add to graphsByCanvas.master.connections
-        master = state.get("graphsByCanvas", {}).get("master", {})
+        master = (state.get("graphsByCanvas") or {}).get("master", {})
         if "connections" in master:
             master["connections"].append(connection)
 
         # Add to all layer canvases
-        layers = state.get("graphsByCanvas", {}).get("layers", {})
+        layers = (state.get("graphsByCanvas") or {}).get("layers", {})
         for layer_key, layer_graph in layers.items():
             if isinstance(layer_graph, dict) and "connections" in layer_graph:
                 layer_graph["connections"].append(connection)
@@ -458,7 +458,7 @@ class CommandRouter:
         state["connections"] = new_conns
 
         # Remove from graphsByCanvas.master.connections
-        master = state.get("graphsByCanvas", {}).get("master", {})
+        master = (state.get("graphsByCanvas") or {}).get("master", {})
         if "connections" in master:
             old_master = master["connections"]
             new_master = [c for c in old_master if not matches(c)]
@@ -467,7 +467,7 @@ class CommandRouter:
             master["connections"] = new_master
 
         # Remove from all layer canvases
-        layers = state.get("graphsByCanvas", {}).get("layers", {})
+        layers = (state.get("graphsByCanvas") or {}).get("layers", {})
         for layer_key, layer_graph in layers.items():
             if isinstance(layer_graph, dict) and "connections" in layer_graph:
                 old_layer = layer_graph["connections"]
@@ -528,12 +528,12 @@ class CommandRouter:
         _add_to_list(dv)
 
         # graphsByCanvas.master.deviceVertices
-        master = state.get("graphsByCanvas", {}).get("master", {})
+        master = (state.get("graphsByCanvas") or {}).get("master", {})
         if "deviceVertices" in master:
             _add_to_list(master["deviceVertices"])
 
         # All layer canvases
-        layers = state.get("graphsByCanvas", {}).get("layers", {})
+        layers = (state.get("graphsByCanvas") or {}).get("layers", {})
         for layer_graph in layers.values():
             if isinstance(layer_graph, dict) and "deviceVertices" in layer_graph:
                 _add_to_list(layer_graph["deviceVertices"])
@@ -556,7 +556,7 @@ class CommandRouter:
         state["deviceVertices"] = new
 
         # graphsByCanvas.master.deviceVertices
-        master = state.get("graphsByCanvas", {}).get("master", {})
+        master = (state.get("graphsByCanvas") or {}).get("master", {})
         if "deviceVertices" in master:
             old_m = master["deviceVertices"]
             new_m = [v for v in old_m if v.get("id") != vertex_id]
@@ -565,7 +565,7 @@ class CommandRouter:
             master["deviceVertices"] = new_m
 
         # All layer canvases
-        layers = state.get("graphsByCanvas", {}).get("layers", {})
+        layers = (state.get("graphsByCanvas") or {}).get("layers", {})
         for layer_graph in layers.values():
             if isinstance(layer_graph, dict) and "deviceVertices" in layer_graph:
                 old_l = layer_graph["deviceVertices"]
@@ -601,12 +601,12 @@ class CommandRouter:
             found = True
 
         # graphsByCanvas.master.deviceVertices
-        master = state.get("graphsByCanvas", {}).get("master", {})
+        master = (state.get("graphsByCanvas") or {}).get("master", {})
         if _update_vertex(master.get("deviceVertices", [])):
             found = True
 
         # All layer canvases
-        layers = state.get("graphsByCanvas", {}).get("layers", {})
+        layers = (state.get("graphsByCanvas") or {}).get("layers", {})
         for layer_graph in layers.values():
             if isinstance(layer_graph, dict):
                 if _update_vertex(layer_graph.get("deviceVertices", [])):
