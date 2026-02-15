@@ -2,6 +2,7 @@ import type { UiState } from "./editorSlice";
 
 const UI_STATE_KEY = "leonardo_ui_state_v1";
 const VIEWPORT_STATE_KEY = "leonardo_viewport_v1";
+const VIEWPORT_PER_CANVAS_KEY = "leonardo_viewport_per_canvas_v1";
 
 export function loadUiState(): Partial<UiState> | null {
   try {
