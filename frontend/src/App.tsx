@@ -4028,10 +4028,18 @@ function LeonardoApp({
       [activeLayer, handleMasterDeviceSelected, rackLayout.racks, setCanvasView],
     );
 
-  const onCanvasChange = (
-    next: GraphState,
-    opts?: { skipHistory?: boolean; markDirty?: boolean }
-  ) => serverAwareUpdateGraph(next, opts);
+  // Use a ref so the Canvas `onChange` callback is truly stable.
+  // Without this, the duplicate-ID-fix useEffect in Canvas.tsx re-runs on
+  // every render (because its `[graph, onChange]` dep sees a new function),
+  // which can overwrite the graph with stale closure values during rebuild.
+  const serverAwareUpdateGraphRef = useRef(serverAwareUpdateGraph);
+  serverAwareUpdateGraphRef.current = serverAwareUpdateGraph;
+
+  const onCanvasChange = useCallback(
+    (next: GraphState, opts?: { skipHistory?: boolean; markDirty?: boolean }) =>
+      serverAwareUpdateGraphRef.current(next, opts),
+    []
+  );
 
   const handleSelectedVerticesChange = useCallback(
     (ids: Set<string>, opts?: { preserveDevices?: boolean; preserveConnections?: boolean }) => {
@@ -7801,7 +7809,7 @@ function LeonardoApp({
                   }}
 
                   /* Graph changes from canvas (move devices, add connections, etc.) */
-                  onChange={(next, opts) => onCanvasChange(next, opts)}
+                  onChange={onCanvasChange}
                   onSelectVertex={handleSelectVertex}
                   onLayerSelect={handleLayerSelect}
                   onOpenInLayer={handleOpenInLayer}
