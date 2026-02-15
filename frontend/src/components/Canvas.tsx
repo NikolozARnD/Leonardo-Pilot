@@ -3017,6 +3017,8 @@ export function Canvas({
           mode === "routeDraw" &&
           (target === canvasRef.current ||
             target === worldRef.current ||
+            isSvgBackground ||
+            (target instanceof Element && target.hasAttribute("data-world-background")) ||
             (target instanceof Element && target.closest("[data-world-overlay]")))
         ) {
           const p = clientToWorld(e, viewport);
@@ -3039,6 +3041,8 @@ export function Canvas({
           drawingTool !== "select" &&
           (target === canvasRef.current ||
             target === worldRef.current ||
+            isSvgBackground ||
+            (target instanceof Element && target.hasAttribute("data-world-background")) ||
             (target instanceof Element && target.closest("[data-world-overlay]")))
         ) {
           const p = clientToWorld(e, viewport);
@@ -3063,6 +3067,7 @@ export function Canvas({
 
         if (
           isBackgroundTarget &&
+          !(drawingMode && drawingTool && drawingTool !== "select") &&
           (mode === "selectAll" || mode === "selectCables" || mode === "selectDevices" || mode === "selectVertices")
         ) {
           const p0 = clientToWorld(e, viewport);
@@ -3072,7 +3077,7 @@ export function Canvas({
           return;
         }
 
-        if (isBackgroundTarget && !isConnectionPath) {
+        if (isBackgroundTarget && !isConnectionPath && !(drawingMode && drawingTool && drawingTool !== "select")) {
           onClearSelection();
           updateConnectionSelection(new Set());
           onClearFocusedPorts();
