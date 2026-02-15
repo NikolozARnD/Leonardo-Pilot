@@ -3052,6 +3052,47 @@ function LeonardoApp({
     } else if (nextRackLayout.racks.length > 0) {
       setCanvasKind("master");
     }
+    // Reset viewport when loading a project without a saved canvas view.
+    // Without this, the viewport from a previous project persists via
+    // localStorage, causing the canvas to show an empty area far from
+    // where devices are actually placed (origin ~80,80).
+    if (!persistedView) {
+      const loadedGraphs = buildGraphsFromState(state);
+      const masterDevices = loadedGraphs.master?.devices ?? [];
+      if (masterDevices.length > 0) {
+        // Fit viewport to existing devices
+        let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+        for (const d of masterDevices) {
+          const dx = typeof d.x === "number" && isFinite(d.x) ? d.x : 0;
+          const dy = typeof d.y === "number" && isFinite(d.y) ? d.y : 0;
+          const dw = d.w ?? 160;
+          const dh = d.h ?? 128;
+          minX = Math.min(minX, dx);
+          minY = Math.min(minY, dy);
+          maxX = Math.max(maxX, dx + dw);
+          maxY = Math.max(maxY, dy + dh);
+        }
+        const estW = window.innerWidth * 0.6;
+        const estH = window.innerHeight * 0.8;
+        const pad = 80;
+        const contentW = maxX - minX || 1;
+        const contentH = maxY - minY || 1;
+        const fitZoom = Math.min(1, Math.min(
+          (estW - pad * 2) / contentW,
+          (estH - pad * 2) / contentH,
+        ));
+        const cx = (minX + maxX) / 2;
+        const cy = (minY + maxY) / 2;
+        setZoom(fitZoom);
+        setPan({ x: estW / 2 - cx * fitZoom, y: estH / 2 - cy * fitZoom });
+        saveViewportState({ zoom: fitZoom, pan: { x: estW / 2 - cx * fitZoom, y: estH / 2 - cy * fitZoom } });
+      } else {
+        // Empty project — center viewport at origin where new devices appear
+        setZoom(1);
+        setPan({ x: 0, y: 0 });
+        saveViewportState({ zoom: 1, pan: { x: 0, y: 0 } });
+      }
+    }
     // Mark initial rack load as done so syncProjectFromServer doesn't
     // re-apply the canvas view and potentially override what we just set.
     initialRackLoadRef.current = true;

@@ -4562,7 +4562,7 @@ export function Canvas({
           <button
             type="button"
             className={`grid h-6 w-6 place-items-center rounded transition hover:bg-white/10 hover:text-white ${defaultArea ? "text-sky-400" : "text-slate-300"}`}
-            title={defaultArea ? "Go to default area (Shift+click to set)" : "Set default area (Shift+click)"}
+            title={defaultArea ? "Go to home area (Shift+click to set)" : "Go to devices (Shift+click to set home area)"}
             onClick={(e) => {
               if (e.shiftKey) {
                 const rect = canvasRef.current?.getBoundingClientRect();
@@ -4571,6 +4571,7 @@ export function Canvas({
                 const centerY = (rect.height / 2 - pan.y) / zoom;
                 onDefaultAreaChange?.({ x: centerX, y: centerY, zoom });
               } else if (defaultArea) {
+                // Navigate to saved default area
                 const rect = canvasRef.current?.getBoundingClientRect();
                 if (!rect) return;
                 onViewChange({
@@ -4578,6 +4579,48 @@ export function Canvas({
                   pan: {
                     x: rect.width / 2 - defaultArea.x * defaultArea.zoom,
                     y: rect.height / 2 - defaultArea.y * defaultArea.zoom,
+                  },
+                });
+              } else if (devices.length > 0) {
+                // No default area set — fit to devices (same as "Fit to View")
+                const rect = canvasRef.current?.getBoundingClientRect();
+                if (!rect) return;
+                let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+                for (const d of devices) {
+                  const dw = d.w ?? BOX_W;
+                  const dh = (d.h ?? BOX_H) + BODY_PAD_TOP;
+                  minX = Math.min(minX, d.x);
+                  minY = Math.min(minY, d.y);
+                  maxX = Math.max(maxX, d.x + dw);
+                  maxY = Math.max(maxY, d.y + dh);
+                }
+                const contentW = maxX - minX || 1;
+                const contentH = maxY - minY || 1;
+                const pad = 60;
+                const fitZoom = clampZoom(Math.min(
+                  (rect.width - pad * 2) / contentW,
+                  (rect.height - pad * 2) / contentH,
+                ));
+                const cx = (minX + maxX) / 2;
+                const cy = (minY + maxY) / 2;
+                onViewChange({
+                  zoom: fitZoom,
+                  pan: {
+                    x: rect.width / 2 - cx * fitZoom,
+                    y: rect.height / 2 - cy * fitZoom,
+                  },
+                });
+              } else {
+                // No devices, no default area — go to origin where new devices will appear
+                const rect = canvasRef.current?.getBoundingClientRect();
+                if (!rect) return;
+                const originZoom = 1;
+                // Devices are placed starting at (80, 80), center view there
+                onViewChange({
+                  zoom: originZoom,
+                  pan: {
+                    x: rect.width / 2 - 80 * originZoom,
+                    y: rect.height / 2 - 80 * originZoom,
                   },
                 });
               }
