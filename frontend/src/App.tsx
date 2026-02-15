@@ -879,6 +879,9 @@ function LeonardoApp({
   const netboxActivated = useStore((s) => s.ui.netboxActivated);
   const [showNetboxRegistry, setShowNetboxRegistry] = useState(false);
   const [showNetboxFields, setShowNetboxFields] = useState(false);
+  // Detachable Control tab sections: sections promoted to standalone tabs
+  const [pinnedSections, setPinnedSections] = useState<string[]>([]);
+  const [activePinnedSection, setActivePinnedSection] = useState<string | null>(null);
   const [draftDeviceName, setDraftDeviceName] = useState("");
   const [isEditingDeviceName, setIsEditingDeviceName] = useState(false);
   const [deviceNameEdited, setDeviceNameEdited] = useState(false);
@@ -7791,7 +7794,23 @@ function LeonardoApp({
             />
           ) : (
             <>
-          <div className="flex items-center gap-1.5 mb-3 flex-wrap">
+          <div
+            className="flex items-center gap-1.5 mb-3 flex-wrap"
+            onDragOver={(e) => {
+              if (e.dataTransfer.types.includes("application/x-leonardo-section")) {
+                e.preventDefault();
+                e.dataTransfer.dropEffect = "move";
+              }
+            }}
+            onDrop={(e) => {
+              const sectionId = e.dataTransfer.getData("application/x-leonardo-section");
+              if (sectionId && !pinnedSections.includes(sectionId)) {
+                setPinnedSections((prev) => [...prev, sectionId]);
+                setActivePinnedSection(sectionId);
+                setRightTab("control"); // keep underlying tab as control
+              }
+            }}
+          >
               {([
                 { key: "properties", label: "Properties", color: "sky" },
                 { key: "control", label: "Control", color: "amber" },
@@ -7799,7 +7818,7 @@ function LeonardoApp({
                 { key: "crosspoints", label: "Cross Points", color: "violet" },
                 { key: "river", label: "River", color: "teal" },
               ] as const).map((tab) => {
-                const isActive = rightTab === tab.key;
+                const isActive = rightTab === tab.key && !activePinnedSection;
                 const activeColors: Record<string, string> = {
                   sky: "bg-sky-500/15 text-sky-300 border-sky-500/40 shadow-[0_0_8px_rgba(56,189,248,0.08)]",
                   amber: "bg-amber-500/15 text-amber-300 border-amber-500/40 shadow-[0_0_8px_rgba(245,158,11,0.08)]",
@@ -7811,7 +7830,7 @@ function LeonardoApp({
                   <button
                     key={tab.key}
                     type="button"
-                    onClick={() => setRightTab(tab.key)}
+                    onClick={() => { setRightTab(tab.key); setActivePinnedSection(null); }}
                     className={`px-3 py-1.5 text-[11px] font-medium rounded-lg border transition-all duration-150 ${
                       isActive
                         ? activeColors[tab.color]
@@ -7822,11 +7841,41 @@ function LeonardoApp({
                   </button>
                 );
               })}
+              {/* Pinned (detached) section tabs */}
+              {pinnedSections.map((secId) => {
+                const secLabel = secId === "ports" ? "Ports" : secId === "cables" ? "Cables" : secId === "comments" ? "Comments" : secId;
+                const isActive = activePinnedSection === secId;
+                return (
+                  <button
+                    key={`pinned-${secId}`}
+                    type="button"
+                    onClick={() => setActivePinnedSection(secId)}
+                    className={`px-2.5 py-1.5 text-[11px] font-medium rounded-lg border transition-all duration-150 flex items-center gap-1.5 ${
+                      isActive
+                        ? "bg-orange-500/15 text-orange-300 border-orange-500/40 shadow-[0_0_8px_rgba(251,146,60,0.08)]"
+                        : "bg-slate-800/60 text-slate-400 border-slate-700/50 hover:bg-slate-700/60 hover:text-slate-300"
+                    }`}
+                  >
+                    {secLabel}
+                    <span
+                      className="text-[9px] text-slate-500 hover:text-red-400 ml-0.5"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setPinnedSections((prev) => prev.filter((s) => s !== secId));
+                        if (activePinnedSection === secId) setActivePinnedSection(null);
+                      }}
+                      title="Dock back to Control tab"
+                    >
+                      ✕
+                    </span>
+                  </button>
+                );
+              })}
           </div>
 
           {showRightPanel && (
             <>
-              <div className={rightTab === "properties" ? "h-full" : "hidden"}>
+              <div className={rightTab === "properties" && !activePinnedSection ? "h-full" : "hidden"}>
                 <PropertiesTab
                   graph={graph}
                   selectedDeviceId={selectedIds.size ? Array.from(selectedIds)[0] : null}
@@ -7836,11 +7885,13 @@ function LeonardoApp({
               </div>
 
               {/* Control tab body */}
-              <div className={rightTab === "control" ? "space-y-4" : "hidden"}>
+              <div className={(rightTab === "control" && !activePinnedSection) || activePinnedSection ? "space-y-4" : "hidden"}>
+                {!activePinnedSection && (
                 <div className="rounded-xl border border-amber-500/20 bg-gradient-to-r from-amber-500/5 via-transparent to-transparent px-3 py-2">
                   <div className="text-[10px] uppercase tracking-widest text-amber-400/70 font-semibold">Control</div>
                   <div className="text-xs text-slate-400 mt-0.5">Device configuration and port management.</div>
                 </div>
+                )}
 
                 {(() => {
                   const id = Array.from(selectedIds)[0];
@@ -7963,6 +8014,7 @@ function LeonardoApp({
 
                   return (
                     <div className="space-y-3">
+                      {!activePinnedSection && (<>
                       {/* Device Identity Card */}
                       <div className="rounded-lg border border-slate-700/60 bg-gradient-to-br from-slate-800/80 to-slate-900/80 border-l-2 border-l-amber-500/60 overflow-hidden">
                         <div className="px-3 py-2 border-b border-slate-700/30 bg-amber-500/5">
@@ -8587,11 +8639,20 @@ function LeonardoApp({
                       </div>
                         </div>
                       </div>
-
+                      </>)}
 
                       {/* Port management with multi-select, tagging, reorder */}
+                      {(activePinnedSection === "ports" || !pinnedSections.includes("ports")) && (
                       <div className="rounded-lg border border-slate-700/60 bg-gradient-to-br from-slate-800/80 to-slate-900/80 border-l-2 border-l-amber-500/60 overflow-hidden">
-                        <div className="px-3 py-2 border-b border-slate-700/30 bg-amber-500/5 flex items-center justify-between">
+                        <div
+                          className="px-3 py-2 border-b border-slate-700/30 bg-amber-500/5 flex items-center justify-between cursor-grab"
+                          draggable
+                          onDragStart={(e) => {
+                            e.dataTransfer.setData("application/x-leonardo-section", "ports");
+                            e.dataTransfer.effectAllowed = "move";
+                          }}
+                          title="Drag to tab bar to detach as standalone tab"
+                        >
                           <div className="text-[11px] font-semibold text-amber-300 flex items-center gap-2">
                             <span className="w-1.5 h-1.5 rounded-full bg-amber-400" />
                             Ports
@@ -8788,15 +8849,46 @@ function LeonardoApp({
                           </div>
                         )}
 
+                        {/* Add Separator button */}
+                        {dev.ports.length >= 2 && (
+                          <div className="mb-2">
+                            <button
+                              className="px-2 py-1 rounded-md bg-orange-800/60 hover:bg-orange-700/60 text-[10px] text-orange-300 border border-orange-600/40 transition-colors"
+                              onClick={() => {
+                                // Add separator after the last selected port, or after the first port
+                                const sorted = dev.ports
+                                  .map((p, i) => ({ id: p.id, idx: i }))
+                                  .filter((x) => selectedPortIds.has(x.id))
+                                  .sort((a, b) => a.idx - b.idx);
+                                const afterIdx = sorted.length > 0 ? sorted[sorted.length - 1].idx : 0;
+                                if (afterIdx >= dev.ports.length - 1) return; // can't add after last port
+                                const existing = dev.portSeparators ?? [];
+                                if (existing.includes(afterIdx)) return; // already exists
+                                serverAwareUpdateGraph((g) => ({
+                                  ...g,
+                                  devices: g.devices.map((d) =>
+                                    d.id === dev.id
+                                      ? { ...d, portSeparators: [...existing, afterIdx].sort((a, b) => a - b) }
+                                      : d
+                                  ),
+                                }));
+                              }}
+                              title="Add a horizontal separator line between ports"
+                            >
+                              + Separator Line
+                            </button>
+                          </div>
+                        )}
                         {dev.ports.length === 0 ? (
                           <div className="text-slate-500 text-sm">No ports.</div>
                         ) : (
-                          <div className="space-y-1 max-h-[300px] overflow-y-auto">
+                          <div className={`space-y-1 overflow-y-auto ${activePinnedSection === "ports" ? "" : "max-h-[300px]"}`}>
                             {dev.ports.map((p, portIdx) => {
                               const isSelected = selectedPortIds.has(p.id);
+                              const hasSeparatorAfter = (dev.portSeparators ?? []).includes(portIdx);
                               return (
+                                <React.Fragment key={p.id}>
                                 <div
-                                  key={p.id}
                                   draggable
                                   onDragStart={(e) => {
                                     setPortDragIdx(portIdx);
@@ -8931,9 +9023,14 @@ function LeonardoApp({
                                         .map((c) => c.label!);
                                       serverAwareUpdateGraph((g) => ({
                                         ...g,
-                                        devices: g.devices.map((d) =>
-                                          d.id === dev.id ? { ...d, ports: d.ports.filter((x) => x.id !== p.id) } : d
-                                        ),
+                                        devices: g.devices.map((d) => {
+                                          if (d.id !== dev.id) return d;
+                                          // Adjust separators when a port is removed
+                                          const newSeps = (d.portSeparators ?? [])
+                                            .map((s) => (s > portIdx ? s - 1 : s))
+                                            .filter((s) => s >= 0 && s < d.ports.length - 2);
+                                          return { ...d, ports: d.ports.filter((x) => x.id !== p.id), portSeparators: newSeps.length > 0 ? newSeps : undefined };
+                                        }),
                                         connections: g.connections.filter((c) => {
                                           const fromHit = c.from?.deviceId === dev.id && (c.from?.portName === p.name || c.from?.portId === (p as any).id);
                                           const toHit = c.to?.deviceId === dev.id && (c.to?.portName === p.name || c.to?.portId === (p as any).id);
@@ -8951,16 +9048,85 @@ function LeonardoApp({
                                     x
                                   </button>
                                 </div>
+                                {/* Separator line after this port */}
+                                {hasSeparatorAfter && (
+                                  <div className="flex items-center gap-1 py-0.5 group">
+                                    <div className="flex-1 border-t-2 border-dashed border-orange-500/60" />
+                                    <button
+                                      className="px-1 py-0 rounded text-[9px] text-orange-400 hover:text-orange-200 opacity-0 group-hover:opacity-100 transition-opacity"
+                                      onClick={() => {
+                                        // Move separator up (decrease index)
+                                        if (portIdx <= 0) return;
+                                        serverAwareUpdateGraph((g) => ({
+                                          ...g,
+                                          devices: g.devices.map((d) => {
+                                            if (d.id !== dev.id) return d;
+                                            const newSeps = (d.portSeparators ?? []).map((s) => (s === portIdx ? portIdx - 1 : s));
+                                            return { ...d, portSeparators: [...new Set(newSeps)].sort((a, b) => a - b) };
+                                          }),
+                                        }));
+                                      }}
+                                      title="Move separator up"
+                                    >
+                                      ▲
+                                    </button>
+                                    <button
+                                      className="px-1 py-0 rounded text-[9px] text-orange-400 hover:text-orange-200 opacity-0 group-hover:opacity-100 transition-opacity"
+                                      onClick={() => {
+                                        // Move separator down (increase index)
+                                        if (portIdx >= dev.ports.length - 2) return;
+                                        serverAwareUpdateGraph((g) => ({
+                                          ...g,
+                                          devices: g.devices.map((d) => {
+                                            if (d.id !== dev.id) return d;
+                                            const newSeps = (d.portSeparators ?? []).map((s) => (s === portIdx ? portIdx + 1 : s));
+                                            return { ...d, portSeparators: [...new Set(newSeps)].sort((a, b) => a - b) };
+                                          }),
+                                        }));
+                                      }}
+                                      title="Move separator down"
+                                    >
+                                      ▼
+                                    </button>
+                                    <button
+                                      className="px-1 py-0 rounded text-[9px] text-red-400 hover:text-red-200 opacity-0 group-hover:opacity-100 transition-opacity"
+                                      onClick={() => {
+                                        serverAwareUpdateGraph((g) => ({
+                                          ...g,
+                                          devices: g.devices.map((d) =>
+                                            d.id === dev.id
+                                              ? { ...d, portSeparators: (d.portSeparators ?? []).filter((s) => s !== portIdx) }
+                                              : d
+                                          ),
+                                        }));
+                                      }}
+                                      title="Remove separator"
+                                    >
+                                      ✕
+                                    </button>
+                                  </div>
+                                )}
+                                </React.Fragment>
                               );
                             })}
                           </div>
                         )}
                         </div>
                       </div>
+                      )}
 
                       {/* Cables */}
+                      {(activePinnedSection === "cables" || !pinnedSections.includes("cables")) && (
                       <div className="rounded-lg border border-slate-700/60 bg-gradient-to-br from-slate-800/80 to-slate-900/80 border-l-2 border-l-sky-500/60 overflow-hidden">
-                        <div className="px-3 py-2 border-b border-slate-700/30 bg-sky-500/5">
+                        <div
+                          className="px-3 py-2 border-b border-slate-700/30 bg-sky-500/5 cursor-grab"
+                          draggable
+                          onDragStart={(e) => {
+                            e.dataTransfer.setData("application/x-leonardo-section", "cables");
+                            e.dataTransfer.effectAllowed = "move";
+                          }}
+                          title="Drag to tab bar to detach as standalone tab"
+                        >
                           <div className="text-[11px] font-semibold text-sky-300 flex items-center gap-2">
                             <span className="w-1.5 h-1.5 rounded-full bg-sky-400" />
                             Cables
@@ -9099,10 +9265,20 @@ function LeonardoApp({
                       })()}
                         </div>
                       </div>
+                      )}
 
                       {/* Port comments */}
+                      {(activePinnedSection === "comments" || !pinnedSections.includes("comments")) && (
                       <div className="rounded-lg border border-slate-700/60 bg-gradient-to-br from-slate-800/80 to-slate-900/80 border-l-2 border-l-violet-500/60 overflow-hidden">
-                        <div className="px-3 py-2 border-b border-slate-700/30 bg-violet-500/5">
+                        <div
+                          className="px-3 py-2 border-b border-slate-700/30 bg-violet-500/5 cursor-grab"
+                          draggable
+                          onDragStart={(e) => {
+                            e.dataTransfer.setData("application/x-leonardo-section", "comments");
+                            e.dataTransfer.effectAllowed = "move";
+                          }}
+                          title="Drag to tab bar to detach as standalone tab"
+                        >
                           <div className="text-[11px] font-semibold text-violet-300 flex items-center gap-2">
                             <span className="w-1.5 h-1.5 rounded-full bg-violet-400" />
                             Port Comments
@@ -9203,6 +9379,7 @@ function LeonardoApp({
                         )}
                         </div>
                       </div>
+                      )}
 
                       {/* NetBox Fields toggle - only visible when netbox is activated */}
                       {netboxActivated && (
@@ -9449,7 +9626,7 @@ function LeonardoApp({
                 })()}
               </div>
               {/* SoT-DB tab body */}
-              <div className={rightTab === "sotdb" ? "space-y-4" : "hidden"}>
+              <div className={rightTab === "sotdb" && !activePinnedSection ? "space-y-4" : "hidden"}>
                 <div className="rounded-xl border border-emerald-500/20 bg-gradient-to-r from-emerald-500/5 via-transparent to-transparent px-3 py-2">
                   <div className="text-[10px] uppercase tracking-widest text-emerald-400/70 font-semibold">Leonardo Source of Truth</div>
                   <div className="text-xs text-slate-400 mt-0.5">Database information for the selected device.</div>
@@ -9596,7 +9773,7 @@ function LeonardoApp({
               </div>
 
               {/* Cross Points tab body */}
-              <div className={rightTab === "crosspoints" ? "space-y-4" : "hidden"}>
+              <div className={rightTab === "crosspoints" && !activePinnedSection ? "space-y-4" : "hidden"}>
                 <div className="rounded-xl border border-violet-500/20 bg-gradient-to-r from-violet-500/5 via-transparent to-transparent px-3 py-2">
                   <div className="text-[10px] uppercase tracking-widest text-violet-400/70 font-semibold">Cross Points</div>
                   <div className="text-xs text-slate-400 mt-0.5">Internal routing matrix for the selected device.</div>
@@ -9705,7 +9882,7 @@ function LeonardoApp({
               </div>
 
               {/* River tab body */}
-              <div className={rightTab === "river" ? "space-y-4" : "hidden"}>
+              <div className={rightTab === "river" && !activePinnedSection ? "space-y-4" : "hidden"}>
                 <div className="rounded-xl border border-teal-500/20 bg-gradient-to-r from-teal-500/5 via-transparent to-transparent px-3 py-2 mb-1">
                   <div className="text-[10px] uppercase tracking-widest text-teal-400/70 font-semibold">River</div>
                   <div className="text-xs text-slate-400 mt-0.5">Vertex routing and cable paths.</div>

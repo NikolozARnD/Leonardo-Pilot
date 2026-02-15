@@ -284,6 +284,76 @@ function pinYLocalBody(bodyH: number, count: number, idx: number): number {
   return innerTop + gap * (idx + 1);
 }
 
+// ---- Port separator helpers ----
+const SEP_DIVIDER_H = 12;
+
+/** Build a section map and layout from portSeparators. Returns null if no separators. */
+function computeSepSections(
+  device: Device,
+  visiblePorts: Port[],
+  bodyH: number
+): {
+  sectionMap: Map<string, number>;
+  sectionLayout: Array<{ yStart: number; yEnd: number; sectionH: number }>;
+  dividerYs: number[];
+} | null {
+  const seps = device.portSeparators;
+  if (!seps || seps.length === 0) return null;
+  const fullPorts = device.ports ?? [];
+  if (fullPorts.length === 0) return null;
+
+  // Build section map from device's full port array
+  const sectionMap = new Map<string, number>();
+  let secIdx = 0;
+  for (let i = 0; i < fullPorts.length; i++) {
+    sectionMap.set(fullPorts[i].id, secIdx);
+    if (seps.includes(i) && i < fullPorts.length - 1) secIdx++;
+  }
+  const numSections = secIdx + 1;
+
+  // Compute section weights from visible ports
+  const sectionWeights: number[] = [];
+  for (let s = 0; s < numSections; s++) {
+    const secPorts = visiblePorts.filter((p) => sectionMap.get(p.id) === s);
+    const inCount = secPorts.filter((p) => getPortDirection(p) === "IN").length;
+    const outCount = secPorts.filter((p) => getPortDirection(p) === "OUT").length;
+    sectionWeights.push(Math.max(inCount, outCount, 1));
+  }
+  const totalWeight = sectionWeights.reduce((a, b) => a + b, 0) || 1;
+
+  const availableH = bodyH - BODY_PAD_TOP - BODY_PAD_BOTTOM;
+  const totalDividerSpace = (numSections - 1) * SEP_DIVIDER_H;
+  const portAreaH = Math.max(0, availableH - totalDividerSpace);
+
+  const sectionLayout: Array<{ yStart: number; yEnd: number; sectionH: number }> = [];
+  const dividerYs: number[] = [];
+  let yOffset = BODY_PAD_TOP;
+
+  for (let i = 0; i < numSections; i++) {
+    const sectionH = Math.max(20, (sectionWeights[i] / totalWeight) * portAreaH);
+    sectionLayout.push({ yStart: yOffset, yEnd: yOffset + sectionH, sectionH });
+    yOffset += sectionH;
+    if (i < numSections - 1) {
+      dividerYs.push(yOffset + SEP_DIVIDER_H / 2);
+      yOffset += SEP_DIVIDER_H;
+    }
+  }
+
+  return { sectionMap, sectionLayout, dividerYs };
+}
+
+/** Compute Y for a port within a separator section */
+function pinYSepSection(
+  sectionLayout: { yStart: number; sectionH: number },
+  count: number,
+  idx: number
+): number {
+  const { yStart, sectionH } = sectionLayout;
+  if (count <= 1) return yStart + sectionH / 2;
+  const gap = sectionH / (count + 1);
+  return yStart + gap * (idx + 1);
+}
+
 function deviceCenter(device?: Device) {
   const w = device?.w ?? BOX_W;
   const h = device?.h ?? BOX_H;
@@ -307,7 +377,24 @@ function getPortWorldPosition(
 
   const w = device.w ?? BOX_W; // BODY width
   const h = device.h ?? BOX_H; // BODY height
-  const y = (device.y ?? 0) + pinYLocalBody(h, byDir.length, idx);
+
+  // Separator-aware Y positioning
+  const sepSections = computeSepSections(device, ports, h);
+  let y: number;
+  if (sepSections) {
+    const secIdx = sepSections.sectionMap.get(port.id) ?? 0;
+    const sec = sepSections.sectionLayout[secIdx];
+    if (sec) {
+      const portsInSec = byDir.filter((p) => sepSections.sectionMap.get(p.id) === secIdx);
+      const idxInSec = portsInSec.findIndex((p) => p.id === port.id || p.name === port.name);
+      y = (device.y ?? 0) + pinYSepSection(sec, portsInSec.length, Math.max(0, idxInSec));
+    } else {
+      y = (device.y ?? 0) + pinYLocalBody(h, byDir.length, idx);
+    }
+  } else {
+    y = (device.y ?? 0) + pinYLocalBody(h, byDir.length, idx);
+  }
+
   const x = portDir === "IN"
     ? (device.x ?? 0) + PIN_INSET
     : (device.x ?? 0) + w - PIN_INSET;
@@ -357,7 +444,10 @@ function minBodySizeForDevice(d: Device, portsOverride?: Port[]) {
 
   const minPortSpacing = 24;
   const minInnerHeight = maxPorts > 1 ? (maxPorts - 1) * minPortSpacing : 20;
-  const minH = Math.max(BOX_H, BODY_PAD_TOP + BODY_PAD_BOTTOM + minInnerHeight); // BODY ONLY
+  // Add space for separator dividers
+  const sepCount = (d.portSeparators ?? []).length;
+  const sepSpace = sepCount * SEP_DIVIDER_H;
+  const minH = Math.max(BOX_H, BODY_PAD_TOP + BODY_PAD_BOTTOM + minInnerHeight + sepSpace); // BODY ONLY
 
   // Width: rough text width on both sides + pins + middle gap
   const CHAR_W = Math.ceil(PORT_FONT * 0.6);
@@ -2463,6 +2553,60 @@ export function Canvas({
     raf?: number;
   }>(null);
 
+  // Port separator line dragging state
+  const [sepLineDrag, setSepLineDrag] = useState<null | {
+    deviceId: string;
+    sepArrayIdx: number; // index within portSeparators array
+    origSepValue: number; // the original separator value (port index)
+    sy: number; // starting clientY
+    lastApplied: number; // last applied separator value
+  }>(null);
+  const sepDragHistoryPushed = useRef(false);
+
+  useEffect(() => {
+    if (!sepLineDrag) { sepDragHistoryPushed.current = false; return; }
+    function onMove(e: MouseEvent) {
+      if (!sepLineDrag) return;
+      if (!sepDragHistoryPushed.current) {
+        onHistoryCheckpoint?.();
+        sepDragHistoryPushed.current = true;
+      }
+      const dy = (e.clientY - sepLineDrag.sy) / zoom;
+      const device = graph.devices.find((dd) => dd.id === sepLineDrag.deviceId);
+      if (!device) return;
+      const portCount = device.ports.length;
+      // Each port step is roughly (bodyH - paddings) / portCount
+      const bodyH = device.h ?? BOX_H;
+      const innerH = bodyH - BODY_PAD_TOP - BODY_PAD_BOTTOM;
+      const stepSize = portCount > 1 ? innerH / portCount : 30;
+      const steps = Math.round(dy / stepSize);
+      let newVal = Math.max(0, Math.min(portCount - 2, sepLineDrag.origSepValue + steps));
+      if (newVal === sepLineDrag.lastApplied) return;
+      // Check for collision with other separators
+      const otherSeps = (device.portSeparators ?? []).filter((_, i) => i !== sepLineDrag.sepArrayIdx);
+      if (otherSeps.includes(newVal)) return;
+      setSepLineDrag((prev) => prev ? { ...prev, lastApplied: newVal } : null);
+      const allSeps = [...otherSeps, newVal].sort((a, b) => a - b);
+      const updatedDevices = graph.devices.map((dd) =>
+        dd.id === sepLineDrag.deviceId ? { ...dd, portSeparators: allSeps } : dd
+      );
+      onChange({ ...graph, devices: updatedDevices }, { skipHistory: true, markDirty: true });
+    }
+    function onUp() {
+      if (sepDragHistoryPushed.current) {
+        markHistoryComplete();
+        sepDragHistoryPushed.current = false;
+      }
+      setSepLineDrag(null);
+    }
+    window.addEventListener("mousemove", onMove);
+    window.addEventListener("mouseup", onUp);
+    return () => {
+      window.removeEventListener("mousemove", onMove);
+      window.removeEventListener("mouseup", onUp);
+    };
+  }, [sepLineDrag, graph, zoom, onChange, onHistoryCheckpoint, markHistoryComplete]);
+
   useEffect(() => {
     if (!sectionResizing) sectionResizeHistoryPushed.current = false;
   }, [sectionResizing]);
@@ -2580,6 +2724,7 @@ export function Canvas({
     cancelVertexDrag();
     cancelResizing();
     if (sectionResizing) setSectionResizing(null);
+    if (sepLineDrag) setSepLineDrag(null);
 
     setSelectedRouteSeg(null);
     setSelectedRouteId(null);
@@ -2602,6 +2747,7 @@ export function Canvas({
     routeMove,
     routePointDrag,
     sectionResizing,
+    sepLineDrag,
     setSelectedAnchor,
     setSelectedRouteId,
     setSelectedRouteSeg,
@@ -3730,6 +3876,37 @@ export function Canvas({
       }
     }
 
+    // Port separator sections (when not bay unified)
+    const sepSections = !bayUnified ? computeSepSections(d, ports, h) : null;
+    let inSepSectionIndices = new Map<string, { count: number; idx: number; secIdx: number }>();
+    let outSepSectionIndices = new Map<string, { count: number; idx: number; secIdx: number }>();
+    if (sepSections) {
+      // Group IN ports by separator section
+      const inBySec = new Map<number, Port[]>();
+      for (const p of INs) {
+        const s = sepSections.sectionMap.get(p.id) ?? 0;
+        if (!inBySec.has(s)) inBySec.set(s, []);
+        inBySec.get(s)!.push(p);
+      }
+      for (const [s, secPorts] of inBySec) {
+        secPorts.forEach((p, idx) => {
+          inSepSectionIndices.set(p.id, { count: secPorts.length, idx, secIdx: s });
+        });
+      }
+      // Group OUT ports by separator section
+      const outBySec = new Map<number, Port[]>();
+      for (const p of OUTs) {
+        const s = sepSections.sectionMap.get(p.id) ?? 0;
+        if (!outBySec.has(s)) outBySec.set(s, []);
+        outBySec.get(s)!.push(p);
+      }
+      for (const [s, secPorts] of outBySec) {
+        secPorts.forEach((p, idx) => {
+          outSepSectionIndices.set(p.id, { count: secPorts.length, idx, secIdx: s });
+        });
+      }
+    }
+
     // Calculate position info for IN ports with X-Y names
     const inPortPositions = INs.map((p, idx) => {
       const xyName = (p.commentIn ?? "").trim();
@@ -3738,9 +3915,12 @@ export function Canvas({
       // Total text width: port circle + gap + port name + gap + xy name
       const totalTextEndX = PIN_INSET + 9 * pf + portNameWidth + (xyName ? 8 * pf + xyNameWidth : 0);
       const secInfo = inPortSectionIndices.get(p.id);
+      const sepInfo = inSepSectionIndices.get(p.id);
       const cy = bayUnified && secInfo
         ? pinYBaySection(p.id, secInfo.count, secInfo.idx)
-        : pinYLocalBody(h, INs.length, idx);
+        : sepSections && sepInfo
+          ? pinYSepSection(sepSections.sectionLayout[sepInfo.secIdx], sepInfo.count, sepInfo.idx)
+          : pinYLocalBody(h, INs.length, idx);
       return {
         port: p,
         cx: PIN_INSET,
@@ -3760,9 +3940,12 @@ export function Canvas({
       // Total text start position from the right
       const totalTextStartX = (w - PIN_INSET) - 9 * pf - portNameWidth - (xyName ? 8 * pf + xyNameWidth : 0);
       const secInfo = outPortSectionIndices.get(p.id);
+      const sepInfo = outSepSectionIndices.get(p.id);
       const cy = bayUnified && secInfo
         ? pinYBaySection(p.id, secInfo.count, secInfo.idx)
-        : pinYLocalBody(h, OUTs.length, idx);
+        : sepSections && sepInfo
+          ? pinYSepSection(sepSections.sectionLayout[sepInfo.secIdx], sepInfo.count, sepInfo.idx)
+          : pinYLocalBody(h, OUTs.length, idx);
       return {
         port: p,
         cx: w - PIN_INSET,
@@ -3943,6 +4126,46 @@ export function Canvas({
                   pointerEvents="none"
                 />
               )}
+            </g>
+          );
+        })}
+
+        {/* Port separator lines (non-bay-unified devices) */}
+        {sepSections && sepSections.dividerYs.map((divY, i) => {
+          const seps = d.portSeparators ?? [];
+          return (
+            <g key={`port-sep-${i}`}>
+              {/* Visible separator line */}
+              <line
+                x1={6}
+                y1={divY}
+                x2={w - 6}
+                y2={divY}
+                stroke="rgba(251,146,60,0.55)"
+                strokeWidth={1.5}
+                strokeDasharray="6,4"
+                pointerEvents="none"
+              />
+              {/* Wider invisible grab handle for dragging */}
+              <rect
+                x={4}
+                y={divY - 5}
+                width={w - 8}
+                height={10}
+                fill="transparent"
+                style={{ cursor: "ns-resize" }}
+                onMouseDown={(e) => {
+                  e.stopPropagation();
+                  e.preventDefault();
+                  setSepLineDrag({
+                    deviceId: d.id,
+                    sepArrayIdx: i,
+                    origSepValue: seps[i],
+                    sy: e.clientY,
+                    lastApplied: seps[i],
+                  });
+                }}
+              />
             </g>
           );
         })}
