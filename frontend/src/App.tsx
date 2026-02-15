@@ -478,7 +478,11 @@ function LeonardoApp({
   const rackLayoutRef = useRef<RackLayoutState>(rackLayout);
   useEffect(() => { rackLayoutRef.current = rackLayout; }, [rackLayout]);
   const [canvasBgColor, setCanvasBgColor] = useState<string>("#080810");
+  const canvasBgColorRef = useRef<string>(canvasBgColor);
+  useEffect(() => { canvasBgColorRef.current = canvasBgColor; }, [canvasBgColor]);
   const [canvas3D, setCanvas3D] = useState<Canvas3DState>(() => createEmpty3DCanvas());
+  const canvas3DRef = useRef<Canvas3DState>(canvas3D);
+  useEffect(() => { canvas3DRef.current = canvas3D; }, [canvas3D]);
   const [viewMode3D, setViewMode3D] = useState<ViewMode>('perspective');
   const [movementAxis3D, setMovementAxis3D] = useState<MovementAxis>('free');
   const [mineSurface3D, setMineSurface3D] = useState<MineSurface>('floor');
@@ -2930,10 +2934,10 @@ function LeonardoApp({
       routeStyle: masterGraph.routeStyle ?? DEFAULT_ROUTE_STYLE,
       policy: masterGraph.policy || "mixed-allowed",
       graphsByCanvas,
-      rackLayout: sanitizeRackLayoutForSave(rackLayout),
-      canvas3D: canvas3D,  // Include 3D canvas state in project save
-      drawings: drawings,  // Include drawings in project save
-      canvasBgColor: canvasBgColor,  // Include canvas background color in project save
+      rackLayout: sanitizeRackLayoutForSave(rackLayoutRef.current),
+      canvas3D: canvas3DRef.current,  // Include 3D canvas state in project save
+      drawings: drawingsRef.current,  // Include drawings in project save
+      canvasBgColor: canvasBgColorRef.current,  // Include canvas background color in project save
     } as GraphState & { graphsByCanvas: MultiCanvasState; rackLayout: RackLayoutState; canvas3D?: Canvas3DState; drawings?: DrawingsState };
 
     return stripNonSerializable(baseState);
@@ -2999,13 +3003,13 @@ function LeonardoApp({
 
     // Complex fields: include full replacement if dirty
     if (dirty.rackLayoutDirty) {
-      partial.rackLayout = sanitizeRackLayoutForSave(rackLayout);
+      partial.rackLayout = sanitizeRackLayoutForSave(rackLayoutRef.current);
     }
     if (dirty.canvas3DDirty) {
-      partial.canvas3D = canvas3D;
+      partial.canvas3D = canvas3DRef.current;
     }
     if (dirty.drawingsDirty) {
-      partial.drawings = drawings;
+      partial.drawings = drawingsRef.current;
     }
     if (dirty.graphsByCanvasDirty) {
       // If graphsByCanvas changed, we need to send it fully

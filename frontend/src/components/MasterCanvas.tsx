@@ -5603,9 +5603,33 @@ const MasterCanvasInner: React.FC<Props> = ({
       {viewMode === "elevations" && (
         <div className="flex-1 rounded border border-slate-700 bg-slate-900/80 p-4 overflow-x-auto">
           <div className="flex gap-6">
-            {racksToRender.map((rack) => (
+            {racksToRender.map((rack, rackIdx) => (
               <div key={rack.id} className="min-w-[320px] space-y-2">
-                <div className="text-xs font-semibold mb-1">{rack.name}</div>
+                <div className="flex items-center gap-2 mb-1">
+                  {rackLayout.racks.length > 1 && (
+                    <button
+                      type="button"
+                      className="rounded px-1 py-0.5 text-[10px] text-slate-300 hover:bg-slate-600 hover:text-white disabled:opacity-30 disabled:cursor-not-allowed"
+                      title="Move rack left"
+                      disabled={rackIdx === 0}
+                      onClick={() => moveRack(rack.id, "up")}
+                    >
+                      &#9664;
+                    </button>
+                  )}
+                  <span className="text-xs font-semibold">{rack.name}</span>
+                  {rackLayout.racks.length > 1 && (
+                    <button
+                      type="button"
+                      className="rounded px-1 py-0.5 text-[10px] text-slate-300 hover:bg-slate-600 hover:text-white disabled:opacity-30 disabled:cursor-not-allowed"
+                      title="Move rack right"
+                      disabled={rackIdx === racksToRender.length - 1}
+                      onClick={() => moveRack(rack.id, "down")}
+                    >
+                      &#9654;
+                    </button>
+                  )}
+                </div>
                 <div className="flex gap-4">
                   <div className="w-[320px] flex-none flex flex-col">
                     <div className="text-[11px] uppercase tracking-wide text-slate-400 mb-1">front</div>
