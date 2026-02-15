@@ -6,6 +6,7 @@ import type { DrawingsState, DrawingObject, ShapePresetType } from "./drawing";
 import { getShapePreviewPath, LINE_VARIANTS } from "./drawing";
 import type { RouteShape, RouteStyle } from "./routes";
 import { getPortCategoryColor, getPortShape, portShapeSvgAttrs } from "./portTypeStyles";
+import { getPortDirection } from "./portDirection";
 
 // Page dimensions in mm
 const PAGE_SIZES: Record<string, { w: number; h: number }> = {
@@ -176,8 +177,8 @@ function renderDevice(dev: Device, bwMode: boolean): string {
   );
 
   // Ports
-  const ins = (dev.ports || []).filter((p) => p.direction === "IN");
-  const outs = (dev.ports || []).filter((p) => p.direction === "OUT");
+  const ins = (dev.ports || []).filter((p) => getPortDirection(p) === "IN");
+  const outs = (dev.ports || []).filter((p) => getPortDirection(p) === "OUT");
 
   const renderPortList = (ports: Port[], side: "left" | "right") => {
     const maxPorts = Math.max(ins.length, outs.length, 1);
@@ -277,8 +278,8 @@ function renderConnection(
   );
 
   // Calculate port positions
-  const fromOuts = fromDev.ports.filter((p) => p.direction === "OUT");
-  const toIns = toDev.ports.filter((p) => p.direction === "IN");
+  const fromOuts = fromDev.ports.filter((p) => getPortDirection(p) === "OUT");
+  const toIns = toDev.ports.filter((p) => getPortDirection(p) === "IN");
   const fromIdx = fromOuts.findIndex((p) => p.id === (fromPort?.id || ""));
   const toIdx = toIns.findIndex((p) => p.id === (toPort?.id || ""));
 
@@ -287,13 +288,13 @@ function renderConnection(
   const toH = toDev.h || BOX_H;
 
   const fromMaxPorts = Math.max(
-    fromDev.ports.filter((p) => p.direction === "IN").length,
+    fromDev.ports.filter((p) => getPortDirection(p) === "IN").length,
     fromOuts.length,
     1
   );
   const toMaxPorts = Math.max(
     toIns.length,
-    toDev.ports.filter((p) => p.direction === "OUT").length,
+    toDev.ports.filter((p) => getPortDirection(p) === "OUT").length,
     1
   );
 

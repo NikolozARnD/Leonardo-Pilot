@@ -416,7 +416,7 @@ function portWorldPos(
 ) {
   const ports = portsOverride ?? device.ports ?? [];
   const port = ports.find(
-    (p) => p.direction === dir && (p.name === portName || p.id === portName)
+    (p) => getPortDirection(p) === dir && (p.name === portName || p.id === portName)
   );
   if (!port) return deviceCenter(device);
   return getPortWorldPosition(device, port, ports);
@@ -443,8 +443,8 @@ function projectPointOnSegment(
 /** Minimum BODY size for pins/labels (no header here) */
 function minBodySizeForDevice(d: Device, portsOverride?: Port[]) {
   const ports = portsOverride ?? d.ports ?? [];
-  const INs = ports.filter((p) => p.direction === "IN");
-  const OUTs = ports.filter((p) => p.direction === "OUT");
+  const INs = ports.filter((p) => getPortDirection(p) === "IN");
+  const OUTs = ports.filter((p) => getPortDirection(p) === "OUT");
   const maxPorts = Math.max(INs.length, OUTs.length);
 
   const minPortSpacing = 24;
@@ -871,11 +871,11 @@ export function Canvas({
           const crossPoints = Array.isArray(otherDevice?.crossPoints) ? otherDevice.crossPoints : [];
           for (const xp of crossPoints) {
             // If signal comes into an input port, check if there's a cross-point routing to an output
-            if (otherPort.direction === "IN" && xp.fromPortId === otherPort.id) {
+            if (getPortDirection(otherPort) === "IN" && xp.fromPortId === otherPort.id) {
               traceFromPort(otherEnd.deviceId, xp.toPortId, "forward");
             }
             // If we're going backward and hit an output, check if there's a cross-point from an input
-            if (otherPort.direction === "OUT" && xp.toPortId === otherPort.id) {
+            if (getPortDirection(otherPort) === "OUT" && xp.toPortId === otherPort.id) {
               traceFromPort(otherEnd.deviceId, xp.fromPortId, "backward");
             }
           }
@@ -885,11 +885,11 @@ export function Canvas({
       // Also check cross-points within the starting device
       const crossPoints = Array.isArray(device.crossPoints) ? device.crossPoints : [];
       for (const xp of crossPoints) {
-        if (port.direction === "IN" && xp.fromPortId === portId) {
+        if (getPortDirection(port) === "IN" && xp.fromPortId === portId) {
           // This input goes to an output via cross-point
           traceFromPort(deviceId, xp.toPortId, "forward");
         }
-        if (port.direction === "OUT" && xp.toPortId === portId) {
+        if (getPortDirection(port) === "OUT" && xp.toPortId === portId) {
           // This output is fed from an input via cross-point
           traceFromPort(deviceId, xp.fromPortId, "backward");
         }
@@ -3576,10 +3576,10 @@ export function Canvas({
     let fromEnd: ConnectionEnd;
     let toEnd: ConnectionEnd;
 
-    if (aPort.direction === "OUT" && bPort.direction === "IN") {
+    if (getPortDirection(aPort) === "OUT" && getPortDirection(bPort) === "IN") {
       fromEnd = { deviceId: aDev.id, portName: aPort.name, portId: aPort.id };
       toEnd = { deviceId: bDev.id, portName: bPort.name, portId: bPort.id };
-    } else if (aPort.direction === "IN" && bPort.direction === "OUT") {
+    } else if (getPortDirection(aPort) === "IN" && getPortDirection(bPort) === "OUT") {
       fromEnd = { deviceId: bDev.id, portName: bPort.name, portId: bPort.id };
       toEnd = { deviceId: aDev.id, portName: aPort.name, portId: aPort.id };
     } else {
@@ -3588,8 +3588,8 @@ export function Canvas({
     }
 
     // Check port compatibility before connecting
-    const fromPort = aPort.direction === "OUT" ? aPort : bPort;
-    const toPort = aPort.direction === "IN" ? aPort : bPort;
+    const fromPort = getPortDirection(aPort) === "OUT" ? aPort : bPort;
+    const toPort = getPortDirection(aPort) === "IN" ? aPort : bPort;
     const compat = checkPortCompatibility(fromPort, toPort);
     // Auto-assign cable color from the OUT port's signal type
     const autoColor = getPortTypeColor(fromPort) ?? getPortTypeColor(toPort) ?? pendingConnColor ?? FALLBACK_CONN_COLOR;

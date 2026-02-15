@@ -1,7 +1,7 @@
 // frontend/src/lib/editor.ts
 import { DEFAULT_ROUTE_STYLE, type RouteShape, type RouteStyle } from "./routes";
 import type { LayerId } from "../state/editorSlice";
-import { portDirectionFromText } from "./portDirection";
+import { portDirectionFromText, getPortDirection } from "./portDirection";
 import { getPortTypeColor } from "./portTypeStyles";
 import { checkPortCompatibility } from "./portCompatibility";
 
@@ -620,7 +620,7 @@ export function normalizePorts(ports: Partial<Port>[]): Port[] {
     id: p.id || uid("port"),
     name: p.name || "PORT",
     type: (p.type || "GEN").toUpperCase(),
-    direction: ((p.direction as PortDirection) || "IN"),
+    direction: ((p.direction as PortDirection) || portDirectionFromText(p.name, (p as any).description)),
     family: p.family ?? null,
     commentIn: p.commentIn ?? null,
     commentOut: p.commentOut ?? null,
@@ -748,8 +748,8 @@ export function addDevice(
   } = payload;
 
   const portsNorm = normalizePorts(defaultPorts);
-  const INs = portsNorm.filter((p) => p.direction === "IN");
-  const OUTs = portsNorm.filter((p) => p.direction === "OUT");
+  const INs = portsNorm.filter((p) => getPortDirection(p) === "IN");
+  const OUTs = portsNorm.filter((p) => getPortDirection(p) === "OUT");
   const maxPorts = Math.max(INs.length, OUTs.length);
 
   // BODY-only sizing (no header)
@@ -957,12 +957,12 @@ function resolvePort(
   // Prefer stable id
   if (end.portId) {
     const byId = dev.ports.find((p) => p.id === end.portId);
-    if (byId && byId.direction === expectedDir) return byId;
+    if (byId && getPortDirection(byId) === expectedDir) return byId;
   }
 
   // Fallback: match by name + direction (for legacy graphs)
   const byName = dev.ports.find(
-    (p) => p.name === end.portName && p.direction === expectedDir
+    (p) => p.name === end.portName && getPortDirection(p) === expectedDir
   );
   if (byName) return byName;
 
@@ -1016,7 +1016,7 @@ export function addConnection(
   const fromPort = resolvePort(fromDev, from, "OUT");
   const toPort = resolvePort(toDev, to, "IN");
   if (!fromPort || !toPort) return state;
-  if (!(fromPort.direction === "OUT" && toPort.direction === "IN")) return state;
+  if (!(getPortDirection(fromPort) === "OUT" && getPortDirection(toPort) === "IN")) return state;
 
   // Port physical compatibility check — reject incompatible connector types (unless forced)
   const compat = checkPortCompatibility(fromPort, toPort);
@@ -1159,8 +1159,8 @@ export function createConnectionsFromVertexMapping(
     const toPort = targetDevice.ports.find((p) => p.id === rowTargetPortId);
     if (!fromPort || !toPort) continue;
 
-    const sourceIsOut = fromPort.direction === "OUT" && toPort.direction === "IN";
-    const reversed = fromPort.direction === "IN" && toPort.direction === "OUT";
+    const sourceIsOut = getPortDirection(fromPort) === "OUT" && getPortDirection(toPort) === "IN";
+    const reversed = getPortDirection(fromPort) === "IN" && getPortDirection(toPort) === "OUT";
     if (!sourceIsOut && !reversed) continue;
 
     const actualFromPort = reversed ? toPort : fromPort;
