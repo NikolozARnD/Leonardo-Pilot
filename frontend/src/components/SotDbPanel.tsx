@@ -9,6 +9,7 @@
  */
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useStore } from "../store/useStore";
 import {
   fetchSotSites,
   fetchSotLocations,
@@ -853,6 +854,7 @@ function DeviceConfigUpload({ deviceId, initialConfigFile, onUploaded }: {
 }
 
 export default function SotDbPanel({ open, onClose, navigateToDeviceId, onNavigateHandled, projectSotdbSiteId, projectSotdbLocationIds }: Props) {
+  const netboxActivated = useStore((s) => s.ui.netboxActivated);
   const [activeTab, setActiveTab] = useState<Tab>("overview");
   const [highlightedDeviceId, setHighlightedDeviceId] = useState<number | null>(null);
   const [loading, setLoading] = useState(false);
@@ -2199,20 +2201,23 @@ export default function SotDbPanel({ open, onClose, navigateToDeviceId, onNaviga
           }
         })
         .catch((err: any) => {
-          console.warn("Failed to load role colors from SoT-DB, trying NetBox fallback", err);
-          // Fallback to NetBox if SoT-DB doesn't have colors
-          fetchNetboxRoleColors()
-            .then((colors) => {
-              setRoleColorChoices(colors || []);
-              if (!createFormData.color && colors?.length) {
-                setCreateFormData((prev: any) => ({ ...prev, color: colors[0] }));
-              }
-            })
-            .catch(() => {
-              // Use hardcoded defaults
-              const defaults = ["9e9e9e", "607d8b", "795548", "f44336", "e91e63", "9c27b0", "673ab7", "3f51b5", "2196f3", "03a9f4"];
-              setRoleColorChoices(defaults);
-            });
+          console.warn("Failed to load role colors from SoT-DB", err);
+          // Fallback to NetBox only if activated, otherwise use hardcoded defaults
+          const defaults = ["9e9e9e", "607d8b", "795548", "f44336", "e91e63", "9c27b0", "673ab7", "3f51b5", "2196f3", "03a9f4"];
+          if (netboxActivated) {
+            fetchNetboxRoleColors()
+              .then((colors) => {
+                setRoleColorChoices(colors || defaults);
+                if (!createFormData.color && colors?.length) {
+                  setCreateFormData((prev: any) => ({ ...prev, color: colors[0] }));
+                }
+              })
+              .catch(() => {
+                setRoleColorChoices(defaults);
+              });
+          } else {
+            setRoleColorChoices(defaults);
+          }
         });
     }
   }, [activeTab, showCreateForm, roleColorChoices.length, createFormData.color]);

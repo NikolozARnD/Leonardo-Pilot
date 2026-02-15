@@ -37,6 +37,16 @@ import { initialNetboxSavedAt, useStore, type NetboxState } from "../store/useSt
 import { getSessionProjectId } from "../lib/projectSession";
 import { loadNetboxState } from "../state/netboxPersistence";
 
+/**
+ * Check whether NetBox integration has been activated by the user
+ * (double-click: first click unlocks, second click syncs).
+ * All eager fetching and background refreshing is suppressed until this
+ * returns `true`, keeping Leonardo fully independent of NetBox by default.
+ */
+function isNetboxActivated(): boolean {
+  return useStore.getState().ui.netboxActivated === true;
+}
+
 type DatasetCache<T> = { data: T[]; lastFetchedAt: number };
 
 export type NetboxSyncTotals = {
@@ -160,6 +170,11 @@ function primeCacheFromStore() {
   }
   if (cachePrimedFromStore) return;
   cachePrimedFromStore = true;
+
+  // Only hydrate cached NetBox data if the user has activated NetBox integration.
+  // This keeps Leonardo fully independent at startup.
+  if (!isNetboxActivated()) return;
+
   const persisted = loadNetboxState(currentProjectId);
   if (persisted) {
     useStore.setState((state) => ({
@@ -363,6 +378,7 @@ function buildRegistryApi() {
 
   const refreshSites = useCallback(
     async ({ force = false }: { force?: boolean } = {}): Promise<NetboxSite[]> => {
+      if (!force && !isNetboxActivated()) return useStore.getState().netbox.sites;
       const current = useStore.getState().netbox.sites;
       const lastFetchedAt = Math.max(
         registryCache.sites.lastFetchedAt,
@@ -405,6 +421,7 @@ function buildRegistryApi() {
 
   const refreshRoles = useCallback(
     async ({ force = false }: { force?: boolean } = {}): Promise<NetboxRole[]> => {
+      if (!force && !isNetboxActivated()) return useStore.getState().netbox.roles;
       const current = useStore.getState().netbox.roles;
       const lastFetchedAt = Math.max(
         registryCache.roles.lastFetchedAt,
@@ -448,6 +465,7 @@ function buildRegistryApi() {
 
   const refreshManufacturers = useCallback(
     async ({ force = false }: { force?: boolean } = {}): Promise<NetboxManufacturer[]> => {
+      if (!force && !isNetboxActivated()) return useStore.getState().netbox.manufacturers;
       const current = useStore.getState().netbox.manufacturers;
       const lastFetchedAt = Math.max(
         registryCache.manufacturers.lastFetchedAt,
@@ -496,6 +514,7 @@ function buildRegistryApi() {
 
   const refreshDeviceTypes = useCallback(
     async ({ force = false }: { force?: boolean } = {}): Promise<NetboxDeviceType[]> => {
+      if (!force && !isNetboxActivated()) return useStore.getState().netbox.deviceTypes as NetboxDeviceType[];
       const current = useStore.getState().netbox.deviceTypes;
       const lastFetchedAt = Math.max(
         registryCache.deviceTypes.lastFetchedAt,
@@ -580,6 +599,7 @@ function buildRegistryApi() {
   );
 
   const refreshBayOccupancy = useCallback(async () => {
+    if (!isNetboxActivated()) return {};
     try {
       const res = await fetchNetboxBayParents();
       const next: Record<number, BayOccupancySummary> = {};
@@ -700,6 +720,7 @@ function buildRegistryApi() {
       siteSlug?: string,
       { force = false }: { force?: boolean } = {},
     ): Promise<NetboxLocation[]> => {
+      if (!force && !isNetboxActivated()) return useStore.getState().netbox.locations;
       const siteKey = normalizeSiteKey(siteSlug || "");
       const cacheKey = siteKey || ALL_LOCATIONS_KEY;
 
@@ -773,6 +794,7 @@ function buildRegistryApi() {
       locationId?: number,
       { force = false }: { force?: boolean } = {},
     ): Promise<NetboxRack[]> => {
+      if (!force && !isNetboxActivated()) return useStore.getState().netbox.racks;
       const siteKey = normalizeSiteKey(siteSlug);
       if (!siteKey) return useStore.getState().netbox.racks;
       const key = `${siteKey}:${locationId ?? ""}`;
@@ -865,6 +887,11 @@ function buildRegistryApi() {
 
   const loadInitialForProject = useCallback(
     async (projectId: string | null, opts?: { force?: boolean }) => {
+      // Suppress eager loading until the user explicitly activates NetBox.
+      if (!opts?.force && !isNetboxActivated()) {
+        return;
+      }
+
       const targetProject = projectId || cacheProjectId || getSessionProjectId();
       if (!targetProject) {
         registryInitializedFor = null;
@@ -1211,9 +1238,11 @@ export function NetboxRegistryProvider({
   forceReload?: boolean;
 }) {
   const api = buildRegistryApi();
+  const netboxActivated = useStore((s) => s.ui.netboxActivated);
   const prevProjectIdRef = useRef<string | null>(projectId ?? null);
   const initProjectRef = useRef<string | null>(null);
   const didInitRef = useRef(false);
+  const didActivateLoadRef = useRef(false);
 
   useEffect(() => {
     if (!projectId) {
@@ -1223,26 +1252,34 @@ export function NetboxRegistryProvider({
     if (prevProjectIdRef.current === projectId) return;
     api.resetNetboxRegistry();
     prevProjectIdRef.current = projectId;
+    didActivateLoadRef.current = false;
   }, [api, projectId]);
 
+  // Only load NetBox registry data after the user explicitly activates NetBox.
+  // First click unlocks, second click triggers sync — until then Leonardo
+  // operates independently with no NetBox API calls.
   useEffect(() => {
-    if (!projectId) {
-      didInitRef.current = false;
-      initProjectRef.current = null;
+    if (!projectId || !netboxActivated) {
+      if (!netboxActivated) {
+        didInitRef.current = false;
+        initProjectRef.current = null;
+        didActivateLoadRef.current = false;
+      }
       return;
     }
-    const shouldReload = forceReload || initProjectRef.current !== projectId;
+    const shouldReload = forceReload || initProjectRef.current !== projectId || !didActivateLoadRef.current;
     if (!shouldReload && didInitRef.current) return;
     didInitRef.current = true;
     initProjectRef.current = projectId;
-    void api.loadInitialForProject(projectId, { force: forceReload });
-  }, [api, forceReload, projectId]);
+    didActivateLoadRef.current = true;
+    void api.loadInitialForProject(projectId, { force: forceReload || !didActivateLoadRef.current });
+  }, [api, forceReload, projectId, netboxActivated]);
 
   return React.createElement(
     NetboxRegistryContext.Provider,
     { value: api },
     children,
-  ); 
+  );
 }
 
 export function useNetboxRegistry() {
