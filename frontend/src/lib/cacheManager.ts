@@ -323,13 +323,30 @@ export const cacheManager = {
    * Invalidate cache by pattern (e.g., "deviceTypes" invalidates all device type caches)
    */
   async invalidateByPattern(pattern: string, projectId?: string): Promise<void> {
-    const keysToDelete: string[] = [];
+    const keysToDelete = new Set<string>();
 
     // Memory cache
     for (const key of memoryCache.keys()) {
       if (key.includes(pattern) && (!projectId || key.includes(projectId))) {
-        keysToDelete.push(key);
+        keysToDelete.add(key);
       }
+    }
+
+    // Also scan localStorage for matching keys (entries may exist there
+    // but not in memoryCache, e.g. after a page refresh)
+    try {
+      const prefix = "leonardo.cache.";
+      for (let i = 0; i < localStorage.length; i++) {
+        const lsKey = localStorage.key(i);
+        if (lsKey && lsKey.startsWith(prefix)) {
+          const cacheKey = lsKey.slice(prefix.length);
+          if (cacheKey.includes(pattern) && (!projectId || cacheKey.includes(projectId))) {
+            keysToDelete.add(cacheKey);
+          }
+        }
+      }
+    } catch {
+      // Ignore localStorage access errors
     }
 
     // Delete all matching keys
@@ -343,7 +360,7 @@ export const cacheManager = {
       }
     }
 
-    console.debug(`[CacheManager] Invalidated ${keysToDelete.length} entries matching "${pattern}"`);
+    console.debug(`[CacheManager] Invalidated ${keysToDelete.size} entries matching "${pattern}"`);
   },
 
   /**
