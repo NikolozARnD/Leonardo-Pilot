@@ -6329,6 +6329,26 @@ function LeonardoApp({
     setPortModalOpen(true);
   };
 
+  /** Auto-grow device body height when ports are added so separator lines keep their visual position. */
+  const autoGrowDeviceForPorts = (oldDevice: Device, copy: any) => {
+    if (!(copy.portSeparators?.length > 0)) return; // no separators – nothing to stabilise
+    const oldPorts: Port[] = oldDevice.ports ?? [];
+    const newPorts: Port[] = copy.ports ?? [];
+    const oldINs = oldPorts.filter((p: Port) => p.direction === "IN").length;
+    const oldOUTs = oldPorts.filter((p: Port) => p.direction === "OUT").length;
+    const newINs = newPorts.filter((p: Port) => p.direction === "IN").length;
+    const newOUTs = newPorts.filter((p: Port) => p.direction === "OUT").length;
+    const oldMaxSide = Math.max(oldINs, oldOUTs, 1);
+    const newMaxSide = Math.max(newINs, newOUTs, 1);
+    if (newMaxSide <= oldMaxSide) return; // no growth needed
+    const bodyH = copy.h ?? 128; // BOX_H default
+    const innerH = bodyH - 72 - 18; // BODY_PAD_TOP, BODY_PAD_BOTTOM
+    const sepSpace = (copy.portSeparators?.length ?? 0) * 12; // SEP_DIVIDER_H
+    const portAreaH = Math.max(innerH - sepSpace, 0);
+    const perPortSlot = oldMaxSide > 0 ? portAreaH / oldMaxSide : 24;
+    copy.h = bodyH + (newMaxSide - oldMaxSide) * perPortSlot;
+  };
+
   const addNBPort = (payload: any) => {
     serverAwareUpdateGraph((g) => {
       const selId = Array.from(selectedIds)[0];
@@ -6382,6 +6402,8 @@ function LeonardoApp({
         );
         copy.bayUnified = { ...copy.bayUnified, sections };
       }
+
+      autoGrowDeviceForPorts(g.devices[idx], copy);
 
       const devices = g.devices.slice();
       devices[idx] = copy;
@@ -6498,6 +6520,8 @@ function LeonardoApp({
         addVisual(next.name, next.type, next.description, dir, next.nb_family);
       }
 
+      autoGrowDeviceForPorts(g.devices[idx], copy);
+
       const devices = g.devices.slice();
       devices[idx] = copy;
       return { ...g, devices };
@@ -6595,6 +6619,8 @@ function LeonardoApp({
       const newSeps = separatorAfterIndices.map((i) => existingPortCount + i);
       copy.portSeparators = [...existingSeps, ...newSeps].sort((a, b) => a - b);
       if (copy.portSeparators.length === 0) delete copy.portSeparators;
+
+      autoGrowDeviceForPorts(g.devices[idx], copy);
 
       const devices = g.devices.slice();
       devices[idx] = copy;
@@ -8369,7 +8395,14 @@ function LeonardoApp({
                                                               .map((c) => c.label!);
                                                             serverAwareUpdateGraph((g) => ({
                                                               ...g,
-                                                              devices: g.devices.map((d) => d.id === canvasChild.id ? { ...d, ports: d.ports.filter((x) => x.id !== p.id) } : d),
+                                                              devices: g.devices.map((d) => {
+                                                                if (d.id !== canvasChild.id) return d;
+                                                                const delIdx = d.ports.findIndex((x) => x.id === p.id);
+                                                                const newSeps = (d.portSeparators ?? [])
+                                                                  .map((s) => (s >= delIdx ? s - 1 : s))
+                                                                  .filter((s) => s >= 0 && s < d.ports.length - 2);
+                                                                return { ...d, ports: d.ports.filter((x) => x.id !== p.id), portSeparators: newSeps.length > 0 ? newSeps : undefined };
+                                                              }),
                                                               connections: g.connections.filter((c) => {
                                                                 const fh = c.from?.deviceId === canvasChild.id && (c.from?.portName === p.name || c.from?.portId === p.id);
                                                                 const th = c.to?.deviceId === canvasChild.id && (c.to?.portName === p.name || c.to?.portId === p.id);
@@ -8875,11 +8908,12 @@ function LeonardoApp({
                                 }));
                                 serverAwareUpdateGraph((g) => ({
                                   ...g,
-                                  devices: g.devices.map((d) =>
-                                    d.id === dev.id
-                                      ? { ...d, ports: [...d.ports, ...newPorts] }
-                                      : d
-                                  ),
+                                  devices: g.devices.map((d) => {
+                                    if (d.id !== dev.id) return d;
+                                    const updated: any = { ...d, ports: [...d.ports, ...newPorts] };
+                                    autoGrowDeviceForPorts(d, updated);
+                                    return updated;
+                                  }),
                                 }));
                               }}
                               title={portClipboard.length > 0 ? `Paste ${portClipboard.length} port(s) onto this device` : "No ports in clipboard"}
@@ -8904,11 +8938,12 @@ function LeonardoApp({
                                 }));
                                 serverAwareUpdateGraph((g) => ({
                                   ...g,
-                                  devices: g.devices.map((d) =>
-                                    d.id === dev.id
-                                      ? { ...d, ports: [...d.ports, ...newPorts] }
-                                      : d
-                                  ),
+                                  devices: g.devices.map((d) => {
+                                    if (d.id !== dev.id) return d;
+                                    const updated: any = { ...d, ports: [...d.ports, ...newPorts] };
+                                    autoGrowDeviceForPorts(d, updated);
+                                    return updated;
+                                  }),
                                 }));
                               }}
                               title={`Paste ${portClipboard.length} port(s) onto this device`}
@@ -9019,10 +9054,23 @@ function LeonardoApp({
                                         ...g,
                                         devices: g.devices.map((d) => {
                                           if (d.id !== dev.id) return d;
-                                          const newPorts = [...d.ports];
+                                          const oldPorts = d.ports;
+                                          const newPorts = [...oldPorts];
                                           const [moved] = newPorts.splice(portDragIdx, 1);
                                           newPorts.splice(portIdx, 0, moved);
-                                          return { ...d, ports: newPorts };
+                                          // Update separator indices to track the same ports after reorder
+                                          let newSeps: number[] | undefined;
+                                          if (d.portSeparators && d.portSeparators.length > 0) {
+                                            newSeps = d.portSeparators.map((sepIdx) => {
+                                              const portId = oldPorts[sepIdx]?.id;
+                                              if (!portId) return sepIdx;
+                                              const idx = newPorts.findIndex((p) => p.id === portId);
+                                              return idx >= 0 ? idx : sepIdx;
+                                            }).filter((s) => s >= 0 && s < newPorts.length - 1);
+                                            newSeps = [...new Set(newSeps)].sort((a, b) => a - b);
+                                            if (newSeps.length === 0) newSeps = undefined;
+                                          }
+                                          return { ...d, ports: newPorts, portSeparators: newSeps ?? d.portSeparators };
                                         }),
                                       }));
                                     }
@@ -9141,7 +9189,7 @@ function LeonardoApp({
                                           if (d.id !== dev.id) return d;
                                           // Adjust separators when a port is removed
                                           const newSeps = (d.portSeparators ?? [])
-                                            .map((s) => (s > portIdx ? s - 1 : s))
+                                            .map((s) => (s >= portIdx ? s - 1 : s))
                                             .filter((s) => s >= 0 && s < d.ports.length - 2);
                                           return { ...d, ports: d.ports.filter((x) => x.id !== p.id), portSeparators: newSeps.length > 0 ? newSeps : undefined };
                                         }),
