@@ -953,6 +953,15 @@ function LeonardoApp({
   // Detachable Control tab sections: sections promoted to standalone tabs
   const [pinnedSections, setPinnedSections] = useState<string[]>([]);
   const [activePinnedSection, setActivePinnedSection] = useState<string | null>(null);
+  // Collapsible control-tab windows – tracks which sections are collapsed
+  const [collapsedSections, setCollapsedSections] = useState<Set<string>>(new Set());
+  const toggleSectionCollapse = (key: string) => {
+    setCollapsedSections((prev) => {
+      const next = new Set(prev);
+      if (next.has(key)) next.delete(key); else next.add(key);
+      return next;
+    });
+  };
   const [draftDeviceName, setDraftDeviceName] = useState("");
   const [isEditingDeviceName, setIsEditingDeviceName] = useState(false);
   const [deviceNameEdited, setDeviceNameEdited] = useState(false);
@@ -8113,7 +8122,7 @@ function LeonardoApp({
               const sectionId = e.dataTransfer.getData("application/x-leonardo-section");
               if (sectionId && !pinnedSections.includes(sectionId)) {
                 setPinnedSections((prev) => [...prev, sectionId]);
-                setActivePinnedSection(sectionId);
+                setActivePinnedSection("detached");
                 setRightTab("control"); // keep underlying tab as control
               }
             }}
@@ -8148,36 +8157,23 @@ function LeonardoApp({
                   </button>
                 );
               })}
-              {/* Pinned (detached) section tabs */}
-              {pinnedSections.map((secId) => {
-                const secLabel = secId === "ports" ? "Ports" : secId === "cables" ? "Cables" : secId === "comments" ? "Comments" : secId;
-                const isActive = activePinnedSection === secId;
-                return (
-                  <button
-                    key={`pinned-${secId}`}
-                    type="button"
-                    onClick={() => setActivePinnedSection(secId)}
-                    className={`px-2.5 py-1.5 text-[11px] font-medium rounded-lg border transition-all duration-150 flex items-center gap-1.5 ${
-                      isActive
-                        ? "bg-orange-500/15 text-orange-300 border-orange-500/40 shadow-[0_0_8px_rgba(251,146,60,0.08)]"
-                        : "bg-slate-800/60 text-slate-400 border-slate-700/50 hover:bg-slate-700/60 hover:text-slate-300"
-                    }`}
-                  >
-                    {secLabel}
-                    <span
-                      className="text-[9px] text-slate-500 hover:text-red-400 ml-0.5"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        setPinnedSections((prev) => prev.filter((s) => s !== secId));
-                        if (activePinnedSection === secId) setActivePinnedSection(null);
-                      }}
-                      title="Dock back to Control tab"
-                    >
-                      ✕
-                    </span>
-                  </button>
-                );
-              })}
+              {/* Pinned (detached) section tab – single tab holding all detached sections */}
+              {pinnedSections.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setActivePinnedSection(activePinnedSection ? null : "detached")}
+                  className={`px-2.5 py-1.5 text-[11px] font-medium rounded-lg border transition-all duration-150 flex items-center gap-1.5 ${
+                    activePinnedSection
+                      ? "bg-orange-500/15 text-orange-300 border-orange-500/40 shadow-[0_0_8px_rgba(251,146,60,0.08)]"
+                      : "bg-slate-800/60 text-slate-400 border-slate-700/50 hover:bg-slate-700/60 hover:text-slate-300"
+                  }`}
+                >
+                  Detached
+                  <span className="bg-orange-500/15 text-orange-300 text-[9px] px-1.5 py-0.5 rounded-full border border-orange-500/20 tabular-nums">
+                    {pinnedSections.length}
+                  </span>
+                </button>
+              )}
           </div>
 
           {showRightPanel && (
@@ -8324,12 +8320,17 @@ function LeonardoApp({
                       {!activePinnedSection && (<>
                       {/* Device Identity Card */}
                       <div className="rounded-lg border border-slate-700/60 bg-gradient-to-br from-slate-800/80 to-slate-900/80 border-l-2 border-l-amber-500/60 overflow-hidden">
-                        <div className="px-3 py-2 border-b border-slate-700/30 bg-amber-500/5">
+                        <div
+                          className="px-3 py-2 border-b border-slate-700/30 bg-amber-500/5 flex items-center justify-between cursor-pointer select-none"
+                          onClick={() => toggleSectionCollapse("deviceIdentity")}
+                        >
                           <div className="text-[11px] font-semibold text-amber-300 flex items-center gap-2">
                             <span className="w-1.5 h-1.5 rounded-full bg-amber-400" />
                             Device Identity
                           </div>
+                          <span className={`text-amber-400/70 text-[10px] transition-transform duration-150 ${collapsedSections.has("deviceIdentity") ? "" : "rotate-90"}`} style={{ display: "inline-block" }}>▶</span>
                         </div>
+                        {!collapsedSections.has("deviceIdentity") && (
                         <div className="p-3 space-y-3">
                       {/* Device Name / ID */}
                       <label className="block">
@@ -8418,12 +8419,16 @@ function LeonardoApp({
                         </div>
                       </div>
                         </div>
+                        )}
                       </div>
 
                       {/* Modules / Cards Section */}
                       {((dev.bayUnified && dev.bayUnified.sections.length > 0) || controlSotChildren.length > 0) && (
                         <div className="rounded-lg border border-slate-700/60 bg-gradient-to-br from-slate-800/80 to-slate-900/80 border-l-2 border-l-cyan-500/60 overflow-hidden">
-                          <div className="px-3 py-2 border-b border-slate-700/30 bg-cyan-500/5">
+                          <div
+                            className="px-3 py-2 border-b border-slate-700/30 bg-cyan-500/5 flex items-center justify-between cursor-pointer select-none"
+                            onClick={() => toggleSectionCollapse("modules")}
+                          >
                             <div className="text-[11px] font-semibold text-cyan-300 flex items-center gap-2">
                               <span className="w-1.5 h-1.5 rounded-full bg-cyan-400" />
                               {controlSotChildren.length > 0 ? (
@@ -8437,7 +8442,9 @@ function LeonardoApp({
                                 <>Modules ({dev.bayUnified!.sections.length})</>
                               )}
                             </div>
+                            <span className={`text-cyan-400/70 text-[10px] transition-transform duration-150 ${collapsedSections.has("modules") ? "" : "rotate-90"}`} style={{ display: "inline-block" }}>▶</span>
                           </div>
+                          {!collapsedSections.has("modules") && (
                           <div className="p-2 space-y-1">
                             {controlSotChildren.length > 0 ? (
                               (() => {
@@ -8689,17 +8696,23 @@ function LeonardoApp({
                               </>
                             )}
                           </div>
+                          )}
                         </div>
                       )}
 
                       {/* Leonardo SoT-DB – Editable Fields */}
                       <div className="rounded-lg border border-slate-700/60 bg-gradient-to-br from-slate-800/80 to-slate-900/80 border-l-2 border-l-emerald-500/60 overflow-hidden">
-                        <div className="px-3 py-2 border-b border-slate-700/30 bg-emerald-500/5">
+                        <div
+                          className="px-3 py-2 border-b border-slate-700/30 bg-emerald-500/5 flex items-center justify-between cursor-pointer select-none"
+                          onClick={() => toggleSectionCollapse("sotdb")}
+                        >
                           <div className="text-[11px] font-semibold text-emerald-300 flex items-center gap-2">
                             <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
                             Leonardo SoT-DB
                           </div>
+                          <span className={`text-emerald-400/70 text-[10px] transition-transform duration-150 ${collapsedSections.has("sotdb") ? "" : "rotate-90"}`} style={{ display: "inline-block" }}>▶</span>
                         </div>
+                        {!collapsedSections.has("sotdb") && (
                         <div className="p-3 space-y-2.5">
                           <div>
                             <div className="text-[10px] text-emerald-300/60 uppercase tracking-wider font-medium mb-1">Site</div>
@@ -8747,6 +8760,7 @@ function LeonardoApp({
                             />
                           </div>
                         </div>
+                        )}
                       </div>
 
                       {/* Sync with database button - shown for SoT-DB devices */}
@@ -8868,12 +8882,17 @@ function LeonardoApp({
 
                       {/* Placement Card */}
                       <div className="rounded-lg border border-slate-700/60 bg-gradient-to-br from-slate-800/80 to-slate-900/80 border-l-2 border-l-sky-500/60 overflow-hidden">
-                        <div className="px-3 py-2 border-b border-slate-700/30 bg-sky-500/5">
+                        <div
+                          className="px-3 py-2 border-b border-slate-700/30 bg-sky-500/5 flex items-center justify-between cursor-pointer select-none"
+                          onClick={() => toggleSectionCollapse("rackPlacement")}
+                        >
                           <div className="text-[11px] font-semibold text-sky-300 flex items-center gap-2">
                             <span className="w-1.5 h-1.5 rounded-full bg-sky-400" />
                             Rack Placement
                           </div>
+                          <span className={`text-sky-400/70 text-[10px] transition-transform duration-150 ${collapsedSections.has("rackPlacement") ? "" : "rotate-90"}`} style={{ display: "inline-block" }}>▶</span>
                         </div>
+                        {!collapsedSections.has("rackPlacement") && (
                         <div className="p-3 space-y-3">
                       <label className="block">
                           <div className="text-[10px] uppercase tracking-wider text-slate-400 font-medium">Height (U)</div>
@@ -8952,14 +8971,15 @@ function LeonardoApp({
                         </label>
                       </div>
                         </div>
+                        )}
                       </div>
                       </>)}
 
                       {/* Port management with multi-select, tagging, reorder */}
-                      {(activePinnedSection === "ports" || !pinnedSections.includes("ports")) && (
+                      {((activePinnedSection === "detached" && pinnedSections.includes("ports")) || !pinnedSections.includes("ports")) && (
                       <div className="rounded-lg border border-slate-700/60 bg-gradient-to-br from-slate-800/80 to-slate-900/80 border-l-2 border-l-amber-500/60 overflow-hidden">
                         <div
-                          className="px-3 py-2 border-b border-slate-700/30 bg-amber-500/5 flex items-center justify-between cursor-grab"
+                          className="px-3 py-2 border-b border-slate-700/30 bg-amber-500/5 flex items-center justify-between cursor-grab select-none"
                           draggable
                           onDragStart={(e) => {
                             e.dataTransfer.setData("application/x-leonardo-section", "ports");
@@ -8967,11 +8987,19 @@ function LeonardoApp({
                           }}
                           title="Drag to tab bar to detach as standalone tab"
                         >
-                          <div className="text-[11px] font-semibold text-amber-300 flex items-center gap-2">
+                          <div className="flex items-center gap-2 flex-1" onClick={() => toggleSectionCollapse("ports")}>
+                            <span className={`text-amber-400/70 text-[10px] transition-transform duration-150 ${collapsedSections.has("ports") ? "" : "rotate-90"}`} style={{ display: "inline-block" }}>▶</span>
                             <span className="w-1.5 h-1.5 rounded-full bg-amber-400" />
-                            Ports
+                            <span className="text-[11px] font-semibold text-amber-300">Ports</span>
                             <span className="bg-amber-500/15 text-amber-300 text-[10px] px-1.5 py-0.5 rounded-full border border-amber-500/20 tabular-nums">{dev.ports.length}</span>
                           </div>
+                          {pinnedSections.includes("ports") && (
+                            <button
+                              className="text-[9px] text-slate-500 hover:text-red-400 ml-1 px-1"
+                              onClick={(e) => { e.stopPropagation(); setPinnedSections((prev) => prev.filter((s) => s !== "ports")); if (pinnedSections.length <= 1) setActivePinnedSection(null); }}
+                              title="Remove from detached tab"
+                            >✕</button>
+                          )}
                           {selectedPortIds.size > 0 && (
                             <div className="flex items-center gap-1">
                               <span className="text-[10px] text-slate-400">{selectedPortIds.size} selected</span>
@@ -9025,6 +9053,7 @@ function LeonardoApp({
                             </div>
                           )}
                         </div>
+                        {!collapsedSections.has("ports") && (
                         <div className="p-2.5">
                         {/* Select All / Deselect All + Copy / Paste Ports */}
                         {dev.ports.length > 0 && (
@@ -9441,14 +9470,15 @@ function LeonardoApp({
                           </div>
                         )}
                         </div>
+                        )}
                       </div>
                       )}
 
                       {/* Cables */}
-                      {(activePinnedSection === "cables" || !pinnedSections.includes("cables")) && (
+                      {((activePinnedSection === "detached" && pinnedSections.includes("cables")) || !pinnedSections.includes("cables")) && (
                       <div className="rounded-lg border border-slate-700/60 bg-gradient-to-br from-slate-800/80 to-slate-900/80 border-l-2 border-l-sky-500/60 overflow-hidden">
                         <div
-                          className="px-3 py-2 border-b border-slate-700/30 bg-sky-500/5 cursor-grab"
+                          className="px-3 py-2 border-b border-slate-700/30 bg-sky-500/5 cursor-grab flex items-center justify-between select-none"
                           draggable
                           onDragStart={(e) => {
                             e.dataTransfer.setData("application/x-leonardo-section", "cables");
@@ -9456,11 +9486,20 @@ function LeonardoApp({
                           }}
                           title="Drag to tab bar to detach as standalone tab"
                         >
-                          <div className="text-[11px] font-semibold text-sky-300 flex items-center gap-2">
+                          <div className="flex items-center gap-2 flex-1" onClick={() => toggleSectionCollapse("cables")}>
+                            <span className={`text-sky-400/70 text-[10px] transition-transform duration-150 ${collapsedSections.has("cables") ? "" : "rotate-90"}`} style={{ display: "inline-block" }}>▶</span>
                             <span className="w-1.5 h-1.5 rounded-full bg-sky-400" />
-                            Cables
+                            <span className="text-[11px] font-semibold text-sky-300">Cables</span>
                           </div>
+                          {pinnedSections.includes("cables") && (
+                            <button
+                              className="text-[9px] text-slate-500 hover:text-red-400 ml-1 px-1"
+                              onClick={(e) => { e.stopPropagation(); setPinnedSections((prev) => prev.filter((s) => s !== "cables")); if (pinnedSections.length <= 1) setActivePinnedSection(null); }}
+                              title="Remove from detached tab"
+                            >✕</button>
+                          )}
                         </div>
+                        {!collapsedSections.has("cables") && (
                         <div className="p-2.5">
 
                         {(() => {
@@ -9593,14 +9632,15 @@ function LeonardoApp({
                         );
                       })()}
                         </div>
+                        )}
                       </div>
                       )}
 
                       {/* Device comments – movable text boxes inside the device body */}
-                      {(activePinnedSection === "comments" || !pinnedSections.includes("comments")) && (
+                      {((activePinnedSection === "detached" && pinnedSections.includes("comments")) || !pinnedSections.includes("comments")) && (
                       <div className="rounded-lg border border-slate-700/60 bg-gradient-to-br from-slate-800/80 to-slate-900/80 border-l-2 border-l-violet-500/60 overflow-hidden">
                         <div
-                          className="px-3 py-2 border-b border-slate-700/30 bg-violet-500/5 cursor-grab"
+                          className="px-3 py-2 border-b border-slate-700/30 bg-violet-500/5 cursor-grab flex items-center justify-between select-none"
                           draggable
                           onDragStart={(e) => {
                             e.dataTransfer.setData("application/x-leonardo-section", "comments");
@@ -9608,11 +9648,20 @@ function LeonardoApp({
                           }}
                           title="Drag to tab bar to detach as standalone tab"
                         >
-                          <div className="text-[11px] font-semibold text-violet-300 flex items-center gap-2">
+                          <div className="flex items-center gap-2 flex-1" onClick={() => toggleSectionCollapse("comments")}>
+                            <span className={`text-violet-400/70 text-[10px] transition-transform duration-150 ${collapsedSections.has("comments") ? "" : "rotate-90"}`} style={{ display: "inline-block" }}>▶</span>
                             <span className="w-1.5 h-1.5 rounded-full bg-violet-400" />
-                            Comments
+                            <span className="text-[11px] font-semibold text-violet-300">Comments</span>
                           </div>
+                          {pinnedSections.includes("comments") && (
+                            <button
+                              className="text-[9px] text-slate-500 hover:text-red-400 ml-1 px-1"
+                              onClick={(e) => { e.stopPropagation(); setPinnedSections((prev) => prev.filter((s) => s !== "comments")); if (pinnedSections.length <= 1) setActivePinnedSection(null); }}
+                              title="Remove from detached tab"
+                            >✕</button>
+                          )}
                         </div>
+                        {!collapsedSections.has("comments") && (
                         <div className="p-2.5 space-y-2">
                           <div className="text-[10px] text-slate-400 mb-1">
                             Drag comments on the canvas to position them inside the device.
@@ -9786,6 +9835,7 @@ function LeonardoApp({
                             </button>
                           </div>
                         </div>
+                        )}
                       </div>
                       )}
 
