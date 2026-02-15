@@ -166,6 +166,11 @@ export interface Device {
   parentDeviceId?: string;
   parentBayId?: string;
   ports: Port[];
+  /** Separator line positions within the port array. Each value is the index
+   *  of the port AFTER which a horizontal separator is drawn (0-based).
+   *  E.g. [2] means a line appears after port index 2, splitting ports into
+   *  two visual groups on the canvas. */
+  portSeparators?: number[];
   // Cross-points for internal routing (input to output mappings)
   crossPoints?: DeviceCrossPoint[];
   // Bay unified device: when a Bay's children are sent to canvas as one device
