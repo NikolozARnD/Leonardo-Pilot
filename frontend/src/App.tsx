@@ -413,8 +413,16 @@ function LeonardoApp({
   const [presentUsers, setPresentUsers] = useState<string[]>([]);
   // Remote cursor positions for collaborative editing (userId -> {x, y, lastSeen})
   const [remoteCursors, setRemoteCursors] = useState<Map<string, { x: number; y: number; lastSeen: number }>>(new Map());
-  // Extra layers whose ports should be visible on the current canvas (toggled from Control tab)
-  const [extraVisibleLayers, setExtraVisibleLayers] = useState<Set<CanvasLayerId>>(new Set());
+  // Extra layers whose ports should be visible on each canvas (keyed by canvas layer id)
+  // Persisted in localStorage so visibility survives canvas switches, saves, and reloads.
+  const [extraVisibleLayersByCanvas, setExtraVisibleLayersByCanvas] = useState<Record<string, string[]>>(() => {
+    if (typeof window === "undefined") return {};
+    try {
+      const raw = window.localStorage.getItem("leonardo-extraVisibleLayers");
+      if (raw) return JSON.parse(raw);
+    } catch { /* ignore */ }
+    return {};
+  });
   const [graphs, setGraphsRaw] = useState<MultiCanvasState>(() => createInitialMultiCanvas());
   const graphsRef = useRef(graphs);
   // Synchronous wrapper: update the ref immediately so that WebSocket handlers
@@ -499,6 +507,24 @@ function LeonardoApp({
     }
   }, [activeLayer, normalizedActiveLayer, setActiveLayer]);
 
+  // Derived: the extra visible layers for the CURRENT canvas
+  const extraVisibleLayers = useMemo(() => {
+    const arr = extraVisibleLayersByCanvas[normalizedActiveLayer] ?? [];
+    return new Set<CanvasLayerId>(arr as CanvasLayerId[]);
+  }, [extraVisibleLayersByCanvas, normalizedActiveLayer]);
+  // Helper to update extra visible layers for a specific canvas (defaults to current)
+  const setExtraVisibleLayers = useCallback((updater: Set<CanvasLayerId> | ((prev: Set<CanvasLayerId>) => Set<CanvasLayerId>), canvasKey?: string) => {
+    const key = canvasKey ?? normalizedActiveLayer;
+    setExtraVisibleLayersByCanvas((prev) => {
+      const currentSet = new Set<CanvasLayerId>((prev[key] ?? []) as CanvasLayerId[]);
+      const next = typeof updater === "function" ? updater(currentSet) : updater;
+      const nextArr = Array.from(next);
+      const updated = { ...prev, [key]: nextArr };
+      try { window.localStorage.setItem("leonardo-extraVisibleLayers", JSON.stringify(updated)); } catch { /* ignore */ }
+      return updated;
+    });
+  }, [normalizedActiveLayer]);
+
   // Track dirty state for complex fields (rackLayout, canvas3D)
   // Skip initial mount to avoid marking everything dirty on load
   const isInitialMountRef = useRef(true);
@@ -523,8 +549,7 @@ function LeonardoApp({
       const normalizedLayer = normalizeLayerId(nextLayer);
       setCanvasKind(nextCanvasKind);
       setActiveLayer(normalizedLayer);
-      // Clear extra visible layers when switching canvas
-      setExtraVisibleLayers(new Set());
+      // No longer clear extra visible layers on switch — they are persisted per-canvas
       if (currentProjectId) {
         saveUiView(currentProjectId, {
           canvasKind: nextCanvasKind,
@@ -1062,6 +1087,7 @@ function LeonardoApp({
   }, [nbRacksBySite, reloadRegistryRacks]);
 
   const [clipboard, setClipboard] = useState<Device[]>([]);
+  const [portClipboard, setPortClipboard] = useState<Port[]>([]);
   // Combined history type for undo/redo (includes drawings)
   type HistoryItem = { graphs: MultiCanvasState; drawings: DrawingsState };
   const undoStack = useRef<HistoryItem[]>([]);
@@ -8625,9 +8651,9 @@ function LeonardoApp({
                           )}
                         </div>
                         <div className="p-2.5">
-                        {/* Select All / Deselect All */}
+                        {/* Select All / Deselect All + Copy / Paste Ports */}
                         {dev.ports.length > 0 && (
-                          <div className="flex gap-1 mb-2">
+                          <div className="flex gap-1 mb-2 flex-wrap">
                             <button
                               className="px-2 py-1 rounded-md bg-slate-800/80 hover:bg-slate-700/80 text-[10px] text-slate-400 border border-slate-700/40 transition-colors"
                               onClick={() => setSelectedPortIds(new Set(dev.ports.map((p) => p.id)))}
@@ -8639,6 +8665,80 @@ function LeonardoApp({
                               onClick={() => setSelectedPortIds(new Set())}
                             >
                               Deselect
+                            </button>
+                            <button
+                              className="px-2 py-1 rounded-md bg-amber-800/60 hover:bg-amber-700/60 text-[10px] text-amber-300 border border-amber-600/40 transition-colors"
+                              onClick={() => {
+                                // Copy selected ports, or all ports if none selected
+                                const portsToCopy = selectedPortIds.size > 0
+                                  ? dev.ports.filter((p) => selectedPortIds.has(p.id))
+                                  : dev.ports;
+                                setPortClipboard(portsToCopy.map((p) => ({ ...p })));
+                              }}
+                              title={selectedPortIds.size > 0 ? `Copy ${selectedPortIds.size} selected port(s)` : `Copy all ${dev.ports.length} port(s)`}
+                            >
+                              Copy Ports{selectedPortIds.size > 0 ? ` (${selectedPortIds.size})` : ""}
+                            </button>
+                            <button
+                              className={`px-2 py-1 rounded-md text-[10px] border transition-colors ${
+                                portClipboard.length > 0
+                                  ? "bg-emerald-800/60 hover:bg-emerald-700/60 text-emerald-300 border-emerald-600/40"
+                                  : "bg-slate-800/40 text-slate-600 border-slate-700/30 cursor-not-allowed"
+                              }`}
+                              disabled={portClipboard.length === 0}
+                              onClick={() => {
+                                if (portClipboard.length === 0) return;
+                                // Paste ports with new IDs, preserving all other properties
+                                const newPorts: Port[] = portClipboard.map((p) => ({
+                                  ...p,
+                                  id: mkUid(),
+                                  // Clear netbox-specific references so pasted ports are treated as new
+                                  netboxObjectId: undefined,
+                                  netboxObjectType: undefined,
+                                  netboxTemplateId: undefined,
+                                  source: "leonardo" as const,
+                                }));
+                                serverAwareUpdateGraph((g) => ({
+                                  ...g,
+                                  devices: g.devices.map((d) =>
+                                    d.id === dev.id
+                                      ? { ...d, ports: [...d.ports, ...newPorts] }
+                                      : d
+                                  ),
+                                }));
+                              }}
+                              title={portClipboard.length > 0 ? `Paste ${portClipboard.length} port(s) onto this device` : "No ports in clipboard"}
+                            >
+                              Paste Ports{portClipboard.length > 0 ? ` (${portClipboard.length})` : ""}
+                            </button>
+                          </div>
+                        )}
+                        {/* Paste Ports when device has no ports yet */}
+                        {dev.ports.length === 0 && portClipboard.length > 0 && (
+                          <div className="flex gap-1 mb-2">
+                            <button
+                              className="px-2 py-1 rounded-md bg-emerald-800/60 hover:bg-emerald-700/60 text-[10px] text-emerald-300 border border-emerald-600/40 transition-colors"
+                              onClick={() => {
+                                const newPorts: Port[] = portClipboard.map((p) => ({
+                                  ...p,
+                                  id: mkUid(),
+                                  netboxObjectId: undefined,
+                                  netboxObjectType: undefined,
+                                  netboxTemplateId: undefined,
+                                  source: "leonardo" as const,
+                                }));
+                                serverAwareUpdateGraph((g) => ({
+                                  ...g,
+                                  devices: g.devices.map((d) =>
+                                    d.id === dev.id
+                                      ? { ...d, ports: [...d.ports, ...newPorts] }
+                                      : d
+                                  ),
+                                }));
+                              }}
+                              title={`Paste ${portClipboard.length} port(s) onto this device`}
+                            >
+                              Paste Ports ({portClipboard.length})
                             </button>
                           </div>
                         )}
