@@ -164,6 +164,9 @@ import {
   fetchSotCables,
   deleteSotCable,
   createSotCable,
+  fetchSotSnapshots,
+  createSotSnapshot,
+  type SotDeviceSnapshot,
 } from "./lib/sotdb";
 import { DEFAULT_ROUTE_STYLE, RouteAnchor, RoutePoint, RouteShape, RouteStyle } from "./lib/routes";
 import { createEmptyRackLayout, type Rack, type RackLayoutState } from "./lib/racks";
@@ -969,6 +972,9 @@ function LeonardoApp({
   const [syncResult, setSyncResult] = useState<{ ok: boolean; message: string } | null>(null);
   const [registeringToDb, setRegisteringToDb] = useState(false);
   const [registerResult, setRegisterResult] = useState<{ ok: boolean; message: string } | null>(null);
+  const [snapshotResult, setSnapshotResult] = useState<{ ok: boolean; message: string } | null>(null);
+  const [showLoadSnapshot, setShowLoadSnapshot] = useState(false);
+  const [availableSnapshots, setAvailableSnapshots] = useState<SotDeviceSnapshot[]>([]);
 
   // "Edit in database" modal state for Control tab
 
@@ -8843,6 +8849,141 @@ function LeonardoApp({
                           >
                             Default Size
                           </button>
+                          <button
+                            type="button"
+                            className="w-full rounded-lg bg-gradient-to-r from-amber-600 to-amber-500 hover:from-amber-500 hover:to-amber-400 px-3 py-2 text-xs font-semibold text-white transition-all shadow-lg shadow-amber-500/10"
+                            onClick={async () => {
+                              const deviceTypeId = (dev as any).sotDbMeta?.deviceType?.id;
+                              if (!deviceTypeId) return;
+                              const snapshotName = prompt("Snapshot name:", `${dev.name || dev.id} snapshot`);
+                              if (!snapshotName) return;
+                              try {
+                                const snapshotData = {
+                                  w: dev.w ?? 160,
+                                  h: dev.h ?? 80,
+                                  ports: dev.ports.map((p: any) => ({
+                                    id: p.id,
+                                    name: p.name,
+                                    type: p.type,
+                                    direction: p.direction,
+                                    family: p.family || null,
+                                    kind: p.kind || null,
+                                    tags: p.tags || [],
+                                    commentIn: p.commentIn || null,
+                                    commentOut: p.commentOut || null,
+                                    description: p.description || null,
+                                    label: p.label || null,
+                                  })),
+                                  portSeparators: dev.portSeparators || [],
+                                  comments: (dev.comments || []).map((c: any) => ({
+                                    id: c.id,
+                                    text: c.text,
+                                    x: c.x,
+                                    y: c.y,
+                                    color: c.color,
+                                    fontSize: c.fontSize,
+                                  })),
+                                };
+                                await createSotSnapshot({
+                                  name: snapshotName,
+                                  device_type_id: deviceTypeId,
+                                  data: snapshotData,
+                                });
+                                setSnapshotResult({ ok: true, message: `Snapshot "${snapshotName}" created` });
+                              } catch (e: any) {
+                                setSnapshotResult({ ok: false, message: e?.message || "Failed to create snapshot" });
+                              }
+                            }}
+                          >
+                            Create Snapshot
+                          </button>
+                          <button
+                            type="button"
+                            className="w-full rounded-lg bg-gradient-to-r from-cyan-600 to-cyan-500 hover:from-cyan-500 hover:to-cyan-400 px-3 py-2 text-xs font-semibold text-white transition-all shadow-lg shadow-cyan-500/10"
+                            onClick={async () => {
+                              const deviceTypeId = (dev as any).sotDbMeta?.deviceType?.id;
+                              if (!deviceTypeId) {
+                                setSnapshotResult({ ok: false, message: "No device type found" });
+                                return;
+                              }
+                              try {
+                                const snaps = await fetchSotSnapshots({ device_type_id: deviceTypeId });
+                                if (snaps.length === 0) {
+                                  setSnapshotResult({ ok: false, message: "No snapshots available for this device type" });
+                                  setShowLoadSnapshot(false);
+                                  return;
+                                }
+                                setAvailableSnapshots(snaps);
+                                setShowLoadSnapshot(true);
+                              } catch (e: any) {
+                                setSnapshotResult({ ok: false, message: e?.message || "Failed to load snapshots" });
+                              }
+                            }}
+                          >
+                            Load Snapshot
+                          </button>
+                          {showLoadSnapshot && availableSnapshots.length > 0 && (
+                            <div className="rounded-lg border border-cyan-700/40 bg-slate-800/90 p-2 space-y-1">
+                              <div className="text-[10px] text-cyan-300/80 font-medium mb-1">Select snapshot to load:</div>
+                              {availableSnapshots.map((snap) => (
+                                <button
+                                  key={snap.id}
+                                  type="button"
+                                  className="w-full text-left rounded px-2 py-1.5 text-xs text-slate-200 hover:bg-cyan-700/30 transition-colors"
+                                  onClick={() => {
+                                    const snapData = snap.data;
+                                    if (!snapData) return;
+                                    setGraph((g) => ({
+                                      ...g,
+                                      devices: g.devices.map((d) =>
+                                        d.id === dev.id
+                                          ? {
+                                              ...d,
+                                              w: snapData.w ?? d.w,
+                                              h: snapData.h ?? d.h,
+                                              ports: snapData.ports?.map((p: any) => ({
+                                                ...p,
+                                                id: p.id || `port-${Math.random().toString(36).slice(2, 8)}`,
+                                              })) ?? d.ports,
+                                              portSeparators: snapData.portSeparators ?? d.portSeparators,
+                                              comments: snapData.comments?.map((c: any) => ({
+                                                ...c,
+                                                id: c.id || `cmt-${Math.random().toString(36).slice(2, 8)}`,
+                                              })) ?? d.comments,
+                                            }
+                                          : d
+                                      ),
+                                    }));
+                                    setShowLoadSnapshot(false);
+                                    setSnapshotResult({ ok: true, message: `Loaded snapshot "${snap.name}"` });
+                                  }}
+                                >
+                                  <span className="font-medium">{snap.name}</span>
+                                  <span className="text-slate-400 ml-2">
+                                    {snapData.w}x{snapData.h} &middot; {snapData.ports?.length || 0} ports
+                                  </span>
+                                </button>
+                              ))}
+                              <button
+                                type="button"
+                                className="w-full text-center text-[10px] text-slate-400 hover:text-slate-200 mt-1"
+                                onClick={() => setShowLoadSnapshot(false)}
+                              >
+                                Cancel
+                              </button>
+                            </div>
+                          )}
+                          {snapshotResult && (
+                            <div
+                              className={`mt-1 text-xs px-2 py-1 rounded ${
+                                snapshotResult.ok
+                                  ? "text-amber-300 bg-amber-900/40"
+                                  : "text-red-300 bg-red-900/40"
+                              }`}
+                            >
+                              {snapshotResult.message}
+                            </div>
+                          )}
                         </div>
                       )}
 
@@ -10231,6 +10372,141 @@ function LeonardoApp({
                           >
                             Default Size
                           </button>
+                          <button
+                            type="button"
+                            className="w-full rounded-lg bg-gradient-to-r from-amber-600 to-amber-500 hover:from-amber-500 hover:to-amber-400 px-3 py-2 text-xs font-semibold text-white transition-all shadow-lg shadow-amber-500/10"
+                            onClick={async () => {
+                              const deviceTypeId = (dev as any).sotDbMeta?.deviceType?.id;
+                              if (!deviceTypeId) return;
+                              const snapshotName = prompt("Snapshot name:", `${dev.name || dev.id} snapshot`);
+                              if (!snapshotName) return;
+                              try {
+                                const snapshotData = {
+                                  w: dev.w ?? 160,
+                                  h: dev.h ?? 80,
+                                  ports: dev.ports.map((p: any) => ({
+                                    id: p.id,
+                                    name: p.name,
+                                    type: p.type,
+                                    direction: p.direction,
+                                    family: p.family || null,
+                                    kind: p.kind || null,
+                                    tags: p.tags || [],
+                                    commentIn: p.commentIn || null,
+                                    commentOut: p.commentOut || null,
+                                    description: p.description || null,
+                                    label: p.label || null,
+                                  })),
+                                  portSeparators: dev.portSeparators || [],
+                                  comments: (dev.comments || []).map((c: any) => ({
+                                    id: c.id,
+                                    text: c.text,
+                                    x: c.x,
+                                    y: c.y,
+                                    color: c.color,
+                                    fontSize: c.fontSize,
+                                  })),
+                                };
+                                await createSotSnapshot({
+                                  name: snapshotName,
+                                  device_type_id: deviceTypeId,
+                                  data: snapshotData,
+                                });
+                                setSnapshotResult({ ok: true, message: `Snapshot "${snapshotName}" created` });
+                              } catch (e: any) {
+                                setSnapshotResult({ ok: false, message: e?.message || "Failed to create snapshot" });
+                              }
+                            }}
+                          >
+                            Create Snapshot
+                          </button>
+                          <button
+                            type="button"
+                            className="w-full rounded-lg bg-gradient-to-r from-cyan-600 to-cyan-500 hover:from-cyan-500 hover:to-cyan-400 px-3 py-2 text-xs font-semibold text-white transition-all shadow-lg shadow-cyan-500/10"
+                            onClick={async () => {
+                              const deviceTypeId = (dev as any).sotDbMeta?.deviceType?.id;
+                              if (!deviceTypeId) {
+                                setSnapshotResult({ ok: false, message: "No device type found" });
+                                return;
+                              }
+                              try {
+                                const snaps = await fetchSotSnapshots({ device_type_id: deviceTypeId });
+                                if (snaps.length === 0) {
+                                  setSnapshotResult({ ok: false, message: "No snapshots available for this device type" });
+                                  setShowLoadSnapshot(false);
+                                  return;
+                                }
+                                setAvailableSnapshots(snaps);
+                                setShowLoadSnapshot(true);
+                              } catch (e: any) {
+                                setSnapshotResult({ ok: false, message: e?.message || "Failed to load snapshots" });
+                              }
+                            }}
+                          >
+                            Load Snapshot
+                          </button>
+                          {showLoadSnapshot && availableSnapshots.length > 0 && (
+                            <div className="rounded-lg border border-cyan-700/40 bg-slate-800/90 p-2 space-y-1">
+                              <div className="text-[10px] text-cyan-300/80 font-medium mb-1">Select snapshot to load:</div>
+                              {availableSnapshots.map((snap) => (
+                                <button
+                                  key={snap.id}
+                                  type="button"
+                                  className="w-full text-left rounded px-2 py-1.5 text-xs text-slate-200 hover:bg-cyan-700/30 transition-colors"
+                                  onClick={() => {
+                                    const snapData = snap.data;
+                                    if (!snapData) return;
+                                    setGraph((g) => ({
+                                      ...g,
+                                      devices: g.devices.map((d) =>
+                                        d.id === dev.id
+                                          ? {
+                                              ...d,
+                                              w: snapData.w ?? d.w,
+                                              h: snapData.h ?? d.h,
+                                              ports: snapData.ports?.map((p: any) => ({
+                                                ...p,
+                                                id: p.id || `port-${Math.random().toString(36).slice(2, 8)}`,
+                                              })) ?? d.ports,
+                                              portSeparators: snapData.portSeparators ?? d.portSeparators,
+                                              comments: snapData.comments?.map((c: any) => ({
+                                                ...c,
+                                                id: c.id || `cmt-${Math.random().toString(36).slice(2, 8)}`,
+                                              })) ?? d.comments,
+                                            }
+                                          : d
+                                      ),
+                                    }));
+                                    setShowLoadSnapshot(false);
+                                    setSnapshotResult({ ok: true, message: `Loaded snapshot "${snap.name}"` });
+                                  }}
+                                >
+                                  <span className="font-medium">{snap.name}</span>
+                                  <span className="text-slate-400 ml-2">
+                                    {snapData.w}x{snapData.h} &middot; {snapData.ports?.length || 0} ports
+                                  </span>
+                                </button>
+                              ))}
+                              <button
+                                type="button"
+                                className="w-full text-center text-[10px] text-slate-400 hover:text-slate-200 mt-1"
+                                onClick={() => setShowLoadSnapshot(false)}
+                              >
+                                Cancel
+                              </button>
+                            </div>
+                          )}
+                          {snapshotResult && (
+                            <div
+                              className={`mt-1 text-xs px-2 py-1 rounded ${
+                                snapshotResult.ok
+                                  ? "text-amber-300 bg-amber-900/40"
+                                  : "text-red-300 bg-red-900/40"
+                              }`}
+                            >
+                              {snapshotResult.message}
+                            </div>
+                          )}
                         </div>
                       )}
                     </div>

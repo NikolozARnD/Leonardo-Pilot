@@ -19,6 +19,7 @@ from .models import (
     SotDeviceBayTemplate,
     SotDeviceLicense,
     SotDeviceRole,
+    SotDeviceSnapshot,
     SotDeviceType,
     SotFrontPort,
     SotFrontPortTemplate,
@@ -1333,6 +1334,71 @@ class SotDbRepository:
             "deleted_rear_ports": rp_count,
             "deleted_front_ports": fp_count,
             "total_deleted": iface_count + rp_count + fp_count,
+        }
+
+    # =====================
+    # Device Snapshots
+    # =====================
+
+    def list_snapshots(self, session: Session, device_type_id: Optional[int] = None) -> List[dict]:
+        stmt = select(SotDeviceSnapshot).options(joinedload(SotDeviceSnapshot.device_type))
+        if device_type_id:
+            stmt = stmt.where(SotDeviceSnapshot.device_type_id == device_type_id)
+        stmt = stmt.order_by(SotDeviceSnapshot.updated_at.desc())
+        rows = session.scalars(stmt).unique().all()
+        return [self._snapshot_to_dict(r) for r in rows]
+
+    def get_snapshot(self, session: Session, snapshot_id: int) -> Optional[dict]:
+        stmt = select(SotDeviceSnapshot).options(joinedload(SotDeviceSnapshot.device_type)).where(SotDeviceSnapshot.id == snapshot_id)
+        row = session.scalar(stmt)
+        return self._snapshot_to_dict(row) if row else None
+
+    def create_snapshot(self, session: Session, name: str, device_type_id: int, data: dict, **kwargs) -> dict:
+        snapshot = SotDeviceSnapshot(name=name, device_type_id=device_type_id, data=data, **kwargs)
+        session.add(snapshot)
+        session.flush()
+        session.refresh(snapshot)
+        return self._snapshot_to_dict(snapshot)
+
+    def update_snapshot(self, session: Session, snapshot_id: int, **kwargs) -> Optional[dict]:
+        stmt = select(SotDeviceSnapshot).options(joinedload(SotDeviceSnapshot.device_type)).where(SotDeviceSnapshot.id == snapshot_id)
+        snapshot = session.scalar(stmt)
+        if not snapshot:
+            return None
+        for key, value in kwargs.items():
+            if hasattr(snapshot, key) and value is not None:
+                setattr(snapshot, key, value)
+        snapshot.updated_at = datetime.utcnow()
+        session.flush()
+        return self._snapshot_to_dict(snapshot)
+
+    def delete_snapshot(self, session: Session, snapshot_id: int) -> bool:
+        snapshot = session.scalar(select(SotDeviceSnapshot).where(SotDeviceSnapshot.id == snapshot_id))
+        if not snapshot:
+            return False
+        session.delete(snapshot)
+        session.flush()
+        return True
+
+    def _snapshot_to_dict(self, snap: SotDeviceSnapshot) -> dict:
+        dt_dict = None
+        if snap.device_type:
+            mfr = snap.device_type.manufacturer
+            dt_dict = {
+                "id": snap.device_type.id,
+                "model": snap.device_type.model,
+                "slug": snap.device_type.slug,
+                "manufacturer": {"id": mfr.id, "name": mfr.name, "slug": mfr.slug} if mfr else None,
+            }
+        return {
+            "id": snap.id,
+            "name": snap.name,
+            "device_type_id": snap.device_type_id,
+            "device_type": dt_dict,
+            "data": snap.data,
+            "description": snap.description,
+            "created_at": snap.created_at.isoformat() if snap.created_at else None,
+            "updated_at": snap.updated_at.isoformat() if snap.updated_at else None,
         }
 
     # =====================
