@@ -1214,7 +1214,7 @@ def _sync_cables_to_sotdb(project_id: str, cables: List[CableRecord]):
         state = project.get("state", {}) if project else {}
         all_devices: list = state.get("devices", [])
         # Also check graphsByCanvas.master.devices
-        master_devs = state.get("graphsByCanvas", {}).get("master", {}).get("devices", [])
+        master_devs = (state.get("graphsByCanvas") or {}).get("master", {}).get("devices", [])
         if master_devs and not all_devices:
             all_devices = master_devs
 
@@ -1277,7 +1277,7 @@ def reresolve_unresolved_cables(project_id: str):
         project = load_project(project_id)
         state = project.get("state", {}) if project else {}
         all_devices: list = state.get("devices", [])
-        master_devs = state.get("graphsByCanvas", {}).get("master", {}).get("devices", [])
+        master_devs = (state.get("graphsByCanvas") or {}).get("master", {}).get("devices", [])
         if master_devs and not all_devices:
             all_devices = master_devs
 
