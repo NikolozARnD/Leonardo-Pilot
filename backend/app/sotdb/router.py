@@ -170,6 +170,7 @@ class LocationCreate(BaseModel):
     parent_id: Optional[int] = None
     description: Optional[str] = None
     status: str = "active"
+    display_order: int = 0
 
 
 class LocationUpdate(BaseModel):
@@ -178,6 +179,7 @@ class LocationUpdate(BaseModel):
     parent_id: Optional[int] = None
     description: Optional[str] = None
     status: Optional[str] = None
+    display_order: Optional[int] = None
 
 
 class RackCreate(BaseModel):
@@ -188,6 +190,7 @@ class RackCreate(BaseModel):
     u_height: int = 42
     status: str = "active"
     description: Optional[str] = None
+    display_order: int = 0
 
 
 class RackUpdate(BaseModel):
@@ -197,6 +200,7 @@ class RackUpdate(BaseModel):
     u_height: Optional[int] = None
     status: Optional[str] = None
     description: Optional[str] = None
+    display_order: Optional[int] = None
 
 
 class ManufacturerCreate(BaseModel):

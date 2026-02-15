@@ -670,6 +670,7 @@ const MasterCanvasInner: React.FC<Props> = ({
     sotSelectedRackId?: number | null;
     deviceFilterText?: string;
     selectedRoleFilter?: string | null;
+    showAllSiteRacks?: boolean;
   } | null>(null);
   const persistedSotSelectionKeyRef = useRef<string | null>(null);
 
@@ -748,6 +749,11 @@ const MasterCanvasInner: React.FC<Props> = ({
   );
   const [selectedRoleFilter, setSelectedRoleFilter] = useState<string | null>(
     () => initialSotSelection?.selectedRoleFilter ?? null
+  );
+
+  // Show all racks in site (across all locations)
+  const [showAllSiteRacks, setShowAllSiteRacks] = useState(
+    () => initialSotSelection?.showAllSiteRacks ?? false
   );
 
   // SoT-DB bay children state
@@ -830,6 +836,130 @@ const MasterCanvasInner: React.FC<Props> = ({
         setSotRacks([]);
       });
   }, [sotSelectedSiteId, sotSelectedLocationId]);
+
+  // Helper: convert SoT-DB racks to rackLayout Rack objects, preserving existing device assignments
+  const populateRacksFromSotDb = useCallback((incomingRacks: SotRack[], mode: "replace" | "merge") => {
+    setRackLayout((prev) => {
+      // Build a map of existing racks by sotDbRackId to preserve device assignments
+      const existingBySotDbId = new Map<number, Rack>();
+      for (const r of prev.racks) {
+        if (r.sotDbRackId) existingBySotDbId.set(r.sotDbRackId, r);
+      }
+
+      // Keep non-SoT-DB racks (NetBox, manual) when replacing
+      const nonSotDbRacks = mode === "replace"
+        ? prev.racks.filter((r) => !r.sotDbRackId)
+        : prev.racks;
+
+      // Build new rack list from SoT-DB racks
+      const newRacks: Rack[] = incomingRacks.map((sr) => {
+        const existing = existingBySotDbId.get(sr.id);
+        if (existing) {
+          // Update metadata but keep device assignments
+          return {
+            ...existing,
+            name: sr.name,
+            uHeight: sr.u_height || 42,
+            siteId: String(sr.site_id),
+            locationId: sr.location_id ? String(sr.location_id) : undefined,
+          };
+        }
+        // Create new rack entry
+        return {
+          id: `sotdb-${sr.id}`,
+          name: sr.name,
+          source: "manual" as const,
+          siteId: String(sr.site_id),
+          locationId: sr.location_id ? String(sr.location_id) : undefined,
+          uHeight: sr.u_height || 42,
+          devices: [],
+          sotDbRackId: sr.id,
+        };
+      });
+
+      // For merge: include existing SoT-DB racks not in the incoming list
+      let combined: Rack[];
+      if (mode === "merge") {
+        const incomingIds = new Set(incomingRacks.map((r) => r.id));
+        const kept = nonSotDbRacks.filter((r) => !r.sotDbRackId || !incomingIds.has(r.sotDbRackId));
+        combined = [...kept, ...newRacks];
+      } else {
+        combined = [...nonSotDbRacks, ...newRacks];
+      }
+
+      const firstRackId = combined.length > 0 ? combined[0].id : null;
+      return {
+        ...prev,
+        racks: combined,
+        selectedRackId: firstRackId,
+        ui: { ...prev.ui, activeRackId: firstRackId },
+      };
+    });
+    if (incomingRacks.length > 0) {
+      setActiveRackId(`sotdb-${incomingRacks[0].id}`);
+    }
+  }, [setRackLayout]);
+
+  // Auto-populate rackLayout when SoT-DB location is picked
+  const prevSotLocationRef = useRef<number | null | undefined>(undefined);
+  const didInitialRackLoadRef = useRef(false);
+  useEffect(() => {
+    // Skip if no site selected or rackSource is not sotdb
+    if (rackSource !== "sotdb" || !sotSelectedSiteId) return;
+    // Skip if "show all site racks" is active — that mode manages its own racks
+    if (showAllSiteRacks) {
+      // On initial mount with showAllSiteRacks persisted, trigger a re-load
+      if (!didInitialRackLoadRef.current) {
+        didInitialRackLoadRef.current = true;
+        void handleShowAllSiteRacks();
+      }
+      return;
+    }
+    // Only auto-populate when location changes (not on initial mount if already loaded)
+    if (prevSotLocationRef.current === sotSelectedLocationId && didInitialRackLoadRef.current) return;
+    prevSotLocationRef.current = sotSelectedLocationId;
+    didInitialRackLoadRef.current = true;
+
+    if (sotSelectedLocationId != null && sotRacks.length > 0) {
+      populateRacksFromSotDb(sotRacks, "replace");
+    }
+  }, [rackSource, sotSelectedSiteId, sotSelectedLocationId, sotRacks, showAllSiteRacks, populateRacksFromSotDb, handleShowAllSiteRacks]);
+
+  // Handler: Show All Racks in site (across all locations), ordered by location order then rack order
+  const handleShowAllSiteRacks = useCallback(async () => {
+    if (!sotSelectedSiteId) return;
+    try {
+      // Fetch all racks for the site (no location filter) and all locations for ordering
+      const [allSiteRacks, allLocations] = await Promise.all([
+        fetchSotRacks({ site_id: sotSelectedSiteId }),
+        fetchSotLocations({ site_id: sotSelectedSiteId }),
+      ]);
+
+      // Build location order map
+      const locationOrderMap = new Map<number, number>();
+      allLocations.forEach((loc) => {
+        locationOrderMap.set(loc.id, loc.display_order ?? 0);
+      });
+
+      // Sort racks: by location display_order first, then by rack display_order, then by name
+      const sorted = [...allSiteRacks].sort((a, b) => {
+        const locOrderA = a.location_id ? (locationOrderMap.get(a.location_id) ?? 0) : -1;
+        const locOrderB = b.location_id ? (locationOrderMap.get(b.location_id) ?? 0) : -1;
+        if (locOrderA !== locOrderB) return locOrderA - locOrderB;
+        const rackOrderA = a.display_order ?? 0;
+        const rackOrderB = b.display_order ?? 0;
+        if (rackOrderA !== rackOrderB) return rackOrderA - rackOrderB;
+        return a.name.localeCompare(b.name);
+      });
+
+      populateRacksFromSotDb(sorted, "replace");
+      setShowAllSiteRacks(true);
+      showRackNotice(`Loaded ${sorted.length} rack(s) from site`, "success");
+    } catch (err) {
+      console.warn("[SoT-DB] Failed to load all site racks", err);
+      showRackNotice("Failed to load site racks", "error");
+    }
+  }, [sotSelectedSiteId, populateRacksFromSotDb]);
 
   // Load SoT-DB devices when site is selected
   useEffect(() => {
@@ -1604,9 +1734,10 @@ const MasterCanvasInner: React.FC<Props> = ({
       sotSelectedRackId,
       deviceFilterText,
       selectedRoleFilter,
+      showAllSiteRacks,
     };
     window.localStorage.setItem(sotSelectionStorageKey, JSON.stringify(payload));
-  }, [sotSelectedSiteId, sotSelectedLocationId, sotSelectedRackId, deviceFilterText, selectedRoleFilter, sotSelectionStorageKey]);
+  }, [sotSelectedSiteId, sotSelectedLocationId, sotSelectedRackId, deviceFilterText, selectedRoleFilter, showAllSiteRacks, sotSelectionStorageKey]);
 
   useEffect(() => {
     setRackLayout((prev) => {
@@ -3290,7 +3421,7 @@ const MasterCanvasInner: React.FC<Props> = ({
     const rack = rackLayout.racks.find((r) => r.id === activeRackId);
     if (!rack) return;
 
-    const sotDbRackId = (rack as any)?.sotDbRackId as number | undefined;
+    const sotDbRackId = rack.sotDbRackId;
     if (!sotDbRackId) {
       showRackNotice("This rack has no SoT-DB rack link. Add a rack from SoT-DB first.", "error");
       return;
@@ -3683,7 +3814,7 @@ const MasterCanvasInner: React.FC<Props> = ({
       const placedDevice = createdDevice ?? devices.find((d) => d.id === resolvedDeviceId);
       const sotDbDevId = (placedDevice as any)?.sotDbDeviceId ?? sotDbDeviceData?.id;
       const rack = rackLayout.racks.find((r) => r.id === rackId);
-      const sotDbRackIdVal = (rack as any)?.sotDbRackId;
+      const sotDbRackIdVal = rack?.sotDbRackId;
       if (sotDbDevId && sotDbRackIdVal) {
         const uStart = dropU - unitHeight + 1;
         void updateSotDevice(sotDbDevId, {
@@ -3764,7 +3895,7 @@ const MasterCanvasInner: React.FC<Props> = ({
     const movedDevice = allDevicesById.get(assignment.deviceId) || devices.find((d) => d.id === assignment.deviceId);
     const sotDbDevId = (movedDevice as any)?.sotDbDeviceId;
     const rack = rackLayout.racks.find((r) => r.id === assignment.rackId);
-    const sotDbRackIdVal = (rack as any)?.sotDbRackId;
+    const sotDbRackIdVal = rack?.sotDbRackId;
     if (sotDbDevId && sotDbRackIdVal) {
       const movedSlot = rack?.devices.find((d) => d.deviceId === assignment.deviceId && !(d as any).isGhost);
       const height = movedSlot?.height ?? 1;
@@ -4714,9 +4845,9 @@ const MasterCanvasInner: React.FC<Props> = ({
             </div>
 
             <div className="rounded-lg bg-slate-800 p-4 shadow space-y-3">
-              {/* Add Rack Header with Source Tabs */}
+              {/* Rack Source Header with Tabs */}
               <div className="flex items-center justify-between">
-                <h2 className="text-lg font-semibold">Add Rack</h2>
+                <h2 className="text-lg font-semibold">{rackSource === "sotdb" ? "Racks" : "Add Rack"}</h2>
                 <div className="flex gap-1">
                   <button
                     type="button"
@@ -4915,7 +5046,7 @@ const MasterCanvasInner: React.FC<Props> = ({
               </>
               )}
 
-              {/* SoT-DB Rack Form */}
+              {/* SoT-DB Rack Selection */}
               {rackSource === "sotdb" && (
               <div className="space-y-3">
                 <div className="grid grid-cols-2 gap-2 text-sm">
@@ -4929,6 +5060,7 @@ const MasterCanvasInner: React.FC<Props> = ({
                         setSotSelectedSiteId(val);
                         setSotSelectedLocationId(null);
                         setSotSelectedRackId(null);
+                        setShowAllSiteRacks(false);
                       }}
                     >
                       <option value="">Select site…</option>
@@ -4948,95 +5080,104 @@ const MasterCanvasInner: React.FC<Props> = ({
                         const val = e.target.value ? Number(e.target.value) : null;
                         setSotSelectedLocationId(val);
                         setSotSelectedRackId(null);
+                        setShowAllSiteRacks(false);
                       }}
                       disabled={!sotSelectedSiteId}
                     >
                       <option value="">Select location…</option>
                       {sotLocations.map((l) => (
                         <option key={l.id} value={l.id}>
-                          {l.name}
+                          {l.name}{l.display_order ? ` (#${l.display_order})` : ""}
                         </option>
                       ))}
                     </select>
                   </label>
-                  <label className="col-span-2">
-                    <div className="text-slate-400 text-xs mb-1">Rack (SoT-DB)</div>
-                    <select
-                      className="w-full rounded border border-emerald-700/50 bg-slate-900 px-2 py-1 text-sm"
-                      value={sotSelectedRackId ?? ""}
-                      onChange={(e) => {
-                        const val = e.target.value ? Number(e.target.value) : null;
-                        setSotSelectedRackId(val);
-                      }}
-                      disabled={!sotSelectedSiteId}
-                    >
-                      <option value="">Select rack…</option>
-                      {sotRacks.map((r) => (
-                        <option key={r.id} value={r.id}>
-                          {r.name} ({r.u_height}U)
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-                  <div className="col-span-2 text-xs text-slate-400 mt-1">
-                    Select a rack from SoT-DB to add it to the layout.
-                  </div>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => {
-                    const selectedSotRack = sotRacks.find((r) => r.id === sotSelectedRackId);
-                    if (!selectedSotRack) return;
-                    const newRackId = `sotdb-${selectedSotRack.id}-${Date.now()}`;
-                    const newRack: Rack = {
-                      id: newRackId,
-                      name: selectedSotRack.name,
-                      source: "manual",
-                      siteId: String(selectedSotRack.site_id),
-                      locationId: selectedSotRack.location_id ? String(selectedSotRack.location_id) : undefined,
-                      uHeight: selectedSotRack.u_height || 42,
-                      devices: [],
-                      // Store SoT-DB rack ID for auto-sync of device positions
-                      sotDbRackId: selectedSotRack.id,
-                    } as Rack & { sotDbRackId?: number };
-                    setRackLayout((prev) => ({
-                      ...prev,
-                      racks: [...prev.racks, newRack],
-                      selectedRackId: newRackId,
-                      ui: { ...prev.ui, activeRackId: newRackId },
-                    }));
-                    setActiveRackId(newRackId);
-                    showRackNotice(`Added SoT-DB rack "${selectedSotRack.name}"`, "success");
-                  }}
-                  disabled={!sotSelectedRackId}
-                  className={`w-full rounded px-3 py-2 text-sm font-semibold ${
-                    sotSelectedRackId
-                      ? "bg-emerald-600 hover:bg-emerald-500 text-white"
-                      : "bg-slate-700 text-slate-400 cursor-not-allowed"
-                  }`}
-                >
-                  Add Rack (SoT-DB)
-                </button>
+                {sotSelectedLocationId && sotRacks.length > 0 && (
+                  <div className="text-xs text-emerald-400">
+                    {sotRacks.length} rack(s) loaded from location
+                  </div>
+                )}
+                {sotSelectedLocationId && sotRacks.length === 0 && (
+                  <div className="text-xs text-slate-400">
+                    No racks found for this location.
+                  </div>
+                )}
+                {sotSelectedSiteId && (
+                  <button
+                    type="button"
+                    onClick={() => void handleShowAllSiteRacks()}
+                    className={`w-full rounded px-3 py-2 text-sm font-semibold ${
+                      showAllSiteRacks
+                        ? "bg-emerald-700 text-white"
+                        : "bg-slate-700 hover:bg-slate-600 text-slate-200"
+                    }`}
+                  >
+                    {showAllSiteRacks ? "Showing All Site Racks" : "Show All Racks in Site"}
+                  </button>
+                )}
               </div>
               )}
+
+              {/* NetBox Rack: keep existing add button for NetBox source */}
+              {rackSource === "netbox" && rackLayout.racks.length === 0 && (
+                <div className="text-xs text-slate-400 mt-2">Select a NetBox rack above and click Add Rack.</div>
+              )}
+
+              {/* Rack Selection Tool */}
               {rackLayout.racks.length > 0 && (
-                <div className="mt-3 max-h-40 overflow-y-auto">
-                  <div className="grid grid-cols-2 gap-2">
+                <div className="mt-3">
+                  <div className="flex items-center justify-between mb-1">
+                    <div className="text-xs text-slate-400">{rackLayout.racks.length} rack(s) loaded</div>
+                    {rackLayout.racks.length > 1 && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          // Select all racks: switch to elevations view to show all
+                          setViewMode("elevations");
+                        }}
+                        className="text-[10px] text-emerald-400 hover:text-emerald-300"
+                      >
+                        View All (Elevations)
+                      </button>
+                    )}
+                  </div>
+                  <div className="max-h-48 overflow-y-auto space-y-1">
                     {rackLayout.racks.map((rack) => {
                       const isActive = activeRackId === rack.id;
+                      const locationName = rack.locationId
+                        ? sotLocations.find((l) => String(l.id) === String(rack.locationId))?.name
+                        : null;
+                      const deviceCount = rack.devices.filter((d) => !d.isGhost).length;
                       return (
                         <button
                           key={rack.id}
                           type="button"
-                          onClick={() => selectRack(rack.id)}
-                          className={`rounded-lg px-3 py-2 text-xs font-medium text-slate-100 ${
+                          onClick={() => {
+                            selectRack(rack.id);
+                            if (viewMode !== "elevations") setViewMode("layout");
+                          }}
+                          className={`w-full rounded-lg px-3 py-2 text-left transition-colors ${
                             isActive
-                              ? "border border-indigo-400/60 bg-slate-600"
+                              ? "border border-indigo-400/60 bg-indigo-900/40 ring-1 ring-indigo-500/50"
                               : "bg-slate-700 hover:bg-slate-600"
                           }`}
                           aria-pressed={isActive}
                         >
-                          {rack.name}
+                          <div className="flex items-center justify-between">
+                            <span className="text-xs font-semibold text-slate-100">{rack.name}</span>
+                            <span className="text-[10px] text-slate-400">{rack.uHeight}U</span>
+                          </div>
+                          {(locationName || deviceCount > 0) && (
+                            <div className="flex items-center gap-2 mt-0.5">
+                              {locationName && (
+                                <span className="text-[10px] text-slate-400">{locationName}</span>
+                              )}
+                              {deviceCount > 0 && (
+                                <span className="text-[10px] text-emerald-400">{deviceCount} device(s)</span>
+                              )}
+                            </div>
+                          )}
                         </button>
                       );
                     })}
@@ -5189,7 +5330,7 @@ const MasterCanvasInner: React.FC<Props> = ({
                     {isActiveRack && isManualRack && (
                       <div className="mt-2 flex flex-wrap items-center gap-2 text-sm">
                         {/* Sync SoT-DB button: shown for racks with a SoT-DB rack link */}
-                        {(rack as any).sotDbRackId && (
+                        {rack.sotDbRackId && (
                           <button
                             type="button"
                             className="rounded bg-blue-600 px-2 py-1 text-xs font-semibold text-white hover:bg-blue-500 disabled:opacity-60"
@@ -5214,7 +5355,7 @@ const MasterCanvasInner: React.FC<Props> = ({
                             </span>
                           </>
                         )}
-                        {!(rack as any).sotDbRackId && !rackLayout.racks.some((r) => r.netboxRackId || r.source === "netbox") && (
+                        {!rack.sotDbRackId && !rackLayout.racks.some((r) => r.netboxRackId || r.source === "netbox") && (
                           <span className="text-xs text-slate-400">
                             Manual rack — add from SoT-DB or register in NetBox to enable sync.
                           </span>

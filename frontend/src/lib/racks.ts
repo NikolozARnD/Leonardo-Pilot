@@ -41,6 +41,8 @@ export interface Rack {
   location?: string | null;
   uHeight: number;
   devices: RackSlotDevice[];
+  // SoT-DB reference
+  sotDbRackId?: number;
   // NetBox references
   netboxSiteId?: string | number;
   netboxSiteSlug?: string;

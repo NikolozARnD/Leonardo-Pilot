@@ -120,7 +120,7 @@ class SotDbRepository:
             stmt = stmt.where(SotLocation.site_id == site_id)
         elif site_slug:
             stmt = stmt.join(SotSite).where(SotSite.slug == site_slug)
-        stmt = stmt.order_by(SotLocation.name)
+        stmt = stmt.order_by(SotLocation.display_order, SotLocation.name)
         rows = session.scalars(stmt).unique().all()
         return [self._location_to_dict(r) for r in rows]
 
@@ -171,6 +171,7 @@ class SotDbRepository:
             "parent_id": loc.parent_id,
             "description": loc.description,
             "status": loc.status,
+            "display_order": loc.display_order,
         }
 
     # =====================
@@ -185,7 +186,7 @@ class SotDbRepository:
             stmt = stmt.join(SotSite).where(SotSite.slug == site_slug)
         if location_id is not None:
             stmt = stmt.where(SotRack.location_id == location_id)
-        stmt = stmt.order_by(SotRack.name)
+        stmt = stmt.order_by(SotRack.display_order, SotRack.name)
         rows = session.scalars(stmt).unique().all()
         return [self._rack_to_dict(r) for r in rows]
 
@@ -242,6 +243,7 @@ class SotDbRepository:
             "u_height": rack.u_height,
             "status": rack.status,
             "description": rack.description,
+            "display_order": rack.display_order,
         }
 
     # =====================

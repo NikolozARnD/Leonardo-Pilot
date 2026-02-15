@@ -1557,6 +1557,7 @@ export default function SotDbPanel({ open, onClose, navigateToDeviceId, onNaviga
     openEditModal("Edit Location", [
       { key: "name", label: "Name", type: "text", required: true },
       { key: "slug", label: "Slug", type: "text" },
+      { key: "display_order", label: "Display Order", type: "number" },
       { key: "status", label: "Status", type: "select", options: STATUS_OPTIONS },
       { key: "description", label: "Description", type: "textarea" },
     ], loc, async (vals) => {
@@ -1570,6 +1571,7 @@ export default function SotDbPanel({ open, onClose, navigateToDeviceId, onNaviga
       { key: "name", label: "Name", type: "text", required: true },
       { key: "slug", label: "Slug", type: "text" },
       { key: "u_height", label: "Height (U)", type: "number" },
+      { key: "display_order", label: "Display Order", type: "number" },
       { key: "status", label: "Status", type: "select", options: STATUS_OPTIONS },
       { key: "description", label: "Description", type: "textarea" },
     ], rack, async (vals) => {
@@ -4198,7 +4200,7 @@ export default function SotDbPanel({ open, onClose, navigateToDeviceId, onNaviga
 
               {showCreateForm && (
                 <div style={{ marginBottom: 16, padding: 12, background: "#1e293b", borderRadius: 8 }}>
-                  <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 12, marginBottom: 12 }}>
+                  <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr 80px", gap: 12, marginBottom: 12 }}>
                     <input
                       placeholder="Location name"
                       value={createFormData.name || ""}
@@ -4233,6 +4235,20 @@ export default function SotDbPanel({ open, onClose, navigateToDeviceId, onNaviga
                       placeholder="Slug (optional)"
                       value={createFormData.slug || ""}
                       onChange={(e) => setCreateFormData({ ...createFormData, slug: e.target.value })}
+                      style={{
+                        padding: "8px 12px",
+                        background: "#0f172a",
+                        border: "1px solid #334155",
+                        borderRadius: 6,
+                        color: "#e2e8f0",
+                      }}
+                    />
+                    <input
+                      type="number"
+                      placeholder="Order"
+                      title="Display Order"
+                      value={createFormData.display_order ?? 0}
+                      onChange={(e) => setCreateFormData({ ...createFormData, display_order: Number(e.target.value) })}
                       style={{
                         padding: "8px 12px",
                         background: "#0f172a",
@@ -4290,6 +4306,7 @@ export default function SotDbPanel({ open, onClose, navigateToDeviceId, onNaviga
                     <th style={{ textAlign: "left", padding: 8, color: "#94a3b8", fontSize: 12 }}>Name</th>
                     <th style={{ textAlign: "left", padding: 8, color: "#94a3b8", fontSize: 12 }}>Site</th>
                     <th style={{ textAlign: "left", padding: 8, color: "#94a3b8", fontSize: 12 }}>Slug</th>
+                    <th style={{ textAlign: "left", padding: 8, color: "#94a3b8", fontSize: 12 }}>Order</th>
                     <th style={{ textAlign: "right", padding: 8, color: "#94a3b8", fontSize: 12 }}>Actions</th>
                   </tr>
                 </thead>
@@ -4307,6 +4324,7 @@ export default function SotDbPanel({ open, onClose, navigateToDeviceId, onNaviga
                       <td style={{ padding: 8, color: "#e2e8f0" }}>{loc.name}</td>
                       <td style={{ padding: 8, color: "#64748b" }}>{loc.site?.name || "-"}</td>
                       <td style={{ padding: 8, color: "#64748b" }}>{loc.slug}</td>
+                      <td style={{ padding: 8, color: "#64748b" }}>{loc.display_order ?? 0}</td>
                       <td style={{ padding: 8, textAlign: "right" }}>
                         <button
                           onClick={(e) => { e.stopPropagation(); handleEditLocation(loc); }}
@@ -4411,7 +4429,7 @@ export default function SotDbPanel({ open, onClose, navigateToDeviceId, onNaviga
 
               {showCreateForm && (
                 <div style={{ marginBottom: 16, padding: 12, background: "#1e293b", borderRadius: 8 }}>
-                  <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr 100px", gap: 12, marginBottom: 12 }}>
+                  <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr 80px 80px", gap: 12, marginBottom: 12 }}>
                     <input
                       placeholder="Rack name"
                       value={createFormData.name || ""}
@@ -4475,6 +4493,20 @@ export default function SotDbPanel({ open, onClose, navigateToDeviceId, onNaviga
                         color: "#e2e8f0",
                       }}
                     />
+                    <input
+                      type="number"
+                      placeholder="Order"
+                      title="Display Order"
+                      value={createFormData.display_order ?? 0}
+                      onChange={(e) => setCreateFormData({ ...createFormData, display_order: Number(e.target.value) })}
+                      style={{
+                        padding: "8px 12px",
+                        background: "#0f172a",
+                        border: "1px solid #334155",
+                        borderRadius: 6,
+                        color: "#e2e8f0",
+                      }}
+                    />
                   </div>
                   <div style={{ display: "flex", gap: 8 }}>
                     <button
@@ -4525,6 +4557,7 @@ export default function SotDbPanel({ open, onClose, navigateToDeviceId, onNaviga
                     <th style={{ textAlign: "left", padding: 8, color: "#94a3b8", fontSize: 12 }}>Site</th>
                     <th style={{ textAlign: "left", padding: 8, color: "#94a3b8", fontSize: 12 }}>Location</th>
                     <th style={{ textAlign: "left", padding: 8, color: "#94a3b8", fontSize: 12 }}>U Height</th>
+                    <th style={{ textAlign: "left", padding: 8, color: "#94a3b8", fontSize: 12 }}>Order</th>
                     <th style={{ textAlign: "right", padding: 8, color: "#94a3b8", fontSize: 12 }}>Actions</th>
                   </tr>
                 </thead>
@@ -4543,6 +4576,7 @@ export default function SotDbPanel({ open, onClose, navigateToDeviceId, onNaviga
                       <td style={{ padding: 8, color: "#64748b" }}>{rack.site?.name || "-"}</td>
                       <td style={{ padding: 8, color: "#64748b" }}>{rack.location?.name || "-"}</td>
                       <td style={{ padding: 8, color: "#64748b" }}>{rack.u_height}U</td>
+                      <td style={{ padding: 8, color: "#64748b" }}>{rack.display_order ?? 0}</td>
                       <td style={{ padding: 8, textAlign: "right" }}>
                         <button
                           onClick={(e) => { e.stopPropagation(); handleEditRack(rack); }}

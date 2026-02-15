@@ -34,6 +34,7 @@ export type SotLocation = {
   parent_id?: number | null;
   description?: string | null;
   status?: string;
+  display_order?: number;
 };
 
 export type SotRack = {
@@ -47,6 +48,7 @@ export type SotRack = {
   u_height: number;
   status?: string;
   description?: string | null;
+  display_order?: number;
 };
 
 export type SotManufacturer = {
@@ -416,6 +418,7 @@ export async function createSotLocation(data: {
   parent_id?: number;
   description?: string;
   status?: string;
+  display_order?: number;
 }): Promise<SotLocation> {
   const result = await http<SotLocation>("/sotdb/locations", {
     method: "POST",
@@ -433,6 +436,7 @@ export async function updateSotLocation(
     parent_id: number;
     description: string;
     status: string;
+    display_order: number;
   }>
 ): Promise<SotLocation> {
   const result = await http<SotLocation>(`/sotdb/locations/${locationId}`, {
@@ -483,6 +487,7 @@ export async function createSotRack(data: {
   u_height?: number;
   status?: string;
   description?: string;
+  display_order?: number;
 }): Promise<SotRack> {
   const result = await http<SotRack>("/sotdb/racks", {
     method: "POST",
@@ -501,6 +506,7 @@ export async function updateSotRack(
     u_height: number;
     status: string;
     description: string;
+    display_order: number;
   }>
 ): Promise<SotRack> {
   const result = await http<SotRack>(`/sotdb/racks/${rackId}`, {
