@@ -72,6 +72,20 @@ export interface SerializedDeviceVertex {
 
 export type PortTag = "video" | "audio" | "network" | "ip" | "fiber" | "power" | "control" | "monitoring" | "sync";
 
+/** A freely-positionable comment text box inside a device body */
+export interface DeviceComment {
+  id: string;
+  text: string;
+  /** X offset relative to device body top-left (pixels) */
+  x: number;
+  /** Y offset relative to device body top-left (pixels) */
+  y: number;
+  /** CSS colour for the text */
+  color: string;
+  /** Font size in pixels */
+  fontSize: number;
+}
+
 export interface Port {
   id: string;
   name: string;
@@ -190,6 +204,8 @@ export interface Device {
   netbox?: DeviceNetboxMeta;
   netboxDeviceId?: number | string | null;
   netboxId?: number | string | null;
+  /** Freely-positionable comment text boxes inside the device body */
+  comments?: DeviceComment[];
 }
 
 export interface ConnectionEnd {

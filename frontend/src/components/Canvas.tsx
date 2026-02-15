@@ -4,6 +4,7 @@ import type {
   ConnectionEnd,
   GraphState,
   Device,
+  DeviceComment,
   Port,
   DeviceVertex,
   PatchPanelInsert,
@@ -2044,6 +2045,17 @@ export function Canvas({
     deviceOrig?: Record<string, { x: number; y: number }>;
   } | null>(null);
 
+  // Comment drag state – tracks dragging a DeviceComment within its device body
+  const [commentDrag, setCommentDrag] = useState<{
+    deviceId: string;
+    commentId: string;
+    startClientX: number;
+    startClientY: number;
+    origX: number;
+    origY: number;
+  } | null>(null);
+  const commentDragHistoryPushed = useRef(false);
+
   useEffect(() => {
     if (!drag) deviceDragHistoryPushed.current = false;
   }, [drag]);
@@ -2051,6 +2063,10 @@ export function Canvas({
   useEffect(() => {
     if (!vertexDrag) vertexDragHistoryPushed.current = false;
   }, [vertexDrag]);
+
+  useEffect(() => {
+    if (!commentDrag) commentDragHistoryPushed.current = false;
+  }, [commentDrag]);
 
   useEffect(() => {
     function onMove(e: MouseEvent) {
@@ -2195,6 +2211,52 @@ export function Canvas({
     vertexDrag,
     viewport,
   ]);
+
+  // Comment drag movement handling
+  useEffect(() => {
+    function onMove(e: MouseEvent) {
+      if (!commentDrag) return;
+      if (!commentDragHistoryPushed.current) {
+        onHistoryCheckpoint?.();
+        commentDragHistoryPushed.current = true;
+      }
+      const dx = (e.clientX - commentDrag.startClientX) / zoom;
+      const dy = (e.clientY - commentDrag.startClientY) / zoom;
+      const dev = graph.devices.find((d) => d.id === commentDrag.deviceId);
+      if (!dev) return;
+      const bw = dev.w ?? BOX_W;
+      const bh = dev.h ?? BOX_H;
+      // Clamp within device body bounds (with small padding)
+      const nx = Math.max(2, Math.min(bw - 2, commentDrag.origX + dx));
+      const ny = Math.max(10, Math.min(bh - 4, commentDrag.origY + dy));
+      const nextDevices = graph.devices.map((d) =>
+        d.id === commentDrag.deviceId
+          ? {
+              ...d,
+              comments: (d.comments ?? []).map((c) =>
+                c.id === commentDrag.commentId ? { ...c, x: nx, y: ny } : c
+              ),
+            }
+          : d
+      );
+      onChange({ ...graph, devices: nextDevices }, { skipHistory: true, markDirty: true });
+    }
+    function onUp() {
+      if (commentDragHistoryPushed.current) {
+        markHistoryComplete();
+        commentDragHistoryPushed.current = false;
+      }
+      setCommentDrag(null);
+    }
+    if (commentDrag) {
+      window.addEventListener("mousemove", onMove);
+      window.addEventListener("mouseup", onUp);
+    }
+    return () => {
+      window.removeEventListener("mousemove", onMove);
+      window.removeEventListener("mouseup", onUp);
+    };
+  }, [commentDrag, graph, onChange, onHistoryCheckpoint, markHistoryComplete, zoom]);
 
   // Resize BODY
   const [resizing, setResizing] = useState<null | {
@@ -4219,22 +4281,36 @@ export function Canvas({
               <text x={cx + 9 * pf} y={cy + 0.5} fontSize={scaledPortFont} fill="#e2e8f0" dominantBaseline="middle">
                 {port.name}
               </text>
-              {/* X-Y name for input port */}
-              {xyName && (
-                <text
-                  x={cx + 9 * pf + portNameWidth + 6 * pf}
-                  y={cy + 0.5}
-                  fontSize={scaledXyFont}
-                  fill="#a3e635"
-                  dominantBaseline="middle"
-                  pointerEvents="none"
-                >
-                  {xyName}
-                </text>
-              )}
             </g>
           );
         })}
+
+        {/* Movable device comments */}
+        {(d.comments ?? []).map((comment) => (
+          <text
+            key={comment.id}
+            x={comment.x}
+            y={comment.y}
+            fontSize={comment.fontSize * pf}
+            fill={comment.color}
+            dominantBaseline="middle"
+            style={{ cursor: "move", userSelect: "none" }}
+            onMouseDown={(e) => {
+              e.stopPropagation();
+              e.preventDefault();
+              setCommentDrag({
+                deviceId: d.id,
+                commentId: comment.id,
+                startClientX: e.clientX,
+                startClientY: e.clientY,
+                origX: comment.x,
+                origY: comment.y,
+              });
+            }}
+          >
+            {comment.text}
+          </text>
+        ))}
 
         {/* OUT Ports */}
         {outPortPositions.map(({ port, cx, cy, xyName, portNameWidth }) => {
@@ -4297,20 +4373,6 @@ export function Canvas({
               >
                 {port.name}
               </text>
-              {/* X-Y name for output port */}
-              {xyName && (
-                <text
-                  x={xyNameX}
-                  y={cy + 0.5}
-                  fontSize={scaledXyFont}
-                  fill="#38bdf8"
-                  dominantBaseline="middle"
-                  textAnchor="end"
-                  pointerEvents="none"
-                >
-                  {xyName}
-                </text>
-              )}
             </g>
           );
         })}

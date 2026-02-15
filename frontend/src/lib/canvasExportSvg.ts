@@ -245,6 +245,17 @@ function renderDevice(dev: Device, bwMode: boolean): string {
   renderPortList(ins, "left");
   renderPortList(outs, "right");
 
+  // Device comments (movable text boxes)
+  if (Array.isArray(dev.comments)) {
+    for (const comment of dev.comments) {
+      if (!comment.text) continue;
+      const cColor = bwMode ? "#000" : (comment.color || "#fff");
+      lines.push(
+        `  <text x="${comment.x}" y="${comment.y}" dominant-baseline="middle" font-size="${comment.fontSize || 12}" fill="${cColor}" font-family="sans-serif">${escapeXml(comment.text)}</text>`
+      );
+    }
+  }
+
   lines.push(`</g>`);
   return lines.join("\n");
 }
