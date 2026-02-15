@@ -996,6 +996,16 @@ function LeonardoApp({
   const [nbRoles, setNbRoles] = useState<NetboxRole[]>([]);
   const [nbManufacturers, setNbManufacturers] = useState<NetboxManufacturer[]>([]);
   const [nbTypes, setNbTypes] = useState<NetboxDeviceType[]>([]);
+  // Refs for fallback values in refresh callbacks — avoids including state in useCallback deps
+  // which would cause identity changes and re-trigger the Control tab loading useEffect.
+  const nbSitesRef = useRef(nbSites);
+  nbSitesRef.current = nbSites;
+  const nbRolesRef = useRef(nbRoles);
+  nbRolesRef.current = nbRoles;
+  const nbManufacturersRef = useRef(nbManufacturers);
+  nbManufacturersRef.current = nbManufacturers;
+  const nbTypesRef = useRef(nbTypes);
+  nbTypesRef.current = nbTypes;
   const [nbRacksBySite, setNbRacksBySite] = useState<Record<string, NetboxRack[]>>({});
   type NetboxSelection = { siteSlug: string | null; locationId: string | null };
   const [netboxSelection, setNetboxSelection] = useState<NetboxSelection>({
@@ -1062,7 +1072,7 @@ function LeonardoApp({
   const [nbTypesList, setNbTypesList] = useState<NetboxDeviceType[]>([]);
 
   const refreshNbSites = useCallback(async (force = false) => {
-    const previous = nbSites;
+    const previous = nbSitesRef.current;
     try {
       const sites = await reloadRegistrySites({ force });
       if (sites) {
@@ -1074,10 +1084,10 @@ function LeonardoApp({
       console.warn("[NetBox] control sites refresh failed", err);
       return previous;
     }
-  }, [nbSites, reloadRegistrySites]);
+  }, [reloadRegistrySites]);
 
   const refreshNbRoles = useCallback(async (force = false) => {
-    const previous = nbRoles;
+    const previous = nbRolesRef.current;
     try {
       const roles = await reloadRegistryRoles({ force });
       if (roles) {
@@ -1089,10 +1099,10 @@ function LeonardoApp({
       console.warn("[NetBox] control roles refresh failed", err);
       return previous;
     }
-  }, [nbRoles, reloadRegistryRoles]);
+  }, [reloadRegistryRoles]);
 
   const refreshNbManufacturers = useCallback(async (force = false) => {
-    const previous = nbManufacturers;
+    const previous = nbManufacturersRef.current;
     try {
       const mfgs = await reloadRegistryManufacturers({ force });
       if (mfgs) {
@@ -1104,10 +1114,10 @@ function LeonardoApp({
       console.warn("[NetBox] control manufacturers refresh failed", err);
       return previous;
     }
-  }, [nbManufacturers, reloadRegistryManufacturers]);
+  }, [reloadRegistryManufacturers]);
 
   const refreshNbTypes = useCallback(async (force = false) => {
-    const previous = nbTypes as NetboxDeviceType[];
+    const previous = nbTypesRef.current as NetboxDeviceType[];
     try {
       const extras = loadDeviceTypeExtrasMap(currentProjectId);
       setDeviceTypeExtras(extras);
@@ -1120,7 +1130,7 @@ function LeonardoApp({
       console.warn("[NetBox] control device types refresh failed", err);
       return previous;
     }
-  }, [currentProjectId, nbTypes, reloadRegistryDeviceTypes]);
+  }, [currentProjectId, reloadRegistryDeviceTypes]);
 
   useEffect(() => {
     if (registrySites?.length) {
@@ -4904,17 +4914,23 @@ function LeonardoApp({
     [handleRackLayoutChange, serverSyncAfterMultiCanvasUpdate, updateGraphsWithHistory],
   );
 
+  const nbLoadingRef = useRef(false);
   useEffect(() => {
     if (!(rightTab === "control" && showRightPanel)) return;
-    if (nbLoaded) return;
+    if (nbLoaded || nbLoadingRef.current) return;
+    nbLoadingRef.current = true;
     (async () => {
-      await Promise.all([
-        refreshNbSites(),
-        refreshNbRoles(),
-        refreshNbManufacturers(),
-        refreshNbTypes(),
-      ]);
-      setNbLoaded(true);
+      try {
+        await Promise.all([
+          refreshNbSites(),
+          refreshNbRoles(),
+          refreshNbManufacturers(),
+          refreshNbTypes(),
+        ]);
+        setNbLoaded(true);
+      } finally {
+        nbLoadingRef.current = false;
+      }
     })();
   }, [rightTab, showRightPanel, nbLoaded, refreshNbSites, refreshNbRoles, refreshNbManufacturers, refreshNbTypes]);
 

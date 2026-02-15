@@ -412,7 +412,6 @@ function buildRegistryApi() {
       );
       if (!force && registryCache.roles.data.length && !isStale(lastFetchedAt)) {
         if (!(current ?? []).length) setNetboxRoles(registryCache.roles.data);
-        console.info("[NetBox] roles cache hit", registryCache.roles.data.length);
         return registryCache.roles.data;
       }
       if (!force && inFlightRef.current.roles) {
@@ -435,7 +434,7 @@ function buildRegistryApi() {
         registryCache.roles = { data, lastFetchedAt: fetchedAt };
         lastFetchedRef.current.roles = fetchedAt;
         setNetboxRoles(data);
-        console.info("[NetBox] roles refreshed", data.length);
+        console.debug("[NetBox] roles refreshed", data.length);
         return data;
       });
       inFlightRef.current.roles = task;
