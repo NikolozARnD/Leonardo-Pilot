@@ -1178,6 +1178,7 @@ function LeonardoApp({
 
   const [clipboard, setClipboard] = useState<Device[]>([]);
   const [portClipboard, setPortClipboard] = useState<Port[]>([]);
+  const commentClipboardRef = useRef<DeviceComment | null>(null);
   // Combined history type for undo/redo (includes drawings)
   type HistoryItem = { graphs: MultiCanvasState; drawings: DrawingsState };
   const undoStack = useRef<HistoryItem[]>([]);
@@ -9685,9 +9686,9 @@ function LeonardoApp({
                                     type="button"
                                     className="ml-auto text-[10px] text-sky-400 hover:text-sky-300 px-1.5 py-0.5 rounded hover:bg-sky-500/10 transition-colors"
                                     onClick={() => {
-                                      navigator.clipboard.writeText(comment.text).catch(() => {});
+                                      commentClipboardRef.current = { ...comment };
                                     }}
-                                    title="Copy comment text"
+                                    title="Copy comment (text, color, size)"
                                   >
                                     Copy
                                   </button>
@@ -9715,32 +9716,62 @@ function LeonardoApp({
                               </div>
                             ))}
                           </div>
-                          <button
-                            type="button"
-                            className="w-full rounded-md px-2.5 py-1.5 text-[11px] font-medium border border-violet-500/40 bg-violet-500/10 text-violet-300 hover:bg-violet-500/20 transition-colors"
-                            onClick={() => {
-                              const bw = dev.w ?? 160;
-                              const bh = dev.h ?? 128;
-                              const newComment: DeviceComment = {
-                                id: mkUid(),
-                                text: "Comment",
-                                x: bw / 2,
-                                y: bh / 2,
-                                color: "#ffffff",
-                                fontSize: 12,
-                              };
-                              serverAwareUpdateGraph((g) => ({
-                                ...g,
-                                devices: g.devices.map((d) =>
-                                  d.id === dev.id
-                                    ? { ...d, comments: [...(d.comments ?? []), newComment] }
-                                    : d
-                                ),
-                              }));
-                            }}
-                          >
-                            + Add Comment
-                          </button>
+                          <div className="flex gap-2">
+                            <button
+                              type="button"
+                              className="flex-1 rounded-md px-2.5 py-1.5 text-[11px] font-medium border border-violet-500/40 bg-violet-500/10 text-violet-300 hover:bg-violet-500/20 transition-colors"
+                              onClick={() => {
+                                const bw = dev.w ?? 160;
+                                const bh = dev.h ?? 128;
+                                const newComment: DeviceComment = {
+                                  id: mkUid(),
+                                  text: "Comment",
+                                  x: bw / 2,
+                                  y: bh / 2,
+                                  color: "#ffffff",
+                                  fontSize: 12,
+                                };
+                                serverAwareUpdateGraph((g) => ({
+                                  ...g,
+                                  devices: g.devices.map((d) =>
+                                    d.id === dev.id
+                                      ? { ...d, comments: [...(d.comments ?? []), newComment] }
+                                      : d
+                                  ),
+                                }));
+                              }}
+                            >
+                              + Add Comment
+                            </button>
+                            <button
+                              type="button"
+                              className="flex-1 rounded-md px-2.5 py-1.5 text-[11px] font-medium border border-sky-500/40 bg-sky-500/10 text-sky-300 hover:bg-sky-500/20 transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
+                              disabled={!commentClipboardRef.current}
+                              onClick={() => {
+                                const src = commentClipboardRef.current;
+                                if (!src) return;
+                                const bw = dev.w ?? 160;
+                                const bh = dev.h ?? 128;
+                                const pasted: DeviceComment = {
+                                  ...src,
+                                  id: mkUid(),
+                                  x: bw / 2 + 10,
+                                  y: bh / 2 + 10,
+                                };
+                                serverAwareUpdateGraph((g) => ({
+                                  ...g,
+                                  devices: g.devices.map((d) =>
+                                    d.id === dev.id
+                                      ? { ...d, comments: [...(d.comments ?? []), pasted] }
+                                      : d
+                                  ),
+                                }));
+                              }}
+                              title="Paste copied comment"
+                            >
+                              Paste Comment
+                            </button>
+                          </div>
                         </div>
                       </div>
                       )}
