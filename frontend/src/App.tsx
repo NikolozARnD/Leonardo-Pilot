@@ -9683,7 +9683,17 @@ function LeonardoApp({
                                   </select>
                                   <button
                                     type="button"
-                                    className="ml-auto text-[10px] text-red-400 hover:text-red-300 px-1.5 py-0.5 rounded hover:bg-red-500/10 transition-colors"
+                                    className="ml-auto text-[10px] text-sky-400 hover:text-sky-300 px-1.5 py-0.5 rounded hover:bg-sky-500/10 transition-colors"
+                                    onClick={() => {
+                                      navigator.clipboard.writeText(comment.text).catch(() => {});
+                                    }}
+                                    title="Copy comment text"
+                                  >
+                                    Copy
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className="text-[10px] text-red-400 hover:text-red-300 px-1.5 py-0.5 rounded hover:bg-red-500/10 transition-colors"
                                     onClick={() => {
                                       serverAwareUpdateGraph((g) => ({
                                         ...g,
