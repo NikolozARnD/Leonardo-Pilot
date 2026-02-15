@@ -101,6 +101,7 @@ class SotLocation(SotBase):
     )
     description: Mapped[str | None] = mapped_column(Text, nullable=True)
     status: Mapped[str] = mapped_column(String(50), default="active", nullable=False)
+    display_order: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     created_at: Mapped[datetime] = mapped_column(
         TIMESTAMP(timezone=True), server_default=func.now(), nullable=False
     )
@@ -148,6 +149,7 @@ class SotRack(SotBase):
     description: Mapped[str | None] = mapped_column(Text, nullable=True)
     serial: Mapped[str | None] = mapped_column(String(255), nullable=True)
     asset_tag: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    display_order: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     created_at: Mapped[datetime] = mapped_column(
         TIMESTAMP(timezone=True), server_default=func.now(), nullable=False
     )
