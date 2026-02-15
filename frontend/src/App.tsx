@@ -221,7 +221,7 @@ import { getSessionProjectId, setSessionProjectId } from "./lib/projectSession";
 import { viewportCssTransform } from "./lib/viewport";
 import { safeJsonStringify } from "./lib/assertSerializable";
 import { loadUiView, saveUiView } from "./lib/uiPersistence";
-import { loadViewportState, saveViewportState } from "./state/uiPersistence";
+import { loadViewportState, saveViewportState, loadDefaultArea, saveDefaultArea, type DefaultArea } from "./state/uiPersistence";
 import { NetboxRegistryProvider, useNetboxRegistry } from "./hooks/useNetboxRegistry";
 import { loadLastProject, saveLastProject } from "./lib/lastProject";
 import { useProjectPresence } from "./hooks/useProjectPresence";
@@ -902,6 +902,8 @@ function LeonardoApp({
     const vp = loadViewportState();
     return vp?.pan ?? { x: 0, y: 0 };
   });
+
+  const [defaultArea, setDefaultArea] = useState<DefaultArea | null>(() => loadDefaultArea());
 
   const lastNonPanTool = useRef<Mode>("selectAll");
   const previousToolBeforePan = useRef<Mode | null>(null);
@@ -3736,13 +3738,18 @@ function LeonardoApp({
       }
 
       const index = targetGraph.devices.length;
-      const baseX = 80;
-      const baseY = 80;
       const columns = 6;
       const col = index % columns;
       const row = Math.floor(index / columns);
       const offsetX = col * 260;
       const offsetY = row * 180;
+
+      // Place devices relative to default area center if set, otherwise use fixed origin
+      const area = defaultArea;
+      const gridW = columns * 260;
+      const gridH = 180; // approximate single-row height for centering
+      const baseX = area ? area.x - gridW / 2 : 80;
+      const baseY = area ? area.y - gridH / 2 : 80;
 
       const placedDevice: Device = {
         ...sourceDevice,
@@ -7716,6 +7723,12 @@ function LeonardoApp({
                   }}
                   // Cable deletion → SoT DB cleanup
                   pointerCableIds={pointerCableIds}
+                  // Default area
+                  defaultArea={defaultArea}
+                  onDefaultAreaChange={(area) => {
+                    setDefaultArea(area);
+                    saveDefaultArea(area);
+                  }}
                   onConnectionsDeleted={(labels) => {
                     const pid = currentProjectId;
                     if (pid && labels.length > 0) {
