@@ -531,10 +531,6 @@ class SotInterface(SotBase):
 
     device: Mapped["SotDevice"] = relationship(back_populates="interfaces")
 
-    __table_args__ = (
-        UniqueConstraint("device_id", "name", "direction", name="uq_sot_interfaces_device_name_dir"),
-    )
-
 
 class SotRearPort(SotBase):
     """
@@ -559,10 +555,6 @@ class SotRearPort(SotBase):
     )
 
     device: Mapped["SotDevice"] = relationship(back_populates="rear_ports")
-
-    __table_args__ = (
-        UniqueConstraint("device_id", "name", "direction", name="uq_sot_rear_ports_device_name_dir"),
-    )
 
 
 class SotFrontPort(SotBase):
@@ -591,10 +583,6 @@ class SotFrontPort(SotBase):
     )
 
     device: Mapped["SotDevice"] = relationship(back_populates="front_ports")
-
-    __table_args__ = (
-        UniqueConstraint("device_id", "name", "direction", name="uq_sot_front_ports_device_name_dir"),
-    )
 
 
 class SotDeviceLicense(SotBase):
