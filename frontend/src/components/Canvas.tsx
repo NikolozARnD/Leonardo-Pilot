@@ -11,7 +11,7 @@ import type {
 } from "../lib/editor";
 import { getDeviceUiName } from "../lib/deviceDisplay";
 import { clampZoom, addConnection, moveDevice, isFamilyInLayer } from "../lib/editor";
-import { checkPortCompatibility } from "../lib/portCompatibility";
+import { checkPortCompatibility, isPortLocked } from "../lib/portCompatibility";
 import { normalizeHexColor } from "../lib/colors";
 import { formatPortTypeLabel, getPortTypeColor, getPortTypeColorFromType, getPortCategoryColor, getPortShape, type PortShapeType } from "../lib/portTypeStyles";
 import { resolveSignalLineStyle } from "../lib/cableColorConfig";
@@ -1221,6 +1221,37 @@ export function Canvas({
     const A = Aport ? getPortWorldPosition(Adev, Aport, Aports) : deviceCenter(Adev);
     const B = Bport ? getPortWorldPosition(Bdev, Bport, Bports) : deviceCenter(Bdev);
 
+    // Loopback connection: both endpoints on the same device → U-shaped arc outside the device
+    if (c.isLoop && Adev.id === Bdev.id) {
+      const dev = Adev;
+      const aDir = Aport ? getPortDirection(Aport) : "IN";
+      const bDir = Bport ? getPortDirection(Bport) : "OUT";
+      const devLeft = dev.x;
+      const devRight = dev.x + (dev.w ?? 160);
+      const loopOffset = 30; // how far the loop extends outside the device
+
+      let d: string;
+      if (aDir === bDir) {
+        // Both ports on the same side → U-loop going outward from that side
+        if (aDir === "IN") {
+          // Both on left side → loop goes left
+          const loopX = devLeft - loopOffset;
+          d = `M ${A.x},${A.y} C ${loopX},${A.y} ${loopX},${B.y} ${B.x},${B.y}`;
+        } else {
+          // Both on right side → loop goes right
+          const loopX = devRight + loopOffset;
+          d = `M ${A.x},${A.y} C ${loopX},${A.y} ${loopX},${B.y} ${B.x},${B.y}`;
+        }
+      } else {
+        // Ports on different sides (IN + OUT) → loop goes below (or above) the device
+        const yDist = Math.abs(A.y - B.y);
+        const loopY = Math.max(A.y, B.y) + Math.max(loopOffset, yDist * 0.5);
+        d = `M ${A.x},${A.y} C ${A.x},${loopY} ${B.x},${loopY} ${B.x},${B.y}`;
+      }
+
+      return { paths: [{ d }], fromLabel: null, toLabel: null };
+    }
+
     const fromVertex = c.sourceVertexId ? verticesById[c.sourceVertexId] ?? null : null;
     const toVertex = c.targetVertexId ? verticesById[c.targetVertexId] ?? null : null;
     const hasVertexRouting = Boolean(fromVertex || toVertex);
@@ -1283,6 +1314,35 @@ export function Canvas({
     const A = Aport ? getPortWorldPosition(Adev, Aport, Aports) : deviceCenter(Adev);
     const B = Bport ? getPortWorldPosition(Bdev, Bport, Bports) : deviceCenter(Bdev);
 
+    // Loop connections: sample the U-shaped arc
+    if (c.isLoop && Adev.id === Bdev.id) {
+      const dev = Adev;
+      const aDir = Aport ? getPortDirection(Aport) : "IN";
+      const bDir = Bport ? getPortDirection(Bport) : "OUT";
+      const devLeft = dev.x;
+      const devRight = dev.x + (dev.w ?? 160);
+      const loopOffset = 30;
+
+      let c1: { x: number; y: number }, c2: { x: number; y: number };
+      if (aDir === bDir) {
+        if (aDir === "IN") {
+          const loopX = devLeft - loopOffset;
+          c1 = { x: loopX, y: A.y };
+          c2 = { x: loopX, y: B.y };
+        } else {
+          const loopX = devRight + loopOffset;
+          c1 = { x: loopX, y: A.y };
+          c2 = { x: loopX, y: B.y };
+        }
+      } else {
+        const yDist = Math.abs(A.y - B.y);
+        const loopY = Math.max(A.y, B.y) + Math.max(loopOffset, yDist * 0.5);
+        c1 = { x: A.x, y: loopY };
+        c2 = { x: B.x, y: loopY };
+      }
+      return { points: sampleCurvePointsWithControlPoints(A, c1, c2, B), A, B };
+    }
+
     const fromVertex = c.sourceVertexId ? verticesById[c.sourceVertexId] ?? null : null;
     const toVertex = c.targetVertexId ? verticesById[c.targetVertexId] ?? null : null;
     const hasVertexRouting = Boolean(fromVertex || toVertex);
@@ -1292,6 +1352,32 @@ export function Canvas({
       : sampleCurvePoints(A, B);
 
     return { points, A, B };
+  }
+
+  function sampleCurvePointsWithControlPoints(
+    A: { x: number; y: number },
+    c1: { x: number; y: number },
+    c2: { x: number; y: number },
+    B: { x: number; y: number },
+  ) {
+    const steps = 32;
+    const points: { x: number; y: number }[] = [];
+    for (let i = 0; i <= steps; i++) {
+      const t = i / steps;
+      const mt = 1 - t;
+      const x =
+        mt * mt * mt * A.x +
+        3 * mt * mt * t * c1.x +
+        3 * mt * t * t * c2.x +
+        t * t * t * B.x;
+      const y =
+        mt * mt * mt * A.y +
+        3 * mt * mt * t * c1.y +
+        3 * mt * t * t * c2.y +
+        t * t * t * B.y;
+      points.push({ x, y });
+    }
+    return points;
   }
 
   function sampleCurvePoints(A: { x: number; y: number }, B: { x: number; y: number }) {
@@ -3578,6 +3664,18 @@ export function Canvas({
       return;
     }
 
+    // Same-device loopback: when both ports are on the same device
+    const isSameDevice = aDev.id === bDev.id;
+    if (isSameDevice) {
+      const loopFromEnd: ConnectionEnd = { deviceId: aDev.id, portName: aPort.name, portId: aPort.id };
+      const loopToEnd: ConnectionEnd = { deviceId: bDev.id, portName: bPort.name, portId: bPort.id };
+      const autoColor = getPortTypeColor(aPort) ?? getPortTypeColor(bPort) ?? pendingConnColor ?? FALLBACK_CONN_COLOR;
+      onChange(addConnection(graph, loopFromEnd, loopToEnd, autoColor, { isLoop: true }));
+      setPending(null);
+      setCursorWorld(null);
+      return;
+    }
+
     let fromEnd: ConnectionEnd;
     let toEnd: ConnectionEnd;
 
@@ -4245,6 +4343,7 @@ export function Canvas({
 
         {/* IN Ports */}
         {inPortPositions.map(({ port, cx, cy, xyName, portNameWidth }) => {
+          const locked = isPortLocked(port);
           const selected = armed === port.name;
           const portKey = makePortKey(d.id, port.id ?? null, port.name ?? null);
           const isSelectedPort = portKey ? focusedPortSet.has(portKey) : false;
@@ -4253,20 +4352,25 @@ export function Canvas({
           const baseRadius = selected || isSelectedPort || isInVideoFlow ? 7 : 6;
           const radius = baseRadius * pf;
           const categoryColor = getPortCategoryColor(port) ?? "#94a3b8";
-          const fillColor = isInVideoFlow ? "#06b6d4" : categoryColor;
-          const strokeColor = isInVideoFlow ? "#22d3ee" : isSelectedPort ? "#bef264" : selected ? "#34d399" : "rgba(255,255,255,0.7)";
+          const fillColor = locked ? "#64748b" : isInVideoFlow ? "#06b6d4" : categoryColor;
+          const strokeColor = locked ? "#475569" : isInVideoFlow ? "#22d3ee" : isSelectedPort ? "#bef264" : selected ? "#34d399" : "rgba(255,255,255,0.7)";
           const sw = (selected || isSelectedPort || isInVideoFlow ? 3 : 1.5) * pf;
           const shapeInfo = getPortShape(port);
           return (
             <g
               key={port.id}
-              className="cursor-crosshair"
+              className={locked ? "cursor-not-allowed" : "cursor-crosshair"}
               onMouseDown={(e) => e.stopPropagation()}
               onClick={(e) => {
                 e.stopPropagation();
-                handlePortClick(d, port);
+                if (!locked) handlePortClick(d, port);
               }}
             >
+              {shapeInfo.shape === "lock" && (<>
+                {/* Locked port: horizontal dashed line ending in a small circle  ---o */}
+                <line x1={cx} y1={cy} x2={cx + radius * 2.5} y2={cy} stroke={strokeColor} strokeWidth={sw} strokeDasharray={`${radius * 0.6},${radius * 0.35}`} />
+                <circle cx={cx + radius * 2.5 + radius * 0.6} cy={cy} r={radius * 0.55} fill="none" stroke={strokeColor} strokeWidth={sw} />
+              </>)}
               {shapeInfo.shape === "circle" && (
                 <circle cx={cx} cy={cy} r={radius} fill={fillColor} stroke={strokeColor} strokeWidth={sw} />
               )}
@@ -4289,7 +4393,7 @@ export function Canvas({
                 <rect x={cx - radius} y={cy - radius} width={radius * 2} height={radius * 2} rx={1} fill="#1e293b" stroke={strokeColor} strokeWidth={sw} />
                 <text x={cx} y={cy + 0.5} fontSize={radius * 1.3} fill="#fff" dominantBaseline="middle" textAnchor="middle" fontWeight="bold" pointerEvents="none">{shapeInfo.letter}</text>
               </>)}
-              <text x={cx + 9 * pf} y={cy + 0.5} fontSize={scaledPortFont} fill="#e2e8f0" dominantBaseline="middle">
+              <text x={cx + 9 * pf} y={cy + 0.5} fontSize={scaledPortFont} fill={locked ? "#64748b" : "#e2e8f0"} dominantBaseline="middle">
                 {port.name}
               </text>
             </g>
@@ -4336,6 +4440,7 @@ export function Canvas({
 
         {/* OUT Ports */}
         {outPortPositions.map(({ port, cx, cy, xyName, portNameWidth }) => {
+          const locked = isPortLocked(port);
           const selected = armed === port.name;
           const portKey = makePortKey(d.id, port.id ?? null, port.name ?? null);
           const isSelectedPort = portKey ? focusedPortSet.has(portKey) : false;
@@ -4344,8 +4449,8 @@ export function Canvas({
           const baseRadius = selected || isSelectedPort || isInVideoFlow ? 7 : 6;
           const radius = baseRadius * pf;
           const categoryColor = getPortCategoryColor(port) ?? "#94a3b8";
-          const fillColor = isInVideoFlow ? "#06b6d4" : categoryColor;
-          const strokeColor = isInVideoFlow ? "#22d3ee" : isSelectedPort ? "#bef264" : selected ? "#60a5fa" : "rgba(255,255,255,0.7)";
+          const fillColor = locked ? "#64748b" : isInVideoFlow ? "#06b6d4" : categoryColor;
+          const strokeColor = locked ? "#475569" : isInVideoFlow ? "#22d3ee" : isSelectedPort ? "#bef264" : selected ? "#60a5fa" : "rgba(255,255,255,0.7)";
           const sw = (selected || isSelectedPort || isInVideoFlow ? 3 : 1.5) * pf;
           const shapeInfo = getPortShape(port);
 
@@ -4356,13 +4461,18 @@ export function Canvas({
           return (
             <g
               key={port.id}
-              className="cursor-crosshair"
+              className={locked ? "cursor-not-allowed" : "cursor-crosshair"}
               onMouseDown={(e) => e.stopPropagation()}
               onClick={(e) => {
                 e.stopPropagation();
-                handlePortClick(d, port);
+                if (!locked) handlePortClick(d, port);
               }}
             >
+              {shapeInfo.shape === "lock" && (<>
+                {/* Locked port: small circle followed by horizontal dashed line  o---  (mirrored for OUT side) */}
+                <circle cx={cx - radius * 2.5 - radius * 0.6} cy={cy} r={radius * 0.55} fill="none" stroke={strokeColor} strokeWidth={sw} />
+                <line x1={cx - radius * 2.5} y1={cy} x2={cx} y2={cy} stroke={strokeColor} strokeWidth={sw} strokeDasharray={`${radius * 0.6},${radius * 0.35}`} />
+              </>)}
               {shapeInfo.shape === "circle" && (
                 <circle cx={cx} cy={cy} r={radius} fill={fillColor} stroke={strokeColor} strokeWidth={sw} />
               )}
@@ -4389,7 +4499,7 @@ export function Canvas({
                 x={labelX}
                 y={cy + 0.5}
                 fontSize={scaledPortFont}
-                fill="#e2e8f0"
+                fill={locked ? "#64748b" : "#e2e8f0"}
                 dominantBaseline="middle"
                 textAnchor="end"
               >

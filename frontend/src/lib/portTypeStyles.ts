@@ -18,6 +18,7 @@ const ALL_PORT_TYPE_KEYWORDS = [
   /* Sync */
   "SYNC", "GENLOCK", "BLACKBURST", "BBREF",
   "WORDCLOCK", "LTC", "TIMECODE", "PPS", "TRILEVEL", "REF",
+  "LOCK", "LOCKED",
   /* Network */
   "RJ45", "RJ12", "8P8C", "BASET", "ETHERNET", "NETWORK",
   /* Control */
@@ -145,7 +146,8 @@ export type PortShapeType =
   | "d-shape"
   | "square-letter"
   | "trapezoid"
-  | "square";
+  | "square"
+  | "lock";
 
 export interface PortShapeInfo {
   shape: PortShapeType;
@@ -164,6 +166,9 @@ type ShapeRule = {
  * USB-A/B/C must come before generic USB to get the letter shapes.
  */
 const SHAPE_RULES: ShapeRule[] = [
+  // Locked port → horizontal dashes ending in a small circle
+  { shape: "lock", includes: ["LOCK", "LOCKED"] },
+
   // USB-A / USB-B / USB-C → black square with letter
   { shape: "square-letter", letter: "A", includes: ["USBA"] },
   { shape: "square-letter", letter: "B", includes: ["USBB"] },
@@ -345,6 +350,14 @@ export function portShapeSvgAttrs(
         width: String(r * 1.7),
         height: String(r * 1.7),
         rx: "1",
+      };
+
+    case "lock":
+      // Horizontal dashes ending in a small circle: ---o
+      return {
+        _tag: "g",
+        _lock: "true",
+        r: String(r),
       };
 
     default:
