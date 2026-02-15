@@ -221,7 +221,7 @@ import { getSessionProjectId, setSessionProjectId } from "./lib/projectSession";
 import { viewportCssTransform } from "./lib/viewport";
 import { safeJsonStringify } from "./lib/assertSerializable";
 import { loadUiView, saveUiView } from "./lib/uiPersistence";
-import { loadViewportState, saveViewportState, loadDefaultArea, saveDefaultArea, type DefaultArea } from "./state/uiPersistence";
+import { loadViewportState, saveViewportState, loadDefaultArea, saveDefaultArea, type DefaultArea, loadCanvasViewport, saveCanvasViewport } from "./state/uiPersistence";
 import { NetboxRegistryProvider, useNetboxRegistry } from "./hooks/useNetboxRegistry";
 import { loadLastProject, saveLastProject } from "./lib/lastProject";
 import { useProjectPresence } from "./hooks/useProjectPresence";
