@@ -829,6 +829,9 @@ const MasterCanvasInner: React.FC<Props> = ({
       setSotRacks([]);
       return;
     }
+    // Clear stale racks immediately so the populate effect doesn't use
+    // racks from a previously selected location while the fetch is in flight.
+    setSotRacks([]);
     fetchSotRacks({ site_id: sotSelectedSiteId, location_id: sotSelectedLocationId ?? undefined })
       .then(setSotRacks)
       .catch((err) => {
@@ -939,6 +942,7 @@ const MasterCanvasInner: React.FC<Props> = ({
   // Auto-populate rackLayout when SoT-DB location is picked
   const prevSotLocationRef = useRef<number | null | undefined>(undefined);
   const didInitialRackLoadRef = useRef(false);
+  const prevSotRacksRef = useRef<SotRack[]>(sotRacks);
   useEffect(() => {
     // Skip if no site selected or rackSource is not sotdb
     if (rackSource !== "sotdb" || !sotSelectedSiteId) return;
@@ -951,13 +955,30 @@ const MasterCanvasInner: React.FC<Props> = ({
       }
       return;
     }
-    // Only auto-populate when location changes (not on initial mount if already loaded)
-    if (prevSotLocationRef.current === sotSelectedLocationId && didInitialRackLoadRef.current) return;
+
+    const locationChanged = prevSotLocationRef.current !== sotSelectedLocationId;
+    const racksChanged = prevSotRacksRef.current !== sotRacks;
+
+    // If location changed but racks haven't refreshed yet, skip — don't populate
+    // stale racks from the previously selected location. Wait for the fetch to complete.
+    // (On initial mount didInitialRackLoadRef is false, so this won't block the first load.)
+    if (locationChanged && !racksChanged && didInitialRackLoadRef.current) {
+      prevSotLocationRef.current = sotSelectedLocationId;
+      return;
+    }
+
+    // Skip if nothing relevant changed
+    if (!locationChanged && !racksChanged && didInitialRackLoadRef.current) return;
+
     prevSotLocationRef.current = sotSelectedLocationId;
+    prevSotRacksRef.current = sotRacks;
     didInitialRackLoadRef.current = true;
 
     if (sotSelectedLocationId != null && sotRacks.length > 0) {
       populateRacksFromSotDb(sotRacks, "replace");
+    } else if (racksChanged && sotSelectedLocationId != null) {
+      // Racks were cleared (location change in progress) — clear stale rack layout
+      populateRacksFromSotDb([], "replace");
     }
   }, [rackSource, sotSelectedSiteId, sotSelectedLocationId, sotRacks, showAllSiteRacks, populateRacksFromSotDb, handleShowAllSiteRacks]);
 
