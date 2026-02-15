@@ -4291,32 +4291,43 @@ export function Canvas({
           );
         })}
 
-        {/* Movable device comments */}
-        {(d.comments ?? []).map((comment) => (
-          <text
-            key={comment.id}
-            x={comment.x}
-            y={comment.y}
-            fontSize={comment.fontSize * pf}
-            fill={comment.color}
-            dominantBaseline="middle"
-            style={{ cursor: "move", userSelect: "none" }}
-            onMouseDown={(e) => {
-              e.stopPropagation();
-              e.preventDefault();
-              setCommentDrag({
-                deviceId: d.id,
-                commentId: comment.id,
-                startClientX: e.clientX,
-                startClientY: e.clientY,
-                origX: comment.x,
-                origY: comment.y,
-              });
-            }}
-          >
-            {comment.text}
-          </text>
-        ))}
+        {/* Movable device comments — clipped to body, hidden below 60 % zoom */}
+        {zoom >= 0.6 && (d.comments ?? []).length > 0 && (
+          <>
+            <defs>
+              <clipPath id={`comment-clip-${d.id}`}>
+                <rect x={0} y={0} width={w} height={h} />
+              </clipPath>
+            </defs>
+            <g clipPath={`url(#comment-clip-${d.id})`}>
+              {(d.comments ?? []).map((comment) => (
+                <text
+                  key={comment.id}
+                  x={comment.x}
+                  y={comment.y}
+                  fontSize={comment.fontSize * pf}
+                  fill={comment.color}
+                  dominantBaseline="middle"
+                  style={{ cursor: "move", userSelect: "none" }}
+                  onMouseDown={(e) => {
+                    e.stopPropagation();
+                    e.preventDefault();
+                    setCommentDrag({
+                      deviceId: d.id,
+                      commentId: comment.id,
+                      startClientX: e.clientX,
+                      startClientY: e.clientY,
+                      origX: comment.x,
+                      origY: comment.y,
+                    });
+                  }}
+                >
+                  {comment.text}
+                </text>
+              ))}
+            </g>
+          </>
+        )}
 
         {/* OUT Ports */}
         {outPortPositions.map(({ port, cx, cy, xyName, portNameWidth }) => {
