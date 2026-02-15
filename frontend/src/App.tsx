@@ -6529,8 +6529,6 @@ function LeonardoApp({
     setBulkPortModalOpen(true);
   };
 
-  const SIGNAL_KINDS_SET = new Set(["video", "audio", "sync", "communication", "ip", "fiber", "control", "power"]);
-
   const handleBulkPortSubmit = (
     ports: Array<{ kind: string; name: string; type: string; direction: "in" | "out"; description: string }>,
     separatorAfterIndices: number[],
@@ -6546,43 +6544,25 @@ function LeonardoApp({
       const existingSeps: number[] = copy.portSeparators ? [...copy.portSeparators] : [];
 
       for (const p of ports) {
-        const isSignal = SIGNAL_KINDS_SET.has(p.kind);
-        const nbFamily = isSignal
-          ? "interface"
-          : p.kind === "interface"
-            ? "interface"
-            : p.kind === "rear"
-              ? "rear_port"
-              : p.kind === "front"
-                ? "front_port"
-                : "interface";
-        const signalKind = isSignal ? p.kind : undefined;
+        const signalKind = p.kind; // Leonardo signal kind (video, audio, sync, ...)
         const dir = p.direction === "out" ? "out" : "in";
         const description =
           p.description && !/dir=/.test(p.description)
             ? `${p.description} | dir=${dir}`
             : p.description || `dir=${dir}`;
-        const __direction = dir;
 
-        const nbPayload: any = {
-          name: p.name.trim(),
-          type: p.type.trim(),
-          description,
-          __direction,
-          nb_family: nbFamily,
-          signal_kind: signalKind,
-        };
-
-        // Add to NB arrays
-        if (p.kind === "rear") {
-          nbPayload.positions = 1;
-          copy.__nb_rear_ports = [...copy.__nb_rear_ports, nbPayload];
-        } else if (p.kind === "front") {
-          nbPayload.rear_port_position = 1;
-          copy.__nb_front_ports = [...copy.__nb_front_ports, nbPayload];
-        } else {
-          copy.__nb_interfaces = [...copy.__nb_interfaces, nbPayload];
-        }
+        // Store in NB interfaces array with signal_kind for SoT-DB sync
+        copy.__nb_interfaces = [
+          ...copy.__nb_interfaces,
+          {
+            name: p.name.trim(),
+            type: p.type.trim(),
+            description,
+            __direction: dir,
+            nb_family: signalKind,
+            signal_kind: signalKind,
+          },
+        ];
 
         // Add visual port
         const vDir: "IN" | "OUT" = dir === "out" ? "OUT" : "IN";
@@ -6595,8 +6575,8 @@ function LeonardoApp({
             name: p.name.trim(),
             type: String(p.type || "GEN").toUpperCase(),
             direction: vDir,
-            kind: signalKind || nbFamily || undefined,
-            nb_family: nbFamily || undefined,
+            kind: signalKind,
+            nb_family: signalKind,
             signal_kind: signalKind,
             tags: signalTag ? [signalTag] : undefined,
           },
@@ -10848,17 +10828,6 @@ function LeonardoApp({
         onClose={() => setBulkPortModalOpen(false)}
         onSubmit={handleBulkPortSubmit}
         choices={nbChoices}
-        showNetbox={netboxActivated}
-        rearOptions={(() => {
-          const id = Array.from(selectedIds)[0];
-          const dev = graph.devices.find((d) => d.id === id) as any;
-          const arr = dev?.__nb_rear_ports as RearPortInput[] | undefined;
-          return (arr || []).map((r, i) => ({
-            id: i + 1,
-            name: r.name,
-            positions: r.positions || 1,
-          }));
-        })()}
       />
 
       <HelpModal

@@ -1,37 +1,38 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { NBChoices, PortKind } from "./NBPortModal";
 
 /* ================================================================
-   Bulk Port Modal — add many ports (any kind) in one shot,
+   Bulk Port Modal — add many Leonardo signal-kind ports in one shot,
    with optional separator lines between groups.
    ================================================================ */
 
-// ─── constants ───────────────────────────────────────────────────
+// ─── Leonardo signal port kinds ──────────────────────────────────
 
-const SIGNAL_KINDS = new Set<PortKind>([
-  "video", "audio", "sync", "communication", "ip", "fiber", "control", "power",
-]);
+export type SignalKind =
+  | "video"
+  | "audio"
+  | "sync"
+  | "communication"
+  | "ip"
+  | "fiber"
+  | "control"
+  | "power";
 
-const ALL_KINDS: PortKind[] = [
+const SIGNAL_KINDS: SignalKind[] = [
   "video", "audio", "sync", "communication", "ip", "fiber", "control", "power",
-  "interface", "rear", "front",
 ];
 
-const KIND_LABELS: Record<PortKind, string> = {
-  interface: "Interface",
-  rear:      "Rear Port",
-  front:     "Front Port",
-  video:     "Video",
-  audio:     "Audio",
-  sync:      "Sync",
+const KIND_LABELS: Record<SignalKind, string> = {
+  video:         "Video",
+  audio:         "Audio",
+  sync:          "Sync",
   communication: "Comm",
-  ip:        "IP/Net",
-  fiber:     "Fiber",
-  control:   "Control",
-  power:     "Power",
+  ip:            "IP/Net",
+  fiber:         "Fiber",
+  control:       "Control",
+  power:         "Power",
 };
 
-const KIND_COLORS: Record<PortKind, string> = {
+const KIND_COLORS: Record<SignalKind, string> = {
   video:         "#f43f5e",
   audio:         "#f59e0b",
   sync:          "#14b8a6",
@@ -40,39 +41,26 @@ const KIND_COLORS: Record<PortKind, string> = {
   fiber:         "#8b5cf6",
   control:       "#06b6d4",
   power:         "#64748b",
-  interface:     "#3b82f6",
-  rear:          "#f97316",
-  front:         "#a855f7",
+};
+
+/** Type choices coming from SoT-DB, keyed by signal kind. */
+export type SignalTypeChoices = {
+  [K in `${SignalKind}_port_types`]?: { value: string; label: string }[];
 };
 
 function getTypeChoicesForKind(
-  kind: PortKind,
-  choices: NBChoices,
+  kind: SignalKind,
+  choices: SignalTypeChoices,
 ): { value: string; label: string }[] {
-  switch (kind) {
-    case "interface":     return choices.interface_types || [];
-    case "rear":          return choices.rear_port_types || [];
-    case "front":         return choices.front_port_types || [];
-    case "video":         return choices.video_port_types || [];
-    case "audio":         return choices.audio_port_types || [];
-    case "sync":          return choices.sync_port_types || [];
-    case "communication": return choices.communication_port_types || [];
-    case "ip":            return choices.ip_port_types || [];
-    case "fiber":         return choices.fiber_port_types || [];
-    case "control":       return choices.control_port_types || [];
-    case "power":         return choices.power_port_types || [];
-    default:              return [];
-  }
+  return (choices as any)[`${kind}_port_types`] || [];
 }
 
 // ─── row model ───────────────────────────────────────────────────
 
-type RowKind = "port" | "separator";
-
 interface PortRow {
   _kind: "port";
   id: string;
-  kind: PortKind;
+  kind: SignalKind;
   name: string;
   type: string;
   direction: "in" | "out" | "io";
@@ -91,7 +79,6 @@ function mkRowId() {
   return `bpr_${++_bulkRowId}_${Math.random().toString(36).slice(2, 8)}`;
 }
 
-// Generate names: "SDI 1", "SDI 2", ... for qty=3 base="SDI"
 function generateNames(base: string, qty: number): string[] {
   if (qty <= 1) return [base];
   return Array.from({ length: qty }, (_, i) => `${base} ${i + 1}`);
@@ -102,22 +89,17 @@ function generateNames(base: string, qty: number): string[] {
 interface Props {
   open: boolean;
   onClose: () => void;
-  /** Called once with the full list of payloads + separator indices */
   onSubmit: (
     ports: Array<{
-      kind: PortKind;
+      kind: SignalKind;
       name: string;
       type: string;
       direction: "in" | "out";
       description: string;
     }>,
-    /** Port-array indices after which a separator should appear
-     *  (relative to only the ports being added) */
     separatorAfterIndices: number[],
   ) => void;
-  choices: NBChoices;
-  showNetbox: boolean;
-  rearOptions: { id: number; name: string; positions: number }[];
+  choices: SignalTypeChoices;
 }
 
 // ─── component ───────────────────────────────────────────────────
@@ -127,24 +109,18 @@ export default function BulkPortModal({
   onClose,
   onSubmit,
   choices,
-  showNetbox,
-  rearOptions,
 }: Props) {
-  // ── rows state ──
   const [rows, setRows] = useState<Row[]>([]);
 
-  // ── seed state (quick-add controls) ──
-  const [seedKind, setSeedKind] = useState<PortKind>("video");
+  const [seedKind, setSeedKind] = useState<SignalKind>("video");
   const [seedBase, setSeedBase] = useState("");
   const [seedQty, setSeedQty] = useState(1);
   const [seedType, setSeedType] = useState("");
   const [seedDir, setSeedDir] = useState<"in" | "out" | "io">("in");
 
-  // ── drag state ──
   const [dragIdx, setDragIdx] = useState<number | null>(null);
   const [dragOverIdx, setDragOverIdx] = useState<number | null>(null);
 
-  // ── refs ──
   const listRef = useRef<HTMLDivElement>(null);
 
   // reset on open
@@ -159,24 +135,17 @@ export default function BulkPortModal({
     }
   }, [open]);
 
-  // ── type choices for current seed kind ──
   const typeOptions = useMemo(
     () => getTypeChoicesForKind(seedKind, choices),
     [seedKind, choices],
   );
 
-  // auto-pick first type when kind changes and current type is not in the new list
+  // auto-pick first type when kind changes
   useEffect(() => {
     if (typeOptions.length && !typeOptions.find((t) => t.value === seedType)) {
       setSeedType(typeOptions[0].value);
     }
   }, [typeOptions]);
-
-  // available kinds based on showNetbox
-  const availableKinds = useMemo(
-    () => (showNetbox ? ALL_KINDS : ALL_KINDS.filter((k) => !["interface", "rear", "front"].includes(k) || true)),
-    [showNetbox],
-  );
 
   // ── handlers ──
 
@@ -194,7 +163,6 @@ export default function BulkPortModal({
       description: "",
     }));
     setRows((prev) => [...prev, ...newRows]);
-    // auto-scroll to bottom
     requestAnimationFrame(() => {
       listRef.current?.scrollTo({ top: listRef.current.scrollHeight, behavior: "smooth" });
     });
@@ -219,10 +187,8 @@ export default function BulkPortModal({
     [],
   );
 
-  // ── drag & drop reorder ──
-  const handleDragStart = useCallback((idx: number) => {
-    setDragIdx(idx);
-  }, []);
+  // drag & drop
+  const handleDragStart = useCallback((idx: number) => setDragIdx(idx), []);
 
   const handleDragOver = useCallback(
     (e: React.DragEvent, idx: number) => {
@@ -256,16 +222,15 @@ export default function BulkPortModal({
     setDragOverIdx(null);
   }, []);
 
-  // ── submit ──
+  // submit
   const portRows = rows.filter((r): r is PortRow => r._kind === "port");
   const portCount = portRows.length;
 
   const handleSubmit = useCallback(() => {
     if (!portCount) return;
 
-    // Build payloads and compute separator positions
     const payloads: Array<{
-      kind: PortKind;
+      kind: SignalKind;
       name: string;
       type: string;
       direction: "in" | "out";
@@ -277,16 +242,14 @@ export default function BulkPortModal({
     for (const row of rows) {
       if (row._kind === "port") {
         portIdx++;
-        const dir = row.direction === "io" ? "in" : row.direction;
         payloads.push({
           kind: row.kind,
           name: row.name,
           type: row.type,
-          direction: dir,
+          direction: row.direction === "io" ? "in" : row.direction,
           description: row.description,
         });
       } else if (row._kind === "separator" && portIdx >= 0) {
-        // separator after the last port we've seen
         if (!separatorAfter.includes(portIdx)) {
           separatorAfter.push(portIdx);
         }
@@ -297,35 +260,29 @@ export default function BulkPortModal({
     onClose();
   }, [rows, portCount, onSubmit, onClose]);
 
-  // ── duplicate row ──
+  // duplicate row
   const duplicateRow = useCallback((id: string) => {
     setRows((prev) => {
       const idx = prev.findIndex((r) => r.id === id);
       if (idx < 0 || prev[idx]._kind !== "port") return prev;
       const orig = prev[idx] as PortRow;
-      // auto-increment name
       const m = orig.name.match(/^(.*?)(\d+)\s*$/);
       const newName = m
         ? `${m[1]}${parseInt(m[2], 10) + 1}`
         : `${orig.name} 2`;
-      const dup: PortRow = {
-        ...orig,
-        id: mkRowId(),
-        name: newName,
-      };
+      const dup: PortRow = { ...orig, id: mkRowId(), name: newName };
       const copy = [...prev];
       copy.splice(idx + 1, 0, dup);
       return copy;
     });
   }, []);
 
-  // ── clear all ──
   const clearAll = useCallback(() => setRows([]), []);
 
   if (!open) return null;
 
-  // ── count summary ──
-  const kindCounts: Partial<Record<PortKind, number>> = {};
+  // count summary
+  const kindCounts: Partial<Record<SignalKind, number>> = {};
   for (const r of portRows) {
     kindCounts[r.kind] = (kindCounts[r.kind] || 0) + 1;
   }
@@ -374,14 +331,7 @@ export default function BulkPortModal({
           <h3 style={{ margin: 0, fontSize: 16, color: "#e2e8f0", fontWeight: 600 }}>
             Add Ports
             {portCount > 0 && (
-              <span
-                style={{
-                  marginLeft: 8,
-                  fontSize: 12,
-                  color: "#94a3b8",
-                  fontWeight: 400,
-                }}
-              >
+              <span style={{ marginLeft: 8, fontSize: 12, color: "#94a3b8", fontWeight: 400 }}>
                 ({portCount} port{portCount !== 1 ? "s" : ""}
                 {separatorCount > 0 ? `, ${separatorCount} separator${separatorCount !== 1 ? "s" : ""}` : ""})
               </span>
@@ -412,22 +362,13 @@ export default function BulkPortModal({
             flexShrink: 0,
           }}
         >
-          <div
-            style={{
-              display: "flex",
-              gap: 8,
-              alignItems: "flex-end",
-              flexWrap: "wrap",
-            }}
-          >
+          <div style={{ display: "flex", gap: 8, alignItems: "flex-end", flexWrap: "wrap" }}>
             {/* Kind */}
             <label style={{ display: "flex", flexDirection: "column", gap: 3 }}>
-              <span style={{ fontSize: 10, color: "#64748b", textTransform: "uppercase", letterSpacing: 1 }}>
-                Kind
-              </span>
+              <span style={{ fontSize: 10, color: "#64748b", textTransform: "uppercase", letterSpacing: 1 }}>Kind</span>
               <select
                 value={seedKind}
-                onChange={(e) => setSeedKind(e.target.value as PortKind)}
+                onChange={(e) => setSeedKind(e.target.value as SignalKind)}
                 style={{
                   background: "#1e293b",
                   border: `1px solid ${KIND_COLORS[seedKind]}55`,
@@ -439,26 +380,20 @@ export default function BulkPortModal({
                   minWidth: 90,
                 }}
               >
-                {availableKinds.map((k) => (
-                  <option key={k} value={k}>
-                    {KIND_LABELS[k]}
-                  </option>
+                {SIGNAL_KINDS.map((k) => (
+                  <option key={k} value={k}>{KIND_LABELS[k]}</option>
                 ))}
               </select>
             </label>
 
             {/* Base name */}
             <label style={{ display: "flex", flexDirection: "column", gap: 3, flex: "1 1 120px" }}>
-              <span style={{ fontSize: 10, color: "#64748b", textTransform: "uppercase", letterSpacing: 1 }}>
-                Base Name
-              </span>
+              <span style={{ fontSize: 10, color: "#64748b", textTransform: "uppercase", letterSpacing: 1 }}>Base Name</span>
               <input
                 value={seedBase}
                 onChange={(e) => setSeedBase(e.target.value)}
                 placeholder="e.g. SDI IN"
-                onKeyDown={(e) => {
-                  if (e.key === "Enter") addPorts();
-                }}
+                onKeyDown={(e) => { if (e.key === "Enter") addPorts(); }}
                 style={{
                   background: "#1e293b",
                   border: "1px solid #334155",
@@ -472,9 +407,7 @@ export default function BulkPortModal({
 
             {/* Qty */}
             <label style={{ display: "flex", flexDirection: "column", gap: 3, width: 56 }}>
-              <span style={{ fontSize: 10, color: "#64748b", textTransform: "uppercase", letterSpacing: 1 }}>
-                Qty
-              </span>
+              <span style={{ fontSize: 10, color: "#64748b", textTransform: "uppercase", letterSpacing: 1 }}>Qty</span>
               <input
                 type="number"
                 min={1}
@@ -495,9 +428,7 @@ export default function BulkPortModal({
 
             {/* Type */}
             <label style={{ display: "flex", flexDirection: "column", gap: 3, flex: "1 1 100px" }}>
-              <span style={{ fontSize: 10, color: "#64748b", textTransform: "uppercase", letterSpacing: 1 }}>
-                Type
-              </span>
+              <span style={{ fontSize: 10, color: "#64748b", textTransform: "uppercase", letterSpacing: 1 }}>Type</span>
               <select
                 value={seedType}
                 onChange={(e) => setSeedType(e.target.value)}
@@ -512,18 +443,14 @@ export default function BulkPortModal({
               >
                 <option value="">-- type --</option>
                 {typeOptions.map((t) => (
-                  <option key={t.value} value={t.value}>
-                    {t.label}
-                  </option>
+                  <option key={t.value} value={t.value}>{t.label}</option>
                 ))}
               </select>
             </label>
 
             {/* Direction */}
             <label style={{ display: "flex", flexDirection: "column", gap: 3, width: 80 }}>
-              <span style={{ fontSize: 10, color: "#64748b", textTransform: "uppercase", letterSpacing: 1 }}>
-                Dir
-              </span>
+              <span style={{ fontSize: 10, color: "#64748b", textTransform: "uppercase", letterSpacing: 1 }}>Dir</span>
               <select
                 value={seedDir}
                 onChange={(e) => setSeedDir(e.target.value as "in" | "out" | "io")}
@@ -542,7 +469,7 @@ export default function BulkPortModal({
               </select>
             </label>
 
-            {/* Add button */}
+            {/* Add */}
             <button
               onClick={addPorts}
               disabled={!seedBase.trim()}
@@ -563,7 +490,7 @@ export default function BulkPortModal({
               + Add
             </button>
 
-            {/* Separator button */}
+            {/* Separator */}
             <button
               onClick={addSeparator}
               style={{
@@ -584,15 +511,8 @@ export default function BulkPortModal({
 
           {/* Kind summary chips */}
           {portCount > 0 && (
-            <div
-              style={{
-                display: "flex",
-                gap: 6,
-                flexWrap: "wrap",
-                marginTop: 10,
-              }}
-            >
-              {(Object.entries(kindCounts) as [PortKind, number][]).map(
+            <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginTop: 10 }}>
+              {(Object.entries(kindCounts) as [SignalKind, number][]).map(
                 ([k, count]) => (
                   <span
                     key={k}
@@ -632,22 +552,10 @@ export default function BulkPortModal({
         {/* ─── Port list ─── */}
         <div
           ref={listRef}
-          style={{
-            flex: 1,
-            overflowY: "auto",
-            padding: "8px 20px 8px 20px",
-            minHeight: 120,
-          }}
+          style={{ flex: 1, overflowY: "auto", padding: "8px 20px", minHeight: 120 }}
         >
           {rows.length === 0 ? (
-            <div
-              style={{
-                textAlign: "center",
-                padding: "40px 20px",
-                color: "#475569",
-                fontSize: 13,
-              }}
-            >
+            <div style={{ textAlign: "center", padding: "40px 20px", color: "#475569", fontSize: 13 }}>
               No ports added yet. Use the controls above to add ports.
             </div>
           ) : (
@@ -656,7 +564,6 @@ export default function BulkPortModal({
                 return (
                   <SeparatorRowItem
                     key={row.id}
-                    idx={idx}
                     onRemove={() => removeRow(row.id)}
                     isDragOver={dragOverIdx === idx}
                     onDragStart={() => handleDragStart(idx)}
@@ -670,7 +577,6 @@ export default function BulkPortModal({
                 <PortRowItem
                   key={row.id}
                   row={row}
-                  idx={idx}
                   choices={choices}
                   onUpdate={(patch) => updatePortRow(row.id, patch)}
                   onRemove={() => removeRow(row.id)}
@@ -759,7 +665,6 @@ export default function BulkPortModal({
 
 function PortRowItem({
   row,
-  idx,
   choices,
   onUpdate,
   onRemove,
@@ -771,8 +676,7 @@ function PortRowItem({
   onDragEnd,
 }: {
   row: PortRow;
-  idx: number;
-  choices: NBChoices;
+  choices: SignalTypeChoices;
   onUpdate: (patch: Partial<Omit<PortRow, "_kind" | "id">>) => void;
   onRemove: () => void;
   onDuplicate: () => void;
@@ -804,9 +708,7 @@ function PortRowItem({
         marginBottom: 2,
         borderRadius: 6,
         background: isDragOver ? "#1e293b" : "#0f172a",
-        border: isDragOver
-          ? "1px dashed #3b82f6"
-          : "1px solid transparent",
+        border: isDragOver ? "1px dashed #3b82f6" : "1px solid transparent",
         cursor: "grab",
         transition: "background 0.1s",
       }}
@@ -867,9 +769,7 @@ function PortRowItem({
       >
         <option value="">--</option>
         {typeOpts.map((t) => (
-          <option key={t.value} value={t.value}>
-            {t.label}
-          </option>
+          <option key={t.value} value={t.value}>{t.label}</option>
         ))}
       </select>
 
@@ -933,7 +833,6 @@ function PortRowItem({
 // ─── SeparatorRowItem ────────────────────────────────────────────
 
 function SeparatorRowItem({
-  idx,
   onRemove,
   isDragOver,
   onDragStart,
@@ -941,7 +840,6 @@ function SeparatorRowItem({
   onDrop,
   onDragEnd,
 }: {
-  idx: number;
   onRemove: () => void;
   isDragOver: boolean;
   onDragStart: () => void;
@@ -969,23 +867,9 @@ function SeparatorRowItem({
       }}
     >
       <span style={{ color: "#475569", fontSize: 10, cursor: "grab", userSelect: "none" }}>⠿</span>
-      <div
-        style={{
-          flex: 1,
-          height: 1,
-          background: "#475569",
-          borderTop: "1px dashed #64748b",
-        }}
-      />
+      <div style={{ flex: 1, height: 1, background: "#475569", borderTop: "1px dashed #64748b" }} />
       <span style={{ fontSize: 9, color: "#64748b", whiteSpace: "nowrap" }}>SEPARATOR</span>
-      <div
-        style={{
-          flex: 1,
-          height: 1,
-          background: "#475569",
-          borderTop: "1px dashed #64748b",
-        }}
-      />
+      <div style={{ flex: 1, height: 1, background: "#475569", borderTop: "1px dashed #64748b" }} />
       <button
         onClick={onRemove}
         title="Remove separator"
