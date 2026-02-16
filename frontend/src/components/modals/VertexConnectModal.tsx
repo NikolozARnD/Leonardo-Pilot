@@ -328,20 +328,20 @@ export default function VertexConnectModal({ open, graph, onClose, onCreate }: P
     }
 
     // Ensure each mapped row has a concrete label.
-    // When the prefix is empty, skip auto-label generation entirely.
+    // With prefix: "DV0001", without prefix: just the number "16012".
     let n = currentStart;
     const enriched = mapping.map((row) => {
       if (!row.targetPortId || !(row.targetVertexId ?? targetVertexId)) {
         return row;
       }
       const explicit = (row.targetLabel || "").trim();
-      let label: string | null;
+      let label: string;
       if (explicit) {
         label = explicit;
       } else if (hasPrefix) {
         label = `${labelPrefix}${String(n).padStart(4, "0")}`;
       } else {
-        label = null;
+        label = String(n);
       }
       n += 1;
       return { ...row, targetLabel: label };
@@ -481,11 +481,11 @@ export default function VertexConnectModal({ open, graph, onClose, onCreate }: P
               {labelLoading && (
                 <span className="text-xs text-slate-500">Loading...</span>
               )}
-              {labelPrefix.trim() && (
-                <span className="text-xs text-slate-500">
-                  Next: {labelPrefix}{String(startNumber).padStart(4, "0")}
-                </span>
-              )}
+              <span className="text-xs text-slate-500">
+                Next: {labelPrefix.trim()
+                  ? `${labelPrefix}${String(startNumber).padStart(4, "0")}`
+                  : String(startNumber)}
+              </span>
             </div>
           </div>
 
@@ -600,9 +600,10 @@ export default function VertexConnectModal({ open, graph, onClose, onCreate }: P
                     const td = tv ? devices.find((d) => d.id === tv.deviceId) : null;
                     const tp = td?.ports?.find((p) => p.id === row.targetPortId);
 
+                    const num = startNumber + idx;
                     const autoLabel = labelPrefix.trim()
-                      ? `${labelPrefix}${String(startNumber + idx).padStart(4, "0")}`
-                      : "";
+                      ? `${labelPrefix}${String(num).padStart(4, "0")}`
+                      : String(num);
                     const value = row.targetLabel ?? autoLabel;
 
                     return (
