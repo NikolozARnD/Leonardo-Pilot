@@ -8960,7 +8960,7 @@ function LeonardoApp({
                                 >
                                   <span className="font-medium">{snap.name}</span>
                                   <span className="text-slate-400 ml-2">
-                                    {snapData.w}x{snapData.h} &middot; {snapData.ports?.length || 0} ports
+                                    {snap.data.w}x{snap.data.h} &middot; {snap.data.ports?.length || 0} ports
                                   </span>
                                 </button>
                               ))}
@@ -10483,7 +10483,7 @@ function LeonardoApp({
                                 >
                                   <span className="font-medium">{snap.name}</span>
                                   <span className="text-slate-400 ml-2">
-                                    {snapData.w}x{snapData.h} &middot; {snapData.ports?.length || 0} ports
+                                    {snap.data.w}x{snap.data.h} &middot; {snap.data.ports?.length || 0} ports
                                   </span>
                                 </button>
                               ))}
