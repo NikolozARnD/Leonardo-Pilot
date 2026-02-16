@@ -24,6 +24,7 @@ import {
   fetchSotLocations,
   fetchSotRacks,
   fetchSotDevices,
+  fetchSotRackDevices,
   fetchSotDeviceTypes,
   fetchSotRoles,
   fetchSotDevice,
@@ -916,6 +917,187 @@ const MasterCanvasInner: React.FC<Props> = ({
     }
   }, [setRackLayout]);
 
+  // Pull SoT-DB devices into rack elevation for racks that have no devices assigned yet.
+  // This reads rack_id, position, and face from SoT-DB and builds RackSlotDevice entries
+  // so that the rack elevation visually displays devices that were assigned in the database.
+  const pullRackDevicesFromSotDb = useCallback(async (targetRacks?: Rack[]) => {
+    const racksToSync = targetRacks ?? rackLayout.racks;
+    const emptyRacks = racksToSync.filter(
+      (r) => r.sotDbRackId && (!r.devices || r.devices.length === 0)
+    );
+    if (emptyRacks.length === 0) return;
+
+    // Fetch devices for each rack from SoT-DB
+    const results = await Promise.allSettled(
+      emptyRacks.map((r) => fetchSotRackDevices(r.sotDbRackId!))
+    );
+
+    const rackDeviceMap = new Map<string, { devices: SotDevice[]; rackId: string }>();
+    emptyRacks.forEach((rack, idx) => {
+      const result = results[idx];
+      if (result.status === "fulfilled" && result.value.length > 0) {
+        rackDeviceMap.set(rack.id, { devices: result.value, rackId: rack.id });
+      }
+    });
+
+    if (rackDeviceMap.size === 0) return;
+
+    // Build new Device objects for the canvas and RackSlotDevice entries for each rack
+    const newCanvasDevices: Device[] = [];
+    const rackSlotUpdates = new Map<string, RackSlotDevice[]>();
+
+    for (const [rackId, { devices: sotRackDevices }] of rackDeviceMap) {
+      const slots: RackSlotDevice[] = [];
+
+      for (const sotDev of sotRackDevices) {
+        // Skip devices without position (not placed in rack)
+        if (sotDev.position == null || sotDev.position === undefined) continue;
+
+        const uHeight = sotDev.device_type?.u_height ?? 1;
+        const face: RackFace = (sotDev.face === "rear" ? "rear" : "front");
+        const roleColorRaw = sotDev.role?.color || sotDev.device_role?.color;
+        const roleColor = roleColorRaw
+          ? normalizeHexColor(`#${roleColorRaw.replace(/^#/, "")}`)
+          : null;
+        const isFullDepth = sotDev.device_type?.is_full_depth ?? true;
+
+        // Check if a canvas device already exists for this SoT-DB device
+        const existingDevice = devices.find((d) => (d as any).sotDbDeviceId === sotDev.id);
+        let deviceId: string;
+
+        if (existingDevice) {
+          deviceId = existingDevice.id;
+        } else {
+          // Create a new canvas device
+          deviceId = `sotdb-device-${sotDev.id}-${Date.now()}`;
+          const ports: Port[] = [];
+
+          if (sotDev.interfaces) {
+            sotDev.interfaces.forEach((iface: any) => {
+              const rawDir = (iface.direction || "").toUpperCase();
+              const dir = rawDir === "IN" || rawDir === "OUT" ? rawDir : portDirectionFromText(iface.name, iface.description);
+              ports.push({
+                id: `${deviceId}-iface-${iface.id}`,
+                name: iface.name,
+                type: (iface.type || "other").toUpperCase(),
+                direction: dir,
+                kind: iface.kind || null,
+                source: "leonardo",
+                description: iface.description,
+              });
+            });
+          }
+          if (sotDev.rear_ports) {
+            sotDev.rear_ports.forEach((rp: any) => {
+              const rawDir = (rp.direction || "").toUpperCase();
+              const dir = rawDir === "IN" || rawDir === "OUT" ? rawDir : portDirectionFromText(rp.name, rp.description);
+              ports.push({
+                id: `${deviceId}-rp-${rp.id}`,
+                name: rp.name,
+                type: (rp.type || "other").toUpperCase(),
+                direction: dir,
+                kind: rp.kind || null,
+                source: "leonardo",
+                positions: rp.positions,
+                description: rp.description,
+              });
+            });
+          }
+          if (sotDev.front_ports) {
+            sotDev.front_ports.forEach((fp: any) => {
+              const rawDir = (fp.direction || "").toUpperCase();
+              const dir = rawDir === "IN" || rawDir === "OUT" ? rawDir : portDirectionFromText(fp.name, fp.description);
+              ports.push({
+                id: `${deviceId}-fp-${fp.id}`,
+                name: fp.name,
+                type: (fp.type || "other").toUpperCase(),
+                direction: dir,
+                kind: fp.kind || null,
+                source: "leonardo",
+                description: fp.description,
+              });
+            });
+          }
+
+          newCanvasDevices.push({
+            id: deviceId,
+            type: sotDev.device_type?.model || "Device",
+            x: -9999,
+            y: -9999,
+            w: 200,
+            h: 100,
+            ports,
+            name: sotDev.name,
+            customName: sotDev.name,
+            model: sotDev.device_type?.model,
+            manufacturer: sotDev.device_type?.manufacturer?.name,
+            role: sotDev.role?.slug || sotDev.device_role?.slug,
+            uHeight,
+            sotDbDeviceId: sotDev.id,
+            source: "sotdb",
+            sotDbRoleColor: roleColor,
+            color: roleColor || "#1f2937",
+            _restoredFromSnapshot: true,
+          } as Device);
+        }
+
+        const deviceRef = existingDevice ?? newCanvasDevices.find((d) => d.id === deviceId);
+        slots.push({
+          deviceId,
+          uStart: sotDev.position,
+          height: uHeight,
+          face,
+          color: roleColor || (existingDevice as any)?.color || "#1f2937",
+          label: sotDev.name,
+          deviceSnapshot: {
+            name: sotDev.name,
+            customName: sotDev.name,
+            manufacturer: sotDev.device_type?.manufacturer?.name,
+            model: sotDev.device_type?.model,
+            role: sotDev.role?.slug || sotDev.device_role?.slug,
+            deviceType: sotDev.device_type?.model,
+            uHeight,
+            isFullDepth,
+            sotDbDeviceId: sotDev.id,
+            color: roleColor || "#1f2937",
+            ports: deviceRef?.ports,
+          },
+        });
+      }
+
+      if (slots.length > 0) {
+        rackSlotUpdates.set(rackId, slots);
+      }
+    }
+
+    // Add new canvas devices
+    if (newCanvasDevices.length > 0) {
+      setGraphs((prev) => ({
+        ...prev,
+        master: {
+          ...prev.master,
+          devices: [...(prev.master.devices || []), ...newCanvasDevices],
+        },
+      }));
+    }
+
+    // Update rack layout with the fetched devices
+    if (rackSlotUpdates.size > 0) {
+      setRackLayout((prev) => ({
+        ...prev,
+        racks: prev.racks.map((r) => {
+          const newSlots = rackSlotUpdates.get(r.id);
+          if (!newSlots) return r;
+          // Merge: keep existing slots, add new ones that don't conflict
+          const existingDeviceIds = new Set(r.devices.map((d) => d.deviceId));
+          const toAdd = newSlots.filter((s) => !existingDeviceIds.has(s.deviceId));
+          return { ...r, devices: [...r.devices, ...toAdd] };
+        }),
+      }));
+      console.info(`[SoT-DB] Auto-populated ${rackSlotUpdates.size} rack(s) with devices from SoT-DB`);
+    }
+  }, [rackLayout.racks, devices, setGraphs, setRackLayout]);
+
   // Handler: Show All Racks in site (across all locations), ordered by location order then rack order
   const handleShowAllSiteRacks = useCallback(async () => {
     if (!sotSelectedSiteId) return;
@@ -994,6 +1176,25 @@ const MasterCanvasInner: React.FC<Props> = ({
       populateRacksFromSotDb([], "replace");
     }
   }, [rackSource, sotSelectedSiteId, sotSelectedLocationId, sotRacks, showAllSiteRacks, populateRacksFromSotDb, handleShowAllSiteRacks]);
+
+  // Auto-pull SoT-DB devices into rack elevation for any racks that have
+  // sotDbRackId set but no devices. This ensures that after Docker rebuild
+  // or initial rack creation, devices assigned in SoT-DB are visible.
+  const pulledRackIdsRef = useRef<Set<string>>(new Set());
+  useEffect(() => {
+    if (rackSource !== "sotdb") return;
+    const emptyRacks = rackLayout.racks.filter(
+      (r) => r.sotDbRackId && (!r.devices || r.devices.length === 0) && !pulledRackIdsRef.current.has(r.id)
+    );
+    if (emptyRacks.length === 0) return;
+    // Mark as in-progress so we don't re-trigger
+    emptyRacks.forEach((r) => pulledRackIdsRef.current.add(r.id));
+    void pullRackDevicesFromSotDb(emptyRacks).catch((err) => {
+      console.warn("[SoT-DB] Failed to auto-pull rack devices:", err);
+      // Allow retry on next render
+      emptyRacks.forEach((r) => pulledRackIdsRef.current.delete(r.id));
+    });
+  }, [rackSource, rackLayout.racks, pullRackDevicesFromSotDb]);
 
   // Load SoT-DB devices when site is selected
   useEffect(() => {
@@ -3628,7 +3829,116 @@ const MasterCanvasInner: React.FC<Props> = ({
         console.warn("[SoT-DB] Failed to sync rack u_height:", err?.message);
       }
 
-      const realSlots = getRealSlotsForRack(rack);
+      // --- PULL: Fetch devices from SoT-DB and add any missing ones to the rack ---
+      let pulledCount = 0;
+      try {
+        const sotDbDevicesInRack = await fetchSotRackDevices(sotDbRackId);
+        const currentDeviceIds = new Set(
+          rack.devices.map((d) => {
+            const dev = allDevicesById.get(d.deviceId) || devices.find((dd) => dd.id === d.deviceId);
+            return (dev as any)?.sotDbDeviceId;
+          }).filter(Boolean)
+        );
+
+        const newSlots: RackSlotDevice[] = [];
+        const newCanvasDevices: Device[] = [];
+
+        for (const sotDev of sotDbDevicesInRack) {
+          if (sotDev.position == null) continue;
+          if (currentDeviceIds.has(sotDev.id)) continue;
+
+          const uHeight = sotDev.device_type?.u_height ?? 1;
+          const face: RackFace = (sotDev.face === "rear" ? "rear" : "front");
+          const roleColorRaw = sotDev.role?.color || sotDev.device_role?.color;
+          const roleColor = roleColorRaw
+            ? normalizeHexColor(`#${roleColorRaw.replace(/^#/, "")}`)
+            : null;
+          const isFullDepth = sotDev.device_type?.is_full_depth ?? true;
+
+          const existingDevice = devices.find((d) => (d as any).sotDbDeviceId === sotDev.id);
+          let deviceId: string;
+
+          if (existingDevice) {
+            deviceId = existingDevice.id;
+          } else {
+            deviceId = `sotdb-device-${sotDev.id}-${Date.now()}`;
+            const ports: Port[] = [];
+            if (sotDev.interfaces) {
+              sotDev.interfaces.forEach((iface: any) => {
+                const rawDir = (iface.direction || "").toUpperCase();
+                const dir = rawDir === "IN" || rawDir === "OUT" ? rawDir : portDirectionFromText(iface.name, iface.description);
+                ports.push({ id: `${deviceId}-iface-${iface.id}`, name: iface.name, type: (iface.type || "other").toUpperCase(), direction: dir, kind: iface.kind || null, source: "leonardo", description: iface.description });
+              });
+            }
+            if (sotDev.rear_ports) {
+              sotDev.rear_ports.forEach((rp: any) => {
+                const rawDir = (rp.direction || "").toUpperCase();
+                const dir = rawDir === "IN" || rawDir === "OUT" ? rawDir : portDirectionFromText(rp.name, rp.description);
+                ports.push({ id: `${deviceId}-rp-${rp.id}`, name: rp.name, type: (rp.type || "other").toUpperCase(), direction: dir, kind: rp.kind || null, source: "leonardo", positions: rp.positions, description: rp.description });
+              });
+            }
+            if (sotDev.front_ports) {
+              sotDev.front_ports.forEach((fp: any) => {
+                const rawDir = (fp.direction || "").toUpperCase();
+                const dir = rawDir === "IN" || rawDir === "OUT" ? rawDir : portDirectionFromText(fp.name, fp.description);
+                ports.push({ id: `${deviceId}-fp-${fp.id}`, name: fp.name, type: (fp.type || "other").toUpperCase(), direction: dir, kind: fp.kind || null, source: "leonardo", description: fp.description });
+              });
+            }
+
+            newCanvasDevices.push({
+              id: deviceId, type: sotDev.device_type?.model || "Device",
+              x: -9999, y: -9999, w: 200, h: 100, ports,
+              name: sotDev.name, customName: sotDev.name,
+              model: sotDev.device_type?.model, manufacturer: sotDev.device_type?.manufacturer?.name,
+              role: sotDev.role?.slug || sotDev.device_role?.slug,
+              uHeight, sotDbDeviceId: sotDev.id, source: "sotdb",
+              sotDbRoleColor: roleColor, color: roleColor || "#1f2937",
+              _restoredFromSnapshot: true,
+            } as Device);
+          }
+
+          newSlots.push({
+            deviceId, uStart: sotDev.position, height: uHeight, face,
+            color: roleColor || (existingDevice as any)?.color || "#1f2937",
+            label: sotDev.name,
+            deviceSnapshot: {
+              name: sotDev.name, customName: sotDev.name,
+              manufacturer: sotDev.device_type?.manufacturer?.name,
+              model: sotDev.device_type?.model,
+              role: sotDev.role?.slug || sotDev.device_role?.slug,
+              deviceType: sotDev.device_type?.model, uHeight, isFullDepth,
+              sotDbDeviceId: sotDev.id,
+              color: roleColor || "#1f2937",
+            },
+          });
+          pulledCount++;
+        }
+
+        if (newCanvasDevices.length > 0) {
+          setGraphs((prev) => ({
+            ...prev,
+            master: { ...prev.master, devices: [...(prev.master.devices || []), ...newCanvasDevices] },
+          }));
+        }
+        if (newSlots.length > 0) {
+          setRackLayout((prev) => ({
+            ...prev,
+            racks: prev.racks.map((r) => {
+              if (r.id !== activeRackId) return r;
+              const existingDeviceIds = new Set(r.devices.map((d) => d.deviceId));
+              const toAdd = newSlots.filter((s) => !existingDeviceIds.has(s.deviceId));
+              return { ...r, devices: [...r.devices, ...toAdd] };
+            }),
+          }));
+        }
+      } catch (err: any) {
+        console.warn("[SoT-DB] Failed to pull devices from SoT-DB:", err?.message);
+      }
+
+      // --- PUSH: Sync current rack placements back to SoT-DB ---
+      // Re-read rack after pull updates
+      const updatedRack = rackLayout.racks.find((r) => r.id === activeRackId) || rack;
+      const realSlots = getRealSlotsForRack(updatedRack);
       let updatedCount = 0;
       let failedCount = 0;
 
@@ -3650,12 +3960,16 @@ const MasterCanvasInner: React.FC<Props> = ({
         }
       }
 
+      const parts: string[] = [];
+      if (pulledCount > 0) parts.push(`${pulledCount} pulled from SoT-DB`);
+      if (updatedCount > 0) parts.push(`${updatedCount} pushed to SoT-DB`);
+      if (parts.length === 0) parts.push("rack size updated");
+      const msg = `SoT-DB sync: ${parts.join(", ")}`;
+
       if (failedCount > 0) {
-        showRackNotice(`SoT-DB sync: rack size + ${updatedCount} devices updated, ${failedCount} failed`, "error");
-      } else if (updatedCount > 0) {
-        showRackNotice(`SoT-DB sync: rack size + ${updatedCount} device(s) updated`);
+        showRackNotice(`${msg}, ${failedCount} failed`, "error");
       } else {
-        showRackNotice("SoT-DB sync: rack size updated");
+        showRackNotice(msg);
       }
     } catch (err: any) {
       showRackNotice(err?.message || "Failed to sync rack to SoT-DB", "error");
