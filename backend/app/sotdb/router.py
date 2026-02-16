@@ -2161,14 +2161,28 @@ for _entry in CONTROL_PORT_TYPE_CHOICES:
 for _entry in POWER_PORT_TYPE_CHOICES:
     PORT_TYPE_TO_KIND[_entry["value"]] = "power"
 
-# Also map common AI-generated port types to a kind
+# Also map common AI-generated / display-label port types to a kind.
+# NOTE: The SYNC_PORT_TYPE_CHOICES values (bnc-sync, genlock, blackburst, tri-level, etc.)
+# are already mapped above via the for-loop. The entries below cover alternate spellings,
+# display labels (with spaces/parens), and AI-generated variants.
 PORT_TYPE_TO_KIND.update({
     "sdi": "video", "hdsdi": "video", "3gsdi": "video", "12gsdi": "video",
+    "6gsdi": "video",
     "hdmi": "video", "displayport": "video", "vga": "video", "dvi": "video",
     "ndi": "video", "srt": "video",
     "xlr_analog": "audio", "xlr_aes": "audio", "madi": "audio",
     "dante": "audio", "aes67": "audio",
     "bnc": "video",  # BNC defaults to video in broadcast
+    # Sync display labels and alternate spellings
+    "black burst": "sync", "black-burst": "sync",
+    "tri-level sync": "sync", "tri-level": "sync",
+    "word clock": "sync",
+    "gps (1pps)": "sync", "gps 1pps": "sync", "1pps": "sync",
+    "ptp (ieee 1588)": "sync", "ieee 1588": "sync", "ieee1588": "sync",
+    "ltc (timecode)": "sync", "vitc (timecode)": "sync",
+    "10 mhz reference": "sync", "10 mhz": "sync", "10mhz reference": "sync",
+    "other sync": "sync", "other-sync": "sync",
+    "bnc (sync/bb)": "sync", "bnc sync": "sync",
     "ethernet": "ip", "rj45": "ip",
     "fiber": "fiber",
     "usb": "control", "serial": "control", "gpio": "control",
@@ -2206,8 +2220,23 @@ PORT_TYPE_TO_KIND.update({
 
 
 def infer_port_kind(port_type: str) -> str | None:
-    """Infer signal kind from port type string."""
-    return PORT_TYPE_TO_KIND.get(port_type.lower().strip()) if port_type else None
+    """Infer signal kind from port type string.
+
+    Tries exact lowercase match first, then tries with parens stripped,
+    to handle display labels like 'GPS (1PPS)' or 'PTP (IEEE 1588)'.
+    """
+    if not port_type:
+        return None
+    normalized = port_type.lower().strip()
+    result = PORT_TYPE_TO_KIND.get(normalized)
+    if result:
+        return result
+    # Try without parenthetical content for display labels
+    no_parens = normalized.replace("(", "").replace(")", "").strip()
+    result = PORT_TYPE_TO_KIND.get(no_parens)
+    if result:
+        return result
+    return None
 
 
 CABLE_TYPE_CHOICES = [

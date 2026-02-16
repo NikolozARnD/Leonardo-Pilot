@@ -5920,7 +5920,9 @@ function LeonardoApp({
         const dbRearByKey = new Map(dbRearPorts.map((r) => [syncPortKey(r.name, r.direction), r]));
         const dbFrontByKey = new Map(dbFrontPorts.map((f) => [syncPortKey(f.name, f.direction), f]));
 
-        // Create new ports or update existing ones with correct signal kind
+        // Create new ports or update existing ones with correct signal kind.
+        // GUARD: Always resolve the Leonardo signal kind — ports must NEVER be
+        // stored in SoT-DB without a kind when one can be inferred.
         const SYNC_SIGNAL_KINDS = new Set(["video", "audio", "sync", "communication", "ip", "fiber", "control", "power"]);
         const syncResolveSignalKind = (port: any): string | undefined => {
           const k = (port.kind || "").toString().toLowerCase();
@@ -5933,6 +5935,13 @@ function LeonardoApp({
           if (port.tags?.includes("fiber")) return "fiber";
           if (port.tags?.includes("control")) return "control";
           if (port.tags?.includes("power")) return "power";
+          // Fallback: infer from port type (reuses _PASTE_TYPE_TO_KIND / _normalizeType)
+          const rawType = (port.type || "").toString();
+          if (rawType) {
+            const normalized = _normalizeType(rawType);
+            const result = _PASTE_TYPE_TO_KIND[normalized];
+            if (result) return result;
+          }
           return undefined;
         };
         for (const port of canvasPorts) {
@@ -6309,7 +6318,8 @@ function LeonardoApp({
             ...(location_id ? { location_id } : {}),
           });
 
-          // Build lookups for ports auto-created from device type templates
+          // Build lookups for ports auto-created from device type templates.
+          // GUARD: Always resolve Leonardo signal kind — ports must have a kind set.
           const REG_SIGNAL_KINDS = new Set(["video", "audio", "sync", "communication", "ip", "fiber", "control", "power"]);
           const resolveSignalKind = (port: any): string | undefined => {
             const kind = (port.kind || "").toString().toLowerCase();
@@ -6322,6 +6332,13 @@ function LeonardoApp({
             if (port.tags?.includes("fiber")) return "fiber";
             if (port.tags?.includes("control")) return "control";
             if (port.tags?.includes("power")) return "power";
+            // Fallback: infer from port type (reuses _PASTE_TYPE_TO_KIND / _normalizeType)
+            const rawType = (port.type || "").toString();
+            if (rawType) {
+              const normalized = _normalizeType(rawType);
+              const result = _PASTE_TYPE_TO_KIND[normalized];
+              if (result) return result;
+            }
             return undefined;
           };
 
@@ -6519,24 +6536,66 @@ function LeonardoApp({
     video: "video", audio: "audio", sync: "sync", network: "ip", ip: "ip",
     fiber: "fiber", control: "control", power: "power",
   };
-  // Inline port-type → signal-kind inference (mirrors backend PORT_TYPE_TO_KIND).
+  // Comprehensive port-type → signal-kind mapping (mirrors backend SoT-DB type choices).
+  // Keys are NORMALIZED: lowercase, with spaces/dashes/underscores/parens stripped.
+  // IMPORTANT: Use exact matching only — never use .includes() to avoid false positives
+  // (e.g. "blackburst".includes("st") would incorrectly match fiber connector "st").
   const _PASTE_TYPE_TO_KIND: Record<string, string> = {
+    // ── Video ──
     sdi: "video", hdsdi: "video", "3gsdi": "video", "12gsdi": "video",
     hdmi: "video", displayport: "video", vga: "video", dvi: "video",
     ndi: "video", srt: "video", bnc: "video", coax: "video",
-    xlr: "audio", "xlr_analog": "audio", "xlr_aes": "audio", madi: "audio",
-    dante: "audio", aes67: "audio", aes: "audio",
-    genlock: "sync", "black-burst": "sync", ltc: "sync", wordclock: "sync",
-    ethernet: "ip", rj45: "ip", "1000base-t": "ip", "10gbase-t": "ip",
-    "8p8c": "ip", virtual: "ip",
-    lc: "fiber", sc: "fiber", st: "fiber", mpo: "fiber", fiber: "fiber",
+    "12gsdi": "video", "6gsdi": "video",
+    // ── Audio ──
+    xlr: "audio", xlranalog: "audio", xlraes: "audio", madi: "audio",
+    dante: "audio", aes67: "audio", aes: "audio", spdif: "audio",
+    toslink: "audio", jack: "audio", trs: "audio",
+    // ── Sync (all official SoT-DB sync types + common variations) ──
+    genlock: "sync", blackburst: "sync", trilevel: "sync", trilevelsync: "sync",
+    wordclock: "sync", ptp: "sync", ltc: "sync", vitc: "sync",
+    "10mhz": "sync", gps: "sync", "1pps": "sync", gps1pps: "sync",
+    ntp: "sync", othersync: "sync", bncsync: "sync", bncsyncbb: "sync",
+    ieee1588: "sync", ltctimecode: "sync", vitctimecode: "sync",
+    "10mhzreference": "sync",
+    // ── Communication ──
+    intercom2wire: "communication", intercom4wire: "communication",
+    intercomdigitalip: "communication", intercomdigital: "communication",
+    partyline: "communication", ifb: "communication", tally: "communication",
+    tslumd: "communication", xlrintercom: "communication",
+    rj45intercom: "communication", othercomm: "communication",
+    othercommunication: "communication",
+    // ── IP/Network ──
+    ethernet: "ip", rj45: "ip", "1000baset": "ip", "10gbaset": "ip",
+    "100basetx": "ip", "25gbaset": "ip", "5gbaset": "ip",
+    "8p8c": "ip", "8p6c": "ip", "8p4c": "ip", "8p2c": "ip",
+    "6p6c": "ip", "6p4c": "ip", "6p2c": "ip",
+    "4p4c": "ip", "4p2c": "ip",
+    virtual: "ip", bridge: "ip", lag: "ip",
+    "1000basexgbic": "ip", "1000basexsfp": "ip",
+    "10gbasexsfpp": "ip", "10gbasexfp": "ip",
+    "25gbasexsfp28": "ip", "40gbasexqsfpp": "ip",
+    "100gbasexqsfp28": "ip", "400gbasexqsfpdd": "ip",
+    // ── Fiber ──
+    lc: "fiber", lcpc: "fiber", lcupc: "fiber", lcapc: "fiber",
+    sc: "fiber", scpc: "fiber", scupc: "fiber", scapc: "fiber",
+    st: "fiber", mpo: "fiber", mtrj: "fiber", fiber: "fiber",
     sfp: "fiber", "sfp+": "fiber", sfp28: "fiber", qsfp: "fiber",
-    usb: "control", serial: "control", gpio: "control", midi: "control",
+    lsh: "fiber", lshpc: "fiber", lshupc: "fiber", lshapc: "fiber",
+    cs: "fiber", sn: "fiber", splice: "fiber",
+    sma905: "fiber", sma906: "fiber",
+    // ── Control ──
+    usb: "control", usba: "control", usbb: "control", usbc: "control",
+    serial: "control", gpio: "control", gpi: "control", midi: "control",
     rs232: "control", rs422: "control", rs485: "control",
-    powercon: "power", iec: "power", "iec-60320-c6": "power",
+    kvm: "control", firewire: "control",
+    // ── Power ──
+    powercon: "power", iec: "power", "iec60320c6": "power",
+    cee: "power", psu: "power", wago: "power",
   };
+  /** Normalize a port type string for lookup: lowercase, strip spaces/dashes/underscores/parens. */
+  const _normalizeType = (t: string): string => t.toLowerCase().replace(/[-_ ()]/g, "");
   /** Resolve Leonardo signal kind for a port being pasted.
-   *  Checks signal_kind → kind → tags → port-type inference.
+   *  Checks signal_kind → kind → tags → port-type exact lookup.
    *  Returns undefined only when no signal kind can be determined. */
   const resolveLeonardoKindForPaste = (p: Port): string | undefined => {
     const sk = (p as any).signal_kind;
@@ -6549,14 +6608,16 @@ function LeonardoApp({
         if (mapped) return mapped;
       }
     }
-    const portType = (p.type || "").toString().toLowerCase().replace(/[-_ ]/g, "");
-    if (portType) {
-      // Try exact, then prefix match
-      const exact = _PASTE_TYPE_TO_KIND[portType] || _PASTE_TYPE_TO_KIND[(p.type || "").toString().toLowerCase()];
-      if (exact) return exact;
-      for (const [key, val] of Object.entries(_PASTE_TYPE_TO_KIND)) {
-        if (portType.includes(key)) return val;
-      }
+    // Exact lookup on normalized port type — no .includes() to avoid false positives.
+    const rawType = (p.type || "").toString();
+    if (rawType) {
+      const normalized = _normalizeType(rawType);
+      const result = _PASTE_TYPE_TO_KIND[normalized];
+      if (result) return result;
+      // Also try the raw lowercase (e.g. "bnc-sync" with dashes preserved)
+      const lower = rawType.toLowerCase();
+      const dashResult = _PASTE_TYPE_TO_KIND[lower.replace(/[ ()]/g, "")];
+      if (dashResult) return dashResult;
     }
     return undefined;
   };
