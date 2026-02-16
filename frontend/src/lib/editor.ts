@@ -106,6 +106,8 @@ export interface Port {
   rearPortPosition?: number | null;
   positions?: number | null;
   tags?: PortTag[];
+  /** Stores the original port type before locking so it can be restored on unlock */
+  _preLockType?: string | null;
 }
 
 export type DeviceNetboxPosition =
