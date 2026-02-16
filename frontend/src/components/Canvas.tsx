@@ -4194,8 +4194,13 @@ export function Canvas({
               ? "rgba(59,130,246,0.95)"
               : c.color ?? "rgba(148,163,184,0.9)";
 
-            // Route: horizontal from port → midX, vertical to target Y, horizontal to target port
-            const pathD = `M ${fx} ${fy} H ${midX} V ${ty} H ${tx}`;
+            // Route: horizontal 20% inward from each port, then vertical, then to target
+            const inset = w * 0.2;
+            const fromBendX = fromDir === "IN" ? fx + inset : fx - inset;
+            const toBendX = toDir === "IN" ? tx + inset : tx - inset;
+            const pathD = fromBendX === toBendX
+              ? `M ${fx} ${fy} H ${fromBendX} V ${ty} H ${tx}`
+              : `M ${fx} ${fy} H ${fromBendX} V ${(fy + ty) / 2} H ${toBendX} V ${ty} H ${tx}`;
 
             return (
               <g key={`loop-${c.id}`}>
