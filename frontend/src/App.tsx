@@ -6501,6 +6501,88 @@ function LeonardoApp({
     setPortModalOpen(true);
   };
 
+  // ─── GUARD: Leonardo signal-kind resolution for port paste ───────────
+  // Leonardo uses signal kinds: video, audio, sync, communication, ip, fiber, control, power.
+  // NetBox uses: interface, rear_port, front_port — that classification is ONLY for NetBox sync
+  // (i.e. when the user explicitly clicks the "Sync Netbox" button).
+  // Pasted ports MUST use Leonardo signal kinds. NEVER create pasted ports as
+  // "interface" / "rear_port" / "front_port" — that is NetBox logic and must not leak
+  // into normal Leonardo operations like copy/paste.
+  const _PASTE_SIGNAL_KINDS = new Set(["video", "audio", "sync", "communication", "ip", "fiber", "control", "power"]);
+  const _PASTE_TAG_TO_KIND: Record<string, string> = {
+    video: "video", audio: "audio", sync: "sync", network: "ip", ip: "ip",
+    fiber: "fiber", control: "control", power: "power",
+  };
+  // Inline port-type → signal-kind inference (mirrors backend PORT_TYPE_TO_KIND).
+  const _PASTE_TYPE_TO_KIND: Record<string, string> = {
+    sdi: "video", hdsdi: "video", "3gsdi": "video", "12gsdi": "video",
+    hdmi: "video", displayport: "video", vga: "video", dvi: "video",
+    ndi: "video", srt: "video", bnc: "video", coax: "video",
+    xlr: "audio", "xlr_analog": "audio", "xlr_aes": "audio", madi: "audio",
+    dante: "audio", aes67: "audio", aes: "audio",
+    genlock: "sync", "black-burst": "sync", ltc: "sync", wordclock: "sync",
+    ethernet: "ip", rj45: "ip", "1000base-t": "ip", "10gbase-t": "ip",
+    "8p8c": "ip", virtual: "ip",
+    lc: "fiber", sc: "fiber", st: "fiber", mpo: "fiber", fiber: "fiber",
+    sfp: "fiber", "sfp+": "fiber", sfp28: "fiber", qsfp: "fiber",
+    usb: "control", serial: "control", gpio: "control", midi: "control",
+    rs232: "control", rs422: "control", rs485: "control",
+    powercon: "power", iec: "power", "iec-60320-c6": "power",
+  };
+  /** Resolve Leonardo signal kind for a port being pasted.
+   *  Checks signal_kind → kind → tags → port-type inference.
+   *  Returns undefined only when no signal kind can be determined. */
+  const resolveLeonardoKindForPaste = (p: Port): string | undefined => {
+    const sk = (p as any).signal_kind;
+    if (sk && _PASTE_SIGNAL_KINDS.has(sk)) return sk;
+    const kind = (p.kind || "").toString().toLowerCase();
+    if (_PASTE_SIGNAL_KINDS.has(kind)) return kind;
+    if (p.tags) {
+      for (const t of p.tags) {
+        const mapped = _PASTE_TAG_TO_KIND[t];
+        if (mapped) return mapped;
+      }
+    }
+    const portType = (p.type || "").toString().toLowerCase().replace(/[-_ ]/g, "");
+    if (portType) {
+      // Try exact, then prefix match
+      const exact = _PASTE_TYPE_TO_KIND[portType] || _PASTE_TYPE_TO_KIND[(p.type || "").toString().toLowerCase()];
+      if (exact) return exact;
+      for (const [key, val] of Object.entries(_PASTE_TYPE_TO_KIND)) {
+        if (portType.includes(key)) return val;
+      }
+    }
+    return undefined;
+  };
+  const _KIND_TO_TAG: Record<string, string> = {
+    video: "video", audio: "audio", sync: "sync", ip: "network",
+    fiber: "fiber", control: "control", power: "power", communication: "network",
+  };
+  /** Build a normalized port for paste, enforcing Leonardo signal-kind logic. */
+  const buildPastedPort = (p: Port): Port => {
+    const leonardoKind = resolveLeonardoKindForPaste(p);
+    const tag = leonardoKind ? _KIND_TO_TAG[leonardoKind] : undefined;
+    const existingTags: string[] = (p.tags || []) as string[];
+    const tags = tag && !existingTags.includes(tag)
+      ? [...existingTags, tag]
+      : existingTags.length > 0 ? existingTags : undefined;
+    return {
+      ...p,
+      id: mkUid(),
+      // GUARD: Use Leonardo signal kind as primary kind.
+      // NEVER set kind to "interface"/"rear_port"/"front_port" here — that is NetBox logic.
+      kind: leonardoKind || p.kind || undefined,
+      nb_family: leonardoKind || undefined,
+      signal_kind: leonardoKind || (p as any).signal_kind || undefined,
+      tags: tags as any,
+      // Clear all NetBox-specific references — pasted ports are fresh Leonardo ports
+      netboxObjectId: undefined,
+      netboxObjectType: undefined,
+      netboxTemplateId: undefined,
+      source: "leonardo" as const,
+    } as any;
+  };
+
   /** Auto-grow device body height when ports are added so separator lines keep their visual position. */
   const autoGrowDeviceForPorts = (oldDevice: Device, copy: any) => {
     if (!(copy.portSeparators?.length > 0)) return; // no separators – nothing to stabilise
@@ -6529,6 +6611,8 @@ function LeonardoApp({
       const copy: any = { ...g.devices[idx] };
       ensureNBFields(copy);
 
+      // __nb_* arrays are ONLY for NetBox sync (Sync Netbox button).
+      // They store the raw payload for NetBox API calls.
       const nbFamily = (payload as any).nb_family || (payload as any).nbFamily || null;
       if ("rear_port_position" in payload) {
         copy.__nb_front_ports = [...copy.__nb_front_ports, payload as any];
@@ -6553,6 +6637,10 @@ function LeonardoApp({
       const signalKind = (payload as any).signal_kind || undefined;
       const signalTag = signalKind === "video" ? "video" : signalKind === "audio" ? "audio" : signalKind === "sync" ? "sync" : signalKind === "ip" ? "network" : signalKind === "fiber" ? "fiber" : signalKind === "control" ? "control" : signalKind === "power" ? "power" : undefined;
       const newPortId = mkUid();
+      // GUARD: Visual port uses Leonardo signal kind as primary kind.
+      // nb_family should be the signal kind (NOT "interface") for signal-kind ports.
+      // The NetBox interface/rear_port/front_port classification is ONLY used in __nb_* arrays
+      // above and resolved at Sync Netbox time.
       copy.ports = [
         ...(copy.ports || []),
         {
@@ -6561,7 +6649,7 @@ function LeonardoApp({
           type: vType,
           direction: vDir,
           kind: signalKind || nbFamily || undefined,
-          nb_family: nbFamily || undefined,
+          nb_family: signalKind || nbFamily || undefined,
           signal_kind: signalKind,
           tags: signalTag ? [signalTag] : undefined,
         },
@@ -9100,16 +9188,10 @@ function LeonardoApp({
                               disabled={portClipboard.length === 0}
                               onClick={() => {
                                 if (portClipboard.length === 0) return;
-                                // Paste ports with new IDs, preserving all other properties
-                                const newPorts: Port[] = portClipboard.map((p) => ({
-                                  ...p,
-                                  id: mkUid(),
-                                  // Clear netbox-specific references so pasted ports are treated as new
-                                  netboxObjectId: undefined,
-                                  netboxObjectType: undefined,
-                                  netboxTemplateId: undefined,
-                                  source: "leonardo" as const,
-                                }));
+                                // GUARD: Pasted ports use Leonardo signal-kind logic (video/audio/sync/…).
+                                // NEVER classify pasted ports as interface/rear_port/front_port — that is
+                                // NetBox logic and only applies during explicit Sync Netbox.
+                                const newPorts: Port[] = portClipboard.map(buildPastedPort);
                                 serverAwareUpdateGraph((g) => ({
                                   ...g,
                                   devices: g.devices.map((d) => {
@@ -9132,14 +9214,10 @@ function LeonardoApp({
                             <button
                               className="px-2 py-1 rounded-md bg-emerald-800/60 hover:bg-emerald-700/60 text-[10px] text-emerald-300 border border-emerald-600/40 transition-colors"
                               onClick={() => {
-                                const newPorts: Port[] = portClipboard.map((p) => ({
-                                  ...p,
-                                  id: mkUid(),
-                                  netboxObjectId: undefined,
-                                  netboxObjectType: undefined,
-                                  netboxTemplateId: undefined,
-                                  source: "leonardo" as const,
-                                }));
+                                // GUARD: Pasted ports use Leonardo signal-kind logic (video/audio/sync/…).
+                                // NEVER classify pasted ports as interface/rear_port/front_port — that is
+                                // NetBox logic and only applies during explicit Sync Netbox.
+                                const newPorts: Port[] = portClipboard.map(buildPastedPort);
                                 serverAwareUpdateGraph((g) => ({
                                   ...g,
                                   devices: g.devices.map((d) => {

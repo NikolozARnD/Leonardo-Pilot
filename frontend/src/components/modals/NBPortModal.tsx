@@ -118,9 +118,12 @@ export default function NBPortModal({
       desc && !/dir=/.test(desc) ? `${desc} | dir=${dir}` : desc || `dir=${dir}`;
     const __direction = dir;
 
-    // For signal kinds, use "interface" as the nb_family (stored in sot_interfaces table with kind column)
+    // GUARD: For signal kinds (video/audio/sync/…), use the signal kind itself as nb_family
+    // so Leonardo displays the correct kind. The NetBox SoT-DB table mapping (interface/rear_port/
+    // front_port) is resolved ONLY at Sync Netbox time, NOT here.
+    // For explicit NetBox types (interface/rear/front), keep the NetBox classification.
     const nb_family = isSignalKind
-      ? "interface"
+      ? kind  // Leonardo signal kind — NOT "interface"!
       : kind === "interface"
         ? "interface"
         : kind === "rear"

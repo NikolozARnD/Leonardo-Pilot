@@ -900,6 +900,54 @@ function stripNetboxIdentity(device: Device): Device {
   return cleaned as Device;
 }
 
+// ─── GUARD: Leonardo signal-kind resolution for device/port cloning ───────
+// Leonardo uses signal kinds: video, audio, sync, communication, ip, fiber, control, power.
+// NetBox uses: interface, rear_port, front_port — that classification is ONLY for NetBox sync.
+// Cloned/pasted ports MUST use Leonardo signal kinds. NEVER assign interface/rear_port/front_port
+// as the port kind — that is NetBox logic and must not leak into normal Leonardo operations.
+const _CLONE_TAG_TO_KIND: Record<string, string> = {
+  video: "video", audio: "audio", sync: "sync", network: "ip", ip: "ip",
+  fiber: "fiber", control: "control", power: "power",
+};
+const _CLONE_TYPE_TO_KIND: Record<string, string> = {
+  sdi: "video", hdsdi: "video", "3gsdi": "video", "12gsdi": "video",
+  hdmi: "video", displayport: "video", vga: "video", dvi: "video",
+  ndi: "video", srt: "video", bnc: "video", coax: "video",
+  xlr: "audio", "xlr_analog": "audio", "xlr_aes": "audio", madi: "audio",
+  dante: "audio", aes67: "audio", aes: "audio",
+  genlock: "sync", ltc: "sync", wordclock: "sync",
+  ethernet: "ip", rj45: "ip", "1000base-t": "ip", "10gbase-t": "ip", "8p8c": "ip",
+  lc: "fiber", sc: "fiber", st: "fiber", mpo: "fiber", fiber: "fiber",
+  sfp: "fiber", sfp28: "fiber", qsfp: "fiber",
+  usb: "control", serial: "control", gpio: "control", midi: "control",
+  powercon: "power", iec: "power",
+};
+const _KIND_TO_TAG: Record<string, string> = {
+  video: "video", audio: "audio", sync: "sync", ip: "network",
+  fiber: "fiber", control: "control", power: "power", communication: "network",
+};
+function resolveSignalKindForClone(port: Port): string | undefined {
+  const sk = (port as any).signal_kind;
+  if (sk && SIGNAL_KINDS.has(sk)) return sk;
+  const kind = (port.kind || "").toString().toLowerCase();
+  if (SIGNAL_KINDS.has(kind)) return kind;
+  if (port.tags) {
+    for (const t of port.tags) {
+      const mapped = _CLONE_TAG_TO_KIND[t];
+      if (mapped) return mapped;
+    }
+  }
+  const portType = (port.type || "").toString().toLowerCase().replace(/[-_ ]/g, "");
+  if (portType) {
+    const exact = _CLONE_TYPE_TO_KIND[portType] || _CLONE_TYPE_TO_KIND[(port.type || "").toString().toLowerCase()];
+    if (exact) return exact;
+    for (const [key, val] of Object.entries(_CLONE_TYPE_TO_KIND)) {
+      if (portType.includes(key)) return val;
+    }
+  }
+  return undefined;
+}
+
 export function cloneDeviceForCanvas(
   sourceDevice: Device,
   opts?: { offset?: { x: number; y: number } }
@@ -908,13 +956,29 @@ export function cloneDeviceForCanvas(
   const offsetY = opts?.offset?.y ?? 0;
   const cleaned = stripNetboxIdentity(sourceDevice);
   const newDeviceId = newCanvasId("dev");
+  // GUARD: Resolve Leonardo signal kinds for cloned ports. NEVER let NetBox
+  // interface/rear_port/front_port classification leak into cloned ports.
   const ports = normalizePorts(
-    (cleaned.ports ?? []).map((port) => ({
-      ...port,
-      id: newCanvasId("port"),
-      netboxObjectId: null,
-      ...((port as any).deviceId ? { deviceId: newDeviceId } : {}),
-    }))
+    (cleaned.ports ?? []).map((port) => {
+      const leonardoKind = resolveSignalKindForClone(port);
+      const tag = leonardoKind ? _KIND_TO_TAG[leonardoKind] : undefined;
+      const existingTags: string[] = ((port as any).tags || []) as string[];
+      const tags = tag && !existingTags.includes(tag)
+        ? [...existingTags, tag]
+        : existingTags.length > 0 ? existingTags : undefined;
+      return {
+        ...port,
+        id: newCanvasId("port"),
+        kind: leonardoKind || port.kind || undefined,
+        nb_family: leonardoKind || undefined,
+        signal_kind: leonardoKind || (port as any).signal_kind || undefined,
+        tags,
+        netboxObjectId: null,
+        netboxObjectType: undefined,
+        source: "leonardo" as const,
+        ...((port as any).deviceId ? { deviceId: newDeviceId } : {}),
+      };
+    })
   );
   const deviceBays = cleaned.deviceBays?.map((bay) => ({ ...bay }));
   const moduleBays = cleaned.moduleBays?.map((bay) => ({ ...bay }));
@@ -986,6 +1050,14 @@ function resolvePort(
 
 const SIGNAL_KINDS = new Set(["video", "audio", "sync", "communication", "ip", "fiber", "control", "power"]);
 
+/**
+ * Infer the NetBox port family for CONNECTION endpoint metadata.
+ * This is ONLY used for connection/cable sync to NetBox/SoT-DB — it does NOT
+ * determine the port's Leonardo kind. Leonardo signal kinds (video, audio, etc.)
+ * map to "interface" in NetBox because that's the SoT-DB table they live in.
+ * IMPORTANT: Do NOT use this function to classify ports for Leonardo display.
+ * Use port.kind (signal kind) for Leonardo operations instead.
+ */
 function inferNetboxFamily(port: Port | undefined): ConnectionEnd["nbFamily"] {
   if (!port) return null;
   const explicit = (port.nb_family || (port as any).nbFamily || "").toString().toLowerCase();
