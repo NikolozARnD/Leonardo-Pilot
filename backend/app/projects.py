@@ -89,7 +89,7 @@ DEFAULT_PREFIX_MAP = {
     "HB": "HB",      # hybrid
 }
 
-LABEL_RE = re.compile(r"^[A-Z]{2,4}\d{4}$")
+LABEL_RE = re.compile(r"^[A-Z]{2,4}\d{4,}$")
 
 # ---- Models ----
 
@@ -1129,7 +1129,7 @@ def _type_to_prefix(project: Dict[str, Any], connection_type: str, explicit_pref
 def _parse_manual_label(label: str) -> tuple[str, int]:
     up = (label or "").upper()
     if not LABEL_RE.match(up):
-        raise HTTPException(400, "Invalid label format. Expect PREFIX + 4 digits, e.g. DV0001")
+        raise HTTPException(400, "Invalid label format. Expect PREFIX + 4+ digits, e.g. DV0001 or DV16012")
     i = 0
     while i < len(up) and up[i].isalpha():
         i += 1

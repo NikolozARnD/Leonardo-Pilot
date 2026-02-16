@@ -994,8 +994,13 @@ export function Canvas({
         const remoteDev = isSourceSide ? toDev : fromDev;
         const remotePort = isSourceSide ? toPort : fromPort;
         const remoteText = `${deviceUiLabel(remoteDev)} / ${remotePort.name}`;
-        const arrowLeft = "<";
-        const arrowRight = ">";
+        // Use "><" for IP/network ports (bidirectional), ">" for everything else.
+        // Never use "<" — signal always flows into the cable, shown as ">".
+        const isIpPort =
+          fromPort.kind === "ip" || toPort.kind === "ip" ||
+          (fromPort.type && /\b(RJ45|ETHERNET|NETWORK|BASET|DANTE|RAVENNA|AES67)\b/i.test(String(fromPort.type))) ||
+          (toPort.type && /\b(RJ45|ETHERNET|NETWORK|BASET|DANTE|RAVENNA|AES67)\b/i.test(String(toPort.type)));
+        const arrow = isIpPort ? "><" : ">";
 
         const isActiveById = selectedConnectionId === conn.id;
         let isActive = isActiveById;
@@ -1075,16 +1080,16 @@ export function Canvas({
               <>
                 {/* DV0601 */}
                 <span className="text-cyan-300 whitespace-nowrap">{labelText}</span>
-                {/* "< CCU.07 / UHD-A" */}
+                {/* "> CCU.07 / UHD-A" or ">< CCU.07 / UHD-A" for IP */}
                 <span className="text-sky-200 whitespace-nowrap">
-                  {arrowLeft} {remoteText}
+                  {arrow} {remoteText}
                 </span>
               </>
             ) : (
               <>
-                {/* "CCU.08 / UHD-A >" */}
+                {/* "CCU.08 / UHD-A >" or "CCU.08 / UHD-A ><" for IP */}
                 <span className="text-sky-200 whitespace-nowrap">
-                  {remoteText} {arrowRight}
+                  {remoteText} {arrow}
                 </span>
                 {/* "DV0601" */}
                 <span className="text-cyan-300 whitespace-nowrap">{labelText}</span>

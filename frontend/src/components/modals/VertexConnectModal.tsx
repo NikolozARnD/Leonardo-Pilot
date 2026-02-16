@@ -94,6 +94,9 @@ export default function VertexConnectModal({ open, graph, onClose, onCreate }: P
   );
   const [labelPrefix, setLabelPrefix] = useState("DV");
   const [startNumber, setStartNumber] = useState(1);
+  /** True when the user has manually edited the start-number input */
+  const [userEditedStart, setUserEditedStart] = useState(false);
+  const [renderMode, setRenderMode] = useState<"line" | "pointer">("line");
   const [selectedSourcePortId, setSelectedSourcePortId] =
     useState<string | null>(null);
   const [armedSourceIds, setArmedSourceIds] = useState<string[]>([]);
@@ -101,10 +104,12 @@ export default function VertexConnectModal({ open, graph, onClose, onCreate }: P
   const [labelLoading, setLabelLoading] = useState(false);
   const [submitting, setSubmitting] = useState(false);
 
-  // Fetch the next available label number when the prefix changes or modal opens
-  const fetchNextLabel = useCallback(async (prefix: string) => {
+  // Fetch the next available label number when the prefix changes or modal opens.
+  // Skips the fetch when the user has manually edited the start number.
+  const fetchNextLabel = useCallback(async (prefix: string, force = false) => {
     const projectId = getSessionProjectId();
     if (!projectId || !prefix.trim()) return;
+    if (!force && userEditedStart) return;
     setLabelLoading(true);
     try {
       const result = await previewNextLabel(projectId, prefix.trim());
@@ -115,7 +120,7 @@ export default function VertexConnectModal({ open, graph, onClose, onCreate }: P
     } finally {
       setLabelLoading(false);
     }
-  }, []);
+  }, [userEditedStart]);
 
   useEffect(() => {
     if (!open) return;
@@ -131,12 +136,14 @@ export default function VertexConnectModal({ open, graph, onClose, onCreate }: P
     fetchNextLabel(labelPrefix);
   }, [open, sourceVertices, targetVertices]);
 
-  // Re-fetch when prefix changes
+  // Re-fetch when prefix changes — also reset manual-edit flag since the
+  // prefix is different now and the old start number may not make sense.
   useEffect(() => {
     if (!open) return;
-    const timer = setTimeout(() => fetchNextLabel(labelPrefix), 300);
+    setUserEditedStart(false);
+    const timer = setTimeout(() => fetchNextLabel(labelPrefix, true), 300);
     return () => clearTimeout(timer);
-  }, [labelPrefix, open, fetchNextLabel]);
+  }, [labelPrefix, open]);
 
   const getPorts = (vertexId: string | null): Port[] => {
     if (!vertexId) return [];
@@ -306,10 +313,11 @@ export default function VertexConnectModal({ open, graph, onClose, onCreate }: P
     }
 
     // Re-fetch the latest available label number right before submitting
-    // to avoid stale numbers from a previous fetch
+    // to avoid stale numbers — but only if the user did not manually set it.
     const projectId = getSessionProjectId();
     let currentStart = startNumber;
-    if (projectId && labelPrefix.trim()) {
+    const hasPrefix = !!labelPrefix.trim();
+    if (projectId && hasPrefix && !userEditedStart) {
       try {
         const fresh = await previewNextLabel(projectId, labelPrefix.trim());
         currentStart = fresh.number;
@@ -319,15 +327,22 @@ export default function VertexConnectModal({ open, graph, onClose, onCreate }: P
       }
     }
 
-    // Ensure each mapped row has a concrete label
+    // Ensure each mapped row has a concrete label.
+    // When the prefix is empty, skip auto-label generation entirely.
     let n = currentStart;
     const enriched = mapping.map((row) => {
       if (!row.targetPortId || !(row.targetVertexId ?? targetVertexId)) {
         return row;
       }
       const explicit = (row.targetLabel || "").trim();
-      const label =
-        explicit || `${labelPrefix}${String(n).padStart(4, "0")}`;
+      let label: string | null;
+      if (explicit) {
+        label = explicit;
+      } else if (hasPrefix) {
+        label = `${labelPrefix}${String(n).padStart(4, "0")}`;
+      } else {
+        label = null;
+      }
       n += 1;
       return { ...row, targetLabel: label };
     });
@@ -346,6 +361,7 @@ export default function VertexConnectModal({ open, graph, onClose, onCreate }: P
         })),
         labelPrefix,
         startNumber: currentStart,
+        renderMode,
       });
       onClose();
     } catch (err) {
@@ -434,6 +450,7 @@ export default function VertexConnectModal({ open, graph, onClose, onCreate }: P
                 <input
                   className="w-24 rounded border border-slate-700 bg-slate-800 px-3 py-1.5 text-sm"
                   value={labelPrefix}
+                  placeholder="(none)"
                   onChange={(e) => setLabelPrefix(e.target.value.toUpperCase())}
                 />
               </div>
@@ -441,18 +458,34 @@ export default function VertexConnectModal({ open, graph, onClose, onCreate }: P
                 <label className="font-medium">Start #:</label>
                 <input
                   type="number"
-                  className="w-20 rounded border border-slate-700 bg-slate-800 px-3 py-1.5 text-sm"
+                  className="w-24 rounded border border-slate-700 bg-slate-800 px-3 py-1.5 text-sm"
                   value={startNumber}
-                  onChange={(e) => setStartNumber(parseInt(e.target.value || "1", 10) || 1)}
+                  onChange={(e) => {
+                    setStartNumber(parseInt(e.target.value || "1", 10) || 1);
+                    setUserEditedStart(true);
+                  }}
                   min={1}
                 />
+              </div>
+              <div className="flex items-center gap-2 text-sm text-slate-300">
+                <label className="font-medium">Render:</label>
+                <select
+                  className="rounded border border-slate-700 bg-slate-800 px-3 py-1.5 text-sm"
+                  value={renderMode}
+                  onChange={(e) => setRenderMode(e.target.value as "line" | "pointer")}
+                >
+                  <option value="line">Lines</option>
+                  <option value="pointer">Pointers</option>
+                </select>
               </div>
               {labelLoading && (
                 <span className="text-xs text-slate-500">Loading...</span>
               )}
-              <span className="text-xs text-slate-500">
-                Next: {labelPrefix}{String(startNumber).padStart(4, "0")}
-              </span>
+              {labelPrefix.trim() && (
+                <span className="text-xs text-slate-500">
+                  Next: {labelPrefix}{String(startNumber).padStart(4, "0")}
+                </span>
+              )}
             </div>
           </div>
 
@@ -567,9 +600,9 @@ export default function VertexConnectModal({ open, graph, onClose, onCreate }: P
                     const td = tv ? devices.find((d) => d.id === tv.deviceId) : null;
                     const tp = td?.ports?.find((p) => p.id === row.targetPortId);
 
-                    const autoLabel = `${labelPrefix}${String(
-                      startNumber + idx
-                    ).padStart(4, "0")}`;
+                    const autoLabel = labelPrefix.trim()
+                      ? `${labelPrefix}${String(startNumber + idx).padStart(4, "0")}`
+                      : "";
                     const value = row.targetLabel ?? autoLabel;
 
                     return (

@@ -1286,6 +1286,8 @@ export interface CreateConnectionsFromVertexMappingPayload {
   labelPrefix: string;
   startNumber: number;
   family?: string | null;
+  /** When "pointer", new connections render as pointers instead of full lines. */
+  renderMode?: "line" | "pointer";
 }
 
 export function createConnectionsFromVertexMapping(
@@ -1352,8 +1354,12 @@ export function createConnectionsFromVertexMapping(
     if (alreadyExists) continue;
 
     const explicitLabel = (row.targetLabel || "").trim();
-    const label =
-      explicitLabel || `${labelPrefix}${String(n).padStart(4, "0")}`;
+    const hasPrefix = !!labelPrefix.trim();
+    const label = explicitLabel
+      ? explicitLabel
+      : hasPrefix
+        ? `${labelPrefix}${String(n).padStart(4, "0")}`
+        : null;
     n += 1;
 
     const autoColor = getPortTypeColor(actualFromPort);
