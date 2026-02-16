@@ -1416,17 +1416,21 @@ function LeonardoApp({
     } catch { }
   }, [routeStyle]);
 
-  // Persist drawings to localStorage
+  // Persist drawings to localStorage (project-scoped to prevent cross-project contamination)
   useEffect(() => {
     try {
-      localStorage.setItem("leonardo.drawings.v1", serializeDrawings(drawings));
+      const key = currentProjectId
+        ? `leonardo.drawings.v1.${currentProjectId}`
+        : "leonardo.drawings.v1";
+      localStorage.setItem(key, serializeDrawings(drawings));
     } catch { }
-  }, [drawings]);
+  }, [drawings, currentProjectId]);
 
-  // Load drawings from localStorage on mount
+  // Load drawings from localStorage on mount (project-scoped with global fallback)
   useEffect(() => {
     try {
-      const raw = localStorage.getItem("leonardo.drawings.v1");
+      const projectKey = initialProjectId ? `leonardo.drawings.v1.${initialProjectId}` : null;
+      const raw = (projectKey && localStorage.getItem(projectKey)) || localStorage.getItem("leonardo.drawings.v1");
       if (raw) {
         const parsed = deserializeDrawings(raw);
         setDrawings(parsed);
@@ -1471,6 +1475,15 @@ function LeonardoApp({
   // a page reload before the debounced auto-save has fired.
   useEffect(() => {
     const handleBeforeUnload = () => {
+      // Always save drawings to project-scoped localStorage as a safety net.
+      // The keepalive fetch may silently fail for large payloads (>64KB limit),
+      // so localStorage provides a fallback recovery mechanism for drawings.
+      try {
+        const pid = currentProjectRef.current?.id;
+        const key = pid ? `leonardo.drawings.v1.${pid}` : "leonardo.drawings.v1";
+        localStorage.setItem(key, serializeDrawings(drawingsRef.current));
+      } catch { /* ignore quota errors */ }
+
       const projectId = currentProjectRef.current?.id;
       if (!projectId) return;
 
@@ -2777,17 +2790,21 @@ function LeonardoApp({
       const masterGraph = incoming.master
         ? withPortIds(normalizeGraphState(deserializeGraph(incoming.master as any)))
         : initial.master;
-      const layers = { ...initial.layers } as typeof initial.layers;
+      const layers = { ...initial.layers } as Record<string, GraphState>;
 
-      for (const key of Object.keys(layers)) {
-        const layerKey = key as keyof typeof layers;
-        const rawLayer = (incoming.layers as any)?.[layerKey];
-        if (rawLayer) {
-          layers[layerKey] = withPortIds(normalizeGraphState(deserializeGraph(rawLayer)));
+      // Load all layers from incoming state — both base layers AND extra layers (e.g. "video:2")
+      if (incoming.layers) {
+        for (const [key, rawLayer] of Object.entries(incoming.layers)) {
+          if (rawLayer) {
+            layers[key] = withPortIds(normalizeGraphState(deserializeGraph(rawLayer as any)));
+          }
         }
       }
 
-      return { master: masterGraph, layers };
+      // Restore extra layer metadata if present
+      const extraLayers = Array.isArray(incoming.extraLayers) ? incoming.extraLayers : undefined;
+
+      return { master: masterGraph, layers, ...(extraLayers ? { extraLayers } : {}) };
     }
 
     if (state?.devices || state?.connections) {
@@ -2908,7 +2925,12 @@ function LeonardoApp({
       }
     }
 
-    return { master: mergedMaster, layers: mergedLayers };
+    return {
+      master: mergedMaster,
+      layers: mergedLayers,
+      // Preserve extra layer metadata from remote (authoritative)
+      ...(remoteGraphs.extraLayers?.length ? { extraLayers: remoteGraphs.extraLayers } : {}),
+    };
   }
 
   function buildRackLayoutFromState(state: any): RackLayoutState {
@@ -2955,6 +2977,8 @@ function LeonardoApp({
       layers: Object.fromEntries(
         Object.entries(currentGraphs.layers).map(([key, g]) => [key, serializeGraph(prepareGraphForSave(g))])
       ),
+      // Persist extra layer metadata so extra layers survive reload
+      ...(currentGraphs.extraLayers?.length ? { extraLayers: currentGraphs.extraLayers } : {}),
     } as MultiCanvasState;
 
     const baseState = {
@@ -3049,6 +3073,8 @@ function LeonardoApp({
         layers: Object.fromEntries(
           Object.entries(currentGraphs.layers).map(([key, g]) => [key, serializeGraph(prepareGraphForSave(g))])
         ),
+        // Persist extra layer metadata so extra layers survive reload
+        ...(currentGraphs.extraLayers?.length ? { extraLayers: currentGraphs.extraLayers } : {}),
       };
       partial.graphsByCanvas = graphsByCanvas;
     }
@@ -3073,11 +3099,26 @@ function LeonardoApp({
     } else {
       setCanvas3D(createEmpty3DCanvas());
     }
-    // Restore drawings if present
+    // Restore drawings if present, with localStorage fallback for recovery
     if (state?.drawings) {
       setDrawings(state.drawings);
     } else {
-      setDrawings(DEFAULT_DRAWING_STATE);
+      // Remote state has no drawings — try project-scoped localStorage before defaulting to empty.
+      // This recovers drawings when the remote save was incomplete (e.g. keepalive fetch > 64KB).
+      let recovered = false;
+      try {
+        const lsKey = proj.id ? `leonardo.drawings.v1.${proj.id}` : "leonardo.drawings.v1";
+        const raw = localStorage.getItem(lsKey);
+        if (raw) {
+          const parsed = deserializeDrawings(raw);
+          setDrawings(parsed);
+          recovered = true;
+          console.debug("[applyLoadedProject] Recovered drawings from localStorage fallback");
+        }
+      } catch { /* ignore */ }
+      if (!recovered) {
+        setDrawings(DEFAULT_DRAWING_STATE);
+      }
     }
     // Restore canvas background color
     setCanvasBgColor(state?.canvasBgColor || "#080810");
