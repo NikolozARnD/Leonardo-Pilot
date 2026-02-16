@@ -1359,7 +1359,7 @@ export function createConnectionsFromVertexMapping(
       ? explicitLabel
       : hasPrefix
         ? `${labelPrefix}${String(n).padStart(4, "0")}`
-        : null;
+        : String(n);
     n += 1;
 
     const autoColor = getPortTypeColor(actualFromPort);
