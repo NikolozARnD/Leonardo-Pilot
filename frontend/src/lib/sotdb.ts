@@ -523,6 +523,15 @@ export async function deleteSotRack(rackId: number): Promise<{ ok: boolean }> {
   return result;
 }
 
+/**
+ * Fetch all devices assigned to a specific rack.
+ * Returns devices with their position, face, and full metadata.
+ * Used to populate rack elevation views from SoT-DB state.
+ */
+export async function fetchSotRackDevices(rackId: number): Promise<SotDevice[]> {
+  return http<SotDevice[]>(`/sotdb/devices${qs({ rack_id: rackId })}`);
+}
+
 // ==================
 // Manufacturers
 // ==================
