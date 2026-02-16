@@ -3561,6 +3561,30 @@ export function Canvas({
   const FALLBACK_CONN_COLOR = "#94a3b8";
   const [pendingConnColor, setPendingConnColor] = useState<string>(DEFAULT_CONN_COLORS[0].hex);
 
+  /** Toggle port lock on double-click: locks the port (type → "LOCK") or unlocks (restores original type) */
+  function handlePortDoubleClick(d: Device, p: Port) {
+    const locked = isPortLocked(p);
+    const updatedDevices = graph.devices.map((dev) => {
+      if (dev.id !== d.id) return dev;
+      return {
+        ...dev,
+        ports: dev.ports.map((port) => {
+          if (port.id !== p.id) return port;
+          if (locked) {
+            // Unlock: restore original type
+            const restored = (port as any)._preLockType || port.type;
+            const { _preLockType, ...rest } = port as any;
+            return { ...rest, type: restored };
+          } else {
+            // Lock: save current type and set to LOCK
+            return { ...port, type: "LOCK" as any, _preLockType: port.type };
+          }
+        }),
+      };
+    });
+    onChange({ ...graph, devices: updatedDevices });
+  }
+
   function handlePortClick(d: Device, p: Port) {
     // Video Flow mode: trace signal path from this port
     if (mode === "videoFlow" && onVideoFlowHighlight) {
@@ -4134,6 +4158,72 @@ export function Canvas({
           );
         })}
 
+        {/* Loopback connection lines — rendered inside device body so they appear on top of the background */}
+        {visibleConnections
+          .filter((c) => c.isLoop && c.from.deviceId === d.id && c.to.deviceId === d.id)
+          .map((c) => {
+            // Find port positions in device-local coordinates
+            const fromPort = ports.find((p) => p.id === c.from.portId || p.name === c.from.portName);
+            const toPort = ports.find((p) => p.id === c.to.portId || p.name === c.to.portName);
+            if (!fromPort || !toPort) return null;
+
+            const fromDir = getPortDirection(fromPort);
+            const toDir = getPortDirection(toPort);
+            const fromByDir = ports.filter((p) => getPortDirection(p) === fromDir);
+            const toByDir = ports.filter((p) => getPortDirection(p) === toDir);
+            const fromIdx = fromByDir.findIndex((p) => p.id === fromPort.id || p.name === fromPort.name);
+            const toIdx = toByDir.findIndex((p) => p.id === toPort.id || p.name === toPort.name);
+            if (fromIdx < 0 || toIdx < 0) return null;
+
+            // Compute local Y using the same logic as port positions
+            const fromInfo = fromDir === "IN"
+              ? inPortPositions.find((pp) => pp.port.id === fromPort.id)
+              : outPortPositions.find((pp) => pp.port.id === fromPort.id);
+            const toInfo = toDir === "IN"
+              ? inPortPositions.find((pp) => pp.port.id === toPort.id)
+              : outPortPositions.find((pp) => pp.port.id === toPort.id);
+            if (!fromInfo || !toInfo) return null;
+
+            const fx = fromInfo.cx;
+            const fy = fromInfo.cy;
+            const tx = toInfo.cx;
+            const ty = toInfo.cy;
+
+            const isSelected = selectedConnIds.has(c.id);
+            const cableColor = isSelected
+              ? "rgba(59,130,246,0.95)"
+              : c.color ?? "rgba(148,163,184,0.9)";
+
+            // Route: horizontal from port → midX, vertical to target Y, horizontal to target port
+            const pathD = `M ${fx} ${fy} H ${midX} V ${ty} H ${tx}`;
+
+            return (
+              <g key={`loop-${c.id}`}>
+                {/* Fat transparent hit area for selection */}
+                <path
+                  d={pathD}
+                  fill="none"
+                  stroke="transparent"
+                  strokeWidth={10}
+                  pointerEvents="stroke"
+                  style={{ cursor: "pointer" }}
+                  onMouseDown={(e) => {
+                    e.stopPropagation();
+                    handleConnectionMouseDown(c, e);
+                  }}
+                />
+                {/* Visible cable line */}
+                <path
+                  d={pathD}
+                  fill="none"
+                  stroke={cableColor}
+                  strokeWidth={isSelected ? 3 : 2}
+                  pointerEvents="none"
+                />
+              </g>
+            );
+          })}
+
         {/* Bay unified section backgrounds and labels */}
         {bayUnified && sectionLayouts.map((sec, sIdx) => {
           const isSelectedSection = selectedBaySectionIdx === sec.sectionIdx;
@@ -4316,6 +4406,10 @@ export function Canvas({
                 e.stopPropagation();
                 if (!locked) handlePortClick(d, port);
               }}
+              onDoubleClick={(e) => {
+                e.stopPropagation();
+                handlePortDoubleClick(d, port);
+              }}
             >
               {shapeInfo.shape === "lock" && (<>
                 {/* Locked port: horizontal dashed line ending in a small circle  ---o */}
@@ -4417,6 +4511,10 @@ export function Canvas({
               onClick={(e) => {
                 e.stopPropagation();
                 if (!locked) handlePortClick(d, port);
+              }}
+              onDoubleClick={(e) => {
+                e.stopPropagation();
+                handlePortDoubleClick(d, port);
               }}
             >
               {shapeInfo.shape === "lock" && (<>
@@ -4872,6 +4970,8 @@ export function Canvas({
 
         {/* Device-to-device connections (existing graph.connections) */}
         {visibleConnections.map((c) => {
+          // Skip loopback connections — they are rendered inside DevicePortsSVG
+          if (c.isLoop && c.from.deviceId === c.to.deviceId) return null;
           const geom = geometryCache.get(c.id);
           if (!geom) return null;
 
@@ -4946,6 +5046,8 @@ export function Canvas({
           {/* Device-to-device connections (interactive + selectable) */}
           <g pointerEvents="visibleStroke">
             {visibleConnections.map((c) => {
+              // Skip loopback connections — they are rendered inside DevicePortsSVG
+              if (c.isLoop && c.from.deviceId === c.to.deviceId) return null;
               const geom = geometryCache.get(c.id);
               const Adev = deviceMap.get(c.from.deviceId);
               const Bdev = deviceMap.get(c.to.deviceId);
