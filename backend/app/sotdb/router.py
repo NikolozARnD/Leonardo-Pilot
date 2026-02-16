@@ -1065,7 +1065,17 @@ def create_device(
     user: User = Depends(get_current_user),
 ):
     """Create a new device and instantiate ports from device type templates."""
-    device = repo.create_device(session, **body.model_dump())
+    # If device has a parent (child card/module), clear rack unit placement
+    # and inherit rack_id from the parent device.
+    data = body.model_dump()
+    if data.get("parent_device_id"):
+        from .models import SotDevice as SotDeviceModel
+        parent = session.get(SotDeviceModel, data["parent_device_id"])
+        if parent:
+            data["rack_id"] = parent.rack_id
+        data["position"] = None
+        data["face"] = None
+    device = repo.create_device(session, **data)
     if isinstance(device, str):
         raise HTTPException(status_code=409, detail=device)
     dev_id = device["id"]
@@ -1133,11 +1143,30 @@ def update_device(
     if "parent_device_id" in update_data and update_data["parent_device_id"] is None:
         update_data["slot_number"] = None
 
+    # When parent_device_id is set (device becomes a child of a frame/holder),
+    # clear rack unit placement (position/face) so the card does not overlap the
+    # frame in the rack view, and inherit rack_id from the parent device.
+    from .models import SotDevice as SotDeviceModel
+    new_parent_id = update_data.get("parent_device_id")
+    if new_parent_id is not None and "parent_device_id" in update_data:
+        parent = session.get(SotDeviceModel, new_parent_id)
+        if parent:
+            update_data["rack_id"] = parent.rack_id
+        update_data["position"] = None
+        update_data["face"] = None
+    elif "parent_device_id" not in update_data:
+        # If not changing parent, check whether the device is already a child.
+        # If so, prevent setting rack unit placement (position/face).
+        db_dev = session.get(SotDeviceModel, device_id)
+        if db_dev and db_dev.parent_device_id:
+            update_data.pop("position", None)
+            update_data.pop("face", None)
+
     # When bay_role is set to "card" or "module", auto-set device type's
     # subdevice_role to "child" and u_height to 0
     new_bay_role = update_data.get("bay_role")
     if new_bay_role in ("card", "module"):
-        from .models import SotDeviceType, SotDevice as SotDeviceModel
+        from .models import SotDeviceType
         db_device = session.get(SotDeviceModel, device_id)
         if db_device and db_device.device_type_id:
             dt = session.get(SotDeviceType, db_device.device_type_id)
