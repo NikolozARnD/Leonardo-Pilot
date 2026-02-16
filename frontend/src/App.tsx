@@ -9257,9 +9257,7 @@ function LeonardoApp({
                                   ...g,
                                   devices: g.devices.map((d) => {
                                     if (d.id !== dev.id) return d;
-                                    const updated: any = { ...d, ports: [...d.ports, ...newPorts] };
-                                    autoGrowDeviceForPorts(d, updated);
-                                    return updated;
+                                    return { ...d, ports: [...d.ports, ...newPorts] };
                                   }),
                                 }));
                               }}
@@ -9283,9 +9281,7 @@ function LeonardoApp({
                                   ...g,
                                   devices: g.devices.map((d) => {
                                     if (d.id !== dev.id) return d;
-                                    const updated: any = { ...d, ports: [...d.ports, ...newPorts] };
-                                    autoGrowDeviceForPorts(d, updated);
-                                    return updated;
+                                    return { ...d, ports: [...d.ports, ...newPorts] };
                                   }),
                                 }));
                               }}
