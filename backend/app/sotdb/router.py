@@ -277,6 +277,7 @@ class DeviceCreate(BaseModel):
     parent_device_id: Optional[int] = None
     bay_role: Optional[str] = None  # "frame", "holder", "bay", "card", "module"
     bay_capacity: Optional[int] = None  # number of slots (1-20)
+    slot_number: Optional[int] = None  # slot position when installed in frame/holder (1-based)
 
 
 class DeviceUpdate(BaseModel):
@@ -294,6 +295,7 @@ class DeviceUpdate(BaseModel):
     parent_device_id: Optional[int] = None
     bay_role: Optional[str] = None  # "frame", "holder", "bay", "card", "module"
     bay_capacity: Optional[int] = None  # number of slots (1-20)
+    slot_number: Optional[int] = None  # slot position when installed in frame/holder (1-based)
 
 
 class InterfaceTemplateCreate(BaseModel):
@@ -1122,10 +1124,30 @@ def update_device(
 ):
     """Update an existing device."""
     # Allow nullable FK fields to be explicitly set to None (clearing them)
-    _nullable_fields = {"rack_id", "location_id", "position", "face", "parent_device_id", "bay_role", "bay_capacity"}
+    _nullable_fields = {"rack_id", "location_id", "position", "face", "parent_device_id", "bay_role", "bay_capacity", "slot_number"}
     raw = body.model_dump(exclude_unset=True)
     # Include all explicitly provided fields; for nullable FKs include even None
     update_data = {k: v for k, v in raw.items() if v is not None or k in _nullable_fields}
+
+    # When parent_device_id is cleared, also clear slot_number
+    if "parent_device_id" in update_data and update_data["parent_device_id"] is None:
+        update_data["slot_number"] = None
+
+    # When bay_role is set to "card" or "module", auto-set device type's
+    # subdevice_role to "child" and u_height to 0
+    new_bay_role = update_data.get("bay_role")
+    if new_bay_role in ("card", "module"):
+        from .models import SotDeviceType, SotDevice as SotDeviceModel
+        db_device = session.get(SotDeviceModel, device_id)
+        if db_device and db_device.device_type_id:
+            dt = session.get(SotDeviceType, db_device.device_type_id)
+            if dt:
+                if dt.subdevice_role != "child":
+                    dt.subdevice_role = "child"
+                if dt.u_height != 0:
+                    dt.u_height = 0
+                session.flush()
+
     device = repo.update_device(session, device_id, **update_data)
     if device is None:
         raise HTTPException(status_code=404, detail="Device not found")

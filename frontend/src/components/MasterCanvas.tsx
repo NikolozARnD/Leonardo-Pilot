@@ -765,12 +765,33 @@ const MasterCanvasInner: React.FC<Props> = ({
   const [sotBaySlotCount, setSotBaySlotCount] = useState<number>(0);
 
   // Helper: build a slotted array from a compact child list, placing each child at its
-  // current sequential position. The array length = slotCount with null for empty slots.
+  // persisted slot_number position (1-based in DB, 0-based in array).
+  // Falls back to sequential placement for children without a slot_number.
   const buildSlottedChildren = (children: SotDevice[], slotCount: number): (SotDevice | null)[] => {
     if (slotCount <= 0) return children; // fallback: no slot info, keep compact
     const slotted: (SotDevice | null)[] = Array(slotCount).fill(null);
-    for (let i = 0; i < children.length && i < slotCount; i++) {
-      slotted[i] = children[i];
+    const unplaced: SotDevice[] = [];
+    // First pass: place children that have a persisted slot_number
+    for (const child of children) {
+      if (child.slot_number != null && child.slot_number >= 1 && child.slot_number <= slotCount) {
+        const idx = child.slot_number - 1; // 1-based to 0-based
+        if (slotted[idx] == null) {
+          slotted[idx] = child;
+        } else {
+          unplaced.push(child); // slot conflict, place later
+        }
+      } else {
+        unplaced.push(child);
+      }
+    }
+    // Second pass: fill remaining children into first available empty slots
+    let nextSlot = 0;
+    for (const child of unplaced) {
+      while (nextSlot < slotCount && slotted[nextSlot] != null) nextSlot++;
+      if (nextSlot < slotCount) {
+        slotted[nextSlot] = child;
+        nextSlot++;
+      }
     }
     return slotted;
   };
@@ -1443,12 +1464,27 @@ const MasterCanvasInner: React.FC<Props> = ({
           while (slotIdx < sotBaySlotCount && updated[slotIdx] != null) slotIdx++;
           if (slotIdx < sotBaySlotCount) {
             updated[slotIdx] = newChild;
+            // Persist slot_number to SoT DB (1-based)
+            updateSotDevice(newChild.id, { slot_number: slotIdx + 1 }).catch((err) =>
+              console.warn("[SoT-DB] Failed to persist slot_number for device", newChild.id, err)
+            );
           }
           slotIdx++;
         }
         setSotBayChildren(updated);
       } else {
-        setSotBayChildren(buildSlottedChildren(children, sotBaySlotCount));
+        // Auto-assign slot numbers for children without persisted slot_number
+        const slotted = buildSlottedChildren(children, sotBaySlotCount);
+        // Persist any newly assigned slot numbers
+        for (let i = 0; i < slotted.length; i++) {
+          const child = slotted[i];
+          if (child && child.slot_number !== i + 1) {
+            updateSotDevice(child.id, { slot_number: i + 1 }).catch((err) =>
+              console.warn("[SoT-DB] Failed to persist slot_number for device", child.id, err)
+            );
+          }
+        }
+        setSotBayChildren(slotted);
       }
       setSelectedCardModuleIds(new Set());
       showRackNotice(`Installed ${selectedSotDeviceIds.length} device(s) into frame/holder`, "success");
@@ -1851,6 +1887,7 @@ const MasterCanvasInner: React.FC<Props> = ({
   // Uninstall a device from a Frame/Holder
   const uninstallFromFrame = async (childSotDbId: number) => {
     try {
+      // Clear both parent_device_id and slot_number (backend auto-clears slot_number on parent_device_id=null)
       await updateSotDevice(childSotDbId, { parent_device_id: null });
       // Refresh bay children
       if (sotBayParentDevice) {
@@ -1898,6 +1935,16 @@ const MasterCanvasInner: React.FC<Props> = ({
 
     setSotBayChildren(reordered);
     setDraggedSlotIndex(null);
+
+    // Persist slot numbers to SoT DB (1-based)
+    try {
+      const updates: Promise<any>[] = [];
+      if (sourceChild) updates.push(updateSotDevice(sourceChild.id, { slot_number: targetSlotIndex + 1 }));
+      if (targetChild) updates.push(updateSotDevice(targetChild.id, { slot_number: sourceIndex + 1 }));
+      await Promise.all(updates);
+    } catch (err) {
+      console.warn("[SoT-DB] Failed to persist slot numbers after rearrangement", err);
+    }
 
     showRackNotice("Card slot rearranged", "success");
   };

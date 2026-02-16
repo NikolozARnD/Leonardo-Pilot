@@ -321,6 +321,7 @@ class SotDevice(SotBase):
     )
     bay_role: Mapped[str | None] = mapped_column(String(50), nullable=True)  # "frame", "holder", "bay", "card", "module", or null
     bay_capacity: Mapped[int | None] = mapped_column(Integer, nullable=True)  # number of slots for frame/holder (1-20)
+    slot_number: Mapped[int | None] = mapped_column(Integer, nullable=True)  # slot position when installed in a frame/holder (1-based)
     status: Mapped[str] = mapped_column(String(50), default="active", nullable=False)
     serial: Mapped[str | None] = mapped_column(String(255), nullable=True)
     asset_tag: Mapped[str | None] = mapped_column(String(255), nullable=True)
