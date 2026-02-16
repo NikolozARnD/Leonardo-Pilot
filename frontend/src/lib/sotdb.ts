@@ -143,6 +143,7 @@ export type SotDevice = {
   parent_device_id?: number | null;
   bay_role?: string | null;  // "frame", "holder", "bay", "card", "module"
   bay_capacity?: number | null;  // number of slots for frame/holder (1-20)
+  slot_number?: number | null;  // slot position when installed in frame/holder (1-based)
   config_file?: string | null;
   interfaces?: Array<{ id: number; name: string; label?: string | null; type: string; kind?: string | null; direction?: string | null; enabled: boolean; description?: string | null }>;
   rear_ports?: Array<{ id: number; name: string; label?: string | null; type: string; kind?: string | null; direction?: string | null; positions: number; description?: string | null }>;
@@ -859,6 +860,7 @@ export async function updateSotDevice(
     parent_device_id: number | null;
     bay_role: string | null;
     bay_capacity: number | null;
+    slot_number: number | null;
   }>
 ): Promise<SotDevice> {
   const result = await http<SotDevice>(`/sotdb/devices/${deviceId}`, {

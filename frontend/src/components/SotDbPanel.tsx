@@ -5278,12 +5278,12 @@ export default function SotDbPanel({ open, onClose, navigateToDeviceId, onNaviga
                         )}
                         {isCard && (
                           <span style={{ fontSize: 11, padding: "2px 6px", borderRadius: 3, background: "#713f12", color: "#fbbf24" }}>
-                            Card
+                            Card{device.slot_number != null ? ` #${device.slot_number}` : ""}
                           </span>
                         )}
                         {isModule && (
                           <span style={{ fontSize: 11, padding: "2px 6px", borderRadius: 3, background: "#713f12", color: "#fbbf24" }}>
-                            Module
+                            Module{device.slot_number != null ? ` #${device.slot_number}` : ""}
                           </span>
                         )}
                         {!bayRole && (
@@ -5514,6 +5514,7 @@ export default function SotDbPanel({ open, onClose, navigateToDeviceId, onNaviga
                                   try {
                                     await updateSotDevice(device.id, { bay_role: "card" });
                                     await loadDevices();
+                                    await loadDeviceTypes(); // Refresh: backend auto-sets subdevice_role=child, u_height=0
                                   } catch (err: any) { showAlert("Error", err?.message || "Failed"); }
                                 }}
                                 style={{ display: "block", width: "100%", textAlign: "left", padding: "6px 10px", background: isCard ? "#713f12" : "transparent", border: "none", color: "#fbbf24", cursor: "pointer", fontSize: 12, borderRadius: 4 }}
@@ -5528,6 +5529,7 @@ export default function SotDbPanel({ open, onClose, navigateToDeviceId, onNaviga
                                   try {
                                     await updateSotDevice(device.id, { bay_role: "module" });
                                     await loadDevices();
+                                    await loadDeviceTypes(); // Refresh: backend auto-sets subdevice_role=child, u_height=0
                                   } catch (err: any) { showAlert("Error", err?.message || "Failed"); }
                                 }}
                                 style={{ display: "block", width: "100%", textAlign: "left", padding: "6px 10px", background: isModule ? "#713f12" : "transparent", border: "none", color: "#fbbf24", cursor: "pointer", fontSize: 12, borderRadius: 4 }}
@@ -5731,7 +5733,9 @@ export default function SotDbPanel({ open, onClose, navigateToDeviceId, onNaviga
                                 disabled={isFull}
                                 onClick={async () => {
                                   try {
-                                    await updateSotDevice(avail.id, { parent_device_id: parentDev!.id });
+                                    // Assign next available slot_number (1-based)
+                                    const nextSlot = installedDevices.length + 1;
+                                    await updateSotDevice(avail.id, { parent_device_id: parentDev!.id, slot_number: nextSlot });
                                     await loadDevices();
                                   } catch (err: any) { showAlert("Error", err?.message || "Failed to install"); }
                                 }}
