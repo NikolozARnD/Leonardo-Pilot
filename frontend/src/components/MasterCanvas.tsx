@@ -973,6 +973,9 @@ const MasterCanvasInner: React.FC<Props> = ({
       for (const sotDev of sotRackDevices) {
         // Skip devices without position (not placed in rack)
         if (sotDev.position == null || sotDev.position === undefined) continue;
+        // Skip child devices (cards/modules inside frames) – they inherit the
+        // rack reference but should not occupy their own rack unit slots.
+        if (sotDev.parent_device_id) continue;
 
         const uHeight = sotDev.device_type?.u_height ?? 1;
         const face: RackFace = (sotDev.face === "rear" ? "rear" : "front");
@@ -1445,7 +1448,14 @@ const MasterCanvasInner: React.FC<Props> = ({
     setInstallingToSlot(true);
     try {
       for (const childId of selectedSotDeviceIds) {
-        await updateSotDevice(childId, { parent_device_id: parentSotDbId });
+        // Set parent and clear rack unit placement (position/face) so the card
+        // doesn't overlap the frame in the rack view.  The backend also
+        // inherits rack_id from the parent and clears position/face.
+        await updateSotDevice(childId, {
+          parent_device_id: parentSotDbId,
+          position: null,
+          face: null,
+        });
       }
       // Refresh bay children
       const allDevices = await fetchSotDevices(
@@ -3892,6 +3902,8 @@ const MasterCanvasInner: React.FC<Props> = ({
 
         for (const sotDev of sotDbDevicesInRack) {
           if (sotDev.position == null) continue;
+          // Skip child devices (cards/modules) – they belong to a frame, not the rack directly
+          if (sotDev.parent_device_id) continue;
           if (currentDeviceIds.has(sotDev.id)) continue;
 
           const uHeight = sotDev.device_type?.u_height ?? 1;
@@ -3993,6 +4005,9 @@ const MasterCanvasInner: React.FC<Props> = ({
         const device = allDevicesById.get(slot.deviceId) || devices.find((d) => d.id === slot.deviceId);
         const sotDbDevId = (device as any)?.sotDbDeviceId;
         if (!sotDbDevId) continue;
+        // Skip child devices (cards/modules) – they should not get rack unit placement
+        const sotDev = sotDevices.find((sd) => sd.id === sotDbDevId);
+        if (sotDev?.parent_device_id) continue;
 
         try {
           await updateSotDevice(sotDbDevId, {
