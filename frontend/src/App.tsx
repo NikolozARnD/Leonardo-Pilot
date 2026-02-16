@@ -4151,14 +4151,33 @@ function LeonardoApp({
 
   const handleCreateVertexConnections = useCallback(
     async (payload: Parameters<typeof createConnectionsFromVertexMapping>[1]) => {
-      serverAwareUpdateGraph((g) => createConnectionsFromVertexMapping(normalizeGraphState(g), payload));
+      // Track new connection IDs so we can apply pointer mode if requested.
+      let newConnectionIds: string[] = [];
+      serverAwareUpdateGraph((g) => {
+        const normalized = normalizeGraphState(g);
+        const oldIds = new Set((normalized.connections ?? []).map((c) => c.id));
+        const result = createConnectionsFromVertexMapping(normalized, payload);
+        newConnectionIds = (result.connections ?? [])
+          .filter((c) => !oldIds.has(c.id))
+          .map((c) => c.id);
+        return result;
+      });
+
+      // If "pointer" mode was selected, add the new connections to pointerCableIds
+      if (payload.renderMode === "pointer" && newConnectionIds.length > 0) {
+        setPointerCableIds((prev) => {
+          const next = new Set(prev);
+          for (const id of newConnectionIds) next.add(id);
+          return next;
+        });
+      }
 
       // Register cables with the backend for label tracking + SoT DB sync.
-      // This is awaited so the caller (VertexConnectModal) can wait for
-      // registration to finish before closing, preventing stale label
-      // numbers on the next invocation.
+      // Only when a label prefix is provided (cables require a prefix for
+      // the backend labelling system).
+      const hasPrefix = !!payload.labelPrefix.trim();
       const projectId = getSessionProjectId();
-      if (projectId) {
+      if (projectId && hasPrefix) {
         const items: BulkCableItem[] = [];
         let n = payload.startNumber;
         for (const row of payload.mapping) {
@@ -4186,7 +4205,7 @@ function LeonardoApp({
         }
       }
     },
-    [serverAwareUpdateGraph, graph.deviceVertices]
+    [serverAwareUpdateGraph, graph.deviceVertices, setPointerCableIds]
   );
 
   const handleDeleteVertices = useCallback(
